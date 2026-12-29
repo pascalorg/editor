@@ -4,8 +4,10 @@ import {
   CEILING_SLOT_DEFAULT_COLOR,
   CEILING_SURFACE_ROLE,
   type CeilingNode,
+  type CeilingOrnaments,
   type CeilingSurfaceCell,
   ceilingCapLift,
+  ceilingOrnaments,
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
   difference,
@@ -29,6 +31,13 @@ import {
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { isStrictInteriorHole, mergeSurfaceHolePolygons } from '../surface-hole-geometry'
+import {
+  buildCeilingFrameGeometry,
+  buildCeilingMedallionGeometry,
+  resolveMedallionCenter,
+} from './ceiling-ornament-geometry'
+import { CEILING_RIBS_PART, ceilingRibsSlots } from './ceiling-ribs'
+import { ceilingVaultArea, ceilingVaultMeshes } from './ceiling-vault-geometry'
 
 /** Name of the meshes a ceiling draws its paint regions with, one per region. */
 export const CEILING_REGION_MESH = 'ceiling-region'
@@ -39,8 +48,17 @@ export const CEILING_REGION_MESH = 'ceiling-region'
  */
 export const CEILING_CAP_MESH = 'ceiling-cap'
 
+/** The part and slot of a ceiling's sculpted medallion. */
+export const CEILING_MEDALLION_MESH = 'ceiling-medallion'
+
+/** The part and slot of a ceiling's moulded frame. */
+export const CEILING_FRAME_MESH = 'ceiling-frame'
+
+export const CEILING_ORNAMENT_DEFAULT_COLOR = '#f5f2eb'
+
 export interface CeilingGeometryDeps {
   suppressed?: boolean
+  ornaments?: CeilingOrnaments
   extraHoles?: Array<Array<[number, number]>>
   paintRegions?: ReturnType<typeof ceilingPaintRegions>
   capLift?: number
@@ -176,10 +194,12 @@ export function resolveCeilingGeometryDependencies(
     }
     resolvedHoles = hostedCutterHoles(node, hosted)
   }
+  const ornaments = node.polygon.length >= 3 ? ceilingOrnaments(node, nodes) : {}
   return {
     extraHoles: resolvedHoles,
     paintRegions,
     capLift,
+    ...(ornaments.medallion || ornaments.frame ? { ornaments } : {}),
   }
 }
 
@@ -208,6 +228,7 @@ function finishToSlotDescriptor(
 export function ceilingMaterialSlots(
   node: CeilingNode,
   cells?: readonly CeilingSurfaceCell[],
+  ornaments?: CeilingOrnaments,
 ): MaterialSlotDescriptor[] {
   const surfaceRef = node.slots?.surface
   const surfaceDescriptor: MaterialSlotDescriptor = {
@@ -223,7 +244,67 @@ export function ceilingMaterialSlots(
     if (cell.role === CEILING_SURFACE_ROLE) continue
     descriptors.push(finishToSlotDescriptor(cell.role, cell.finish, surfaceDescriptor))
   }
+  descriptors.push(...ceilingRibsSlots(node))
+  if (ornaments?.medallion)
+    descriptors.push(
+      ornamentSlot(CEILING_MEDALLION_MESH, ornaments.medallion.finish, surfaceDescriptor),
+    )
+  if (ornaments?.frame)
+    descriptors.push(ornamentSlot(CEILING_FRAME_MESH, ornaments.frame.finish, surfaceDescriptor))
   return descriptors
+}
+
+/** An ornament without a finish of its own wears the ceiling's, and plaster when it has none. */
+function ornamentSlot(
+  slotId: string,
+  finish: string | undefined,
+  surface: MaterialSlotDescriptor,
+): MaterialSlotDescriptor {
+  return {
+    ...(finish ? { surfaceRole: surface.surfaceRole, materialRef: finish } : surface),
+    slotId,
+    defaultRef: CEILING_ORNAMENT_DEFAULT_COLOR,
+  }
+}
+
+/** The medallion and the frame, whose faces look down into the room. */
+function ornamentParts(
+  node: CeilingNode,
+  ornaments: CeilingOrnaments,
+  holes: Array<Array<[number, number]>>,
+): PlainMeshPart[] {
+  const center =
+    ornaments.medallion && resolveMedallionCenter(node.polygon, holes, ornaments.medallion)
+  const built = [
+    {
+      name: CEILING_MEDALLION_MESH,
+      finish: ornaments.medallion?.finish,
+      geometry:
+        ornaments.medallion && center
+          ? buildCeilingMedallionGeometry(ornaments.medallion, center)
+          : null,
+    },
+    {
+      name: CEILING_FRAME_MESH,
+      finish: ornaments.frame?.finish,
+      geometry: ornaments.frame
+        ? buildCeilingFrameGeometry(node.polygon, holes, ornaments.frame)
+        : null,
+    },
+  ]
+  const parts: PlainMeshPart[] = []
+  for (const { name, finish, geometry } of built) {
+    if (!geometry) continue
+    const part = geometryToPlainPart(geometry, {
+      partId: name,
+      name,
+      materialSlot: name,
+      userData: { __fromGeometry: true, wearsCeilingFinish: !finish },
+    })
+    geometry.dispose()
+    if (part) parts.push({ ...part, side: 'front', occluder: false })
+  }
+  return parts
 }
 
 function geometryToPlainPart(
@@ -232,6 +313,7 @@ function geometryToPlainPart(
     partId: string
     name: string
     materialSlot: string
+    side?: PlainMeshPart['side']
     userData?: Record<string, unknown>
   },
 ): PlainMeshPart | null {
@@ -309,7 +391,7 @@ function geometryToPlainPart(
     uvs2,
     indices,
     bounds: [minX, minY, minZ, maxX, maxY, maxZ],
-    side: 'back',
+    side: options.side ?? 'back',
     castShadow: true,
     receiveShadow: true,
     occluder: true,
@@ -336,15 +418,15 @@ export function buildPlainCeilingGeometry(
   let cells: CeilingSurfaceCell[] | null = null
 
   if (!deps.suppressed && node.polygon.length >= 3) {
+    const holes = [...mergeSurfaceHolePolygons(node.holes || []), ...extraHoles]
+    // A vault curves the underside only: the grid and the cap stay flat at the crown.
+    const vault = ceilingVaultMeshes(node, holes)
+    const undersideOf = vault?.underside ?? flatCeilingGeometry
     if (regions.length > 0) {
-      cells = computeCeilingSurfaceCells(
-        node.polygon,
-        [...mergeSurfaceHolePolygons(node.holes || []), ...extraHoles],
-        regions,
-      )
+      cells = computeCeilingSurfaceCells(node.polygon, holes, regions)
       const surfaceCell = cells.find((cell) => cell.role === CEILING_SURFACE_ROLE)
       if (surfaceCell && surfaceCell.polygons.length > 0) {
-        const geo = flatCeilingGeometry(surfaceCell.polygons)
+        const geo = undersideOf(surfaceCell.polygons)
         try {
           const partMeta: Record<string, string | boolean> = {
             paintRole: CEILING_SURFACE_ROLE,
@@ -362,7 +444,7 @@ export function buildPlainCeilingGeometry(
       }
       for (const cell of cells) {
         if (cell.role === CEILING_SURFACE_ROLE || cell.polygons.length === 0) continue
-        const geo = flatCeilingGeometry(cell.polygons)
+        const geo = undersideOf(cell.polygons)
         try {
           const regionMeta: Record<string, string | boolean> = {
             paintRole: cell.role,
@@ -380,7 +462,9 @@ export function buildPlainCeilingGeometry(
         }
       }
     } else {
-      const geo = generateCeilingGeometry(node, extraHoles)
+      const geo = vault
+        ? vault.underside(ceilingVaultArea(node.polygon, holes))
+        : generateCeilingGeometry(node, extraHoles)
       try {
         const surfaceMeta: Record<string, string | boolean> = {
           paintRole: CEILING_SURFACE_ROLE,
@@ -396,7 +480,21 @@ export function buildPlainCeilingGeometry(
         geo.dispose()
       }
     }
+    const ribs = vault?.ribs()
+    if (ribs) {
+      const part = geometryToPlainPart(ribs, CEILING_RIBS_PART)
+      if (part) parts.push(part)
+      ribs.dispose()
+    }
   }
+
+  if (!deps.suppressed && node.polygon.length >= 3 && deps.ornaments)
+    parts.push(
+      ...ornamentParts(node, deps.ornaments, [
+        ...mergeSurfaceHolePolygons(node.holes || []),
+        ...extraHoles,
+      ]),
+    )
 
   if (!deps.suppressed && deps.grid) {
     const geometry = generateCeilingGeometry(node, extraHoles)
@@ -440,8 +538,8 @@ export function buildPlainCeilingGeometry(
   // A fully painted underside can still supply the grid and upper cap's colour.
   if (usedSlots.has(CEILING_CAP_MESH) || usedSlots.has('ceiling-grid'))
     usedSlots.add(CEILING_SURFACE_ROLE)
-  const materialSlots = ceilingMaterialSlots(node, cells ?? undefined).filter((slot) =>
-    usedSlots.has(slot.slotId),
+  const materialSlots = ceilingMaterialSlots(node, cells ?? undefined, deps.ornaments).filter(
+    (slot) => usedSlots.has(slot.slotId),
   )
 
   if (usedSlots.has('ceiling-grid')) materialSlots.push({ slotId: 'ceiling-grid' })

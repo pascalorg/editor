@@ -2,8 +2,15 @@ import { expect, test } from 'bun:test'
 import { type AnyNode, CEILING_DRAW_OFFSET, CeilingNode, ZoneNode } from '@pascal-app/core'
 import { type BufferGeometry, type Material, Mesh, MeshBasicMaterial } from 'three'
 import {
+  buildPlainCeilingGeometry,
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
+  resolveCeilingGeometryDependencies,
+} from './ceiling-recipe'
+import {
   CEILING_CAP_MESH,
   CEILING_REGION_MESH,
+  type CeilingOrnamentMaterial,
   type CeilingRegionMaterial,
   generateCeilingGeometry,
   updateCeilingGeometry,
@@ -181,4 +188,76 @@ test('an opening that runs past the edge of the ceiling opens it up to that edge
   expect(drawn(2)).toBeCloseTo(8)
   expect(drawn(3)).toBeCloseTo(7)
   expect(drawn(3.1)).toBeCloseTo(7)
+})
+
+const ORNAMENTS: ZoneNode['ceiling'] = {
+  medallion: {
+    enabled: true,
+    style: 'haussmann-acanthe',
+    diameter: 0.9,
+    relief: 0.045,
+    finish: 'library:preset-white',
+  },
+  frame: {
+    enabled: true,
+    style: 'haussmann-cadre',
+    inset: 0.42,
+    width: 0.085,
+    relief: 0.032,
+    notchedCorners: true,
+  },
+}
+
+test('room ceiling medallions and frames spawn as single-material child meshes and clear cleanly', () => {
+  const { zone, ceiling, mesh, nodes } = setup(ORNAMENTS)
+  const ornamentMats: (string | undefined)[] = []
+  const resolveOrnament: CeilingOrnamentMaterial = (finish) => {
+    ornamentMats.push(finish)
+    return new MeshBasicMaterial()
+  }
+  mesh.userData.ceilingOrnamentMaterial = resolveOrnament
+
+  updateCeilingGeometry(ceiling, mesh, [], nodes)
+  const medallion = mesh.children.find((c) => c.name === CEILING_MEDALLION_MESH) as Mesh | undefined
+  const frame = mesh.children.find((c) => c.name === CEILING_FRAME_MESH) as Mesh | undefined
+  expect(medallion).toBeDefined()
+  expect(frame).toBeDefined()
+  expect(medallion?.userData.__fromGeometry).toBe(true)
+  expect(frame?.userData.__fromGeometry).toBe(true)
+  expect(ornamentMats).toEqual(['library:preset-white', undefined])
+
+  // Removing them removes and disposes both child meshes cleanly.
+  updateCeilingGeometry(ceiling, mesh, [], {
+    ...nodes,
+    [zone.id]: { ...zone, ceiling: undefined },
+  })
+  expect(mesh.children.find((c) => c.name === CEILING_MEDALLION_MESH)).toBeUndefined()
+  expect(mesh.children.find((c) => c.name === CEILING_FRAME_MESH)).toBeUndefined()
+})
+
+test('a compiled ceiling holds its ornaments as parts of its own, each with its slot', () => {
+  const { zone, ceiling, nodes } = setup(ORNAMENTS)
+  const build = (all: Record<string, AnyNode>) =>
+    buildPlainCeilingGeometry({
+      node: ceiling,
+      deps: resolveCeilingGeometryDependencies(ceiling, all),
+      detail: 'high',
+    } as Parameters<typeof buildPlainCeilingGeometry>[0])
+  const plain = build(nodes)
+  const ornaments = plain.parts.filter(({ partId }) =>
+    [CEILING_MEDALLION_MESH, CEILING_FRAME_MESH].includes(partId),
+  )
+  expect(ornaments.map(({ materialSlot }) => materialSlot)).toEqual([
+    CEILING_MEDALLION_MESH,
+    CEILING_FRAME_MESH,
+  ])
+  const slot = (id: string) => plain.materialSlots.find(({ slotId }) => slotId === id)
+  expect(slot(CEILING_MEDALLION_MESH)?.materialRef).toBe('library:preset-white')
+  // The frame has no finish of its own: it wears the ceiling's.
+  expect(slot(CEILING_FRAME_MESH)?.materialRef).toBe(ceiling.slots?.surface)
+
+  const bare = build({ ...nodes, [zone.id]: { ...zone, ceiling: undefined } } as typeof nodes)
+  expect(bare.parts.map(({ partId }) => partId)).not.toContain(CEILING_MEDALLION_MESH)
+  expect(bare.materialSlots).toHaveLength(1)
+  expect(bare.geometryHash).not.toBe(plain.geometryHash)
 })

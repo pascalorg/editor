@@ -20,6 +20,7 @@ import {
   getWallThickness,
   hasNativeTrait,
   highestWallTop,
+  isCircularOpening,
   isCurvedWall,
   isNativeWindow,
   junctionAtEnd,
@@ -62,7 +63,9 @@ import {
   type WallFinishGeometryData,
   type WallUnderpinningPalette,
 } from './wall-finish-data'
+import { resolveWallTopProfile, type WallTopProfile, wallRunFootprint } from './wall-runs'
 import { repairWallTJunctions } from './wall-t-junctions'
+import { wallTopNotches } from './wall-top-notches'
 
 // Reusable CSG evaluator for better performance
 const csgEvaluator = new Evaluator()
@@ -1087,6 +1090,9 @@ export function generateExtrudedWall(
     )
   const wallHeight = highestWallTop(wallTop)
   const topElevation = slabElevation + wallHeight
+  const topProfile = resolved
+    ? resolved.topProfile
+    : resolveWallTopProfile(wallNode, levelId, sceneNodes, topElevation)
   const faceDatum = faceBase
   if (faceBase)
     faceBase = {
@@ -1110,7 +1116,7 @@ export function generateExtrudedWall(
       )
     : Math.min(baseElevation, slabElevation)
   const prism = wallGeometryHeights(
-    { kind: 'prism', bottom: effectiveBaseElevation, top: topElevation },
+    { kind: 'prism', bottom: effectiveBaseElevation, top: topProfile?.plane ?? topElevation },
     slabElevation,
   )
   const height = prism.depth
@@ -1225,65 +1231,13 @@ export function generateExtrudedWall(
     const centerOffset = getWallBodyCenterOffset(wallNode)
     const leftOffset = face === 'b' ? centerOffset : cutHalfWidth
     const rightOffset = face === 'a' ? centerOffset : -cutHalfWidth
-    const worldCutoutPoints: Point2D[] = []
-
-    if (isCurvedWall(wallNode)) {
-      const sampleCount = Math.max(2, Math.ceil((segmentEnd - segmentStart) * 24))
-      const left: Point2D[] = []
-      const right: Point2D[] = []
-      for (let index = 0; index <= sampleCount; index++) {
-        const t = segmentStart + ((segmentEnd - segmentStart) * index) / sampleCount
-        const frame = getWallCurveFrameAt(wallNode, t)
-        const endpointExtension =
-          index === 0 && segmentStart <= 1e-7
-            ? -cutHalfWidth
-            : index === sampleCount && segmentEnd >= 1 - 1e-7
-              ? cutHalfWidth
-              : 0
-        const center = {
-          x: frame.point.x + frame.tangent.x * endpointExtension,
-          y: frame.point.y + frame.tangent.y * endpointExtension,
-        }
-        left.push({
-          x: center.x + frame.normal.x * leftOffset,
-          y: center.y + frame.normal.y * leftOffset,
-        })
-        right.push({
-          x: center.x + frame.normal.x * rightOffset,
-          y: center.y + frame.normal.y * rightOffset,
-        })
-      }
-      worldCutoutPoints.push(...left, ...right.reverse())
-    } else {
-      const tangentX = v.x / L
-      const tangentY = v.y / L
-      const normalX = -tangentY
-      const normalY = tangentX
-      const startExtension = segmentStart <= 1e-7 ? cutHalfWidth : 0
-      const endExtension = segmentEnd >= 1 - 1e-7 ? cutHalfWidth : 0
-      const startPoint = {
-        x: wallStart.x + tangentX * (segmentStart * L - startExtension),
-        y: wallStart.y + tangentY * (segmentStart * L - startExtension),
-      }
-      const endPoint = {
-        x: wallStart.x + tangentX * (segmentEnd * L + endExtension),
-        y: wallStart.y + tangentY * (segmentEnd * L + endExtension),
-      }
-      worldCutoutPoints.push(
-        {
-          x: startPoint.x + normalX * leftOffset,
-          y: startPoint.y + normalY * leftOffset,
-        },
-        { x: endPoint.x + normalX * leftOffset, y: endPoint.y + normalY * leftOffset },
-        { x: endPoint.x + normalX * rightOffset, y: endPoint.y + normalY * rightOffset },
-        {
-          x: startPoint.x + normalX * rightOffset,
-          y: startPoint.y + normalY * rightOffset,
-        },
-      )
-    }
-
-    const localCutoutPoints = worldCutoutPoints.map(worldToLocal)
+    const localCutoutPoints = wallRunFootprint(
+      wallNode,
+      segmentStart,
+      segmentEnd,
+      { left: leftOffset, right: rightOffset },
+      cutHalfWidth,
+    ).map(worldToLocal)
     if (localCutoutPoints.length < 3) continue
     const cutoutShape = new THREE.Shape()
     cutoutShape.moveTo(localCutoutPoints[0]!.x, -localCutoutPoints[0]!.z)
@@ -1332,6 +1286,17 @@ export function generateExtrudedWall(
     }
     computeGeometryBoundsTree(cutoutGeometry)
     baseProfileCutouts.push(new Brush(cutoutGeometry))
+  }
+
+  for (const notch of wallTopNotches(
+    wallNode,
+    topProfile,
+    thickness,
+    slabElevation,
+    worldToLocal,
+  )) {
+    computeGeometryBoundsTree(notch)
+    baseProfileCutouts.push(new Brush(notch))
   }
 
   const cutoutBrushes = [
@@ -1453,6 +1418,8 @@ export type WallCutter = { positions: number[]; indices?: number[] }
 export type ResolvedWallCuts = {
   /** The wall's top along its line, over its elected base. */
   top?: WallTopLine
+  /** Where the wall rises past `top` to a wall standing on it: read from the storey above. */
+  topProfile?: WallTopProfile | null
   openings: Record<string, ReturnType<typeof getOpeningWallCut>>
   corners: Record<string, 'start' | 'end'>
   cutters: Record<string, WallCutter[]>
@@ -1646,7 +1613,11 @@ function collectCutoutBrushes(
       geometry.translate(0, cut.bottom - elevation - padding, 0)
       computeGeometryBoundsTree(geometry)
       const bandBrush = new Brush(geometry)
-      if (child.openingShape !== 'arch' && child.openingShape !== 'rounded') {
+      if (
+        child.openingShape !== 'arch' &&
+        child.openingShape !== 'rounded' &&
+        !isCircularOpening(child)
+      ) {
         brushes.push(bandBrush)
         continue
       }

@@ -2,6 +2,7 @@
 
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export * from './lib/csg-utils'
+export { setGroupsSortedByMaterial } from './lib/geometry-groups'
 export { SOLAR_PANEL_DEFAULT_REF } from './lib/geometry-material-refs'
 export { groupedGeometryToPlain, plainToGroupedGeometry } from './lib/grouped-plain-geometry'
 export {
@@ -15,6 +16,9 @@ export { buildTerrainPerimeterFillGeometry } from './lib/terrain-perimeter-fill'
 export {
   buildPlainCeilingGeometry,
   CEILING_CAP_MESH,
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
+  CEILING_ORNAMENT_DEFAULT_COLOR,
   CEILING_REGION_MESH,
   type CeilingGeometryDeps,
   ceilingMaterialSlots,
@@ -44,6 +48,7 @@ export {
   resolveDoorGeometryDependencies,
 } from './systems/door/door-recipe'
 export * from './systems/roof/roof-cuts'
+export { getRoofSegmentHostSolid } from './systems/roof/roof-host-solid'
 export * from './systems/roof/roof-recipe'
 export { roofMaterialSlots } from './systems/roof/roof-slot-descriptors'
 export { levelWallCladdingRef, levelWallFaceRef } from './systems/roof/roof-wall-materials'
@@ -77,6 +82,8 @@ export {
   type WallCutter,
   type WallTerrainBottomSampler,
 } from './systems/wall/wall-geometry'
+export { resolveWallTopProfile } from './systems/wall/wall-runs'
+export { louverSpacing } from './systems/window/louver-window-geometry'
 export {
   buildPlainWindowGeometry,
   buildWindowDraft,

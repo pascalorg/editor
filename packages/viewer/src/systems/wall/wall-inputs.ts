@@ -24,6 +24,7 @@ import { isRevealWaiting } from '../../lib/reveal-pending'
 import { wallCompilerHooks } from './compiler-hooks'
 import { getMiterAdjacentWallIds, sameMiterInputs } from './level-miter-cache'
 import type { WallCutter } from './wall-geometry'
+import { type WallTopProfile, wallsUnder, wallTopProfileIn } from './wall-runs'
 
 /** Asset geometry is read only when the host is invalidated, never by a worker or a camera move. */
 export function wallAssetCutters(
@@ -161,7 +162,10 @@ export function markWallsForZoneFinishChanges(): void {
 /** Keep joints one hop wide. Linking walls as ordinary reverse dependencies
  * would rebuild the entire connected component on every endpoint move. */
 export class WallNeighbours {
-  private readonly previous = new Map<string, { wall: WallNode; adjacent: Set<string> }>()
+  private readonly previous = new Map<
+    string,
+    { wall: WallNode; adjacent: Set<string>; topProfile: WallTopProfile | null }
+  >()
   private previewAdjacent = new Set<string>()
   clear() {
     this.previous.clear()
@@ -174,8 +178,22 @@ export class WallNeighbours {
   }
   track(id: string, node: AnyNode | undefined, nodes: Readonly<Record<string, AnyNode>>) {
     if (isNativeWall(node))
-      this.previous.set(id, { wall: node, adjacent: this.adjacent(node, nodes) })
+      this.previous.set(id, {
+        wall: node,
+        adjacent: this.adjacent(node, nodes),
+        topProfile: wallTopProfileIn(node, nodes),
+      })
     else this.previous.delete(id)
+  }
+  /** The walls under one that came, went or moved, whose tops no longer reach the same runs of it. */
+  private *under(walls: (WallNode | undefined)[], nodes: Readonly<Record<string, AnyNode>>) {
+    for (const wall of walls)
+      if (wall)
+        for (const lower of wallsUnder(wall, nodes)) {
+          const built = this.previous.get(lower.id)
+          if (built && !areSemanticValuesEqual(built.topProfile, wallTopProfileIn(lower, nodes)))
+            yield lower.id
+        }
   }
   related(ids: Iterable<string>, nodes: Readonly<Record<string, AnyNode>>) {
     const result = new Set<string>()
@@ -191,6 +209,8 @@ export class WallNeighbours {
         continue
       for (const other of previous?.adjacent ?? []) if (nodes[other]) result.add(other)
       if (isNativeWall(node)) for (const other of this.adjacent(node, nodes)) result.add(other)
+      const now = isNativeWall(node) ? node : undefined
+      for (const lower of this.under([previous?.wall, now], nodes)) result.add(lower)
     }
     return result
   }
