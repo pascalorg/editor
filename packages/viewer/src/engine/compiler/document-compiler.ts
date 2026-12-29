@@ -3,8 +3,13 @@ import { isElementNode } from '@pascal-app/core/element-class-names'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { postTask, yieldTask } from '@pascal-app/core/yield-task'
 import { Matrix4 } from 'three'
+import { FrameWorkBudget as EngineBudget } from '../frame-work-budget'
+import type { FrameWorkBudget } from '../stream-contracts'
+import { DeferredResults } from './deferred-results'
+import { replaceDependencies } from './dependency-index'
+import { buildBytes, PublishHold, type ReadyBuild } from './publish-hold'
 import type { RenderCompiler } from './render-compiler'
-import type { CompilerPrimitive } from './types'
+import type { CompilerPatch, CompilerPrimitive } from './types'
 
 export const INTENT_FOLLOWER_TINT = { color: 0x63_66_f1, amount: 0.35 } as const
 
@@ -26,6 +31,8 @@ export const HAND_STEP_MS = 10
 /** Vertices published in the middle of a step: more is prepared by the workers. */
 const HAND_VERTICES = 200_000
 const WORKER_ROW_SLICE = 512
+/** What a frame that shows nothing new yet may take to build, in milliseconds. */
+const COLD_FRAME_MS = 24
 
 export type CompilerBuild = {
   primitives: CompilerPrimitive[]
@@ -38,6 +45,10 @@ export type CompilerBuild = {
 }
 export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
+  /** The plugin a kind comes with, if any. */
+  pluginOf?(kind: string): string | undefined
+  /** Whether a renderer draws the node until its first publication, so that one can wait. */
+  drawnBefore?(node: AnyNode): boolean
   /**
    * `inputs` is what {@link inputs} just told of the node, when the compiler asked. `atOnce`: part
    * of a step of a drag that is better built here, if it takes little, than sent away.
@@ -60,6 +71,16 @@ export type DocumentCompilerAdapter = {
   previewDependents?(ids: ReadonlySet<string>): Iterable<string>
   previewDelta?(node: AnyNode, delta: readonly [number, number, number]): Matrix4
   wake?(): void
+  /** What the current frame has left for work, inside a frame. */
+  frameBudget?(): FrameWorkBudget | undefined
+  /** Runs it on a frame with room for it. Without this, results are taken as they come. */
+  enqueueResult?(signal: AbortSignal, run: () => void): void
+  /** Whether frames may stay undrawn while the scene is built. */
+  hydrating?(): boolean
+  /** What to build first, or nothing while the last order still holds. `revision` counts arrivals. */
+  order?(ids: Iterable<AnyNodeId>, revision: number): readonly AnyNodeId[] | undefined
+  /** Whether these only change the level of detail they are drawn at. */
+  isVisualTierOnly?(ids: readonly AnyNodeId[]): boolean
   /** Whether work may continue on tasks between frames; frames and explicit flushes always run. */
   continueOnTasks?(): boolean
   reset?(): void
@@ -146,12 +167,19 @@ export class DocumentCompiler {
   private readonly dependencies = new Map<string, Set<string>>()
   private readonly dependents = new Map<string, Set<string>>()
   private readonly pending = new Map<AnyNodeId, Set<number> | null>()
+  /** Counts what was asked for while it was not pending yet. */
+  private arrivals = 0
+  /** Next unenumerated row of a full build. The pending set only holds one slice plus edits. */
+  private readonly rowCursors = new Map<AnyNodeId, number>()
   private readonly fullRebuilds = new Set<AnyNodeId>()
   private readonly shapePreviews = new Set<AnyNodeId>()
   private readonly transientIds = new Set<string>()
+  /** All the drag that goes on has touched so far. */
+  private readonly dragged = new Set<string>()
   private readonly previewKeys = new Set<string>()
   private readonly tintedFollowers = new Set<string>()
   private loading = true
+  private loadRun: object | null = null
   private disposed = false
   /** What is being published. */
   private applying: ReadonlyMap<AnyNodeId, unknown> | undefined
@@ -179,12 +207,16 @@ export class DocumentCompiler {
   private previewing = false
   /** The packet that arrived last. */
   private arrived = 0
-  private readonly ready = new Map<
-    AnyNodeId,
-    { rows: Set<number> | null; revision: Revision; built?: CompilerBuild; error?: unknown }
-  >()
+  private readonly ready = new Map<AnyNodeId, ReadyBuild>()
+  private readonly hold: PublishHold
+  private readonly results: DeferredResults
+  private settling = 0
+  /** A flush outside a frame while no task may work: until it ends, nothing waits for a frame. */
+  private unframed = false
+  private resumeUpload?: () => void
   private readonly stops: (() => void)[]
   private readySince = 0
+  private frameScheduled = false
   private scheduledAt?: number
   private activeFlush?: Promise<void>
   private aheadAsked = false
@@ -209,6 +241,26 @@ export class DocumentCompiler {
     readonly document: SceneDocument,
     private readonly adapter: DocumentCompilerAdapter,
   ) {
+    this.results = new DeferredResults({
+      revision: () => document.revision(),
+      accepts: (revision) => !this.disposed && compiler.accepts(revision),
+      immediate: () =>
+        !adapter.enqueueResult || this.settling > 0 || this.unframed || this.withHand,
+      enqueue: (signal, run) => adapter.enqueueResult!(signal, run),
+    })
+    this.hold = new PublishHold({
+      compiler,
+      owned: (id) => {
+        const node = document.transient.standing(id)
+        return node && adapter.owns(node) ? node : undefined
+      },
+      isVisualTierOnly: (ids) => adapter.isVisualTierOnly?.(ids) === true,
+      drawnBefore: (node) => adapter.drawnBefore?.(node) === true,
+      restore: (builds) => {
+        for (const [id, build] of builds) this.ready.set(id, build)
+        this.schedule()
+      },
+    })
     compiler.expectRevision(document.revision())
     for (const node of document.query({}))
       if (adapter.owns(node)) {
@@ -225,6 +277,38 @@ export class DocumentCompiler {
     ]
   }
 
+  /** Finishes here what a build asked of a worker, a frame's share at a time. */
+  admitResult<T>(run: () => T): Promise<T> {
+    if (this.disposed) return Promise.reject(new DOMException('Compiler disposed', 'AbortError'))
+    return this.results.admit(run)
+  }
+
+  private waitForFrame = (): Promise<void> => {
+    if (this.disposed || this.settling || this.unframed) return Promise.resolve()
+    return new Promise((resolve) => {
+      this.resumeUpload = resolve
+      this.adapter.wake?.()
+    })
+  }
+
+  private resume(): void {
+    const resume = this.resumeUpload
+    this.resumeUpload = undefined
+    resume?.()
+  }
+
+  /** A step of a drag is being built. It answers to its own clock, not to the frame's budget. */
+  private get withHand(): boolean {
+    return this.atOnce || this.landing
+  }
+
+  /** The load as the frame budget sees it: one as long as there is something left to build. */
+  private readonly hydration = () => {
+    const size = this.loading ? this.pendingCount : 0
+    this.loadRun = size ? (this.loadRun ?? {}) : null
+    return { hydrationToken: this.loadRun, dirtyNodes: { size } }
+  }
+
   /**
    * Something `id` reads was edited or is built again: it is built again too if what it is made
    * from has changed by the time its turn comes. Unknown, or not drawn yet, counts as changed.
@@ -232,8 +316,8 @@ export class DocumentCompiler {
   private reader(id: AnyNodeId): void {
     if (
       this.loading ||
-      this.applying?.has(id) ||
-      !this.made.has(id) ||
+      // What is being published says what it was made from once it is drawn.
+      !(this.applying?.has(id) || this.made.has(id)) ||
       this.inFlight.has(id) ||
       this.ready.has(id) ||
       this.provisional.has(id)
@@ -251,6 +335,7 @@ export class DocumentCompiler {
     this.readers.delete(id)
     this.schedule()
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1)
+    this.hold.delete(id)
     const ready = this.ready.get(id)
     if (ready) {
       this.ready.delete(id)
@@ -258,14 +343,18 @@ export class DocumentCompiler {
     }
     if (!rows) this.provisional.delete(id)
     if (this.pending.get(id) === null) return
-    if (!rows) this.pending.set(id, null)
-    else {
+    if (!this.pending.has(id)) this.arrivals++
+    if (!rows) {
+      this.rowCursors.delete(id)
+      this.pending.set(id, null)
+    } else {
       let pending = this.pending.get(id)
       if (!pending) {
         pending = new Set()
         this.pending.set(id, pending)
       }
-      for (const row of rows) pending.add(row)
+      const cursor = this.rowCursors.get(id)
+      for (const row of rows) if (cursor === undefined || row < cursor) pending.add(row)
     }
   }
 
@@ -274,9 +363,16 @@ export class DocumentCompiler {
     this.atOnce = false
     const appended = commit.kind === 'load' && commit.base.epoch === commit.revision.epoch
     this.compiler.expectRevision(commit.revision, appended)
+    this.hold.release(this.loading ? [] : (commit.changedIds as ReadonlySet<AnyNodeId>))
+    if (appended) this.results.requeue()
+    else this.results.settle()
     if (commit.kind === 'load') this.arrived = commit.revision.sequence
     if (commit.kind === 'load' && !appended) {
       for (const end of this.waits) end(new Error('The scene was replaced'))
+      this.resume()
+      this.hold.clear()
+      this.rowCursors.clear()
+      this.dragged.clear()
       this.inFlight.clear()
       this.flying = 0
       this.landing = false
@@ -307,14 +403,14 @@ export class DocumentCompiler {
       this.compiler.notifyOwnership()
       return
     }
-    let ownershipChanged = false
+    const newlyDrawn: AnyNodeId[] = []
     for (const id of commit.changedIds) {
       if (!this.document.transient.standing(id)) this.posed.delete(id)
       // A failure belongs to the attempted input. Editing it is a fresh attempt.
-      if (this.tryAgain(id)) ownershipChanged = true
+      if (this.tryAgain(id)) newlyDrawn.push(id)
     }
     if (
-      ownershipChanged ||
+      newlyDrawn.length ||
       commit.patch.pluginInstallState ||
       commit.patch.nodeCreates.length ||
       commit.patch.nodeDeletes.length ||
@@ -338,9 +434,39 @@ export class DocumentCompiler {
       [],
       new Map(commit.patch.nodeUpdates.map((update) => [update.id as string, update])),
     )
-    // Every row wears the material, whichever of them were edited too.
+    // Every row wears the material, whichever of them were edited too, and one that was not drawn
+    // here lacks them all.
     for (const id of repainted) this.dirty(id)
-    if (commit.patch.pluginInstallState) this.invalidateAll()
+    for (const id of newlyDrawn) if (this.pending.get(id)) this.dirty(id)
+    if (commit.patch.pluginInstallState) this.invalidatePlugins(commit)
+  }
+
+  /** What the plugins that came or went draw, and what is drawn by another because of them. */
+  private invalidatePlugins({ patch, inverse }: DocumentCommit): void {
+    const after = patch.pluginInstallState
+    const before = inverse.pluginInstallState
+    if (!after?.installedPlugins || !before?.installedPlugins) {
+      this.invalidateAll()
+      return
+    }
+    const was = new Set(before.installedPlugins)
+    const is = new Set(after.installedPlugins)
+    const toggled = new Set([...was, ...is].filter((id) => was.has(id) !== is.has(id)))
+    if (!toggled.size && after.explicit === before.explicit) return
+    const ids: AnyNodeId[] = []
+    let ownershipChanged = false
+    for (const node of this.document.query({})) {
+      const { id, type } = node
+      const plugin = this.adapter.pluginOf?.(type)
+      const theirs = plugin !== undefined && toggled.has(plugin)
+      const drawn = this.adapter.owns(node) || this.compiler.identity.nodes.has(id)
+      const changed =
+        (theirs || this.adapter.owns(node) !== this.owned.has(id)) && this.tryAgain(id)
+      if (changed) ownershipChanged = true
+      if (changed || (theirs && drawn)) ids.push(id)
+    }
+    if (ownershipChanged) this.compiler.notifyOwnership()
+    this.invalidateNodes(ids)
   }
 
   /** Forgets that `id` failed, and says anew who draws it. Returns whether that is another. */
@@ -503,24 +629,40 @@ export class DocumentCompiler {
   }
 
   /** Queue sizes for the perf probe. */
-  census(): Record<string, number | boolean> {
+  census() {
     let pendingRows = 0
-    for (const rows of this.pending.values()) pendingRows += rows?.size ?? 0
+    for (const [id, rows] of this.pending) {
+      const cursor = this.rowCursors.get(id)
+      if (rows && cursor === undefined) {
+        pendingRows += rows.size
+        continue
+      }
+      const node = this.document.transient.standing(id)
+      const length = isElementNode(node) ? (node.placements?.rows.length ?? 0) : 0
+      pendingRows += Math.max(0, length - (cursor ?? 0))
+      if (rows) pendingRows += rows.size
+    }
     return {
       pending: this.pending.size,
       pendingRows,
-      inFlight: this.inFlight.size,
+      inFlight: this.flying,
       ready: this.ready.size,
       provisional: this.provisional.size,
       known: this.generations.size,
       posed: this.posed.size,
       applying: !!this.applying,
-      scheduled: this.scheduledAt !== undefined,
+      scheduled:
+        this.frameScheduled ||
+        this.scheduledAt !== undefined ||
+        !!this.resumeUpload ||
+        this.results.size > 0,
+      revision: this.document.revision(),
     }
   }
 
-  isPending(id: AnyNodeId) {
-    return this.pending.has(id) || this.inFlight.has(id) || this.ready.has(id)
+  /** Also while it is built, but waits for the camera to rest before it is shown. */
+  isPending(id: AnyNodeId): boolean {
+    return this.pending.has(id) || this.inFlight.has(id) || this.ready.has(id) || this.hold.has(id)
   }
 
   get pendingCount(): number {
@@ -535,18 +677,36 @@ export class DocumentCompiler {
     )
   }
 
+  /**
+   * {@link pendingCount} without what the drag that goes on rebuilds at each of its steps. What
+   * waits for the scene to be built, and not for the hand to rest, waits for this.
+   */
+  get pendingBesideDrag(): number {
+    let drag = 0
+    if (this.dragged.size)
+      for (const ids of [this.pending, this.inFlight, this.ready])
+        for (const id of ids.keys()) if (this.dragged.has(id)) drag++
+    if (this.applying && [...this.applying.keys()].every((id) => this.dragged.has(id))) drag++
+    return this.pendingCount - drag
+  }
+
   /** Until everything is built; rejects when the scene is replaced, or the caller gives up. */
   settle(yieldUpload?: () => Promise<void>, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted()
       const end = (error?: unknown) => {
         if (!this.waits.delete(end)) return
+        this.settling--
         this.uploadYield = undefined
         error ? reject(error) : resolve()
       }
       this.waits.add(end)
+      this.settling++
       signal?.addEventListener('abort', () => end(signal.reason), { once: true })
       this.uploadYield = yieldUpload
+      this.hold.release()
+      this.results.settle()
+      this.resume()
       const run = async () => {
         while (!this.disposed && this.waits.has(end) && this.pendingCount) {
           await this.flush(Number.POSITIVE_INFINITY)
@@ -559,6 +719,17 @@ export class DocumentCompiler {
     })
   }
 
+  /** Puts what the camera needs first in front. A row slice still rejoins behind everything else. */
+  private prioritize(): void {
+    if (this.atOnce || this.pending.size < 2) return
+    for (const id of this.adapter.order?.(this.pending.keys(), this.arrivals) ?? []) {
+      const rows = this.pending.get(id)
+      if (rows === undefined) continue
+      this.pending.delete(id)
+      this.pending.set(id, rows)
+    }
+  }
+
   /**
    * Start builds within the task budget. `budget` means dispatchable work remains for another
    * task; `full` means the in-flight cap holds it, and completions will schedule the next flush.
@@ -569,7 +740,9 @@ export class DocumentCompiler {
     budgetMs: number,
     capped: boolean,
     duringApply = false,
+    budget?: FrameWorkBudget,
   ): 'budget' | 'full' | false {
+    this.prioritize()
     for (const [id, requestedRows] of this.pending) {
       // Row slices of a node build together, so they land and publish as one batch.
       const flying = this.inFlight.get(id)
@@ -577,8 +750,10 @@ export class DocumentCompiler {
       const waiting = this.ready.get(id)
       // Only further row slices may build while a node's earlier result awaits publication.
       if (waiting && (!waiting.rows || !requestedRows)) continue
+      if (this.applying?.has(id) && this.readers.has(id)) continue
       if (this.flying >= MAX_IN_FLIGHT) return 'full'
       if (performance.now() - started >= budgetMs) return 'budget'
+      if (budget && !budget.tryStart('compiler')) return 'budget'
       if (capped && this.ready.size >= 128) return 'full'
       const node = this.document.transient.standing(id)
       // Also one that stands: it is drawn as held, and is asked again when nothing is.
@@ -624,14 +799,29 @@ export class DocumentCompiler {
           this.rowAddresses.delete(id)
           this.compiler.notifyOwnership()
         }
-        const remaining = rows ?? new Set(node.placements.rows.keys())
+        const remaining = rows
         rows = new Set<number>()
-        for (const row of remaining) {
-          rows.add(row)
-          remaining.delete(row)
-          if (rows.size === slice) break
+        if (remaining) {
+          for (const row of remaining) {
+            rows.add(row)
+            remaining.delete(row)
+            if (rows.size === slice) break
+          }
+          if (remaining.size) this.pending.set(id, remaining)
+        } else {
+          for (let row = 0; row < slice; row++) rows.add(row)
+          this.rowCursors.set(id, slice)
         }
-        if (remaining.size) this.pending.set(id, remaining)
+      }
+      const cursor = this.rowCursors.get(id)
+      if (cursor !== undefined && !this.pending.has(id)) {
+        const length = isElementNode(node) ? (node.placements?.rows.length ?? 0) : 0
+        const end = Math.min(cursor + slice, length)
+        const next = new Set<number>()
+        for (let row = cursor; row < end; row++) next.add(row)
+        if (next.size) this.pending.set(id, next)
+        if (end < length) this.rowCursors.set(id, end)
+        else this.rowCursors.delete(id)
       }
       const revision = this.document.revision()
       const generation = this.generations.get(id)
@@ -755,6 +945,8 @@ export class DocumentCompiler {
       if (this.disposed || this.adapter.continueOnTasks?.() === false) return
       try {
         this.atOnce = this.previewing || this.heldAt === this.document.revision().sequence
+        // What a load still has to finish keeps to the frames it was given.
+        if (this.atOnce && !this.loading) this.results.settle()
         // What goes to a worker goes first, to be done there while the rest is built here.
         const asked = [...this.pending].map(([id, rows]) => [this.costOf(id), id, rows] as const)
         this.pending.clear()
@@ -780,9 +972,17 @@ export class DocumentCompiler {
     if (!this.disposed && this.ready.size) void this.flush().catch(() => this.adapter.wake?.())
   }
 
-  /** Continue on a task, not a frame: rendering interleaves, but idle time is not lost. */
+  /**
+   * Continue on the next frame where frames share a budget. Otherwise, and for the rest of a step
+   * of a drag, on a task: rendering interleaves, but idle time is not lost.
+   */
   private schedule(delayMs = 0): void {
     if (this.disposed || this.adapter.continueOnTasks?.() === false) return
+    if (this.adapter.frameBudget && !this.withHand) {
+      this.frameScheduled = true
+      this.adapter.wake?.()
+      return
+    }
     const due = performance.now() + delayMs
     if (this.scheduledAt !== undefined && this.scheduledAt <= due) return
     this.scheduledAt = due
@@ -797,7 +997,31 @@ export class DocumentCompiler {
   }
 
   /** Callers during an apply share it: a resolved flush means that publication finished. */
-  flush(budgetMs = 6, drain = false): Promise<void> {
+  flush(budgetMs?: number, drain = false): Promise<void> {
+    this.frameScheduled = false
+    const budget =
+      drain || this.settling || this.withHand || !Number.isFinite(budgetMs ?? 0)
+        ? undefined
+        : this.adapter.frameBudget?.()
+    if (!budget && this.adapter.continueOnTasks?.() === false) {
+      this.unframed = true
+      this.results.settle()
+    }
+    // While a scene loads, its frames belong to it for as long as some of it is left to build.
+    const cold = this.loading && budget instanceof EngineBudget ? budget : undefined
+    if (cold && this.pendingCount) cold.borrowColdSlice(this.hydration)
+    const flush = this.flushWithin(budgetMs ?? (cold?.coldFrame ? COLD_FRAME_MS : 6), drain, budget)
+    if (cold && this.loading && this.pendingCount)
+      cold.allowColdBuild(this.adapter.hydrating?.() ?? false)
+    return flush
+  }
+
+  private flushWithin(budgetMs: number, drain: boolean, budget?: FrameWorkBudget): Promise<void> {
+    // Loading phases share a turn, so a reserved dispatch can also publish ready work.
+    if (this.resumeUpload) {
+      if (!budget || budget.tryStart(this.loading ? 'compiler' : 'compiler-upload')) this.resume()
+      else this.adapter.wake?.()
+    }
     if (this.applying && this.activeFlush) {
       // An apply spans several tasks and frames: keep the workers fed meanwhile.
       const more = this.dispatch(
@@ -805,12 +1029,16 @@ export class DocumentCompiler {
         budgetMs,
         !this.compiler.workers && this.loading,
         true,
+        budget,
       )
       if (more === 'budget') this.schedule()
       return this.activeFlush
     }
-    const flush = this.flushOnce(budgetMs, drain).finally(() => {
-      if (this.activeFlush === flush) this.activeFlush = undefined
+    const flush = this.flushOnce(budgetMs, drain, budget).finally(() => {
+      if (this.activeFlush === flush) {
+        this.activeFlush = undefined
+        this.unframed = false
+      }
       if (!this.pendingCount) this.atOnce = false
       this.goOn()
     })
@@ -818,7 +1046,11 @@ export class DocumentCompiler {
     return flush
   }
 
-  private async flushOnce(budgetMs: number, drain: boolean): Promise<void> {
+  private async flushOnce(
+    budgetMs: number,
+    drain: boolean,
+    budget?: FrameWorkBudget,
+  ): Promise<void> {
     const { refused } = this
     this.refused = undefined
     if (refused) throw refused
@@ -843,7 +1075,11 @@ export class DocumentCompiler {
     const started = performance.now()
     // Without workers every build is synchronous: keep each apply small.
     const capped = !this.compiler.workers && this.loading && !drain
-    const more = this.dispatch(started, Math.min(budgetMs, this.deadline - started), capped)
+    // Publish a waiting batch before another dispatch can consume the whole frame.
+    const more =
+      budget && this.loading && this.ready.size
+        ? false
+        : this.dispatch(started, Math.min(budgetMs, this.deadline - started), capped, false, budget)
     if (!this.ready.size) {
       if (more === 'budget') this.schedule()
       // Every reader stands as it is drawn: whoever waits for the compiler hears it is done.
@@ -859,9 +1095,10 @@ export class DocumentCompiler {
       this.schedule()
       return
     }
+    if (!this.loading && !this.settling && !this.withHand && this.hold.take(this.ready)) return
     // Worker results publish together: an apply rebuilds every page it touches as new meshes
     // (and new pipelines), so publishing results one by one rebuilds the same filling pages.
-    if (!capped && !allowSuspended && (this.inFlight.size || more)) {
+    if (!budget && !capped && !allowSuspended && (this.inFlight.size || more)) {
       const waited = performance.now() - this.readySince
       if (waited < BATCH_WAIT_MS) {
         this.schedule(more === 'budget' ? 0 : BATCH_WAIT_MS - waited)
@@ -882,6 +1119,16 @@ export class DocumentCompiler {
     for (const [id, result] of this.ready) {
       if (result.error !== undefined && ++fallbackCount > 32 && this.loading && !drain) break
       if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > limit) break
+      if (budget) {
+        const bytes = buildBytes(result.built)
+        // An edit is one transaction. Account for all of it even if indivisible.
+        if (!this.loading && pending.size) budget.chargeBytes(bytes)
+        else if (!budget.tryStart(this.loading ? 'compiler' : 'compiler-publish', 0, bytes)) {
+          if (pending.size) break
+          this.schedule()
+          return
+        }
+      }
       this.ready.delete(id)
       versions.set(id, this.generations.get(id))
       // Edit slices are prepared incrementally, but replace the old node only at publication.
@@ -894,6 +1141,7 @@ export class DocumentCompiler {
     }
     // Results left over have waited their batch window already: they publish next, not later.
     if (!this.ready.size) this.readySince = performance.now()
+    this.hold.published(builds, this.ready.size)
     const replacing = [...builds.keys()].some(
       (id) => !this.compiler.identity.nodes.has(id) && this.compiler.registry?.nodes.has(id),
     )
@@ -936,7 +1184,7 @@ export class DocumentCompiler {
           }
           addressesAfter.set(id, addresses)
         }
-      } catch (error) {
+      } catch (_error) {
         failed.add(id)
         if (keys) remove.push(...keys)
       }
@@ -944,11 +1192,17 @@ export class DocumentCompiler {
     const applyingRevision = this.document.revision()
     this.applying = pending
     try {
-      const patch = { revision: this.document.revision(), remove, upsert }
+      const patch: CompilerPatch = { revision: this.document.revision(), remove, upsert }
+      if (this.adapter.isVisualTierOnly?.([...pending.keys()])) patch.tierOnly = true
       const vertices = upsert.reduce((sum, { part }) => sum + part.positions.length / 3, 0)
       this.activeApply =
         this.compiler.workers && !(this.atOnce && vertices < HAND_VERTICES)
-          ? this.compiler.applyAsync(patch, this.uploadYield, canContinue)
+          ? this.compiler.applyAsync(
+              patch,
+              this.uploadYield ?? (budget ? this.waitForFrame : undefined),
+              canContinue,
+              this.loading && budget instanceof EngineBudget ? budget : undefined,
+            )
           : undefined
       const applied = this.activeApply ? await this.activeApply : this.compiler.apply(patch)
       if (!applied) {
@@ -984,8 +1238,10 @@ export class DocumentCompiler {
       if (addresses && !failed.has(id)) this.rowAddresses.set(id, addresses)
       else this.rowAddresses.delete(id)
     }
-    // A node asked for again meanwhile belongs to the build that follows, not to this one.
-    const current = (id: AnyNodeId) => versions.get(id) === this.generations.get(id)
+    // A node asked for again meanwhile belongs to the build that follows, not to this one. Of one
+    // that only read something new, nobody knows yet whether a build follows.
+    const current = (id: AnyNodeId) =>
+      versions.get(id) === this.generations.get(id) || (this.readers.has(id) && !failed.has(id))
     for (const id of failed) {
       if (!current(id)) continue
       this.compiler.islandNodes.add(id)
@@ -994,15 +1250,8 @@ export class DocumentCompiler {
     }
     for (const [id, deps] of dependencies) {
       // A newer build of the node may be held already: what it read is kept beside this one's.
-      if (current(id)) {
-        for (const dep of this.dependencies.get(id) ?? []) {
-          const users = this.dependents.get(dep)
-          users?.delete(id)
-          if (!users?.size) this.dependents.delete(dep)
-        }
-        this.dependencies.delete(id)
-      }
-      this.depend(id, deps)
+      if (current(id)) replaceDependencies(this.dependencies, this.dependents, id, deps)
+      else this.depend(id, deps)
     }
     let emptyChanged = false
     for (const id of pending.keys()) {
@@ -1085,6 +1334,8 @@ export class DocumentCompiler {
         }
       this.transientIds.clear()
       for (const id of ids) this.transientIds.add(id)
+      if (!this.previewing) this.dragged.clear()
+      for (const id of ids) this.dragged.add(id)
       for (const id of this.shapePreviews) this.reader(id)
       this.shapePreviews.clear()
     }
@@ -1147,8 +1398,15 @@ export class DocumentCompiler {
 
   dispose(): void {
     this.disposed = true
+    this.frameScheduled = false
+    this.scheduledAt = undefined
     for (const end of this.waits) end(new Error('The viewer was closed'))
+    this.results.settle()
+    this.resume()
     this.made.clear()
+    this.rowCursors.clear()
+    this.dragged.clear()
+    this.hold.clear()
     this.ready.clear()
     this.inFlight.clear()
     this.tintedFollowers.clear()
