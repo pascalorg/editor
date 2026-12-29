@@ -18,6 +18,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import type { DaylightSite, LatLng } from '../lib/daylight/location'
 import type { Weather } from '../lib/daylight/sky'
 import type { TimeOfDay } from '../lib/daylight/solar'
+import { type DebugAov, parseDebugAov } from '../lib/debug-aov'
 import type { EdgeMode } from '../lib/edge-style'
 import type { ColorPreset, RenderShading } from '../lib/materials'
 import {
@@ -31,6 +32,8 @@ import { viewerPreferenceStorage } from '../lib/viewer-preference-storage'
 import { createWalkthroughInput } from '../lib/walkthrough-input'
 
 export type RenderContext = 'editor' | 'viewer'
+const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+
 export type RenderQuality = 'low' | 'medium' | 'high'
 /** A quality tier, or `auto`: the tier the device was detected for. */
 export type RenderQualityChoice = RenderQuality | 'auto'
@@ -53,6 +56,15 @@ type Outliner = {
 type LookDefaults = { theme: string; edges: EdgeMode; shadows: boolean }
 type LocalLook = Partial<LookDefaults> & {
   shadingByContext?: Partial<Record<RenderContext, RenderShading>>
+}
+
+export type RendererHealthStatus = 'initializing' | 'ready' | 'context_lost' | 'failed'
+
+export type RendererHealth = {
+  status: RendererHealthStatus
+  backend?: 'webgpu' | 'webgl'
+  reason?: string
+  updatedAt: number
 }
 
 type ViewerState = {
@@ -118,6 +130,10 @@ type ViewerState = {
   /** Suspend the render loop while the canvas is fully covered (e.g. studio gallery). */
   renderPaused: boolean
   setRenderPaused: (value: boolean) => void
+
+  /** Transient runtime health of the WebGPU/WebGL renderer; never persisted. */
+  rendererHealth: RendererHealth
+  setRendererHealth: (health: Omit<RendererHealth, 'updatedAt'> & { updatedAt?: number }) => void
 
   shading: RenderShading
   shadingByContext: Partial<Record<RenderContext, RenderShading>>
@@ -337,9 +353,17 @@ type ViewerState = {
   debugColors: boolean
   setDebugColors: (enabled: boolean) => void
 
+  debugAov: DebugAov
+  setDebugAov: (aov: DebugAov) => void
+
   /** Transient family isolation; null leaves the normal presentation intact. */
   xrayFamily: string | null
   setXrayFamily: (family: string | null) => void
+
+  /** Transient room isolation (Blender `/` local view); null shows the whole scene. Never persisted. */
+  isolatedZoneId: ZoneNode['id'] | null
+  setIsolatedZone: (id: ZoneNode['id'] | null) => void
+  toggleIsolateSelectedZone: () => void
 
   sectionShadows: SectionShadows
   setSectionShadows: (shadows: SectionShadows) => void
@@ -758,6 +782,14 @@ const useViewer = create<ViewerState>()(
 
       renderPaused: false,
       setRenderPaused: (value) => set({ renderPaused: value }),
+      rendererHealth: { status: 'initializing', updatedAt: 0 },
+      setRendererHealth: (health) =>
+        set({
+          rendererHealth: {
+            ...health,
+            updatedAt: health.updatedAt ?? Date.now(),
+          },
+        }),
 
       shading: 'rendered',
       shadingByContext: {},
@@ -928,6 +960,7 @@ const useViewer = create<ViewerState>()(
             daylightSite: null,
             ...SECTION_DEFAULTS,
             xrayFamily: null,
+            isolatedZoneId: null,
             previewSceneTheme: null,
             framingOnly: false,
             framingShown: false,
@@ -991,8 +1024,20 @@ const useViewer = create<ViewerState>()(
       debugColors: false,
       setDebugColors: (enabled) => set({ debugColors: enabled }),
 
+      debugAov: parseDebugAov(query.get('aov')),
+      setDebugAov: (debugAov) => set({ debugAov }),
+
       xrayFamily: null,
       setXrayFamily: (xrayFamily) => set({ xrayFamily }),
+      isolatedZoneId: null,
+      setIsolatedZone: (isolatedZoneId) =>
+        set((state) => (state.isolatedZoneId === isolatedZoneId ? state : { isolatedZoneId })),
+      toggleIsolateSelectedZone: () =>
+        set((state) => {
+          if (state.isolatedZoneId !== null) return { isolatedZoneId: null }
+          if (state.selection.zoneId) return { isolatedZoneId: state.selection.zoneId }
+          return state
+        }),
       ...SECTION_DEFAULTS,
       setSectionShadows: (sectionShadows) => set({ sectionShadows }),
       setSectionEnabled: (sectionEnabled) => set({ sectionEnabled }),
@@ -1022,9 +1067,9 @@ const useViewer = create<ViewerState>()(
       setWalkthroughSuspended: (suspended) => set({ walkthroughSuspended: suspended }),
 
       cameraDragging: false,
-      setCameraDragging: (dragging) => set({ cameraDragging: dragging }),
+      setCameraDragging: (v) => set((s) => (s.cameraDragging === v ? s : { cameraDragging: v })),
       inputDragging: false,
-      setInputDragging: (dragging) => set({ inputDragging: dragging }),
+      setInputDragging: (v) => set((s) => (s.inputDragging === v ? s : { inputDragging: v })),
     }),
     {
       name: 'viewer-preferences',

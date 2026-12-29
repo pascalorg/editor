@@ -24,7 +24,6 @@ import {
 import type { ShadowMapType } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { type EngineBackend, type EngineRenderMode, ViewerEngine } from '../../engine'
-import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
 import { inspectionDpr } from './inspection-resolution'
@@ -143,6 +142,18 @@ function useCanvasSize(container: HTMLElement | null): CanvasSize {
 }
 
 /**
+ * Events that name their element from the first render. R3F names it once the island mounted: a
+ * label that mounts with the island hangs on the canvas first, then builds its DOM root again on
+ * the host element, inside the host's own commit, which React reports as an error.
+ */
+export function connectedTo(
+  element: HTMLElement | null,
+  manager: EventManager<HTMLElement>,
+): EventManager<HTMLElement> {
+  return element ? { ...manager, connected: element } : manager
+}
+
+/**
  * The viewer's canvas. A `ViewerEngine` owns the renderer, scene, camera,
  * frame loop and frame demand; the react-three-fiber tree mounts into it as an
  * island (`createRoot(canvas).configure({ gl, scene, frameloop: 'never' })`,
@@ -203,7 +214,25 @@ function ViewerCanvasHost({
     (canvas: HTMLCanvasElement | null) => {
       canvasElement.current = canvas
       const cleanup = canvasRef?.(canvas)
+      const onContextLost = (event: Event) => {
+        const message = (event as { statusMessage?: string }).statusMessage
+        useViewer.getState().setRendererHealth({
+          status: 'context_lost',
+          backend: 'webgl',
+          reason: message || 'WebGL context lost',
+        })
+      }
+      const onContextRestored = () => {
+        useViewer.getState().setRendererHealth({
+          status: 'ready',
+          backend: 'webgl',
+        })
+      }
+      canvas?.addEventListener('webglcontextlost', onContextLost)
+      canvas?.addEventListener('webglcontextrestored', onContextRestored)
       return () => {
+        canvas?.removeEventListener('webglcontextlost', onContextLost)
+        canvas?.removeEventListener('webglcontextrestored', onContextRestored)
         canvasElement.current = null
         cleanup?.()
       }
@@ -250,7 +279,6 @@ function ViewerCanvasHost({
       powerPreference: 'high-performance',
       shadows: shadows.enabled,
       toneMappingExposure: useViewer.getState().sceneAppearance.toneMappingExposure,
-      trackTimestamp: PERF_OVERLAY_ENABLED,
       onFrameError: (cause) => {
         const handler = latest.current.onFrameError
         if (handler) handler(cause)
@@ -293,7 +321,7 @@ function ViewerCanvasHost({
         gl: engine.renderer,
         scene: engine.scene,
         camera: DEFAULT_CAMERA,
-        events,
+        events: (store) => connectedTo(divRef.current, events(store)),
         frameloop: 'never',
         dpr: [1, maxDpr],
         size,

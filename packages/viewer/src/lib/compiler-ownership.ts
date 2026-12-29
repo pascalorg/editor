@@ -8,6 +8,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import type { ViewerEngine } from '../engine'
+import { hasVisualLods } from './visual-lod'
 
 /**
  * The node as it is drawn now and what draws it. Both come from the same node: a preview may give
@@ -35,10 +36,28 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boo
   const { node: effective, definition } = drawnNode(node)
   if (!isCompiledNode(effective)) return false
   if (definition!.compiledGeometry) return true
+  // The linked copies of a storey each choose the detail of its models by their own distance, so
+  // those stay mounted there.
+  if (
+    hasVisualLods(effective) &&
+    useScene.document
+      .byKind('level')
+      .some(
+        (level) =>
+          level.type === 'level' && level.instanceOf?.prototypeLevelId === effective.parentId,
+      )
+  )
+    return false
   const parent = effective.parentId
     ? useScene.document.transient.standing(effective.parentId)
     : undefined
   return !parent || parent.type === 'level' || parent.type === 'wall'
+}
+
+/** Nothing else draws a compiled-geometry kind before its first publication. */
+export function drawnBeforeCompile(node: AnyNode): boolean {
+  const definition = nodeRegistry.forNode(node)
+  return !!definition?.compiledAsset && !definition.compiledGeometry
 }
 
 export function ownsCompiledNode(node: AnyNode, engine?: ViewerEngine | null): boolean {

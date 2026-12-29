@@ -1,7 +1,7 @@
 'use client'
 
 import { useThree } from '@react-three/fiber'
-import { type ReactNode, useLayoutEffect, useMemo } from 'react'
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo } from 'react'
 import { type Object3D, Plane } from 'three'
 import { ClippingGroup } from 'three/webgpu'
 import { SCENE_LAYER } from '../../lib/layers'
@@ -15,6 +15,12 @@ export function isSectionObject(object: Object3D): boolean {
     if (roots.has(ancestor)) return true
   }
   return false
+}
+
+const SectionGroupContext = createContext<ClippingGroup | null>(null)
+
+export function useSectionGroup(): ClippingGroup | null {
+  return useContext(SectionGroupContext)
 }
 
 /** Model-only scope; plane identity and plane count stay stable while scrubbing. */
@@ -51,8 +57,10 @@ export function SectionGroup({ children, name }: { children?: ReactNode; name?: 
   }, [group, invalidate])
 
   return (
-    <primitive object={group} name={name}>
-      {children}
-    </primitive>
+    <SectionGroupContext.Provider value={group}>
+      <primitive object={group} name={name}>
+        {children}
+      </primitive>
+    </SectionGroupContext.Provider>
   )
 }

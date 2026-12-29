@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { useInteractive, useScene } from '@pascal-app/core'
 import { CameraControlsImpl } from '@react-three/drei'
 import { type RootState, useFrame, useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
@@ -174,4 +175,57 @@ test('the island hands the engine its camera; a camera move from code wakes it',
   expect(controls!.azimuthAngle).toBeCloseTo(Math.PI / 3)
   settle()
   expect(queued.size).toBe(0)
+})
+
+test('useInteractive wakes use interactive-hydration while hydrationToken is active without breaking coldFrame', async () => {
+  const previousToken = useScene.getState().hydrationToken
+  const token = {}
+  let hydratingEnabled = false
+  try {
+    useScene.setState({ hydrationToken: token })
+    const { engine } = await mount('on-demand')
+    const stopBuild = engine.onFrame('build', () => {
+      if (!hydratingEnabled) return
+      const budget = engine.frameBudget
+      if (budget?.borrowColdSlice(() => useScene.getState())) {
+        budget.allowColdBuild(true)
+      }
+    })
+    try {
+      settle()
+      const beforeHydrationWakes = engine.getPerfCounters().frameDemand.wakes
+      useInteractive.getState().setMechanism('item_hydration_wake' as never, true)
+      expect(queued.size).toBe(1)
+      const afterHydrationWakes = engine.getPerfCounters().frameDemand.wakes
+      expect(afterHydrationWakes['interactive-hydration']).toBe(
+        (beforeHydrationWakes['interactive-hydration'] ?? 0) + 1,
+      )
+      expect(afterHydrationWakes.interactive ?? 0).toBe(beforeHydrationWakes.interactive ?? 0)
+
+      hydratingEnabled = true
+      runFrames(now + 40)
+      expect(engine.workBudget.coldFrame).toBe(true)
+
+      useInteractive.getState().setMechanism('item_hydration_wake' as never, false)
+      runFrames(now + 20)
+      expect(engine.workBudget.coldFrame).toBe(true)
+
+      hydratingEnabled = false
+      useScene.setState({ hydrationToken: null })
+      settle()
+
+      const beforeInteractiveWakes = engine.getPerfCounters().frameDemand.wakes
+      useInteractive.getState().setMechanism('item_hydration_wake' as never, true)
+      expect(queued.size).toBe(1)
+      const afterInteractiveWakes = engine.getPerfCounters().frameDemand.wakes
+      expect(afterInteractiveWakes.interactive).toBe((beforeInteractiveWakes.interactive ?? 0) + 1)
+      runFrames(now + 20)
+      expect(engine.workBudget.coldFrame).toBe(false)
+    } finally {
+      stopBuild()
+    }
+  } finally {
+    useScene.setState({ hydrationToken: previousToken })
+    useInteractive.getState().removeMechanism('item_hydration_wake' as never)
+  }
 })
