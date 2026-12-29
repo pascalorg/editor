@@ -96,7 +96,7 @@ describe('the clearance field', () => {
         const brute = Math.min(
           ...field.obstacles.map((o) => signedDistance(o.edges, cellX(g, i), cellZ(g, j))),
         )
-        expect(Math.abs(baked.F[j * g.W + i]! - brute)).toBeLessThan(1e-5)
+        expect(Math.abs(baked[j * g.W + i]! - brute)).toBeLessThan(1e-5)
       }
   })
 
