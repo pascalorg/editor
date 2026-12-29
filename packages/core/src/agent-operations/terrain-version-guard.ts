@@ -76,9 +76,13 @@ function ancestorSiteOf(
   return null
 }
 
-/** Whether `site` (in the post-transaction graph) is on Terrain v1 before the transaction (or newly created). */
-function isV1SiteBefore(nodes: SceneNodes, site: SiteNode | null): boolean {
+/**
+ * Whether `site` is restricted to Terrain v1 — either it was already v1 before the transaction
+ * (or newly created), or the transaction explicitly sets `terrainVersion: 1` on it.
+ */
+function isV1Site(nodes: SceneNodes, site: SiteNode | null): boolean {
   if (!site) return onTerrainV1(nodes)
+  if (site.terrainVersion === 1) return true
   const original = nodes[site.id]
   if (original?.type !== 'site') return true
   return terrainVersionOf(original, nodes) === 1
@@ -149,7 +153,8 @@ export function terrainWriteRefusal(
           ? { ...raw, id: nodeId, parentId: effectiveParentId }
           : { ...raw, id: nodeId }
       edits.set(nodeId, createdNode)
-      touched.set(nodeId, { index, reparented: false })
+      // Always inspect descendants on create so delete+recreate of a container cannot carry v2 children into v1.
+      touched.set(nodeId, { index, reparented: true })
       if (createdNode.type === 'site') {
         const what = v2Content('site', createdNode)
         if (what) return requiresV2(what, { id: nodeId, index })
@@ -163,10 +168,15 @@ export function terrainWriteRefusal(
       : { id: write.id, ...(write.data as Record<string, unknown>) }
     edits.set(write.id, updated)
     const nextParent = typeof updated.parentId === 'string' ? updated.parentId : null
+    const downgradedSite = updated.type === 'site' && updated.terrainVersion === 1
     const prevTouched = touched.get(write.id)
     touched.set(write.id, {
       index,
-      reparented: Boolean(prevTouched?.reparented) || prevParent !== nextParent,
+      reparented:
+        Boolean(prevTouched?.reparented) ||
+        prevParent !== nextParent ||
+        downgradedSite ||
+        'children' in write.data,
     })
   }
 
@@ -180,7 +190,7 @@ export function terrainWriteRefusal(
       const what = v2Content(candidate.type, candidate)
       if (!what) continue
       const owningSite = ancestorSiteOf(nodes, edits, checkId)
-      if (isV1SiteBefore(nodes, owningSite)) return requiresV2(what, { id: checkId, index })
+      if (isV1Site(nodes, owningSite)) return requiresV2(what, { id: checkId, index })
     }
   }
   return null

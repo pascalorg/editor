@@ -137,4 +137,42 @@ describe('apply_patch terrain-version guard', () => {
     expect(bridge.getNodes().level_v2?.parentId).toBe('site_v2')
     expect(bridge.flushDirty()).toEqual([])
   })
+
+  test('P1-4: blocks delete+recreate of a v2 container under v1 retaining draped descendants', async () => {
+    setupMixedScene()
+    const recreated = LevelNode.parse({
+      id: 'level_v2',
+      name: 'Recreated Under V1',
+      children: ['slab_v2_draped'],
+    })
+    const res = await callPatch([
+      { op: 'delete', id: 'level_v2' },
+      { op: 'create', parentId: buildingV1Id, node: recreated },
+    ])
+    expect(res.isError).toBe(true)
+    expect(res.body.code).toBe('requires_terrain_v2')
+    expect(bridge.getNodes().level_v2?.parentId).toBe('site_v2')
+    expect(bridge.flushDirty()).toEqual([])
+  })
+
+  test('P1-5: blocks downgrading a v2 site to terrainVersion 1 while creating or keeping v2 nodes under it', async () => {
+    setupMixedScene()
+    const ramp = RampNode.parse({
+      id: 'ramp_after_downgrade',
+      start: [0, 0],
+      segments: [{ type: 'line', end: [6, 0] }],
+      width: 3,
+      startHeight: 0,
+      endHeight: 1,
+    })
+    const res = await callPatch([
+      { op: 'update', id: 'site_v2', data: { terrainVersion: 1 } },
+      { op: 'create', parentId: 'site_v2', node: ramp },
+    ])
+    expect(res.isError).toBe(true)
+    expect(res.body.code).toBe('requires_terrain_v2')
+    expect(bridge.getNodes().ramp_after_downgrade).toBeUndefined()
+    expect((bridge.getNodes().site_v2 as SiteNode | undefined)?.terrainVersion).toBe(2)
+    expect(bridge.flushDirty()).toEqual([])
+  })
 })
