@@ -58,10 +58,10 @@ function gridAxis(minimum: number, maximum: number, origin: number, spacing: num
   return values
 }
 
-function terrainAxes(polygons: MultiPolygon, field: TerrainField | null) {
-  const bounds = plantingBounds(polygons.flatMap((polygon) => polygon.outer))
-  const spacing = field?.spacing ?? 1
-  const origin = field?.origin ?? [0, 0]
+export function assertLawnTerrainBudget(
+  bounds: ReturnType<typeof plantingBounds>,
+  spacing: number,
+) {
   const cellCount =
     (Math.ceil((bounds.maxX - bounds.minX) / spacing) + 1) *
     (Math.ceil((bounds.maxZ - bounds.minZ) / spacing) + 1)
@@ -70,6 +70,13 @@ function terrainAxes(polygons: MultiPolygon, field: TerrainField | null) {
       'lawn_terrain_budget',
       'Lawn ground exceeds the terrain-cell work budget.',
     )
+}
+
+function terrainAxes(polygons: MultiPolygon, field: TerrainField | null) {
+  const bounds = plantingBounds(polygons.flatMap((polygon) => polygon.outer))
+  const spacing = field?.spacing ?? 1
+  const origin = field?.origin ?? [0, 0]
+  assertLawnTerrainBudget(bounds, spacing)
   const xs = gridAxis(bounds.minX, bounds.maxX, origin[0] ?? 0, spacing)
   const zs = gridAxis(bounds.minZ, bounds.maxZ, origin[1] ?? 0, spacing)
   // Clamped terrain beyond the field boundary changes slope at the last sample.
@@ -324,7 +331,11 @@ export function lawnSwath(node: LawnNode, x: number, z: number, broad: number) {
   return Math.sin(x * 1.45 + z * 0.38 + broad * 0.4 + (node.seed % 97)) * (1 - node.roughness) ** 2
 }
 
-export function lawnGroundMesh(triangles: LawnGroundTriangle[], node: LawnNode): LawnBuild['base'] {
+export function lawnGroundMesh(
+  triangles: LawnGroundTriangle[],
+  node: LawnNode,
+  coverage?: LawnCoverage,
+): LawnBuild['base'] {
   const positions = new Float32Array(triangles.length * 9)
   const normals = new Float32Array(positions.length)
   const colors = new Float32Array(positions.length)
@@ -332,6 +343,8 @@ export function lawnGroundMesh(triangles: LawnGroundTriangle[], node: LawnNode):
   const cover = node.strokes.some((stroke) => stroke.effect === 'bare')
     ? new Float32Array(indices.length)
     : undefined
+  const feathered = Boolean(coverage && node.edgeFade > 0.15)
+  const edgeAlpha = feathered ? new Float32Array(indices.length) : undefined
   const [r, g, b] = linearColor(node.color)
   const grass: Rgb = [r * 0.5, g * 0.63, b * 0.98],
     soil = linearColor('#66513a')
@@ -350,8 +363,13 @@ export function lawnGroundMesh(triangles: LawnGroundTriangle[], node: LawnNode):
     for (const [corner, point] of [a, b, c].entries()) {
       const offset = index * 9 + corner * 3
       const strokes = sampleLawnStrokes(node.strokes, point[0], point[2])
-      const coverage = strokes.coverage
-      if (cover) cover[index * 3 + corner] = coverage
+      const cov = strokes.coverage
+      if (cover) cover[index * 3 + corner] = cov
+      if (edgeAlpha && coverage) {
+        const dist = coverage.distance(point[0], point[2], node.edgeFade)
+        const t = Math.max(0, Math.min(1, dist / node.edgeFade))
+        edgeAlpha[index * 3 + corner] = t * t * (3 - 2 * t)
+      }
       const broad = valueNoise3(node.seed + 53, point[0] / 4.5, 0, point[2] / 4.5)
       const detail = valueNoise3(node.seed + 57, point[0] / 0.9, 0, point[2] / 0.9)
       const swath = lawnSwath(node, point[0], point[2], broad)
@@ -363,14 +381,11 @@ export function lawnGroundMesh(triangles: LawnGroundTriangle[], node: LawnNode):
         offset,
       )
       colors.set(
-        grass.map(
-          (value, channel) =>
-            (soil[channel] ?? 0) * (1 - coverage) * 0.84 + value * coverage * tone,
-        ),
+        grass.map((value, channel) => (soil[channel] ?? 0) * (1 - cov) * 0.84 + value * cov * tone),
         offset,
       )
       indices[index * 3 + corner] = index * 3 + corner
     }
   }
-  return { positions, normals, colors, indices, cover }
+  return { positions, normals, colors, indices, cover, edgeAlpha }
 }

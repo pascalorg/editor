@@ -34,7 +34,16 @@ export const STREET_SIDES = [
 export const VIEW_SIDES = [...COMPASS_SIDES, ...STREET_SIDES, 'above'] as const
 
 /** The light a view is rendered in: the scene's own, or one a reference photo was taken in. */
-export const VIEW_LIGHTING = ['current', 'day', 'overcast', 'sunset', 'dusk', 'night'] as const
+export const VIEW_LIGHTING = [
+  'current',
+  'day',
+  'overcast',
+  'rain',
+  'storm',
+  'sunset',
+  'dusk',
+  'night',
+] as const
 
 /** The longest side of a view, in pixels: past it a vision model scales the picture down. */
 export const VIEW_MAX_PX = 1920
@@ -132,7 +141,7 @@ export const viewSceneTool = {
       .enum(VIEW_LIGHTING)
       .optional()
       .describe(
-        "The light the picture is rendered in: the scene's own (current, the default), or day, overcast, sunset, dusk (twilight, the lights on) or night, as a reference photo was taken in.",
+        "The light the picture is rendered in: the scene's own (current, the default), or day, overcast, sunset, dusk (twilight, the lights on) or night, as a reference photo was taken in; or the sky and daylight of rain or storm (falling drops are never drawn, and dry surfaces in the picture are no proof of shelter).",
       ),
     maxPx: z
       .number()
