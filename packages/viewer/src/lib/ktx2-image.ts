@@ -24,7 +24,8 @@ type Ktx2Image = {
   levels: CompressedTextureMipmap[]
   properties: Partial<CompressedTexture>
   userData: { originalByteSize: number; meanLinear?: number[] }
-  reload: () => Promise<CompressedTexture>
+  /** The file again, for the device in use or in a form that every device reads. */
+  reload: (uncompressed?: boolean) => Promise<CompressedTexture>
   released: boolean
   /** Set once a second renderer, or a new device, has needed the levels again. */
   kept: boolean
@@ -46,7 +47,7 @@ const FORMATS = {
   etc2Supported: [RGB_ETC2_Format, RGBA_ETC2_EAC_Format],
   pvrtcSupported: [RGB_PVRTC_4BPPV1_Format, RGBA_PVRTC_4BPPV1_Format],
 }
-type DeviceFormats = Partial<Record<string, boolean>>
+export type DeviceFormats = Partial<Record<string, boolean>>
 
 let device: DeviceFormats = {}
 /** What the device that textures are now transcoded for can read. */
@@ -58,9 +59,12 @@ export function setKtx2Formats(formats: DeviceFormats): void {
  * Asked of the levels themselves and not of when they were made: a file that was on its way when
  * the device changed can land in the format of either.
  */
-const isUnreadable = ({ properties: { format } }: Ktx2Image) =>
+const isUnreadable = (
+  { properties: { format } }: { properties: Partial<CompressedTexture> },
+  by = device,
+) =>
   Object.entries(FORMATS).some(
-    ([feature, formats]) => !device[feature] && (formats as unknown[]).includes(format),
+    ([feature, formats]) => !by[feature] && (formats as unknown[]).includes(format),
   )
 
 /** Its clones share the levels too: `Texture.copy` copies the array and drops `onUpdate`. */
@@ -232,15 +236,26 @@ function replaceLevels(image: Ktx2Image, texture: Texture): void {
 }
 
 /**
- * The texture with its levels in memory, or a copy that has them. For a caller with a renderer of
- * its own that cannot wait for a later frame: the decompressor of an export.
+ * The texture with its levels in memory, or a copy that has them, in a format that a device with
+ * `readFormats` reads: by default the one that textures are transcoded for. The levels can be of another
+ * device than either, whether they were ever uploaded or not.
  */
-export async function withKtx2Levels(texture: Texture): Promise<Texture> {
+export async function readKtx2Levels(
+  texture: Texture,
+  readFormats?: () => DeviceFormats,
+): Promise<Texture> {
   const image = ktx2Images.get(texture.source)
-  if (!image || (!image.released && texture.format === image.properties.format)) return texture
-  const { mipmaps, format, type } = image.released
-    ? await image.reload()
-    : { ...image.properties, mipmaps: image.levels }
+  if (!image) return texture
+  const formats = readFormats?.()
+  const lacking = image.released || isUnreadable(image, formats)
+  if (!lacking && texture.format === image.properties.format) return texture
+  let levels: Partial<CompressedTexture> = { ...image.properties, mipmaps: image.levels }
+  if (lacking) {
+    levels = await image.reload()
+    // The reader is not the device in use, or that one changed while the file was on its way.
+    if (isUnreadable({ properties: levels }, formats)) levels = await image.reload(true)
+  }
+  const { mipmaps, format, type } = levels
   const readable = texture.clone()
   // The levels may be in the format of another device than the one the texture was drawn on.
   Object.assign(readable, { mipmaps, format, type })
