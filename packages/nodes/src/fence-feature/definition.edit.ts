@@ -14,6 +14,7 @@ import {
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 
 import type { NodeEditContribution } from '../definition-contributions'
+import { fenceFeatureFloorplanDependencies } from './floorplan'
 import { fenceFeatureHandles } from './handles'
 import { FenceFeatureEditor } from './inspector'
 import { flipFenceGate, toggleFenceGate } from './interaction'
@@ -73,8 +74,7 @@ const parametrics: ParametricDescriptor<FenceFeatureNode> = {
 export const fenceGateEditContribution: NodeEditContribution<
   typeof FenceGateNode | typeof FenceOpeningNode
 > = {
-  floorplanDependencies: (node: FenceFeatureNode) =>
-    node.parentId ? [node.parentId as AnyNodeId] : [],
+  floorplanDependencies: fenceFeatureFloorplanDependencies,
   floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
   snapProfile: 'item',
@@ -112,8 +112,7 @@ export const fenceGateEditContribution: NodeEditContribution<
 export const fenceOpeningEditContribution: NodeEditContribution<
   typeof FenceGateNode | typeof FenceOpeningNode
 > = {
-  floorplanDependencies: (node: FenceFeatureNode) =>
-    node.parentId ? [node.parentId as AnyNodeId] : [],
+  floorplanDependencies: fenceFeatureFloorplanDependencies,
   floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
   snapProfile: 'item',

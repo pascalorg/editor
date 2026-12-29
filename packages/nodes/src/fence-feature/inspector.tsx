@@ -4,10 +4,13 @@ import {
   canPlaceFenceFeature,
   type FenceFeatureData,
   type FenceFeatureNode,
+  type FenceGateSlideRefusal,
   FenceStyle,
   fenceFeatureData,
   fenceWithFeatures,
   getFenceCenterlineLength,
+  getFenceGateSlideRefusal,
+  resolveFenceFeatures,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -24,7 +27,7 @@ export function FenceFeatureEditor({
   onUpdate: (patch: Partial<FenceFeatureNode>) => void
 }) {
   const i18n = usePascalI18n()
-  const [blocked, setBlocked] = useState(false)
+  const [blocked, setBlocked] = useState<'placement' | FenceGateSlideRefusal | null>(null)
   const parentId = child.parentId as AnyNodeId | undefined
   const parent = useScene((s) => (parentId ? s.nodes[parentId] : undefined))
   const siblings = useScene(
@@ -47,6 +50,12 @@ export function FenceFeatureEditor({
   const node = fenceWithFeatures(parent, siblings)
   const features = [fenceFeatureData(child)]
   const length = getFenceCenterlineLength(node)
+  // Why a gate laid out this way could not slide fully open: no free fence beside it, clear of
+  // the other gates and openings, or a fence that curves toward it too sharply. Null if it can.
+  const slideRefusal = (feature: FenceFeatureData): FenceGateSlideRefusal | null => {
+    const resolved = resolveFenceFeatures({ ...node, features: [feature] })[0]
+    return resolved ? getFenceGateSlideRefusal(node, resolved) : 'room'
+  }
   const update = (id: string, patch: Partial<Omit<FenceFeatureData, 'id' | 'kind'>>) => {
     const original = features.find((feature) => feature.id === id)
     if (!original) return
@@ -55,15 +64,20 @@ export function FenceFeatureEditor({
       (patch.width !== undefined || patch.center !== undefined) &&
       !canPlaceFenceFeature(node, next)
     ) {
-      setBlocked(true)
+      setBlocked('placement')
       return
     }
-    setBlocked(false)
+    const refusal = patch.operation === 'slide' ? slideRefusal(next) : null
+    if (refusal) {
+      setBlocked(refusal)
+      return
+    }
+    setBlocked(null)
     onUpdate(patch)
   }
   return (
     <div className="space-y-2 text-xs">
-      {blocked && (
+      {blocked === 'placement' && (
         <p role="status" className="text-amber-500">
           {i18n._({
             id: 'node.fenceFeature.inspector.keepTheOpeningInsideTheFence',
@@ -71,6 +85,45 @@ export function FenceFeatureEditor({
           })}
         </p>
       )}
+      {blocked === 'room' && (
+        <p role="status" className="text-amber-500">
+          {i18n._({
+            id: 'node.fenceFeature.inspector.noRoomToSlide',
+            message: 'There isn’t enough fence beside this gate for it to slide open.',
+          })}
+        </p>
+      )}
+      {blocked === 'curve' && (
+        <p role="status" className="text-amber-500">
+          {i18n._({
+            id: 'node.fenceFeature.inspector.curveTooTightToSlide',
+            message: 'The fence curves too sharply beside this gate for it to slide open.',
+          })}
+        </p>
+      )}
+      {blocked !== 'room' &&
+        blocked !== 'curve' &&
+        child.type === 'fence-gate' &&
+        features[0]?.operation === 'slide' &&
+        (() => {
+          const refusal = slideRefusal(features[0])
+          if (!refusal) return null
+          return (
+            <p role="status" className="text-amber-500">
+              {refusal === 'curve'
+                ? i18n._({
+                    id: 'node.fenceFeature.inspector.curveFallsBackToSwing',
+                    message:
+                      'The fence curves too sharply beside this gate for it to slide open, so it swings for now.',
+                  })
+                : i18n._({
+                    id: 'node.fenceFeature.inspector.slideFallsBackToSwing',
+                    message:
+                      'There isn’t room beside this gate for it to slide open, so it swings for now.',
+                  })}
+            </p>
+          )
+        })()}
       {features.map((feature) => {
         const gate = feature.kind === 'gate'
         const { height, bottom } = getFenceFeatureDimensions(node, feature)
@@ -94,6 +147,30 @@ export function FenceFeatureEditor({
                       i18n._({
                         id: 'node.fenceFeature.inspector.option.doubleGate',
                         message: 'Double gate',
+                      }),
+                    ],
+                  ],
+                },
+                {
+                  key: 'operation',
+                  label: i18n._({
+                    id: 'node.fenceFeature.inspector.opensBy',
+                    message: 'Opens by',
+                  }),
+                  value: feature.operation ?? 'swing',
+                  options: [
+                    [
+                      'swing',
+                      i18n._({
+                        id: 'node.fenceFeature.inspector.option.swinging',
+                        message: 'Swinging',
+                      }),
+                    ],
+                    [
+                      'slide',
+                      i18n._({
+                        id: 'node.fenceFeature.inspector.option.sliding',
+                        message: 'Sliding',
                       }),
                     ],
                   ],
