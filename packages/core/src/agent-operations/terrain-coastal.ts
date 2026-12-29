@@ -27,18 +27,17 @@ import { planTerrainTileKeeps } from '../lib/terrain-tile-write'
 import type { SiteNode } from '../schema'
 import { distance2D, pointInPolygon, polygonBounds, type Vec2 } from '../services/plan-geometry'
 import { applySceneChanges } from './apply-changes'
+import { pointOf, samplingOf } from './terrain'
+import { waterOver } from './terrain-coastal-facts'
+import { coastalStructures, standingStructures } from './terrain-coastal-structures'
 import {
   areaBounds,
   editingField,
   fieldSamplesIn,
-  pointOf,
   type ShapingArea,
-  samplingOf,
   terrainWriteOutcome,
-} from './terrain'
-import { waterOver } from './terrain-coastal-facts'
-import { coastalStructures, standingStructures } from './terrain-coastal-structures'
-import { outlineDistance } from './terrain-grade'
+} from './terrain-editing'
+import { outlineDistance } from './terrain-grade-geometry'
 import type { SceneChanges, SceneNodes } from './types'
 
 type ShapeInput = z.infer<z.ZodObject<typeof shapeSiteTerrainTool.input>>

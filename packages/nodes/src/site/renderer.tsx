@@ -91,7 +91,7 @@ import {
 } from './terrain-drape'
 import { useSiteTerrainGenOverlay } from './terrain-gen-overlay'
 import { HORIZON_PLANE_Y, terrainBlockBase } from './terrain-geometry'
-import { TerrainGroundContext } from './terrain-ground-surface'
+import { TerrainGroundContext } from './terrain-ground-mesh'
 import { TerrainRenderer } from './terrain-renderer'
 import { TiledGroundSurfaces, useTiledGround } from './tiled-ground'
 import { buildTiledGroundMaterial, useTiledGroundFinish } from './tiled-ground-material'

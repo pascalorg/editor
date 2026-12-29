@@ -1,8 +1,9 @@
 import { refuse } from '../agent-tools/refusal'
 import type { AnyNode } from '../schema'
 import type { SiteNode } from '../schema/nodes/site'
+import { validateTerrainBreakLotSpan } from './terrain-break-checks'
+import { terrainBreakFacts } from './terrain-break-observed'
 import { terrainBreaksOf } from './terrain-break-query'
-import { terrainBreakFacts, validateTerrainBreakLotSpan } from './terrain-breaks'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 import type { TerrainNodes } from './terrain-tiles'
 

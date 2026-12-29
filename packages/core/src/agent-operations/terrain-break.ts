@@ -2,13 +2,13 @@ import { z } from 'zod'
 import { refuse } from '../agent-tools/refusal'
 import { addTerrainBreakTool } from '../agent-tools/terrain'
 import { pointInPolygon } from '../lib/polygon-relations'
-import { terrainBreaksOf } from '../lib/terrain-break-query'
 import {
-  terrainBreakFacts,
   terrainLinePolygonCrossings,
   validateTerrainBreak,
   validateTerrainBreakLotSpan,
-} from '../lib/terrain-breaks'
+} from '../lib/terrain-break-checks'
+import { terrainBreakFacts } from '../lib/terrain-break-observed'
+import { terrainBreaksOf } from '../lib/terrain-break-query'
 import { persistedTerrainFieldOf } from '../lib/terrain-source-persisted'
 import { queryNodes } from '../runtime/node-queries'
 import type { SiteNode } from '../schema/nodes/site'

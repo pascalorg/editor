@@ -53,25 +53,18 @@ import { getSite, placeBuilding } from './site'
 import { addSiteSurface, addSteps } from './site-works'
 import { fitStair, measureStairOperation } from './stairs'
 import { addTerraces } from './terraces'
-import {
-  addStepsToGround,
-  gradeAlongLine,
-  readTerrainFacts,
-  seatHouse,
-  setTerrainPlane,
-} from './terraforming'
-import {
-  carveTerrainPad,
-  describeTerrainUnderHouse,
-  gradeAroundHouse,
-  readSiteTerrain,
-  readTerrainContours,
-  sampleTerrainLine,
-  setSiteWater,
-  shapeSiteTerrain,
-} from './terrain'
+import { readTerrainFacts, setTerrainPlane } from './terraforming'
+import { readSiteTerrain, readTerrainContours, sampleTerrainLine } from './terrain'
 import { addTerrainBreak } from './terrain-break'
+import { gradeAroundHouse } from './terrain-grade-house'
+import { gradeAlongLine } from './terrain-grade-line'
+import { describeTerrainUnderHouse } from './terrain-house'
+import { carveTerrainPad } from './terrain-pad'
+import { shapeSiteTerrain } from './terrain-sculpt'
+import { seatHouse } from './terrain-seat-house'
+import { addStepsToGround } from './terrain-steps'
 import { keepingTerrainVersion } from './terrain-version-guard'
+import { setSiteWater } from './terrain-water'
 import { addTree } from './tree'
 import type { AgentOperation, AgentOperationSteps, AgentOperations } from './types'
 import { createUnit, listUnits, setUnitMembers } from './units'
@@ -199,12 +192,66 @@ export * from './slab-surface-script'
 export * from './spawn'
 export * from './stairs'
 export * from './terraces'
-export * from './terraforming'
-export * from './terrain'
+export {
+  groundUnder,
+  readTerrainFacts,
+  requireNearLot,
+  requireSampleBudget,
+  round,
+  seatLevel,
+  setTerrainPlane,
+} from './terraforming'
+export {
+  footprintOf,
+  groundOf,
+  parseInput,
+  pointOf,
+  polygonEdges,
+  readSiteTerrain,
+  readTerrainContours,
+  sampleTerrainLine,
+  samplingOf,
+} from './terrain'
 export * from './terrain-break'
 export * from './terrain-break-facts'
-export * from './terrain-facts'
+export {
+  areaBounds,
+  depthInsideArea,
+  distanceToPolygonEdge,
+  editingField,
+  type FieldSample,
+  fieldSamplesIn,
+  insideArea,
+  propertyOf,
+  requireInsideProperty,
+  type ShapingArea,
+  shapingAreaOf,
+  terrainWriteOutcome,
+} from './terrain-editing'
+export { type TerrainFactsOptions, terrainFacts } from './terrain-facts'
+export { sillOf } from './terrain-facts-reading'
+export {
+  type DoorGroundFacts,
+  type HouseGroundFacts,
+  type RampGroundFacts,
+  type StepsGroundFacts,
+  type SurfaceGroundFacts,
+  TERRAIN_FACT_LIMITS,
+  type TerrainFacts,
+  type TerrainFinding,
+  type TerrainSection,
+  type WallGroundFacts,
+} from './terrain-facts-types'
+export { type GradeExtras, gradeAroundHouse, gradeHouse } from './terrain-grade-house'
+export { gradeAlongLine } from './terrain-grade-line'
+export { type GradeInput, gradeWallsOf } from './terrain-grade-pads'
+export { describeTerrainUnderHouse, houseOutline } from './terrain-house'
+export { carveTerrainPad } from './terrain-pad'
+export { shapeSiteTerrain } from './terrain-sculpt'
+export { SEAT_DEFAULTS, type SeatInput, seatedFacts, seatHouse } from './terrain-seat-house'
+export { addStepsToGround, edgeFacing, resolveFlights, STEP } from './terrain-steps'
 export * from './terrain-version-guard'
+export { setSiteWater } from './terrain-water'
 export * from './texture-budget'
 export { guardTransversalHosts, type TransversalPolicy } from './transversal-host'
 export * from './tree'

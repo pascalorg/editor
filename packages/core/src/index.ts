@@ -1193,28 +1193,24 @@ export {
 } from './lib/structure-reconcile'
 export { objectsOnSurfaces } from './lib/surface-owners'
 export { paintRegions } from './lib/surface-paint'
+export { terrainBaseIdentityOf, terrainPreviewField } from './lib/terrain-authority'
+export { validateTerrainBreak } from './lib/terrain-break-checks'
 export {
-  TERRAIN_CONTEXT_HEIGHT,
-  TERRAIN_CONTINUATION_DISTANCE,
-  terrainBaseIdentityOf,
-  terrainContextHeightOf,
-  terrainPreviewField,
-} from './lib/terrain-authority'
+  openPolylineHalfPlane,
+  type TerrainBreakHeightValue,
+  type TerrainBreakSide,
+  terrainBreakIsClosed,
+  terrainBreakIsConvex,
+  terrainBreakIsStraightOpen,
+} from './lib/terrain-break-line'
+export { terrainBreakFacts } from './lib/terrain-break-observed'
+export { terrainBreakHeightAt } from './lib/terrain-break-planes'
 export { terrainBreaksOf } from './lib/terrain-break-query'
 export { validateTerrainBreakRelations } from './lib/terrain-break-validation'
 export {
   boxCrossesTerrainBreak,
   evaluateNumericBreakSide,
-  openPolylineHalfPlane,
-  type TerrainBreakHeightValue,
-  type TerrainBreakSide,
-  terrainBreakFacts,
-  terrainBreakHeightAt,
-  terrainBreakIsClosed,
-  terrainBreakIsConvex,
-  terrainBreakIsStraightOpen,
   terrainBreakSideAt,
-  validateTerrainBreak,
 } from './lib/terrain-breaks'
 export {
   advanceStroke,
@@ -1243,6 +1239,11 @@ export {
   encodeTerrainField,
   isDatumField,
 } from './lib/terrain-codec'
+export {
+  TERRAIN_CONTEXT_HEIGHT,
+  TERRAIN_CONTINUATION_DISTANCE,
+  terrainContextHeightOf,
+} from './lib/terrain-continuation'
 export { type Contour, raisedTerrainField, terrainContours } from './lib/terrain-contours'
 export {
   applyHeightPatch,

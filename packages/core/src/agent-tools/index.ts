@@ -54,7 +54,6 @@ import {
   addStepsToGroundTool,
   addTerracesTool,
   gradeAlongLineTool,
-  readTerrainFactsTool,
   seatHouseTool,
   setTerrainPlaneTool,
 } from './terraforming'
@@ -66,10 +65,10 @@ import {
   readSiteTerrainTool,
   readTerrainContoursTool,
   sampleTerrainLineTool,
-  setSiteLotTool,
-  setSiteWaterTool,
   shapeSiteTerrainTool,
 } from './terrain'
+import { readTerrainFactsTool } from './terrain-facts'
+import { setSiteLotTool, setSiteWaterTool } from './terrain-lot-water'
 import { addTreeTool } from './tree'
 import { UNIT_TOOL_CONTRACTS } from './units'
 import { updateNodeTool } from './update-node'
@@ -243,5 +242,41 @@ export { straightenFacadePhotoTool } from './photo-elevation'
 export { placeInRoomTool } from './place-in-room'
 export * from './ramp'
 export { createRoofTool } from './roofs'
-export * from './terraforming'
-export * from './terrain'
+export {
+  addStepsToGroundTool,
+  addTerracesOutput,
+  addTerracesTool,
+  gradeAlongLineOutput,
+  gradeAlongLineTool,
+  SEAT_STRATEGIES,
+  seatHouseOutput,
+  seatHouseTool,
+  setTerrainPlaneTool,
+  stepsToGroundOutput,
+  terrainPlaneOutput,
+} from './terraforming'
+export {
+  addTerrainBreakTool,
+  carveTerrainPadTool,
+  describeTerrainUnderHouseTool,
+  gradeAroundHouseOutput,
+  gradeAroundHouseTool,
+  readSiteTerrainTool,
+  readTerrainContoursTool,
+  sampleTerrainLineTool,
+  shapeSiteTerrainTool,
+  shapeTerrainOutput,
+  siteTerrainOutput,
+  terrainBreakOutput,
+  terrainContoursOutput,
+  terrainLineOutput,
+  terrainPadOutput,
+  terrainUnderHouseOutput,
+} from './terrain'
+export { readTerrainFactsTool, terrainFactsOutput } from './terrain-facts'
+export {
+  setSiteLotTool,
+  setSiteWaterTool,
+  siteLotOutput,
+  siteWaterOutput,
+} from './terrain-lot-water'

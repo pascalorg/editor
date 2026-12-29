@@ -2,6 +2,7 @@ import { refuse } from '../agent-tools/refusal'
 import { queryNodes } from '../runtime/node-queries'
 import type { TerrainBreakNode } from '../schema/nodes/terrain-break'
 import { segmentsIntersect } from './polygon-relations'
+import { validateTerrainBreak } from './terrain-break-checks'
 import {
   cross,
   EPS,
@@ -11,8 +12,7 @@ import {
   signedArea,
   terrainBreakIsClosed,
   terrainBreakIsStraightOpen,
-  validateTerrainBreak,
-} from './terrain-breaks'
+} from './terrain-break-line'
 import type { TerrainNodes, TerrainSite } from './terrain-tiles'
 
 function extendedSegmentsOf(boundary: TerrainBreakNode): [Point, Point][] {

@@ -1,6 +1,6 @@
 import { expect } from 'bun:test'
 import { z } from 'zod'
-import { readTerrainFactsTool, terrainFactsOutput } from '../../agent-tools/terraforming'
+import { readTerrainFactsTool, terrainFactsOutput } from '../../agent-tools/terrain-facts'
 import { shapeSiteTerrainTool, shapeTerrainOutput } from '../../agent-tools/terrain'
 import { encodeTerrainField } from '../../lib/terrain-codec'
 import { createTerrainField, heightAt } from '../../lib/terrain-field'
@@ -16,7 +16,7 @@ import {
   SlabNode,
   WallNode,
 } from '../../schema'
-import type { TerrainFacts } from '../terrain-facts'
+import type { TerrainFacts } from '../terrain-facts-types'
 import type { SceneNodes } from '../types'
 import { type Pt, runTool } from './sloped-lots'
 

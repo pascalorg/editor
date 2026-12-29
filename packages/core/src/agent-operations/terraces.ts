@@ -12,17 +12,11 @@ import { TerrainBreakNode } from '../schema/nodes/terrain-break'
 import { pointInPolygon, type Vec2 } from '../services/plan-geometry'
 import { levelPlaneWorldY } from '../services/storey'
 import { createDefaultStairSegment } from '../systems/stair/stair-flight'
-import { requireNearLot, requireSampleBudget, STEP } from './terraforming'
-import {
-  editingField,
-  groundOf,
-  parseInput,
-  pointOf,
-  propertyOf,
-  samplingOf,
-  terrainWriteOutcome,
-} from './terrain'
+import { requireNearLot, requireSampleBudget } from './terraforming'
+import { groundOf, parseInput, pointOf, samplingOf } from './terrain'
 import { validateTerrainBreakPlacement } from './terrain-break'
+import { editingField, propertyOf, terrainWriteOutcome } from './terrain-editing'
+import { STEP } from './terrain-steps'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 const terracesInput = z.strictObject(addTerracesTool.input)

@@ -17,7 +17,7 @@ import {
 } from '@pascal-app/core'
 import { resolveMaterialRef } from '@pascal-app/viewer'
 import { BufferAttribute, BufferGeometry, Group, Mesh } from 'three'
-import { terrainRegionHeight } from '../site/terrain-break-split'
+import { terrainRegionHeight } from '../site/terrain-break-surface'
 import type { TerrainMeshBuffers } from '../site/terrain-geometry'
 import { buildTerrainGroundMesh, terrainGroundPatches } from '../site/terrain-ground'
 import { resolveRockColorHex } from '../site/terrain-slope-material'

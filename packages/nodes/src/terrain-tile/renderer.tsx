@@ -7,14 +7,10 @@ import {
   type TerrainGroundPresentation,
   TerrainGroundSurface,
   useTerrainGround,
-} from '../site/terrain-ground-surface'
-import {
-  buildTerrainTileLod1Mesh,
-  buildTerrainTileRenderMeshes,
-  getTerrainTileIndex,
-  indexedTileRimDependencies,
-  terrainTileCoordKey,
-} from './geometry'
+} from '../site/terrain-ground-mesh'
+import { getTerrainTileIndex, indexedTileRimDependencies, terrainTileCoordKey } from './clusters'
+import { buildTerrainTileRenderMeshes } from './geometry'
+import { buildTerrainTileLod1Mesh } from './lod1'
 import { breakGeometryKey, identityKey, tileMeetsLot } from './mesh-inputs'
 
 function StandaloneTerrainTile({

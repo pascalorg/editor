@@ -6,8 +6,9 @@ import { createTerrainField, heightAt } from '../lib/terrain-field'
 import { persistedTerrainFieldOf } from '../lib/terrain-source-persisted'
 import { type AnyNode, BuildingNode, LevelNode, SiteNode, type SlabNode } from '../schema'
 import { addSiteSurface } from './site-works'
-import { setSiteWater, shapeSiteTerrain } from './terrain'
 import { addTerrainBreak } from './terrain-break'
+import { shapeSiteTerrain } from './terrain-sculpt'
+import { setSiteWater } from './terrain-water'
 import type { AgentContext, AgentOutcome, SceneNodes } from './types'
 
 function applyOutcome(nodes: SceneNodes, outcome: AgentOutcome): SceneNodes {

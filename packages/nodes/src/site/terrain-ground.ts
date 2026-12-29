@@ -11,11 +11,8 @@ import {
   tileFieldOf,
 } from '@pascal-app/core'
 import { type GroundCutFaceSpec, rampCutFaces } from './ramp-cut-faces'
-import {
-  splitTerrainBreaks,
-  updateSmoothTerrainBreakSurface,
-  updateTerrainBreakSurface,
-} from './terrain-break-split'
+import { splitTerrainBreaks } from './terrain-break-split'
+import { updateSmoothTerrainBreakSurface, updateTerrainBreakSurface } from './terrain-break-surface'
 import { buildTerrainMesh, type TerrainMeshBuffers } from './terrain-geometry'
 import { cutTerrainHoles } from './terrain-holes'
 

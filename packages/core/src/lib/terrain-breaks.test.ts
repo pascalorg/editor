@@ -645,11 +645,9 @@ describe('terrain break ray intersections', () => {
 })
 
 import { pointInPolygon, segmentsIntersect } from './polygon-relations'
-import {
-  isolatedTriangleFlags,
-  terrainBreakSideAt as rawTerrainBreakSideAt,
-  terrainBreakIsClosed,
-} from './terrain-breaks'
+import { terrainBreakIsClosed } from './terrain-break-line'
+import { isolatedTriangleFlags } from './terrain-break-planes'
+import { terrainBreakSideAt as rawTerrainBreakSideAt } from './terrain-breaks'
 
 describe('terrain break contour sampling', () => {
   test('a raised ring contained in one contour cell cannot be crossed by the lower ground contour', () => {

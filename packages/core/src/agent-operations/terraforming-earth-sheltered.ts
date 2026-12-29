@@ -7,28 +7,13 @@ import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '../schema'
 import { pointInPolygon, polygonBounds, type Vec2 } from '../services/plan-geometry'
 import { levelPlaneWorldY } from '../services/storey'
 import { applySceneChanges } from './apply-changes'
-import {
-  edgeFacing,
-  groundUnder,
-  requireSampleBudget,
-  resolveFlights,
-  round,
-  SEAT_DEFAULTS,
-  type SeatInput,
-  seatedFacts,
-  seatLevel,
-} from './terraforming'
-import {
-  editingField,
-  fieldSamplesIn,
-  gradeWallsOf,
-  groundOf,
-  pointOf,
-  propertyOf,
-  samplingOf,
-  terrainWriteOutcome,
-} from './terrain'
-import { outlineDistance } from './terrain-grade'
+import { groundUnder, requireSampleBudget, round, seatLevel } from './terraforming'
+import { groundOf, pointOf, samplingOf } from './terrain'
+import { editingField, fieldSamplesIn, propertyOf, terrainWriteOutcome } from './terrain-editing'
+import { outlineDistance } from './terrain-grade-geometry'
+import { gradeWallsOf } from './terrain-grade-pads'
+import { SEAT_DEFAULTS, type SeatInput, seatedFacts } from './terrain-seat-house'
+import { edgeFacing, resolveFlights } from './terrain-steps'
 import type { SceneChanges, SceneNodes } from './types'
 
 const DEFAULTS = { coverM: 0.8, run: 2.5 } as const

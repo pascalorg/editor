@@ -16,7 +16,7 @@ import { buildCoastalWaveNodes } from './coastal-water'
 import { groundHoleColorNode, setSolidGroundMask } from './ground-hole'
 import { lotMaskedMaterial } from './lot-mask'
 import { applyTerrainFinish, bakeTerrainZonesTexture } from './terrain-finish'
-import { TerrainGroundContext, TerrainGroundSurface } from './terrain-ground-surface'
+import { TerrainGroundContext, TerrainGroundSurface } from './terrain-ground-mesh'
 
 function graphNodes(root: Node | null) {
   const nodes = new Set<Node>()

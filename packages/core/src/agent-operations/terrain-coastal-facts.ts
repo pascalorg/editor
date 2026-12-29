@@ -9,7 +9,7 @@ import {
   standingStructures,
   type WaterAt,
 } from './terrain-coastal-structures'
-import type { TerrainFinding } from './terrain-facts'
+import type { TerrainFinding } from './terrain-facts-types'
 import type { SceneNodes } from './types'
 
 /**

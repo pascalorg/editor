@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { refuse } from '../agent-tools/refusal'
-import { setSiteLotTool } from '../agent-tools/terrain'
+import { setSiteLotTool } from '../agent-tools/terrain-lot-water'
 import { heightAt, type TerrainField } from '../lib/terrain-field'
 import {
   distance2D,

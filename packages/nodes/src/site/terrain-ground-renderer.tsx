@@ -25,9 +25,9 @@ import {
 import {
   type TerrainGroundPresentation,
   TerrainGroundSurface,
-  terrainBufferGeometry,
   useTerrainGround,
-} from './terrain-ground-surface'
+} from './terrain-ground-mesh'
+import { terrainBufferGeometry } from './terrain-tile-cluster-set'
 
 // Include +1 tile beyond the 64 m continuation radius so half-metre edge normals stay exact.
 const CONTINUATION_DEPENDENCY_RADIUS =

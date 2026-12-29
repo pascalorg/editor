@@ -13,7 +13,8 @@
  * Drawn on the site plan at a user-selectable contour interval (6", 12", …).
  */
 import { segmentsIntersect } from './polygon-relations'
-import { terrainBreakIsClosed, terrainBreakSideAt } from './terrain-breaks'
+import { terrainBreakIsClosed } from './terrain-break-line'
+import { terrainBreakSideAt } from './terrain-breaks'
 import { heightAt, heightAtSample, type TerrainField } from './terrain-field'
 
 export type Pt = readonly [number, number]

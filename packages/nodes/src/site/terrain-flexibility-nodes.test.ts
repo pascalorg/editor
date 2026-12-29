@@ -14,7 +14,7 @@ import { buildSlabGeometry } from '../slab/geometry'
 import { buildTerrainBreakMesh } from '../terrain-break/geometry'
 import { splitTerrainBreaks } from './terrain-break-split'
 import { buildTerrainMesh } from './terrain-geometry'
-import { buildTerrainZoneSplat } from './terrain-slope-material'
+import { buildTerrainZoneSplat } from './terrain-zone-splat'
 
 describe('terrain flexibility node geometry & splatmap', () => {
   test('concave L-ring splits terrain cleanly and builds a battered retaining wall mesh', () => {

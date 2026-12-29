@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { validateTerrainBreak } from '../../lib/terrain-breaks'
+import { validateTerrainBreak } from '../../lib/terrain-break-checks'
 import { BaseNode, nodeType, objectId } from '../base'
 
 const SideHeight = z.union([

@@ -15,14 +15,10 @@ import {
 import { groundHoleColorNode, groundHoleShadowNode, setSolidGroundMask } from './ground-hole'
 import { applyTerrainFinish } from './terrain-finish'
 import type { DecodedSiteTerrainGenOverlay } from './terrain-gen-overlay'
-import {
-  applyTerrainSlopeRock,
-  buildTerrainZoneSplat,
-  resolveRockColorHex,
-  type TerrainGenOverlay,
-  type TerrainZoneSplat,
-} from './terrain-slope-material'
+import type { TerrainGenOverlay } from './terrain-overlay-textures'
+import { applyTerrainSlopeRock, resolveRockColorHex } from './terrain-slope-material'
 import { applyTerrainAntiTiling, hasTileableTerrainMaps } from './terrain-tiling'
+import { buildTerrainZoneSplat, type TerrainZoneSplat } from './terrain-zone-splat'
 import type { TiledSite } from './use-tiled-site'
 
 /** Everything the tiled ground's surface is made from, but the light it stands in. */

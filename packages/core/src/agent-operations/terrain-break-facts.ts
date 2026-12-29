@@ -1,5 +1,5 @@
+import { terrainBreakFacts } from '../lib/terrain-break-observed'
 import { terrainBreaksOf } from '../lib/terrain-break-query'
-import { terrainBreakFacts } from '../lib/terrain-breaks'
 import { persistedTerrainFieldOf } from '../lib/terrain-source-persisted'
 import type { AnyNode } from '../schema'
 import type { SceneNodes } from './types'

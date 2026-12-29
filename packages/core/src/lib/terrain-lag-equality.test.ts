@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import golden from './__fixtures__/terrain-lag-golden.json'
 import goldenSides from './__fixtures__/terrain-lag-golden-sides.json'
 import { terrainLagPoints, terrainLagScenes } from './__fixtures__/terrain-lag-scenes'
-import { terrainBreakHeightAt } from './terrain-breaks'
+import { terrainBreakHeightAt } from './terrain-break-planes'
 import { heightAt } from './terrain-field'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 

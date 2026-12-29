@@ -23,7 +23,7 @@ import {
   createTerrainGenOverlayTextures,
   type TerrainGenOverlayDescriptor,
   type TerrainGenOverlayHandle,
-} from './terrain-slope-material'
+} from './terrain-overlay-textures'
 
 export interface DecodedSiteTerrainGenOverlay {
   biomeSplatBytes: Uint8Array | null

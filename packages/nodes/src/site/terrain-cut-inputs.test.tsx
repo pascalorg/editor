@@ -11,10 +11,8 @@ import {
 import { type BufferGeometry, type Mesh, MeshBasicMaterial } from 'three'
 import type { GroundCutFaceSpec } from './ramp-cut-faces'
 import { tileCutKeys } from './terrain-cut-inputs'
-import {
-  type TerrainGroundPresentation,
-  TerrainTileClusterController,
-} from './terrain-ground-surface'
+import type { TerrainGroundPresentation } from './terrain-ground-mesh'
+import { TerrainTileClusterController } from './terrain-tile-clusters'
 
 const { requestAnimationFrame, cancelAnimationFrame } = globalThis
 beforeAll(() => {

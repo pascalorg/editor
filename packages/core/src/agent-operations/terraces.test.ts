@@ -3,7 +3,8 @@ import { isAgentRefusal } from '../agent-tools/refusal'
 import { closedHollows } from '../lib/terrain-hollows'
 import type { AnyNode, StairNode } from '../schema'
 import { type Ground, groundAt, runTool, slopedLot } from './__fixtures__/sloped-lots'
-import { type TerrainFacts, terrainFacts } from './terrain-facts'
+import { terrainFacts } from './terrain-facts'
+import type { TerrainFacts } from './terrain-facts-types'
 
 /*
  * Terraces that touch. Two closed terrain breaks may not touch, so two retaining pads side by

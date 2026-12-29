@@ -8,7 +8,8 @@ import {
   runTool,
   slopedLot,
 } from './__fixtures__/sloped-lots'
-import { type TerrainFacts, terrainFacts } from './terrain-facts'
+import { terrainFacts } from './terrain-facts'
+import type { TerrainFacts } from './terrain-facts-types'
 
 /*
  * What stands on the ground, against the ground, as facts. The lots are those of sloped-lots: a

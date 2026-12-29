@@ -15,7 +15,8 @@ import {
   slopedLot,
 } from './__fixtures__/sloped-lots'
 import { AGENT_OPERATIONS } from './index'
-import { type TerrainFacts, terrainFacts } from './terrain-facts'
+import { terrainFacts } from './terrain-facts'
+import type { TerrainFacts } from './terrain-facts-types'
 
 /*
  * The shared terraforming set: seat_house, set_terrain_plane, grade_along_line, add_steps_to_ground.

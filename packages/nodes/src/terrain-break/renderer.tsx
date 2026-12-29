@@ -23,12 +23,9 @@ import { type BufferAttribute, type BufferGeometry, Group } from 'three'
 import { setSolidGroundMask } from '../site/ground-hole'
 import type { TerrainMeshBuffers } from '../site/terrain-geometry'
 import { parseContinuationPatchCoords } from '../site/terrain-ground'
-import {
-  type TerrainGroundPresentation,
-  terrainBufferGeometry,
-  useTerrainGround,
-} from '../site/terrain-ground-surface'
+import { type TerrainGroundPresentation, useTerrainGround } from '../site/terrain-ground-mesh'
 import { resolveRockColorHex } from '../site/terrain-slope-material'
+import { terrainBufferGeometry } from '../site/terrain-tile-cluster-set'
 import { breakGeometryKey, identityKey, tileRimDependencies } from '../terrain-tile/mesh-inputs'
 import { buildTerrainBreakMesh, terrainBreakSources, updateTerrainBreakMesh } from './geometry'
 import { terrainBreakMaterial } from './material'

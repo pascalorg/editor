@@ -1,7 +1,7 @@
 import { levelBuildingId } from '../building/level-duplication'
 import { containsPoint, type MultiPolygon, type Ring } from '../lib/polygon-boolean'
+import { terrainBreakHeightAt } from '../lib/terrain-break-planes'
 import { terrainBreaksOf } from '../lib/terrain-break-query'
-import { terrainBreakHeightAt } from '../lib/terrain-breaks'
 import type { TerrainField } from '../lib/terrain-field'
 import { persistedTerrainFieldOf } from '../lib/terrain-source-persisted'
 import { queryNodes, queryWalls } from '../runtime/node-queries'

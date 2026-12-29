@@ -8,8 +8,8 @@ import {
   TerrainTileNode,
 } from '@pascal-app/core'
 import { BufferAttribute, BufferGeometry, type Mesh, MeshBasicMaterial, Vector3 } from 'three'
-import { TerrainTileClusterController } from './terrain-ground-surface'
 import { RestingGeometry } from './terrain-resting-geometry'
+import { TerrainTileClusterController } from './terrain-tile-clusters'
 
 const SIDE = 8
 const SIZE = SIDE * TERRAIN_TILE_SIZE

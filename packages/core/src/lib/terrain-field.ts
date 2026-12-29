@@ -1,5 +1,6 @@
 import type { TerrainBreakNode } from '../schema/nodes/terrain-break'
-import { type TerrainBreakSide, terrainBreakHeightAt, terrainBreakIsClosed } from './terrain-breaks'
+import { type TerrainBreakSide, terrainBreakIsClosed } from './terrain-break-line'
+import { terrainBreakHeightAt } from './terrain-break-planes'
 
 /**
  * Terrain read primitives for authored quantized grids and sparse virtual ground.

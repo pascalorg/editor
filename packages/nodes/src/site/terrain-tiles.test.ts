@@ -17,19 +17,17 @@ import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import TerrainBreakRenderer from '../terrain-break/renderer'
 import {
   buildTerrainTileIndex,
-  buildTerrainTileLod1Mesh,
-  buildTerrainTileMesh,
-  buildTerrainTileRenderMeshes,
   computeTerrainClusterSize,
   getTerrainTileIndex,
   indexedTileRimDependencies,
-  isFlatTileSubmergedByWater,
   MAX_TERRAIN_CLUSTERS,
   mergeTerrainClusterBuffers,
-  shouldFlatTileSkipShadowCast,
   terrainClusterKey,
   terrainTileCoordKey,
-} from '../terrain-tile/geometry'
+} from '../terrain-tile/clusters'
+import { isFlatTileSubmergedByWater, shouldFlatTileSkipShadowCast } from '../terrain-tile/flat-tile'
+import { buildTerrainTileMesh, buildTerrainTileRenderMeshes } from '../terrain-tile/geometry'
+import { buildTerrainTileLod1Mesh } from '../terrain-tile/lod1'
 import { breakGeometryKey, tileRimDependencies } from '../terrain-tile/mesh-inputs'
 import TerrainTileRenderer from '../terrain-tile/renderer'
 import { lotMaskedMaterial } from './lot-mask'
@@ -42,12 +40,10 @@ import {
   terrainGroundPatches,
   updateTerrainGroundMesh,
 } from './terrain-ground'
+import { TerrainGroundContext } from './terrain-ground-mesh'
 import { TerrainGroundRenderer } from './terrain-ground-renderer'
-import {
-  ClusteredTerrainTiles,
-  TerrainGroundContext,
-  TerrainTileClusterController,
-} from './terrain-ground-surface'
+import { ClusteredTerrainTiles } from './terrain-ground-surface'
+import { TerrainTileClusterController } from './terrain-tile-clusters'
 
 function slopedTile(ix: number) {
   const field = createTerrainField({ cols: 65, rows: 65, spacing: 0.5 })

@@ -21,8 +21,9 @@
  * `heightAt` reports.
  */
 
-import { TERRAIN_CONTINUATION_DISTANCE } from './terrain-authority'
-import { terrainBreakHeightAt, terrainBreakIsClosed } from './terrain-breaks'
+import { terrainBreakIsClosed } from './terrain-break-line'
+import { terrainBreakHeightAt } from './terrain-break-planes'
+import { TERRAIN_CONTINUATION_DISTANCE } from './terrain-continuation'
 import { heightAt, heightAtSample, isTiledGround, type TerrainField } from './terrain-field'
 
 export type TerrainHit = {
