@@ -13,7 +13,7 @@ import useViewer from '../../store/use-viewer'
 import { captureBoundsOf, touchesCapture } from './capture-bounds-cache'
 
 const exteriorType = /^(?:lawn|tree|planting|rock|fence|pool(?::.*)?|streetscape(?::.*)?)$/
-const exteriorMesh = /(?:exterior|ocean|skyline|site-water|terrain-cluster|horizon)/i
+const exteriorMesh = /(?:exterior|ocean|skyline|site-water|coastal-water|terrain-cluster|horizon)/i
 
 type CaptureRoot = {
   object: THREE.Object3D

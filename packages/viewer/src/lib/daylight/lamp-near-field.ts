@@ -101,10 +101,10 @@ const closeUp = (d2: Float, floor: number, wall: Float) =>
     .sub(d2.max(LAMP_MIN_D2).reciprocal())
     .mul(wall.mul(daylightUniforms.ultraCloseLight))
 
-/** The glare of a wall lamp on its wall. Exactly 0 by day and below Ultra. */
+/** The glare of a wall lamp on its wall. Exactly 0 by day, in a room lit low and below Ultra. */
 function glarePool(d2: Float, wall: Float) {
-  const { ultraCloseLight, ultraNightGlow } = daylightUniforms
-  const glare = wall.mul(ultraCloseLight).mul(ultraNightGlow)
+  const { ultraCloseLight, ultraNightGlow, ultraLampMood } = daylightUniforms
+  const glare = wall.mul(ultraCloseLight).mul(ultraNightGlow).mul(ultraLampMood.oneMinus())
   const near = d2.div(POOL_REACH2).oneMinus().max(0)
   return near.div(d2.max(POOL_MIN_D2)).mul(glare).mul(POOL_GAIN)
 }

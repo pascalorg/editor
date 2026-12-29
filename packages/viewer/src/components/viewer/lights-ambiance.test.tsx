@@ -9,19 +9,23 @@ import {
   levelStackGroundBox,
   SiteNode,
   SlabNode,
+  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
-import type {
-  AmbientLight,
-  Camera,
-  DirectionalLight,
-  HemisphereLight,
+import {
+  type AmbientLight,
+  type Camera,
+  type DirectionalLight,
+  Group,
+  type HemisphereLight,
   Mesh,
   MeshStandardMaterial,
-  Object3D,
+  type Object3D,
+  PlaneGeometry,
 } from 'three/webgpu'
+import { underwaterNow } from '../../lib/daylight/underwater-volume'
 import {
   AMBIANCE_SECONDS,
   ambianceFocus,
@@ -505,4 +509,85 @@ test('in the walkthrough going down into a basement does not dive: no hole, no d
   } finally {
     await renderer.unmount()
   }
+})
+
+test('an eye in a pool or in the sea wears the water, walking or not, and a dry basement beside it keeps the earth', async () => {
+  const { nodes } = useScene.getState()
+  const sheet = (name: string, size: number, x: number, y: number) => {
+    const mesh = new Mesh(new PlaneGeometry(size, size), new MeshStandardMaterial())
+    mesh.name = name
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(x, y, 0)
+    return mesh
+  }
+  const site = SiteNode.parse({
+    polygon: {
+      type: 'polygon',
+      points: [
+        [-15, -15],
+        [15, -15],
+        [15, 15],
+        [-15, 15],
+      ],
+    },
+    water: { extent: 'coast', levelM: -2.4 },
+  })
+  const siteGroup = new Group().add(sheet('site-water', 400, 0, -2.4))
+  const pool = new Group().add(
+    sheet('pool-water', 4, 8, -0.1),
+    sheet('pool-shell-floor', 4, 8, -1.6),
+  )
+  sceneRegistry.nodes.set(site.id, siteGroup)
+  sceneRegistry.byType.site!.add(site.id)
+  sceneRegistry.nodes.set('pool-under-test', pool)
+  sceneRegistry.byType['pool:pool']!.add('pool-under-test')
+  useScene.setState({ nodes: { [site.id]: site } })
+  const { renderer, camera } = await mountLights()
+  const stand = async (x: number, y: number) => {
+    camera.position.set(x, y, 0)
+    await renderer.advanceFrames(CROSSING_FRAMES, 0.05)
+    return underwaterNow()
+  }
+  try {
+    for (const walkthroughMode of [false, true]) {
+      await act(async () => useViewer.setState({ walkthroughMode }))
+      const slate = walkthroughMode ? 0 : 1
+
+      expect((await stand(8, 1.7)).factor).toBe(0)
+      expect(undergroundAmbianceNode().value).toBe(0)
+      expect(undergroundEarthNode().value).toBe(0)
+
+      expect(await stand(8, -0.9)).toMatchObject({ factor: 1, submerged: true })
+      expect(underwaterNow().depth).toBeCloseTo(0.8)
+      expect(ambianceNow()).toBe(0)
+      expect(useViewer.getState().ambianceActive).toBe(false)
+      // The guards of the pipeline are open, in the walkthrough too.
+      expect(undergroundAmbianceNode().value).toBeGreaterThan(0)
+      expect(undergroundAmbianceNode().value).toBeLessThan(0.01)
+
+      // The basement, beside the pool and under the level of the sea, inside the lot.
+      expect((await stand(-4, -3)).factor).toBe(0)
+      expect(ambianceNow()).toBe(slate)
+      expect(undergroundAmbianceNode().value).toBe(slate)
+      expect(undergroundEarthNode().value).toBe(1)
+
+      // Out past the lot, 8 m down the sea.
+      expect(await stand(60, -10.4)).toMatchObject({ factor: 1, submerged: true })
+      expect(underwaterNow().depth).toBeCloseTo(8)
+      expect(ambianceNow()).toBe(0)
+
+      // The sea is not drawn with a level below grade shown: its place is dry.
+      siteGroup.children[0]!.visible = false
+      expect((await stand(60, -10.4)).factor).toBe(0)
+      siteGroup.children[0]!.visible = true
+    }
+  } finally {
+    await renderer.unmount()
+    sceneRegistry.nodes.delete(site.id)
+    sceneRegistry.byType.site!.delete(site.id)
+    sceneRegistry.nodes.delete('pool-under-test')
+    sceneRegistry.byType['pool:pool']!.delete('pool-under-test')
+    useScene.setState({ nodes })
+  }
+  expect(underwaterNow().factor).toBe(0)
 })

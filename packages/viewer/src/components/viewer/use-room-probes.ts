@@ -20,7 +20,7 @@ import { daylightRooms } from '../../lib/daylight/rooms'
 import { requestViewerFrame } from '../../lib/frame-demand'
 import { scenePendingWork } from '../../lib/perf-pending-work'
 import { heldReasons } from '../../lib/scene-visibility'
-import useViewer from '../../store/use-viewer'
+import useViewer, { lightingQuality } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallCount } from '../../systems/wall/wall-inputs'
 import { useViewerEngine } from './viewer-island'
@@ -148,7 +148,7 @@ export function useRoomProbes(
   const gl = useThree((s) => s.gl)
   const camera = useThree((s) => s.camera)
   const engine = useViewerEngine()
-  const probeQuality = useViewer((viewer) => viewer.renderQuality === 'high')
+  const probeQuality = useViewer((viewer) => lightingQuality(viewer.renderQuality) === 'high')
   const captureContext = useMemo(() => daylightRoomContext(false), [])
   const giContext = useMemo(
     () =>
@@ -196,7 +196,11 @@ export function useRoomProbes(
     const webgpuReady = Boolean(
       renderer.initialized && (renderer.backend as { device?: GPUDevice }).device,
     )
-    if (!renderer.initialized || !supportsRoomProbes(renderer) || viewer.renderQuality !== 'high') {
+    if (
+      !renderer.initialized ||
+      !supportsRoomProbes(renderer) ||
+      lightingQuality(viewer.renderQuality) !== 'high'
+    ) {
       daylightRooms.gi.presented.value = 0
       capture.current?.setPresented(false)
       daylightProbesPending = Boolean(s.rebuild) || !!s.job
@@ -244,7 +248,7 @@ export function useRoomProbes(
     const assembled = geometryAssembled && !shown.includes(false) && !selected.includes(true)
     const giEnabled =
       webgpuReady &&
-      viewer.renderQuality === 'high' &&
+      lightingQuality(viewer.renderQuality) === 'high' &&
       !s.levelsMoved &&
       !s.rebuild &&
       !s.job &&

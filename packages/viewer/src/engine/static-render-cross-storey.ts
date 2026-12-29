@@ -9,6 +9,7 @@ import {
   Vector3,
 } from 'three'
 import { SHADOW_ONLY_LAYER } from '../lib/layers'
+import { hasWideUvSpan } from '../lib/materials/anti-tiling'
 import { pageContents } from './compiler/page-contents'
 import { affordClaims, groupClaims } from './static-render-copy-budget'
 import {
@@ -124,6 +125,7 @@ function bucketKey(bucket: MergeBucket): string {
     attrs,
     Number(bucket.clipped),
     Number(bucket.interiorHeld),
+    Number(bucket.wideUv),
     Number(bucket.transversalRoot !== null),
   ].join('|')
 }
@@ -358,6 +360,7 @@ function splitSource({ mesh, clipped, transversal }: DynamicCandidate): MergeBuc
       transversalRoot: transversal?.object ?? null,
       clipped,
       interiorHeld: false,
+      wideUv: hasWideUvSpan(geometry, drawn),
       sources: matrices.map((matrix) => {
         return { geometry, start, count, fullGeometry, matrix, detNegative, sourceMesh: mesh }
       }),

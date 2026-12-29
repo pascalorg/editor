@@ -71,9 +71,8 @@ async function backAway(ultra: boolean, stopHalfway = false) {
     on: true,
   })
   const table = lamp(0, 0.9, 0, 6.97)
-  const { levels, rooms } = daylightRooms
+  const { rooms } = daylightRooms
   const enclosed = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({ room: 0, inside: true })
-  daylightRooms.levels = [{ y: 0, building: 0 }]
   daylightRooms.rooms = [
     { levelIndex: 0, lamps: [table, ...[-3, 0, 3].map((x) => lamp(x, 3, 9, 11))] },
   ] as unknown as typeof rooms
@@ -121,11 +120,17 @@ async function backAway(ultra: boolean, stopHalfway = false) {
     return { pool, jump, halfway, visible: spots().every((spot) => spot.visible) }
   } finally {
     enclosed.mockRestore()
-    daylightRooms.levels = levels
     daylightRooms.rooms = rooms
     await renderer.unmount()
   }
 }
+
+test('on Ultra a table lamp keeps its pool while the camera backs away from it', async () => {
+  const { pool, jump, visible } = await backAway(true)
+  expect(Math.min(...pool)).toBeCloseTo(6.97)
+  expect(jump).toBeLessThan(0.9)
+  expect(visible).toBe(true)
+})
 
 test('on High a lamp that loses its spot fades out', async () => {
   const { pool, jump } = await backAway(false)

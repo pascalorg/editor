@@ -467,8 +467,6 @@ describe('scene census', () => {
 })
 
 describe('compiler presentation', () => {
-  beforeEach(() => useScene.setState({ dirtyNodes: new Set() }))
-
   const setVisibility = () =>
     withCompilerShadowSource('presentation', () => requestShadowUpdate(undefined, storeyUrgency()))
 

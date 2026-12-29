@@ -47,6 +47,16 @@ export function setShadowMotionFactor(motion: number): void {
   uShadowMotion.value = Number.isFinite(motion) ? Math.min(1, Math.max(0, motion)) : 0
 }
 
+/**
+ * Bounded Eevee-style temporal jitter phase (`0` at rest, advancing over a finite 10-frame burst
+ * after camera/sun/edit motion so TRAA/SVGF integrates 48-60 effective PCF taps with zero idle churn).
+ */
+export const uShadowJitterPhase = uniform(0)
+
+export function setShadowJitterPhase(phase: number): void {
+  uShadowJitterPhase.value = Number.isFinite(phase) ? phase - Math.floor(phase) : 0
+}
+
 /** One shadow texel at the receiver, in world units. The receiving depth is bounded by the shadow frustum. */
 export function shadowNormalBias(
   camera: OrthographicCamera | PerspectiveCamera,
@@ -155,6 +165,7 @@ export function contactShadowFilter(inputs: FilterInputs) {
         .min(spot ? 2 : 8)
         .toConst()
       const angle = interleavedGradientNoise(screenCoordinate)
+        .add(uShadowJitterPhase)
         .mul(Math.PI * 2)
         .toConst()
       // Equals rotating the static disk tap `r·(cos θi, sin θi)` by the per-pixel IGN angle.

@@ -13,6 +13,8 @@ export type OptimizationCounts = {
   hiddenMeshes: number
   visibleTriangles: number
   hiddenTriangles: number
+  nearPom: number
+  farPom: number
 }
 export type OptimizationStatus = {
   bundles: { draws: number; total: number; reason?: string }

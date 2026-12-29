@@ -16,12 +16,15 @@ import {
   type Object3D,
   OrthographicCamera,
   PlaneGeometry,
+  RepeatWrapping,
   Scene,
   Sprite,
   Texture,
   Vector3,
 } from 'three'
 import { SHADOW_ONLY_LAYER } from '../lib/layers'
+import { hasWideUvSpan } from '../lib/materials/anti-tiling'
+import { markCatalogueFinish } from '../lib/materials/unpatterned-finish'
 import { setInteriorHold } from '../lib/shadow-only'
 import { StaticRenderScene } from './static-render-scene'
 import type { StaticSceneGuard } from './types'
@@ -221,6 +224,34 @@ describe('cross-storey meshes', () => {
     const draws = colorDraws(t)
     expect(cross(draws)).toHaveLength(0)
     expect(draws.map(({ count }) => count)).toEqual([2 * BOX_INDICES, 2 * BOX_INDICES])
+    t.baked.dispose()
+  })
+
+  test('merging never flips stochastic sampling, even when narrow pieces have offset UVs', () => {
+    const map = new Texture()
+    map.wrapS = map.wrapT = RepeatWrapping
+    map.userData.pascalTextureCacheKey = 'plaster.ktx2'
+    const material = new MeshStandardMaterial({ map })
+    markCatalogueFinish(material, { id: 'concrete-plaster', picture: 'plaster.ktx2' })
+    const panel = (scale: number, offset: number) => {
+      const mesh = new Mesh(new PlaneGeometry(1, 1), material)
+      const uv = mesh.geometry.attributes.uv!
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * scale + offset, uv.getY(i) * scale)
+      }
+      return mesh
+    }
+    const t = tower(3, (level, i) => {
+      // Two narrow panels per storey, ten repeats apart on every storey, and one wide slab.
+      level.add(panel(1, i * 10), panel(1, i * 10 + 5), panel(8, 0))
+    })
+    const merged = cross(colorDraws(t)).map(({ object, count }) => ({
+      count,
+      wide: hasWideUvSpan((object as Mesh).geometry, material),
+    }))
+    expect(merged).toHaveLength(2)
+    expect(merged).toContainEqual({ count: 6 * 6, wide: false })
+    expect(merged).toContainEqual({ count: 3 * 6, wide: true })
     t.baked.dispose()
   })
 

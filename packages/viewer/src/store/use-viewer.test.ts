@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { useViewer } from '../index'
 import { resolveDaylightSite } from '../lib/daylight/location'
-import { groundVeiled, siteGroundShown } from './use-viewer'
+import { groundVeiled, lightingQuality, siteGroundShown } from './use-viewer'
 
 const resetMeasurementPreferences = () => {
   useViewer.setState({
@@ -336,6 +336,39 @@ describe('render quality', () => {
     })
     store.setRenderQuality('auto')
     expect(useViewer.getState().renderQuality).toBe('medium')
+  })
+
+  test('auto starts in Ultra on a device detected for it, and a pick still overrides that', () => {
+    const store = useViewer.getState()
+    store.setRenderQuality('auto')
+    store.setDetectedRenderQuality('ultra')
+    expect(useViewer.getState()).toMatchObject({
+      renderQuality: 'ultra',
+      renderQualityChoice: 'auto',
+    })
+    // Detection is not a choice: another device reads `auto`, and detects itself.
+    const { partialize, merge } = useViewer.persist.getOptions()
+    const saved = partialize!(useViewer.getState())
+    expect(saved).toMatchObject({ renderQuality: 'auto' })
+    expect(saved).not.toHaveProperty('detectedRenderQuality')
+    expect(merge!(saved, useViewer.getState()).renderQuality).toBe('ultra')
+    store.setRenderQuality('medium')
+    expect(useViewer.getState().renderQuality).toBe('medium')
+    // The lighting systems know three tiers.
+    expect(lightingQuality('ultra')).toBe('high')
+  })
+
+  test('Ultra survives preference reload and Auto returns to the detected tier', () => {
+    const store = useViewer.getState()
+    store.setDetectedRenderQuality('high')
+    store.setRenderQuality('ultra')
+    const { partialize, merge } = useViewer.persist.getOptions()
+    const saved = partialize!(useViewer.getState())
+    store.setRenderQuality('auto')
+    expect(useViewer.getState().renderQuality).toBe('high')
+    const restored = merge!(saved, useViewer.getState())
+    expect(restored.renderQualityChoice).toBe('ultra')
+    expect(restored.renderQuality).toBe('ultra')
   })
 })
 

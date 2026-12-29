@@ -45,9 +45,9 @@ test('the open side between two rooms of one space is no wall', () => {
 })
 
 describe('the light of a lamp on the wall it hangs from', () => {
-  const { ultraCloseLight, ultraNightGlow } = daylightUniforms
+  const { ultraCloseLight, ultraNightGlow, ultraLampMood } = daylightUniforms
   afterEach(() => {
-    for (const control of [ultraCloseLight, ultraNightGlow]) control.value = 0
+    for (const control of [ultraCloseLight, ultraNightGlow, ultraLampMood]) control.value = 0
   })
   const WALL = vec3(1, 0, 0)
   // A globe 10 cm off a tiled wall; `up` and `wall` place the lit point and the lamp's share.
@@ -102,6 +102,51 @@ describe('the light of a lamp on the wall it hangs from', () => {
     expect(above({ down: 0.55, wall: 1 })[0]).toBeCloseTo(0.61, 2)
     daylightUniforms.ultraCloseLight.value = 0
     expect(above({ down: 0, wall: 1 })[0]).toBeCloseTo(0.22, 10)
+  })
+
+  describe('burns brighter than white right behind the globe', () => {
+    const graze = (up: number, night: number, mood = 0, wall = 1) => {
+      ultraCloseLight.value = 1
+      ultraNightGlow.value = night
+      ultraLampMood.value = mood
+      return near({ up, wall })[1]!
+    }
+    /** What Ultra added before the glare, and still adds by day. */
+    const wash = (up: number) => {
+      const d2 = up * up + 0.01
+      return ((1 / Math.max(d2, 0.06) - 1 / Math.max(d2, 0.64)) * 0.12 * 0.1) / Math.sqrt(d2)
+    }
+
+    test('on an Ultra night, for as long as the lamps are lit to dazzle', () => {
+      for (const up of [-0.2, 0, 0.1, 0.2, 0.4]) {
+        expect(graze(up, 0)).toBeCloseTo(wash(up), 10)
+        expect(graze(up, 1, 1)).toBeCloseTo(wash(up), 10)
+      }
+      expect(graze(0.1, 1)).toBeGreaterThan(4.5 * wash(0.1))
+      expect(graze(0.1, 0.5) - wash(0.1)).toBeCloseTo((graze(0.1, 1) - wash(0.1)) / 2, 10)
+      expect(graze(0.1, 1, 0, 0)).toBe(0)
+      ultraCloseLight.value = 0
+      expect(near({ up: 0.1, wall: 1 })[1]).toBe(0)
+    })
+
+    test('and falls off steeply, to nothing 25 cm out', () => {
+      const glare = (up: number) => graze(up, 1) - wash(up)
+      expect(glare(0.1)).toBeGreaterThan(4.5 * glare(0.2))
+      for (const up of [0.25, 0.4, 0.8]) expect(glare(up)).toBeCloseTo(0, 10)
+    })
+
+    test('but not on the ceiling, however close the lamp hangs under it', () => {
+      const ceiling = cpuNode({ d: 'float' }, ({ d }) =>
+        vec3(lampGraze(d.mul(d), float(1), float(1), vec3(0, -1, 0))),
+      )
+      ultraCloseLight.value = 1
+      for (const d of [0.16, 0.25, 0.3, 0.42]) {
+        ultraNightGlow.value = 0
+        const [day] = ceiling({ d })
+        ultraNightGlow.value = 1
+        expect(ceiling({ d })[0]).toBe(day!)
+      }
+    })
   })
 
   test('has a soft limit of its own, hue kept', () => {

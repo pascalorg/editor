@@ -1,4 +1,5 @@
 import { type BatchedMesh, type Material, Matrix4, type Object3D } from 'three'
+import { hasWideUvSpan } from '../lib/materials/anti-tiling'
 import { type PageContents, stillFor } from './compiler/page-contents'
 import { classifyMaterial, getAttrSpecs, type MergeBucket } from './static-render-merge'
 import { nativeDrawCount } from './static-render-mesh-classify'
@@ -40,6 +41,7 @@ export function bucketOfPage(
       matrix,
       detNegative,
       sourceMesh: mesh,
+      spanned: mesh.geometry,
     })
   }
   return {
@@ -53,6 +55,7 @@ export function bucketOfPage(
     transversalRoot: null,
     clipped,
     interiorHeld: false,
+    wideUv: hasWideUvSpan(mesh.geometry, material),
     sources,
   }
 }

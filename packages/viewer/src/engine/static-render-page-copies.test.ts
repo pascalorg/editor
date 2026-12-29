@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Matrix4, type Mesh, MeshStandardMaterial, Raycaster, Vector3 } from 'three'
 import { onlyCullingHooks } from '../lib/layer-pass'
+import { hasWideUvSpan } from '../lib/materials/anti-tiling'
+import { markCatalogueFinish } from '../lib/materials/unpatterned-finish'
 import { compiledWorld } from './__tests__/compiled-world'
 import { closeWorlds } from './__tests__/transversal-world'
 import type { PartitionedSnapshot } from './static-render-slices'
@@ -78,6 +80,32 @@ describe('what a copy takes over from its page', () => {
       mesh.onBeforeRender(...(args as Parameters<Mesh['onBeforeRender']>))
       expect(t.look.core.polygonOffsetUnits).toBeLessThan(0)
     }
+  })
+
+  test('a texture that only repeats across a whole page is sampled as the page samples it', () => {
+    const t = compiledWorld()
+    const { face } = t.look
+    // Until its maps are there, any finish could still sample them stochastically.
+    face.userData.pendingTextures = 1
+    markCatalogueFinish(face, { id: 'concrete-plaster', picture: 'plaster.ktx2' })
+    if (face.map) face.map.userData.pascalTextureCacheKey = 'plaster.ktx2'
+    const walls = t.ids.flatMap((_, storey) => [0, 1, 2].map((slot) => t.wall(storey, slot)[0]!))
+    t.publish(
+      walls.map((wall, i) => ({
+        ...wall,
+        geometryHash: `offset:${i}`,
+        part: { ...wall.part, uvs: wall.part.uvs!.map((uv, at) => uv / 10 + (at % 2) * i) },
+      })),
+    )
+    const { copies, opaque } = t.settle()
+    expect(namesOf(opaque)).toEqual([])
+    const wide = ({ geometry }: Mesh) => hasWideUvSpan(geometry, face)
+    const pages = [...t.compiler.pages.values()].filter(({ mesh }) => mesh.material === face)
+    expect(pages.length).toBeGreaterThan(0)
+    expect(pages.every(({ mesh }) => wide(mesh))).toBe(true)
+    const faces = copies.filter(({ material }) => [material].flat().includes(face))
+    expect(faces.length).toBeGreaterThan(0)
+    expect(faces.every(wide)).toBe(true)
   })
 
   test('a part held at a mirrored pose is copied with the winding it is drawn with', () => {

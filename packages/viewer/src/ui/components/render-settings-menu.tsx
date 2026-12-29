@@ -4,8 +4,6 @@ import { type PascalI18n, usePascalI18n, useScene } from '@pascal-app/core'
 import {
   ArrowDownLeft,
   Check,
-  Cloud,
-  CloudSun,
   Gauge,
   LocateFixed,
   Moon,
@@ -16,20 +14,24 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { requestDeviceLocation, resolveLocation } from '../../lib/daylight/location'
-import type { Weather } from '../../lib/daylight/sky'
 import type { TimeOfDay } from '../../lib/daylight/solar'
-import useViewer, { type RenderQuality } from '../../store/use-viewer'
+import useViewer, {
+  provisionalRenderQuality,
+  type RenderQuality,
+  WEATHERS,
+} from '../../store/use-viewer'
+import { WEATHER_ICON, weatherName } from '../lib/weather'
 import {
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '../primitives/dropdown-menu'
-import { openSkyPanel, useSkyPanel, weatherIcon } from './sky-control'
+import { openSkyPanel, useSkyPanel } from './sky-control'
 
 /**
  * Render settings shared by every display dropdown:
- * - `QualityMenu` (both appearances): Low / Medium / High.
+ * - `QualityMenu` (both appearances): Low / Medium / High / Ultra.
  * - `DaylightMenu` (colored): time-of-day and weather presets, plus "Use my location" when the
  *   site has no geocoded point — or, while the sky chip is in the viewport, a row opening it.
  * - `EdgesToggleItem` (monochrome): ink edges on or off.
@@ -65,18 +67,6 @@ function timeOptions(i18n: PascalI18n) {
   ] as const satisfies readonly { id: TimeOfDay; icon: typeof Sun; name: string }[]
 }
 
-function weatherOptions(i18n: PascalI18n) {
-  return [
-    { id: 'clear', name: i18n._({ id: 'viewer.daylight.weather.clear', message: 'Clear' }) },
-    { id: 'fair', name: i18n._({ id: 'viewer.daylight.weather.fair', message: 'Fair' }) },
-    { id: 'cloudy', name: i18n._({ id: 'viewer.daylight.weather.cloudy', message: 'Cloudy' }) },
-    {
-      id: 'overcast',
-      name: i18n._({ id: 'viewer.daylight.weather.overcast', message: 'Overcast' }),
-    },
-  ] as const satisfies readonly { id: Weather; name: string }[]
-}
-
 function qualityOptions(i18n: PascalI18n) {
   return [
     {
@@ -103,6 +93,14 @@ function qualityOptions(i18n: PascalI18n) {
         message: 'Lighting-aware ambient occlusion and bloom',
       }),
     },
+    {
+      id: 'ultra',
+      name: i18n._({ id: 'viewer.daylight.quality.ultra', message: 'Ultra' }),
+      detail: i18n._({
+        id: 'viewer.daylight.quality.ultraDetail',
+        message: 'High lighting quality and sharper water reflections',
+      }),
+    },
   ] as const satisfies readonly { id: RenderQuality; name: string; detail: string }[]
 }
 
@@ -114,7 +112,9 @@ export function QualityMenu({
   const i18n = usePascalI18n()
   const quality = useViewer((s) => s.renderQuality)
   const choice = useViewer((s) => s.renderQualityChoice)
+  const autoTier = useViewer((s) => s.detectedRenderQuality ?? provisionalRenderQuality())
   const qualities = qualityOptions(i18n)
+  const autoQuality = qualities.find((o) => o.id === autoTier) ?? qualities[2]
   const active = qualities.find((o) => o.id === quality) ?? qualities[2]
   const autoName = i18n._({ id: 'viewer.daylight.quality.auto', message: 'Auto' })
   return (
@@ -134,7 +134,7 @@ export function QualityMenu({
               {i18n._({
                 id: 'viewer.daylight.quality.autoDetail',
                 message: 'Picked for this device: {tier}',
-                values: { tier: active.name },
+                values: { tier: autoQuality.name },
               })}
             </span>
           </div>
@@ -179,13 +179,11 @@ export function DaylightMenu({
   // The sky chip beside the compass carries time and weather wherever it is mounted.
   const skyChip = useSkyPanel((s) => s.hosts > 0)
   const times = timeOptions(i18n)
-  const weathers = weatherOptions(i18n)
   const activeTime = times.find((o) => o.id === timeOfDay) ?? times[2]
-  const activeWeather = weathers.find((o) => o.id === weather) ?? weathers[1]
+  const WeatherIcon = WEATHER_ICON[weather]
   const source = siteHasLocation ? 'site' : resolveLocation(null, deviceLocation).source
 
   if (skyChip) {
-    const WeatherIcon = weatherIcon(weather)
     return (
       <DropdownMenuItem onSelect={openSkyPanel}>
         <WeatherIcon className="h-4 w-4" />
@@ -252,18 +250,17 @@ export function DaylightMenu({
       </DropdownMenuSub>
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>
-          {weather === 'clear' ? <CloudSun className="h-4 w-4" /> : <Cloud className="h-4 w-4" />}
+          <WeatherIcon className="h-4 w-4" />
           <span>{i18n._({ id: 'viewer.daylight.weather.title', message: 'Weather' })}</span>
-          <span className="ml-auto text-muted-foreground text-xs">{activeWeather.name}</span>
+          <span className="ml-auto text-muted-foreground text-xs">
+            {weatherName(i18n, weather)}
+          </span>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className={subContentClassName}>
-          {weathers.map((option) => (
-            <DropdownMenuItem
-              key={option.id}
-              onSelect={() => useViewer.getState().setWeather(option.id)}
-            >
-              <span>{option.name}</span>
-              {weather === option.id ? <Check className="ml-auto h-4 w-4" /> : null}
+          {WEATHERS.map((id) => (
+            <DropdownMenuItem key={id} onSelect={() => useViewer.getState().setWeather(id)}>
+              <span>{weatherName(i18n, id)}</span>
+              {weather === id ? <Check className="ml-auto h-4 w-4" /> : null}
             </DropdownMenuItem>
           ))}
         </DropdownMenuSubContent>

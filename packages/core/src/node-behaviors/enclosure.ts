@@ -53,7 +53,8 @@ export const slabEncloses: EnclosesCapability = (node, nodes) => {
   const clear =
     slab.materialPreset === 'glass' ||
     slab.material?.preset === 'glass' ||
-    !!slab.material?.properties?.transparent
+    !!slab.material?.properties?.transparent ||
+    !!slab.material?.properties?.transmission
   const opacity = (slab.material?.properties as { opacity?: unknown } | undefined)?.opacity
   const plain =
     !clear &&

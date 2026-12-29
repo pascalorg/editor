@@ -12,6 +12,7 @@ import {
   StaticDrawUsage,
   UnsignedIntType,
 } from 'three'
+import { inheritUvSpan } from '../lib/materials/anti-tiling'
 import { bindSurfaceDepth } from '../lib/surface-depth'
 import type { MeshRange, PoolSource, RangedMesh } from './static-render-types'
 
@@ -48,6 +49,8 @@ export type MergeSource = {
   matrix: Matrix4
   detNegative: boolean
   sourceMesh?: Object3D
+  /** What its own draw reads the texture span from, when that is not `geometry`. */
+  spanned?: BufferGeometry
 }
 
 export type MergeBucket = {
@@ -61,6 +64,8 @@ export type MergeBucket = {
   transversalRoot: Object3D | null
   clipped: boolean
   interiorHeld: boolean
+  /** Every source spans enough texture repeats for stochastic sampling, or none does. */
+  wideUv: boolean
   sources: MergeSource[]
 }
 
@@ -336,6 +341,11 @@ export function buildMergedChunk(
     geo.setAttribute(spec.name, new BufferAttribute(outArrays.get(spec.name)!, spec.itemSize))
   }
   geo.setIndex(new BufferAttribute(indices, 1))
+  inheritUvSpan(
+    geo,
+    sources.map((src) => src.spanned ?? src.geometry),
+    bucket.material,
+  )
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
 

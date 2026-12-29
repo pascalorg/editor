@@ -13,14 +13,16 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   OrthographicCamera,
   PerspectiveCamera,
   Scene,
+  Texture,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
 } from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { MeshPhysicalNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import type { RenderCompiler } from '../engine/compiler/render-compiler'
 import { BATCHED_LAYER, OVERLAY_LAYER } from './layers'
 import { linkedVisualSources } from './linked-visual'
@@ -30,7 +32,9 @@ import {
   frustumPositions,
   lodTint,
   OptimizationDebugView,
+  shadingTint,
 } from './optimization-debug-view'
+import { applyPomFinish, clearPomFinish } from './pbr-pom'
 import { parseOptimizationView } from './perf-panel-store'
 import { hideFromScene } from './scene-visibility'
 
@@ -77,6 +81,24 @@ test('LOD follows published compiler page, Three level, proxy ancestors and link
   expect(lodTint(mesh, compiler)).toBe('proxy')
   mesh.userData.linkedTemplate = true
   expect(lodTint(mesh, compiler)).toBe('linked')
+})
+
+test('POM requires a live height binding, positive march scale and distance strictly below 15 m', () => {
+  const m = new MeshPhysicalNodeMaterial()
+  const height = new Texture()
+  m.normalMap = height
+  expect(shadingTint(m, 1)).toBe('standard')
+  applyPomFinish(m, height, 0, { keepGraphAtZero: true })
+  expect(shadingTint(m, 1)).toBe('standard')
+  applyPomFinish(m, height, 0.03)
+  expect(shadingTint(m, 14.999)).toBe('pom')
+  expect(shadingTint(m, 15)).toBe('standard')
+  m.userData.__pomPlaceholder = true
+  expect(shadingTint(m, 2)).toBe('standard')
+  clearPomFinish(m)
+  for (const key of ['clearcoat', 'iridescence', 'anisotropy', 'sheen']) {
+    expect(shadingTint(new MeshPhysicalMaterial({ [key]: 0.4 }), 40)).toBe('physical')
+  }
 })
 
 for (const system of [WebGLCoordinateSystem, WebGPUCoordinateSystem]) {

@@ -47,6 +47,7 @@ import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { releaseHeldShaderBuilds } from '../lib/held-shader-builds'
 import { InitialPresentation } from '../lib/initial-presentation'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
+import { FarPomController } from '../lib/pbr-pom-far'
 import { observePerfFrameSubmission, refreshPerfPendingWork } from '../lib/perf-pending-work'
 import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
 import { renderWithSceneMatrices } from '../lib/scene-matrices'
@@ -219,6 +220,7 @@ export class ViewerEngine implements ViewerEngineContract {
   readonly initialPresentation = new InitialPresentation()
   private firstDrawHolds = 0
   private readonly captureViews: ViewRequest[] = []
+  private readonly farPom = new FarPomController()
 
   get renderBundleStats(): RenderBundleStats {
     return (
@@ -1124,6 +1126,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.compiler.clear()
     this.stopTelemetryDelivery()
     this.perf.dispose()
+    this.farPom.dispose()
     for (const phase of ENGINE_FRAME_PHASES) {
       this.phaseListeners[phase].clear()
     }
@@ -1468,6 +1471,8 @@ export class ViewerEngine implements ViewerEngineContract {
         scene: this.scene,
         activeCamera: this.activeCamera,
         compiler: this.compiler,
+        farPom: this.farPom,
+        bundlesBypassed,
         customRenderPass: this.renderPass,
         resources,
         dt,

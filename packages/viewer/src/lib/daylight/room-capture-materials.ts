@@ -12,6 +12,8 @@ import {
 import { materialReference } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 
+import { isPomNode } from '../pbr-pom'
+
 type Surface = MeshPhysicalMaterial & Partial<MeshStandardNodeMaterial>
 
 // A probe cannot resolve individual ORM texels, but their average changes room
@@ -104,8 +106,8 @@ export class RoomCaptureMaterials {
     const { proxy } = entry
     // Relief below the probe footprint is unresolved. Use the same base map
     // without marching the viewer's parallax graph in every probe direction.
-    const opacityNode = source.opacityNode ?? null
-    const colorNode = source.colorNode ?? null
+    const opacityNode = isPomNode(source.opacityNode) ? null : (source.opacityNode ?? null)
+    const colorNode = isPomNode(source.colorNode) ? null : (source.colorNode ?? null)
     if (
       entry.version !== source.version ||
       proxy.map !== source.map ||

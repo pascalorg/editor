@@ -66,6 +66,7 @@ import { invalidateHistory } from '../lib/daylight/frame-history'
 import { IndirectAOScenePass } from '../lib/daylight/indirect-ao'
 import { setRingFadeTier } from '../lib/daylight/material-hooks'
 import { GRID_LAYER, OVERLAY_LAYER, SHADOW_ONLY_LAYER, ZONE_LAYER } from '../lib/layers'
+import { applyPomFinish } from '../lib/pbr-pom'
 import { applyRingDitherToMaterial } from '../lib/ring-dither-fade'
 import { fixture } from './__tests__/render-bundles-fixture'
 import { RenderBundles, registerBundleBlocker } from './render-bundles'
@@ -582,6 +583,39 @@ test('reject unsafe node surfaces and pending, video and render-target physical 
   expect(settle().native.map((mesh) => mesh.id)).toEqual(excluded.map((mesh) => mesh.id))
   target.dispose()
   video.dispose()
+})
+
+test('physical properties and POM uploads restart warmup without relying on material.version', () => {
+  const { meshes, settle, frame } = fixture()
+  const mat = new MeshPhysicalNodeMaterial({
+    map: new Texture(),
+    clearcoat: 0.4,
+    clearcoatMap: new Texture(),
+    specularIntensityMap: new Texture(),
+  })
+  meshes[0]!.material = mat
+  const height = new Texture()
+  expect(applyPomFinish(mat, height, 0.03)).toBe(true)
+  for (const change of [
+    () => mat.clearcoatNormalScale.y++,
+    () => mat.normalScale.x++,
+    () => mat.sheenColor.r++,
+    () => mat.iridescenceThicknessMaximum++,
+    () => mat.anisotropyRotation++,
+    () => mat.specularIntensityMap!.offset.y++,
+    () => mat.clearcoatMap!.dispose(),
+    () => mat.userData.__pomScale++,
+    () => {
+      height.needsUpdate = true
+    },
+  ]) {
+    const group = settle().group!
+    expect(group).toBeDefined()
+    const previous = group.version
+    change()
+    expect(frame().members).toHaveLength(0)
+    expect(group.version).toBeGreaterThan(previous)
+  }
 })
 
 test('High beauty uses its PassNode target and preserves an AO signature draw with or without MRT', () => {

@@ -58,6 +58,7 @@ import {
   ROUGH_LEVELS,
   reflectionKernel,
 } from './pmrem-kernels'
+import { ProbeFill } from './probe-fill'
 import {
   type RoomBakeBudget,
   RoomBakeView,
@@ -305,6 +306,7 @@ export class RoomProbeCapture {
   private revision = ''
   /** Brightness of the lamps in the captures, × display white. */
   private emitters = 0
+  private readonly fill = new ProbeFill()
   private rooms: Room[] | null = null
   private quiet = 0
   private probes: Probe[] | null = null
@@ -644,6 +646,11 @@ export class RoomProbeCapture {
       this.emitters = emitters
       this.invalidateRooms([...this.roomLayer.keys()])
     }
+    this.fill.update()
+    if (this.fill.easing) {
+      releaseCameraProbe(this.renderer, this)
+      this.restartCube()
+    }
     if (rooms.length && !rooms.some((room) => this.view.allows(room))) {
       this.promotionPending = false
       this.quiet = 0
@@ -654,7 +661,9 @@ export class RoomProbeCapture {
     if (!this.probes && !this.candidateByRoom.size) this.discover(rooms, offsets, shown)
     const cameraRoom = order?.[0]
     const initial = !!schedule && cameraRoom !== undefined && !this.publishedRooms.has(cameraRoom)
-    this.quiet = busy ? 0 : this.quiet + Math.min(dt, initial ? 0.125 : 0.1)
+    if (cameraRoom !== undefined && this.publishedRooms.has(cameraRoom))
+      if (this.fill.isStale(cameraRoom)) this.pendingRooms.add(cameraRoom)
+    this.quiet = busy || this.fill.easing ? 0 : this.quiet + Math.min(dt, initial ? 0.125 : 0.1)
     if (!canSubmit || this.quiet < QUIET_SECONDS) this.promotePriorityRooms(order, false)
     if (busy) {
       releaseCameraProbe(this.renderer, this)
@@ -729,6 +738,7 @@ export class RoomProbeCapture {
     const restoreLight = calibrateCaptureLight()
     // A reflection adds no diffuse light, so it shows the lamps and the walls as bright as they are.
     daylightUniforms.emitterDisplay.value = this.emitters
+    daylightUniforms.ultraRoomFill.value = this.fill.drawn
     setGpuCaptureActive(true)
     try {
       r.xr.enabled = false
@@ -832,6 +842,7 @@ export class RoomProbeCapture {
         this.filter(targetLayer)
         this.bindings.publish(probe.index, targetLayer, probe)
         this.publishedRooms.add(probe.index)
+        this.fill.record(probe.index)
         this.pendingRooms.delete(probe.index)
         schedule?.onPublish?.(probe.index)
         releaseCameraProbe(this.renderer, this)
@@ -886,7 +897,8 @@ export class RoomProbeCapture {
           this.view.allows(room),
       )
     }
-    if (this.promotionPending) return true
+    // The room of the camera is checked once its fill has settled, a frame after it last moved.
+    if (this.promotionPending || this.fill.easing) return true
     for (const index of this.pendingRooms) {
       if (this.candidateByRoom.has(index) && rooms[index] && this.view.allows(rooms[index]!))
         return true
