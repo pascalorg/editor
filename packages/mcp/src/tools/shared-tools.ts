@@ -24,23 +24,35 @@ import {
   type AgentToolAnnotations,
   type AgentToolContract,
   addCornerWindowTool,
+  addDormerOutput,
+  addDormerTool,
   addFenceTool,
   addHedgeTool,
   addLevelTool,
   addObjectTool,
   addPlantingTool,
   addRockTool,
+  addRoofElementOutput,
+  addRoofElementTool,
+  addShelfTool,
   addSiteSurfaceTool,
   addStepsTool,
   addTreeTool,
   addWallTool,
+  arrayNodesOutput,
+  arrayNodesTool,
   createRoofTool,
+  createRoomOutput,
+  createRoomsOutput,
+  createRoomsTool,
   createRoomTool,
   createStairTool,
   createUnitTool,
   type DesignBrief,
   deleteNodeTool,
   designBriefTool,
+  detachLevelInstanceTool,
+  dressRoomTool,
   duplicateLevelTool,
   duplicateNodeOutput,
   duplicateNodeTool,
@@ -53,10 +65,13 @@ import {
   getWallsTool,
   getZonesTool,
   isAgentRefusal,
+  lightingFactsTool,
   listLevelsTool,
   listUnitsTool,
   measureStairTool,
   mergeWindowsTool,
+  mirrorNodesOutput,
+  mirrorNodesTool,
   moveNodeOutput,
   moveNodeTool,
   moveRoofsToRoofLevelTool,
@@ -68,6 +83,8 @@ import {
   queryBimTool,
   ROOM_TOOL_CONTRACTS,
   refuse,
+  removeLevelTool,
+  reorderLevelTool,
   reviewOpeningsTool,
   runBatchTool,
   searchAssetsTool,
@@ -75,8 +92,10 @@ import {
   setCheckpointTool,
   setGroundLevelTool,
   setUnitMembersTool,
+  setWallTrimTool,
   setWallTypeTool,
   surfaceDescription,
+  updateNodeTool,
   validateDesignTool,
   verifySceneModelResult,
   verifySceneTool,
@@ -162,6 +181,12 @@ const achievedOutput = {
       updated: z.number(),
       deleted: z.record(z.string(), z.number()),
       unchanged: z.literal(true).optional(),
+      lost: z
+        .object({
+          lights: z.object({ before: z.number(), after: z.number() }).optional(),
+          switchedOff: z.array(z.string()).optional(),
+        })
+        .optional(),
     })
     .optional(),
 }
@@ -280,6 +305,10 @@ const SHARED_TOOLS: SharedTool[] = [
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     outputSchema: {
       ...levelRoleOutput,
+      instanceOf: jsonObject.optional(),
+      prototypeLevelId: z.string().optional(),
+      linkedInstanceCount: z.number().optional(),
+      linkedNote: z.string().optional(),
       counts: jsonObject,
       walls: z.array(jsonObject),
       zones: z.array(jsonObject),
@@ -314,6 +343,11 @@ const SHARED_TOOLS: SharedTool[] = [
     annotations: ADDITIVE_TOOL_ANNOTATIONS,
     outputSchema: {
       newLevelId: z.string(),
+      createdLevelIds: z.array(z.string()).optional(),
+      prototypeLevelId: z.string().optional(),
+      mode: z.enum(['copy', 'linked']).optional(),
+      count: z.number().int().optional(),
+      topElevationM: z.number().optional(),
       name: z.string().optional(),
       floorIndex: z.number(),
       shiftedLevelIds: z.array(z.string()),
@@ -322,6 +356,25 @@ const SHARED_TOOLS: SharedTool[] = [
       newNodeIds: z.array(z.string()),
       // A floor copy is hundreds of ids: the result lists 40 and counts the rest.
       newNodeIdsOmitted: z.number().optional(),
+      ...achievedOutput,
+      ...liveSyncOutput,
+    },
+  },
+  {
+    contract: detachLevelInstanceTool,
+    operation: AGENT_OPERATIONS.detach_level_instance,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: {
+      ok: z.literal(true),
+      levelId: z.string(),
+      detachedFromPrototypeId: z.string(),
+      rotationDeg: z.number(),
+      mirrorAxis: z.enum(['none', 'x', 'z']),
+      created: z.record(z.string(), z.number()),
+      totalCreated: z.number().int(),
+      newNodeIds: z.array(z.string()),
+      newNodeIdsOmitted: z.number().optional(),
+      message: z.string(),
       ...achievedOutput,
       ...liveSyncOutput,
     },
@@ -388,6 +441,7 @@ const SHARED_TOOLS: SharedTool[] = [
       hasIssues: z.boolean(),
       checkpoints: z.array(z.string()).optional(),
       since: jsonObject.optional(),
+      geometryBudget: jsonObject.optional(),
       authoredObjects: z
         .array(
           z.object({
@@ -420,6 +474,34 @@ const SHARED_TOOLS: SharedTool[] = [
     contract: setWallTypeTool,
     operation: AGENT_OPERATIONS.set_wall_type,
     annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: dressRoomTool,
+    operation: AGENT_OPERATIONS.dress_room,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: {
+      ok: z.literal(true),
+      written: z.boolean(),
+      rooms: z.array(jsonObject),
+      conflicts: z.array(jsonObject),
+      skipped: z.array(jsonObject).optional(),
+      note: z.string().optional(),
+      ...achievedOutput,
+      ...liveSyncOutput,
+    },
+  },
+  {
+    contract: setWallTrimTool,
+    operation: AGENT_OPERATIONS.set_wall_trim,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: {
+      ok: z.literal(true),
+      kind: z.enum(['skirting', 'crown', 'chairRail']),
+      walls: z.array(jsonObject),
+      note: z.string().optional(),
+      ...achievedOutput,
+      ...liveSyncOutput,
+    },
   },
   {
     contract: addFenceTool,
@@ -472,6 +554,26 @@ const SHARED_TOOLS: SharedTool[] = [
     annotations: ADDITIVE_TOOL_ANNOTATIONS,
   },
   {
+    contract: removeLevelTool,
+    operation: AGENT_OPERATIONS.remove_level,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: reorderLevelTool,
+    operation: AGENT_OPERATIONS.reorder_level,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: addShelfTool,
+    operation: AGENT_OPERATIONS.add_shelf,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: updateNodeTool,
+    operation: AGENT_OPERATIONS.update_node,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+  },
+  {
     contract: createStairTool,
     operation: AGENT_OPERATIONS.create_stair,
     annotations: ADDITIVE_TOOL_ANNOTATIONS,
@@ -480,6 +582,18 @@ const SHARED_TOOLS: SharedTool[] = [
     contract: createRoofTool,
     operation: AGENT_OPERATIONS.create_roof,
     annotations: ADDITIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: addRoofElementTool,
+    operation: AGENT_OPERATIONS.add_roof_element,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+    outputSchema: addRoofElementOutput,
+  },
+  {
+    contract: addDormerTool,
+    operation: AGENT_OPERATIONS.add_dormer,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+    outputSchema: addDormerOutput,
   },
   {
     contract: moveRoofsToRoofLevelTool,
@@ -510,35 +624,28 @@ const SHARED_TOOLS: SharedTool[] = [
     outputSchema: { ...duplicateNodeOutput, ...liveSyncOutput },
   },
   {
+    contract: mirrorNodesTool,
+    operation: AGENT_OPERATIONS.mirror_nodes,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...mirrorNodesOutput, ...liveSyncOutput },
+  },
+  {
+    contract: arrayNodesTool,
+    operation: AGENT_OPERATIONS.array_nodes,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...arrayNodesOutput, ...liveSyncOutput },
+  },
+  {
     contract: createRoomTool,
     operation: AGENT_OPERATIONS.create_room,
     annotations: ADDITIVE_TOOL_ANNOTATIONS,
-    outputSchema: {
-      ok: z.literal(true),
-      zoneId: z.string(),
-      // The floor plate and the ceiling the host derived; null where it derives none (a terrace).
-      slabId: z.string().nullable(),
-      ceilingId: z.string().nullable(),
-      // One per polygon edge; null where no wall runs along it.
-      wallIds: z.array(z.string().nullable()),
-      reusedWalls: z.number(),
-      areaSqMeters: z.number(),
-      doorIds: z.array(z.string()),
-      windowIds: z.array(z.string()),
-      skippedOpenings: z
-        .array(
-          z.object({
-            kind: z.enum(['door', 'window']),
-            index: z.number(),
-            code: z.string(),
-            message: z.string(),
-          }),
-        )
-        .optional(),
-      message: z.string(),
-      ...achievedOutput,
-      ...liveSyncOutput,
-    },
+    outputSchema: { ...createRoomOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: createRoomsTool,
+    operation: AGENT_OPERATIONS.create_rooms,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...createRoomsOutput, ...achievedOutput, ...liveSyncOutput },
   },
   {
     contract: furnishRoomTool,
@@ -592,6 +699,11 @@ const SHARED_TOOLS: SharedTool[] = [
   {
     contract: getSiteTool,
     operation: AGENT_OPERATIONS.get_site,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: lightingFactsTool,
+    operation: AGENT_OPERATIONS.lighting_facts,
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
@@ -855,14 +967,16 @@ export function registerOperationTool(
       // let technical equipment and plants through; a batch's calls are checked one by one. Any
       // other refused call reads nothing of the library.
       const designBrief = briefInForce(bridge)
+      const allowedTransversals = bridge.allowedTransversals?.()
       const gateRead =
         designBrief?.source === 'open'
           ? await readCatalog(before, tool.contract.name, input, catalog)
           : undefined
-      if (designBrief !== undefined) {
-        const refusal = furnishingRefusal(tool.contract.name, input, designBrief, {
+      if (designBrief !== undefined || allowedTransversals !== undefined) {
+        const refusal = furnishingRefusal(tool.contract.name, input, designBrief ?? null, {
           session: bridge.agentSession?.read(),
           catalog: gateRead?.catalog,
+          allowedTransversals,
         })
         if (refusal) {
           // A refusal can ask the session to remember what it refused (a catalog piece under an open source).
@@ -888,6 +1002,7 @@ export function registerOperationTool(
         ...(bridge.nodeSchema && { nodeSchema: (kind: string) => bridge.nodeSchema!(kind) }),
         session: bridge.agentSession?.read(),
         ...(designBrief !== undefined && { designBrief }),
+        ...(allowedTransversals !== undefined && { allowedTransversals }),
         // What the call reads of the library: all of a list, or what it names of a source.
         ...(gateRead ?? (await readCatalog(before, tool.contract.name, input, catalog))),
         ...(batchesObjects && {
@@ -895,6 +1010,7 @@ export function registerOperationTool(
             input.calls as { tool?: unknown; input?: unknown }[],
             hosts.buildObject ?? refuseScripts,
             designBrief,
+            allowedTransversals,
           ),
         }),
       }

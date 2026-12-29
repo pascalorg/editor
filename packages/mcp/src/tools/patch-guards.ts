@@ -15,8 +15,13 @@ import {
   scriptedFieldRefusal,
   unknownMaterialPresetRefusal,
 } from '@pascal-app/core/agent-operations'
-import { isAgentRefusal } from '@pascal-app/core/agent-tools'
-import { type AnyNode, type AnyNodeId, parseNode } from '@pascal-app/core/schema'
+import { type Guard, isAgentRefusal } from '@pascal-app/core/agent-tools'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  parseNode,
+  type SceneMaterial,
+} from '@pascal-app/core/schema'
 import { coreNodeKinds, parseRegisteredNode } from '../bridge/parse-registered-node'
 import type { Patch } from '../bridge/scene-bridge'
 
@@ -33,6 +38,7 @@ export type PatchRefusalCode =
   | 'unknown_material'
   | 'field_required'
   | 'shadowed_field'
+  | 'material_class_mismatch'
   // The roof-level rule (seatWrittenRoofs).
   | 'roof_level'
   | 'roof_level_holds_storey'
@@ -59,7 +65,17 @@ export type LawnPatchFacts = LawnFacts & { lawnId: string }
 export type PatchGuard = {
   name: string
   order: number
-  run(patches: Patch[], nodes: Readonly<Record<string, AnyNode>>): string[] | void
+  run(
+    patches: Patch[],
+    nodes: Readonly<Record<string, AnyNode>>,
+    call: PatchGuardCall,
+  ): string[] | void
+}
+
+/** What a guard knows beyond the patch: the scene's materials, and the refusals the caller means. */
+export type PatchGuardCall = {
+  materials?: Readonly<Record<string, SceneMaterial>>
+  acknowledge?: readonly Guard[]
 }
 
 const guards: PatchGuard[] = []
@@ -76,9 +92,10 @@ export function registerPatchGuard(guard: PatchGuard) {
 export function runPatchGuards(
   patches: Patch[],
   nodes: Readonly<Record<string, AnyNode>>,
+  call: PatchGuardCall = {},
 ): string[] {
   return guards.flatMap((guard) => {
-    const notes = guard.run(patches, nodes)
+    const notes = guard.run(patches, nodes, call)
     return Array.isArray(notes) ? notes : []
   })
 }

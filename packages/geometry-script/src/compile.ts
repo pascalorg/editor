@@ -32,8 +32,8 @@ import {
   prepareAssetPipeline,
 } from './asset-compiler-pipeline'
 import {
+  assertDrawable,
   authoredTierSlots,
-  hasFiniteMeshData,
   isFiniteAttribute,
   isolateProxy,
 } from './authored-proxy'
@@ -53,6 +53,7 @@ import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
 import { dropUndrawnInstances } from './instances'
+import { LodRejection } from './lod-rejection'
 import { createOpticalMaterial, OPTICAL_PBR_PRESETS, opticalPreset } from './optical-presets'
 import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
@@ -987,6 +988,9 @@ function sampleTransformClips(root: THREE.Object3D, clips: THREE.AnimationClip[]
   return sampled
 }
 
+const boxText = ({ min, max }: THREE.Box3) =>
+  `${[min, max].map((p) => `[${p.toArray().map((v) => v.toFixed(2))}]`).join(' to ')}`
+
 /** Outlines keep at most this many corners; a 64-sided circle reads the same with 16. */
 const MAX_OUTLINE_POINTS = 16
 
@@ -1186,6 +1190,7 @@ export async function finishBuild({
     for (const level of [1, 2] as const) {
       try {
         const isolated = isolateProxy(await buildLod(level), canonicalObjects)
+        // Answering nothing leaves the tier to Pascal.
         if (!isolated) continue
         // The same steps as the base, in its order. The group stands in for the base's root: a
         // tier that is itself one mesh can then be expanded, or dropped by the cut.
@@ -1193,9 +1198,12 @@ export async function finishBuild({
         if (!inputs) proxy.position.sub(originFor(box, mount))
         proxy.updateWorldMatrix(true, true)
         const authored = visibleMeshes(proxy, true) as THREE.InstancedMesh[]
-        if (!authored.length || !authored.every(hasFiniteMeshData)) continue
+        assertDrawable(authored)
         const copies = authored.reduce((n, mesh) => n + (mesh.isInstancedMesh ? mesh.count : 0), 0)
-        if (copies > GEOMETRY_SCRIPT_LIMITS.instances) continue
+        if (copies > GEOMETRY_SCRIPT_LIMITS.instances)
+          throw new LodRejection(
+            `it has ${copies} instances, over the ${GEOMETRY_SCRIPT_LIMITS.instances} limit`,
+          )
         // A far tier is one draw, so copies that need UVs made for their own scale share a mesh.
         const flat =
           region ||
@@ -1207,13 +1215,15 @@ export async function finishBuild({
         if (region) cutToRegion(visibleMeshes(proxy), region, box)
         bakeBackFaces(proxy)
         const limits = readConventions(proxy)
-        if (
-          limits.triangles > GEOMETRY_SCRIPT_LIMITS.triangles ||
-          limits.drawnTriangles > GEOMETRY_SCRIPT_LIMITS.drawnTriangles ||
-          limits.materialCount > GEOMETRY_SCRIPT_LIMITS.materials ||
-          limits.lights.length
-        )
-          continue
+        for (const [name, value, limit] of [
+          ['instances', limits.instances, GEOMETRY_SCRIPT_LIMITS.instances],
+          ['stored triangles', limits.triangles, GEOMETRY_SCRIPT_LIMITS.triangles],
+          ['drawn triangles', limits.drawnTriangles, GEOMETRY_SCRIPT_LIMITS.drawnTriangles],
+          ['materials', limits.materialCount, GEOMETRY_SCRIPT_LIMITS.materials],
+          ['lights', limits.lights.length, 0],
+        ] as const)
+          if (value > limit)
+            throw new LodRejection(`it has ${value} ${name}, over the ${limit} limit`)
         passes.heal(proxy)
         if (flat) mergeByPartAndMaterial(proxy, new Set())
         weldVertices(proxy)
@@ -1225,12 +1235,14 @@ export async function finishBuild({
           b.min.distanceTo(bounds.min) > tolerance ||
           b.max.distanceTo(bounds.max) > tolerance
         )
-          continue
+          throw new LodRejection(
+            `its bounds must match LOD0's within ${tolerance.toFixed(3)} m (LOD0 ${boxText(bounds)}, proxy ${boxText(b)})`,
+          )
         const slots = authoredTierSlots(visibleMeshes(proxy, true), level, canonical)
-        if (!slots) continue
         candidates[level - 1] = { root: proxy, slots }
-      } catch {
-        /* Invalid authored proxies fall back to the automatic tier. */
+      } catch (error) {
+        // Invalid authored proxies fall back to the automatic tier, and say why.
+        passes.rejectLod(level, error)
       }
     }
   }

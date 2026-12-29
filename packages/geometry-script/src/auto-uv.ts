@@ -276,3 +276,158 @@ export function runAutoUvPass(
   }
   return report
 }
+
+export type UvStretchDiagnostic = {
+  severity: 'warning'
+  code: 'uv_stretch'
+  /** The mesh of the slot with the most stretched area. */
+  meshName: string
+  slot?: string
+  /** Meshes of the slot past the threshold. */
+  meshes: number
+  /** Area-weighted mean and worst density ratio of the stretched triangles of `meshName`. */
+  ratio: number
+  maxAnisotropy: number
+  stretchedAreaM2: number
+  areaM2: number
+  message: string
+}
+
+/** Past this ratio between the two texture axes a square motif reads as squashed. */
+const STRETCH_RATIO = 2
+/** An exact 2:1 mapping is accepted: float32 coordinates land on either side of it. */
+const STRETCH_EPSILON = 1e-3
+const STRETCH_MIN_SHARE = 0.15
+const STRETCH_MIN_AREA_M2 = 0.25
+/** Smaller triangles are slivers: their ratio is rounding noise (m²). */
+const SLIVER_M2 = 1e-7
+/** Copies of an InstancedMesh read, evenly spread: each may have its own scale. */
+const STRETCH_INSTANCES = 16
+
+/** What one repeat of the slot's own texture covers, in texels; a paint applied later is taken as square. */
+function textureAspect(material: THREE.Material | undefined) {
+  const m = material as THREE.MeshStandardMaterial | undefined
+  const texture = m?.map ?? m?.emissiveMap ?? m?.normalMap ?? m?.roughnessMap
+  if (!texture) return { channel: 'uv', repeat: 1, texels: 1 }
+  const { width, height } = (texture.image ?? {}) as { width?: number; height?: number }
+  const repeat = Math.abs(texture.repeat.x / texture.repeat.y)
+  return {
+    channel: texture.channel ? `uv${texture.channel}` : 'uv',
+    repeat: Number.isFinite(repeat) && repeat > 0 ? repeat : 1,
+    texels: width && height ? width / height : 1,
+  }
+}
+
+function meshStretch(
+  mesh: THREE.Mesh,
+  material: THREE.Material | undefined,
+  ranges: [number, number][],
+) {
+  const { geometry } = mesh
+  const { channel, repeat, texels } = textureAspect(material)
+  const pos = geometry.getAttribute('position')
+  const uv = geometry.getAttribute(channel)
+  const total = { area: 0, stretched: 0, weighted: 0, worst: 0 }
+  if (!pos || uv?.itemSize !== 2 || uv.count !== pos.count) return total
+  const instanced = mesh as THREE.InstancedMesh
+  const copies = instanced.isInstancedMesh ? instanced.count : 1
+  const samples = Math.min(copies, STRETCH_INSTANCES)
+  const transform = new THREE.Matrix4()
+  const linear = new THREE.Matrix3()
+  const [a, e1, e2, u, v] = Array.from({ length: 5 }, () => new THREE.Vector3()) as [
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+  ]
+  const { index } = geometry
+  for (let s = 0; s < samples; s++) {
+    if (instanced.isInstancedMesh) {
+      instanced.getMatrixAt(Math.floor((s * copies) / samples), transform)
+      transform.premultiply(mesh.matrixWorld)
+    } else transform.copy(mesh.matrixWorld)
+    linear.setFromMatrix4(transform)
+    for (const [start, end] of ranges) {
+      for (let i = start; i + 2 < end; i += 3) {
+        const ia = index?.getX(i) ?? i
+        const ib = index?.getX(i + 1) ?? i + 1
+        const ic = index?.getX(i + 2) ?? i + 2
+        a.fromBufferAttribute(pos, ia)
+        e1.fromBufferAttribute(pos, ib).sub(a).applyMatrix3(linear)
+        e2.fromBufferAttribute(pos, ic).sub(a).applyMatrix3(linear)
+        const area = u.crossVectors(e1, e2).length() / 2
+        if (!(area > SLIVER_M2)) continue
+        const du1 = uv.getX(ib) - uv.getX(ia)
+        const du2 = uv.getX(ic) - uv.getX(ia)
+        const dv1 = uv.getY(ib) - uv.getY(ia)
+        const dv2 = uv.getY(ic) - uv.getY(ia)
+        if (!(Math.abs(du1 * dv2 - du2 * dv1) > 1e-12)) continue
+        // The lengths of the surface gradients of u and v, both times twice the area.
+        const uPerM = u.copy(e2).multiplyScalar(du1).addScaledVector(e1, -du2).length()
+        const vPerM = v.copy(e2).multiplyScalar(dv1).addScaledVector(e1, -dv2).length()
+        const mapped = (uPerM / vPerM) * repeat
+        const texel = mapped * texels
+        // A picture mapped at its own proportions is right, and so is a gradient strip on a square.
+        const ratio = Math.min(Math.max(mapped, 1 / mapped), Math.max(texel, 1 / texel))
+        const covered = (area * copies) / samples
+        total.area += covered
+        if (!(ratio > STRETCH_RATIO + STRETCH_EPSILON)) continue
+        total.stretched += covered
+        total.weighted += covered * ratio
+        total.worst = Math.max(total.worst, ratio)
+      }
+    }
+  }
+  return total
+}
+
+/**
+ * The slots whose texture coordinates squash a texture: over a large enough share of a mesh, one
+ * texture axis is more than twice as dense, per metre of the built surface, as the other. One
+ * finding per slot, on the mesh where it covers the most.
+ */
+export function uvStretchDiagnostics(root: THREE.Object3D): UvStretchDiagnostic[] {
+  const found = new Map<string, UvStretchDiagnostic>()
+  for (const mesh of assetMeshes(root, { includeHidden: true })) {
+    const { geometry, material } = mesh
+    const count = geometry.index?.count ?? geometry.getAttribute('position')?.count ?? 0
+    const first = geometry.drawRange.start
+    const last = Math.min(count, first + geometry.drawRange.count)
+    const materials = Array.isArray(material) ? material : [material]
+    for (const [slotIndex, slotMaterial] of materials.entries()) {
+      const ranges: [number, number][] = Array.isArray(material)
+        ? geometry.groups
+            .filter((group) => (group.materialIndex ?? 0) === slotIndex)
+            .map((group) => [
+              Math.max(first, group.start),
+              Math.min(last, group.start + group.count),
+            ])
+        : [[first, last]]
+      const { area, stretched, weighted, worst } = meshStretch(mesh, slotMaterial, ranges)
+      if (stretched < STRETCH_MIN_AREA_M2 || stretched < STRETCH_MIN_SHARE * area) continue
+      const slot = slotMaterial?.name.replace(/^slot_/, '') || undefined
+      const previous = found.get(slot ?? '')
+      if (previous && previous.stretchedAreaM2 >= stretched) {
+        previous.meshes++
+        continue
+      }
+      const ratio = weighted / stretched
+      const round = (value: number) => Math.round(value * 100) / 100
+      const where = `${mesh.name ? `Mesh "${mesh.name}"` : 'An unnamed mesh'}${slot ? ` (slot "${slot}")` : ''}`
+      found.set(slot ?? '', {
+        severity: 'warning',
+        code: 'uv_stretch',
+        meshName: mesh.name,
+        ...(slot && { slot }),
+        meshes: (previous?.meshes ?? 0) + 1,
+        ratio: round(ratio),
+        maxAnisotropy: round(worst),
+        stretchedAreaM2: round(stretched),
+        areaM2: round(area),
+        message: `${where} stretches a texture ${round(ratio)}:1 over ${round(stretched)} of its ${round(area)} m². Author world-scale metric UVs matching the face aspect ratio (u and v in metres along the face, divided by one tile size), or delete the uv attribute and Pascal writes metric UVs.`,
+      })
+    }
+  }
+  return [...found.values()]
+}

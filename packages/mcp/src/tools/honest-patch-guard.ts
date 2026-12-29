@@ -2,14 +2,23 @@ import { honestNodePatch } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { AnyNode } from '@pascal-app/core/schema'
 import type { Patch } from '../bridge/scene-bridge'
-import { type PatchRefusalCode, PatchRefusedError, registerPatchGuard } from './patch-guards'
+import {
+  type PatchGuardCall,
+  type PatchRefusalCode,
+  PatchRefusedError,
+  registerPatchGuard,
+} from './patch-guards'
 
 /**
  * Each update checked to do what it says, in the batch's order (a node an earlier op created is
  * the one updated): a field the node would drop, a material the library lacks or a field a set
  * one hides is refused, naming it; `null` clears. The cleaned data is what is written.
  */
-function honestUpdates(patches: Patch[], scene: Readonly<Record<string, AnyNode>>) {
+function honestUpdates(
+  patches: Patch[],
+  scene: Readonly<Record<string, AnyNode>>,
+  call: PatchGuardCall,
+) {
   // The batch over the scene, read id by id.
   const written = new Map<string, AnyNode | undefined>()
   for (const [index, patch] of patches.entries()) {
@@ -29,6 +38,7 @@ function honestUpdates(patches: Patch[], scene: Readonly<Record<string, AnyNode>
         patch.data = honestNodePatch(
           current,
           patch.data as Record<string, unknown>,
+          call,
         ) as Partial<AnyNode>
       } catch (error) {
         if (!isAgentRefusal(error)) throw error
