@@ -25,6 +25,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   type Object3D,
+  PerspectiveCamera,
   PlaneGeometry,
   Vector3,
 } from 'three'
@@ -103,6 +104,7 @@ async function openCompiled(mounted?: ReactNode) {
   const engine = {
     compiler,
     compiledRoot,
+    camera: new PerspectiveCamera(),
     requestFrame() {},
     onFrame: () => () => {},
     invalidateShadows() {},

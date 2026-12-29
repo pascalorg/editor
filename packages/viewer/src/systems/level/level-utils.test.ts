@@ -1,5 +1,16 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveLevelVisibility, slideLevelY } from './level-utils'
+import {
+  BuildingNode,
+  getLevelElevations,
+  ItemNode,
+  LevelNode,
+  SiteNode,
+  sceneRegistry,
+} from '@pascal-app/core'
+import { BoxGeometry, Group, Mesh } from 'three'
+import { SCENE_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
+import { hideFromScene, showInScene } from '../../lib/scene-visibility'
+import { resolveLevelVisibility, StoreyPresentation, slideLevelY } from './level-utils'
 
 const decide = (
   overrides: Partial<Parameters<typeof resolveLevelVisibility>[0]> = {},
@@ -122,4 +133,65 @@ describe('resolveLevelVisibility', () => {
       shadowOnly: false,
     })
   })
+})
+
+test('site-hosted canopy uses the building datum and preserves isolation, reveal and roof overlap', () => {
+  const site = SiteNode.parse({})
+  const building = BuildingNode.parse({ parentId: site.id, position: [0, 12, 0] })
+  const ground = LevelNode.parse({ parentId: building.id, height: 4, level: 0 })
+  const upper = LevelNode.parse({ parentId: building.id, height: 4, level: 1 })
+  const roof = LevelNode.parse({
+    parentId: building.id,
+    height: 1,
+    level: 2,
+    metadata: { role: 'roof' },
+    baseElevation: -1,
+  })
+  building.children = [ground.id, upper.id, roof.id]
+  const shell = ItemNode.parse({
+    parentId: site.id,
+    transversal: 'envelope',
+    asset: {
+      id: 'skin',
+      name: 'Skin',
+      category: 'object',
+      src: '/skin.glb',
+      thumbnail: '',
+      dimensions: [2, 12, 2],
+    },
+  })
+  const nodes = Object.fromEntries(
+    [site, building, ground, upper, roof, shell].map((n) => [n.id, n]),
+  )
+  const elevations = getLevelElevations(nodes)
+  const root = new Group()
+  const source = new Mesh(new BoxGeometry(2, 12, 2))
+  source.castShadow = true
+  root.position.y = 18
+  root.add(source)
+  sceneRegistry.nodes.set(shell.id, root)
+  sceneRegistry.byType.item!.add(shell.id)
+  const display = new StoreyPresentation()
+  const solo = { levelMode: 'solo' as const, selectedLevelId: roof.id, hideAbove: false }
+  const drawn = () =>
+    source.children.filter((c) => c.layers.isEnabled(SCENE_LAYER)).map((c) => c.userData.storeyId)
+  try {
+    hideFromScene(source, 'isolated')
+    display.update(nodes, elevations, solo, [])
+    expect(drawn()).toEqual([])
+    root.traverse((obj) => showInScene(obj, 'isolated'))
+    expect(drawn()).toEqual([upper.id, roof.id])
+    expect(source.children[0]!.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(true)
+    display.update(nodes, elevations, solo, [ground.id])
+    expect(drawn()).toEqual([ground.id, upper.id, roof.id])
+    display.update(nodes, elevations, { ...solo, selectedLevelId: upper.id }, [])
+    expect(drawn()).toEqual([upper.id, upper.id])
+    display.update(nodes, elevations, { ...solo, hideAbove: true, levelMode: 'stacked' }, [])
+    expect(drawn()).toEqual([ground.id, upper.id, upper.id, roof.id])
+  } finally {
+    display.dispose()
+    sceneRegistry.nodes.delete(shell.id)
+    sceneRegistry.byType.item!.delete(shell.id)
+  }
+  expect(source.layers.mask).toBe(1)
 })

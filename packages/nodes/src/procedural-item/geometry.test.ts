@@ -11,7 +11,7 @@ import {
   shelfRecipe,
   validateDesign,
 } from '@pascal-app/core/procedural-items'
-import { Vector3 } from 'three'
+import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import cabinetJson from '../../../core/src/procedural-items/__fixtures__/cabinet_two_doors_drawer.json'
 import ceilingFanJson from '../../../core/src/procedural-items/__fixtures__/ceiling_fan.json'
 import chandelierJson from '../../../core/src/procedural-items/__fixtures__/chandelier_six_arms.json'
@@ -659,6 +659,68 @@ test('validateDesign reports the triangles and draw groups this builder produces
     for (const batch of built.batches) {
       batch.motionGeometry?.dispose()
       batch.geometry.dispose()
+    }
+  }
+})
+
+test('procedural tiers share leases across resolved defaults and reduce detail', () => {
+  const node = ProceduralItemNode.parse({ recipe: parseRecipe(deskJson) })
+  const leases = ([0, 1, 2] as const).map((t) => acquireProceduralGeometry(node, t))
+  const same = acquireProceduralGeometry(
+    {
+      ...node,
+      parameters: Object.fromEntries(node.recipe.parameters.map((p) => [p.id, p.default])),
+    },
+    1,
+  )
+  try {
+    expect(same.value).toBe(leases[1]!.value)
+    expect(leases[2]!.value.triangles).toBeLessThan(leases[1]!.value.triangles)
+    expect(leases[1]!.value.triangles).toBeLessThan(leases[0]!.value.triangles)
+    expect(leases[2]!.value.evaluation.min).toEqual(leases[0]!.value.evaluation.min)
+  } finally {
+    same.release()
+    for (const lease of leases) lease.release()
+  }
+})
+
+test('static multi-slot procedural recipes collapse tier 2 to 1 batch and <= 48 triangles while preserving shelf openings', () => {
+  for (const recipe of [shelfRecipe, bedRecipe]) {
+    const node = ProceduralItemNode.parse({ recipe })
+    const lod0 = buildProceduralGeometry(node, 0)
+    const lod2 = buildProceduralGeometry(node, 2)
+    try {
+      expect(lod2.batches).toHaveLength(1)
+      expect(lod2.triangles).toBeLessThanOrEqual(48)
+      const box = lod2.batches[0]!.geometry.boundingBox!
+      expect(box.min.distanceTo(new Vector3(...lod0.evaluation.min))).toBeLessThan(0.01)
+      expect(box.max.distanceTo(new Vector3(...lod0.evaluation.max))).toBeLessThan(0.01)
+      if (recipe === shelfRecipe) {
+        const lod0Meshes = lod0.batches.map(
+          (b) => new Mesh(b.geometry, new MeshBasicMaterial({ side: DoubleSide })),
+        )
+        const lod2Mesh = new Mesh(
+          lod2.batches[0]!.geometry,
+          new MeshBasicMaterial({ side: DoubleSide }),
+        )
+        for (const y of [0.2, 0.45, 0.9, 1.5]) {
+          const ray = new Raycaster(new Vector3(0, y, 2), new Vector3(0, 0, -1))
+          const hits0 = lod0Meshes.flatMap((m) => ray.intersectObject(m, false))
+          const hits2 = ray.intersectObject(lod2Mesh, false)
+          expect(hits0.length).toBeGreaterThan(0)
+          expect(hits2.length).toBeGreaterThan(0)
+          expect(hits0[0]!.point.z).toBeLessThan(-0.15)
+          expect(hits2[0]!.point.z).toBeLessThan(-0.15)
+        }
+        for (const m of [...lod0Meshes, lod2Mesh]) m.material.dispose()
+      }
+    } finally {
+      for (const built of [lod0, lod2]) {
+        for (const batch of [...built.batches, ...(built.rest ?? [])]) {
+          batch.geometry.dispose()
+          batch.motionGeometry?.dispose()
+        }
+      }
     }
   }
 })

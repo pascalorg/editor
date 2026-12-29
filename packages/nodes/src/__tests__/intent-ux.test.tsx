@@ -78,11 +78,12 @@ import { act as r3fAct, create as r3fCreate } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { type BatchedMesh, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three'
 import { z } from 'zod'
 import { createDragSession } from '../../../editor/src/lib/drag-session'
 import { elementHandles } from '../element/target'
 import { builtinPlugin } from '../index'
+import { drawnBox, drawnNodeIds } from '../shared/node-batch/__fixtures__/drawn-rows'
 import {
   resetNodeBatchState,
   runBatchFrame,
@@ -752,7 +753,7 @@ describe('S6A-10 UX on intent primitives', () => {
 
     try {
       const getBatch = () =>
-        levelRoot.children.find((child) => child.name === 'item-batch') as BatchedMesh | undefined
+        levelRoot.children.find((child) => child.name === 'item-batch') as Mesh | undefined
 
       // Initial batch join after settle window.
       runBatchFrame(() => {}, wakeRef)
@@ -771,7 +772,7 @@ describe('S6A-10 UX on intent primitives', () => {
         expect(sources[i]!.group.position.x).toBeCloseTo(3.25, 5)
         expect(sources[i]!.mesh.layers.isEnabled(SCENE_LAYER)).toBe(true)
         expect(sources[i]!.mesh.material).not.toBe(sharedMat)
-        expect(getBatch()?.getVisibleAt(i)).toBe(false)
+        expect(drawnNodeIds(getBatch()!)).not.toContain(sources[i]!.id)
       }
       // The legacy follower path tints the registered mesh until the preview ends.
       const boundWall = WallNode.parse({
@@ -836,10 +837,9 @@ describe('S6A-10 UX on intent primitives', () => {
       const batchAfterCommit = getBatch()
       expect(batchAfterCommit).toBeDefined()
       expect(batchAfterCommit?.material).toBe(sharedMat)
-      const instanceMatrix = new Matrix4()
-      batchAfterCommit!.getMatrixAt(0, instanceMatrix)
-      expect(instanceMatrix.elements[12]).toBeCloseTo(3.25, 5)
       for (const s of sources) {
+        const drawn = drawnBox(batchAfterCommit!, s.id)
+        expect(drawn.getCenter(new Vector3()).x).toBeCloseTo(3.25, 5)
         expect(s.mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
       }
     } finally {

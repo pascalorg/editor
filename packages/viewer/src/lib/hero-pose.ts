@@ -1,5 +1,7 @@
-import { isNativeWall, sceneRegistry, useScene } from '@pascal-app/core'
-import { Box3, type Object3D, Vector3 } from 'three'
+import { type AnyNodeId, isNativeWall, sceneRegistry, useScene } from '@pascal-app/core'
+import { Box3, Vector3 } from 'three'
+import { syncCompiledFrames } from './compiled-frame-sync'
+import { expandHiddenHostIds, temporarilyHideFromScene } from './scene-visibility'
 import { worldBounds } from './world-bounds'
 
 export const DEFAULT_FRAMING_EXCLUDED_TYPES = ['site', 'scan', 'guide', 'spawn'] as const
@@ -332,20 +334,25 @@ export function computeHeroFraming({
 }
 
 export function temporarilyHideNodeTypes(types: readonly string[]): () => void {
-  const saved = new Map<Object3D, boolean>()
+  const hiddenIds = new Set<string>()
   for (const type of types) {
-    const ids = sceneRegistry.byType[type]!
-    ids.forEach((id) => {
-      const node = sceneRegistry.nodes.get(id)
-      if (node) {
-        saved.set(node, node.visible)
-        node.visible = false
-      }
-    })
+    const ids = sceneRegistry.byType[type]
+    if (!ids) continue
+    for (const id of ids) hiddenIds.add(id)
   }
+  const nodes = useScene.getState().nodes
+  const expanded = expandHiddenHostIds(hiddenIds, nodes)
+  const restores: Array<() => void> = []
+  let needsCompiledSync = false
+  for (const id of expanded) {
+    const object = sceneRegistry.nodes.get(id)
+    if (!object) continue
+    if (nodes[id as AnyNodeId]?.type === 'level') needsCompiledSync = true
+    restores.push(temporarilyHideFromScene(object, 'capture-hidden'))
+  }
+  if (needsCompiledSync) syncCompiledFrames()
   return () => {
-    saved.forEach((wasVisible, node) => {
-      node.visible = wasVisible
-    })
+    for (const restore of restores.reverse()) restore()
+    if (needsCompiledSync) syncCompiledFrames()
   }
 }

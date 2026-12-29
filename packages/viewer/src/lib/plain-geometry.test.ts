@@ -224,3 +224,16 @@ test('inspection finishes keep depth priority when textures are off and mipmap t
   if (!('map' in lit) || !lit.map) throw new Error('Missing pattern')
   expect(lit.map).toMatchObject({ generateMipmaps: true, anisotropy: 4 })
 })
+
+test('transparent glass slots do not cast shadows even when the part requests castShadow', () => {
+  const result = triangle()
+  result.materialSlots = [{ slotId: 'glass', materialRef: 'library:preset-glass' }]
+  result.parts[0]!.materialSlot = 'glass'
+  result.parts[0]!.castShadow = true
+  result.parts[0]!.receiveShadow = true
+  const root = plainGeometryToObject3D(result, 'glass-shadow-test')
+  const mesh = root.children[0] as Mesh
+  expect(mesh.castShadow).toBe(false)
+  expect(mesh.receiveShadow).toBe(true)
+  disposeObject3DResources(root)
+})

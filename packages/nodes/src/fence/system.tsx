@@ -11,6 +11,7 @@ import {
   useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type { Object3D } from 'three'
@@ -45,6 +46,7 @@ function markFenceAndChildren(id: AnyNodeId) {
 const FenceSystems = () => {
   const outputs = useRef(new Map<AnyNodeId, Object3D | null>())
   const levels = useRef(new Map<AnyNodeId, AnyNodeId>())
+  const scanned = useRef({ registry: -1, geometry: -1, levels: levels.current })
 
   useEffect(() => {
     const initial = useScene.document.retainedView().nodes
@@ -140,6 +142,12 @@ const FenceSystems = () => {
   }, [])
 
   useFrame(() => {
+    const registry = sceneRegistry.revision
+    const geometry = useViewer.getState().geometryRevision
+    const last = scanned.current
+    if (last.registry === registry && last.geometry === geometry && last.levels === levels.current)
+      return
+    scanned.current = { registry, geometry, levels: levels.current }
     if (!levels.current.size) {
       outputs.current.clear()
       return

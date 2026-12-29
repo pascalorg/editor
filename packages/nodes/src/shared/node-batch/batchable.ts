@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type BatchableConfig,
+  isItemAnimationActive,
   itemClipRegistry,
   useInteractive,
 } from '@pascal-app/core'
@@ -24,20 +25,9 @@ export const surfaceBatchable: BatchableConfig = {
 
 export const itemBatchable: BatchableConfig = {
   scope: 'level',
-  // An animation effect or a registered clip means the item animates its own
-  // subtree (a fan's spin) — per-mesh transforms move under a static batch
-  // instance. Light effects drive separate light objects, so a lit porch or
-  // lamp still batches.
   excluded: (node) =>
-    Boolean(
-      (
-        node as { asset?: { interactive?: { effects?: { kind: string }[] } } }
-      ).asset?.interactive?.effects?.some((effect) => effect.kind === 'animation'),
-    ) || itemClipRegistry.has(node.id as string),
-  // Items hold their dirty mark until the GLB settles. A GLB that ships clips
-  // autoplays its first one even without an interactive effect
-  // (ItemAnimation's no-effect fallback) — static batching would freeze it.
-  settled: (userData) => userData.itemModelSettled === true && userData.itemHasAnimations !== true,
+    isItemAnimationActive(node.id) || (node.type === 'item' && Boolean(node.transversal)),
+  settled: (data) => data.itemModelSettled === true,
 }
 
 // A robot draws once its description and every mesh read have ended, loaded or not (its renderer

@@ -296,6 +296,12 @@ export interface ThumbnailGenerateEvent {
   presentation?: SceneViewPresentation
   /** Render the canvas at this multiple of its size for the frame (print-scale pictures). */
   supersample?: number
+  /**
+   * Whether the frame keeps the scene's instancing, batches and level of detail, loading only the
+   * detail its own camera needs (true), or first brings every visual to full detail (false).
+   * Absent, the generator decides: an agent's routine look keeps them, every other picture does not.
+   */
+  preserveLod?: boolean
 }
 
 export interface CameraControlFitSceneEvent {
@@ -354,8 +360,10 @@ type CameraControlEvents = {
    * A run of captures as one session (a sheet's pictures, an agent's view): while `active`, the
    * editor presents the finished house (full-height walls, the storeys stacked, the materials' own
    * look) and the viewport keeps its last frame, so the person never sees the switch.
+   * `preserveLod`: the session's pictures keep the scene as drawn, so an owner of batched or
+   * instanced draws may leave them in place for as long as every session on asks for that.
    */
-  'camera-controls:capture-session': { owner: string; active: boolean }
+  'camera-controls:capture-session': { owner: string; active: boolean; preserveLod?: boolean }
   'camera-controls:apply-pose': CameraPose
   'camera-controls:cancel-pose': undefined
   'camera-controls:interaction-start': undefined
@@ -401,8 +409,12 @@ type MechanismEvents = {
 }
 
 type ThumbnailEvents = {
-  /** `wholeWalls`: every wall drawn whole for the frame, whatever the wall mode (an authored pose, an interior view). */
-  'thumbnail:before-capture': { wholeWalls?: boolean } | undefined
+  /**
+   * `wholeWalls`: every wall drawn whole for the frame, whatever the wall mode (an authored pose, an interior view).
+   * `preserveLod`: the frame hides no node of its own and keeps the scene as drawn, so an owner of
+   * batched or instanced draws may leave them in place instead of handing every source back.
+   */
+  'thumbnail:before-capture': { wholeWalls?: boolean; preserveLod?: boolean } | undefined
   'thumbnail:after-capture': undefined
 }
 

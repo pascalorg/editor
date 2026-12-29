@@ -12,6 +12,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { createStore } from 'zustand/vanilla'
+import { flushAfterViewerFrame } from '../../lib/frame-demand'
 import { clearMaterialCache } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer from '../../store/use-viewer'
@@ -475,7 +476,7 @@ describe('wall underpinning openings', () => {
       const position = geometry.getAttribute('position')
       const vertex = (at: number) => geometry.index?.getX(at) ?? at
 
-      for (const [step, { state, expectHiddenBody }] of cases.entries()) {
+      for (const [_step, { state, expectHiddenBody }] of cases.entries()) {
         viewerStore.setState(state)
         show(camera)
         expect(hasMaterialsForGroups(mesh)).toBe(true)
@@ -921,6 +922,8 @@ describe('wall underpinning openings', () => {
       expect(mesh.material).toBe(deleteMat)
 
       clearMaterialCache()
+      expect(disposedActive).toBe(false)
+      flushAfterViewerFrame()
       expect(disposedActive).toBe(true)
     } finally {
       trackedDeleteInvisible.dispose = origDispose

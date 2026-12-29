@@ -50,7 +50,7 @@ import {
   useViewer,
 } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
-import { useLoader } from '@react-three/fiber'
+import { type RootStore, useLoader } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { type ReactElement, type ReactNode, useMemo, useRef } from 'react'
 import * as ReactDOM from 'react-dom'
@@ -337,6 +337,9 @@ export async function settle(renderer: Renderer, count = 3) {
         await engine.documentCompiler!.settle(() => Promise.resolve())
         syncCompiledFrames()
       }
+      // The test renderer runs frames without moving their clock on, and work is shared out by it.
+      const { root } = (renderer.scene.instance as unknown as { __r3f: { root: RootStore } }).__r3f
+      root.getState().clock.elapsedTime += FRAME_MS / 1000
       await renderer.advanceFrames(1, FRAME_MS / 1000)
     })
     await act(async () => {
@@ -427,6 +430,7 @@ export {
   settleCompiledFrames,
   syncCompiledFrames,
 } from '../../../viewer/src/lib/compiled-frame-sync'
+export { acquireLod0Lock } from '../../../viewer/src/lib/visual-lod'
 export { snapLevelsToTruePositions } from '../../../viewer/src/systems/level/level-utils'
 
 /** Family drafts stay outside the document, including while changing hosts. */

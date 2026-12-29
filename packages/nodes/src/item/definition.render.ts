@@ -5,6 +5,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
 import { authoredItemFaceHost } from './authored-face-host'
+import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { ItemNode } from './schema'
 
@@ -13,7 +14,13 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   compiledAsset: {
     eligible: (node) =>
       !node.metadata?.isTransient &&
-      !node.source &&
+      !node.transversal &&
+      (!node.source ||
+        (Boolean(node.source.manifest.lods) &&
+          !node.source.manifest.lights.length &&
+          !node.source.manifest.animations.length &&
+          !node.source.manifest.cutout &&
+          !node.source.manifest.collider)) &&
       !node.asset.interactive &&
       !node.asset.attachTo &&
       !node.wallId &&
@@ -27,6 +34,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
         node.asset.offset,
         node.asset.rotation,
         node.asset.scale,
+        // One model reads as interior glass in a cabinet and as opening glass in a facade.
+        isItemExteriorGlazing(node),
         Object.entries(node.slots ?? {})
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([slot, ref]) => [

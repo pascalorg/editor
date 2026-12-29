@@ -30,4 +30,23 @@ describe('sceneRegistry revision', () => {
     sceneRegistry.clear()
     expect(sceneRegistry.revision).toBe(beforeClear + 1)
   })
+
+  test('subscribe reports nodeId on set and delete and undefined on clear', () => {
+    sceneRegistry.clear()
+    const events: Array<string | undefined> = []
+    const unsub = sceneRegistry.subscribe((nodeId) => events.push(nodeId))
+    try {
+      const objA = new Group()
+      const objB = new Group()
+      sceneRegistry.nodes.set('win_a', objA)
+      sceneRegistry.nodes.set('win_a', objB)
+      sceneRegistry.nodes.delete('win_a')
+      sceneRegistry.nodes.set('win_b', new Group())
+      sceneRegistry.clear()
+      expect(events).toEqual(['win_a', 'win_a', 'win_a', 'win_b', undefined])
+    } finally {
+      unsub()
+      sceneRegistry.clear()
+    }
+  })
 })

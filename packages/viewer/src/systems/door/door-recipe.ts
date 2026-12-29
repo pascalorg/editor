@@ -3316,6 +3316,10 @@ export function buildPlainDoorGeometry(input: PlainGeometryInput<DoorNode>): Pla
   const deps = (input.deps as DoorGeometryDeps | undefined) ?? {}
   const normalized = normalizeDoorNodeForRender(input.node)
   const draft = buildDoorDraft(normalized, deps)
+  // What stops the light in the daylight model stops the sun too.
+  draft.traverse((part) => {
+    if (part instanceof THREE.Mesh) part.castShadow = classifyDoorMesh(part)?.occluder === true
+  })
   return mergePlainTree(draft, {
     builderId: 'door',
     builderVersion: 1,

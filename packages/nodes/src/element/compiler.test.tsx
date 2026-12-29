@@ -23,7 +23,7 @@ import {
   BatchedMesh,
   Box3,
   Group,
-  type InstancedMesh,
+  InstancedMesh,
   type Material,
   Matrix4,
   type MeshStandardMaterial,
@@ -199,16 +199,17 @@ test('a 10k-row pose edit updates one row in place and retains all page buffers'
     await engine.documentCompiler!.settle(() => Promise.resolve())
     const buildCpu = process.threadCpuUsage(buildStart)
     const fullBuildMs = (buildCpu.user + buildCpu.system) / 1000
-    expect(engine.compiler.pages.size).toBe(20)
+    // A page holds 4096 rows of a kind that no drag reshapes.
+    expect(engine.compiler.pages.size).toBe(3)
     const untouched = [...engine.compiler.pages.values()].map((page) => page.mesh)
     const first = [...engine.compiler.identity.slots.values()].find(
       (slot) => slot.primitive.address === `${element.id}#row_0`,
     )!
     const batch = engine.compiler.pages.get(first.pageId)!.mesh
-    expect(batch).toBeInstanceOf(BatchedMesh)
+    expect(batch instanceof BatchedMesh || batch instanceof InstancedMesh).toBe(true)
     const position = new Matrix4()
     // Work done is the regression signal: an edit that rebuilt every row would publish 10k rows
-    // and 20 pages. CPU time is only compared against the full build measured in this run.
+    // and every page. CPU time is only compared against the full build measured in this run.
     const compiler = engine.compiler
     type Patch = Parameters<typeof compiler.apply>[0]
     const patches = new Map<Patch, { upserted: string[]; removed: string[] }>()
@@ -265,7 +266,7 @@ test('a 10k-row pose edit updates one row in place and retains all page buffers'
     expect(times[7]!).toBeLessThan(fullBuildMs / 10)
     expect(
       [...engine.compiler.pages.values()].filter((page) => untouched.includes(page.mesh)),
-    ).toHaveLength(20)
+    ).toHaveLength(3)
     const { elementPaint } = await import('./paint')
     const beforeProxies = [...engine.compiler.identity.slots.values()].filter((s) => s.proxy).length
     const role = JSON.stringify([`${element.id}#row_0`, 'body'])

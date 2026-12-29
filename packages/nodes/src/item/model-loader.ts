@@ -1,16 +1,55 @@
 import {
+  enqueueTexturePrewarm,
   GltfNestedUrlRefused,
   preserveGltfUnlit,
   refuseDisallowedGltfUrls,
 } from '@pascal-app/viewer'
-import { DefaultLoadingManager, Group, LoadingManager } from 'three'
+import {
+  DefaultLoadingManager,
+  Group,
+  LoadingManager,
+  type Material,
+  type Object3D,
+  type Texture,
+} from 'three'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { type GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+
+const GLTF_PREWARM_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'emissiveMap',
+  'alphaMap',
+] as const
+
+function prewarmGltfTextures(root: Object3D | null | undefined): void {
+  if (!root) return
+  const visited = new Set<Material>()
+  root.traverse((obj) => {
+    const material = (obj as { material?: Material | Material[] | null }).material
+    if (!material) return
+    const materials = Array.isArray(material) ? material : [material]
+    for (const mat of materials) {
+      if (!mat || visited.has(mat)) continue
+      visited.add(mat)
+      const slots = mat as unknown as Record<string, unknown>
+      for (const slot of GLTF_PREWARM_SLOTS) {
+        const candidate = slots[slot] as Texture | null | undefined
+        if (candidate?.isTexture === true) {
+          enqueueTexturePrewarm(candidate)
+        }
+      }
+    }
+  })
+}
 
 const ITEM_ASSET_UNAVAILABLE_KEY = 'pascalItemAssetUnavailable'
 const ITEM_RESOURCE_FAILURES_KEY = 'pascalItemResourceFailures'
 const DEFAULT_RETRY_DELAYS_MS = [1_000, 3_000] as const
-const itemLoadGenerations = new Map<string, number>()
+const activeLoads = new Map<string, Set<() => void>>()
 const pendingItemModelLoads = new WeakMap<LoadingManager, number>()
 const malformedItemJsonErrors = new WeakSet<Error>()
 
@@ -87,7 +126,9 @@ export function getItemResourceFailures(gltf: Pick<GLTF, 'userData'>): string[] 
 }
 
 export function cancelItemModelLoad(url: string) {
-  itemLoadGenerations.set(url, (itemLoadGenerations.get(url) ?? 0) + 1)
+  const active = activeLoads.get(url)
+  activeLoads.delete(url)
+  if (active) for (const cancel of active) cancel()
 }
 
 export class ItemGLTFLoader extends GLTFLoader {
@@ -167,12 +208,15 @@ export class ItemGLTFLoader extends GLTFLoader {
     onProgress?: (event: ProgressEvent) => void,
     onError?: (error: unknown) => void,
   ): void {
-    const generation = itemLoadGenerations.get(url) ?? 0
+    const requests = activeLoads.get(url) ?? new Set<() => void>()
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     let retryCount = 0
     let finished = false
 
-    const wasCancelled = () => (itemLoadGenerations.get(url) ?? 0) !== generation
     const end = () => {
+      clearTimeout(retryTimer)
+      requests.delete(cancel)
+      if (!requests.size && activeLoads.get(url) === requests) activeLoads.delete(url)
       pendingItemModelLoads.set(
         this.hostManager,
         getPendingItemModelLoadCount(this.hostManager) - 1,
@@ -188,15 +232,12 @@ export class ItemGLTFLoader extends GLTFLoader {
 
     const complete = (gltf: GLTF, failures: string[] = []) => {
       if (finished) return
-      if (wasCancelled()) {
-        cancel()
-        return
-      }
       finished = true
       try {
         // Keep the live model's existing fallback behavior; only make known
         // missing resources observable to capture readiness.
         if (failures.length) gltf.userData[ITEM_RESOURCE_FAILURES_KEY] = failures
+        prewarmGltfTextures(gltf.scene)
         onLoad(gltf)
       } finally {
         end()
@@ -205,10 +246,6 @@ export class ItemGLTFLoader extends GLTFLoader {
 
     const fail = (error: unknown) => {
       if (finished) return
-      if (wasCancelled()) {
-        cancel()
-        return
-      }
       finished = true
       try {
         if (onError) onError(error)
@@ -223,19 +260,12 @@ export class ItemGLTFLoader extends GLTFLoader {
     }
 
     const attempt = () => {
-      if (wasCancelled()) {
-        cancel()
-        return
-      }
+      if (finished) return
       try {
         const { loader, failures } = this.forAttempt()
         const loaded = (gltf: GLTF) => complete(gltf, failures())
         super.load.call(loader, url, loaded, onProgress, (error) => {
           if (finished) return
-          if (wasCancelled()) {
-            cancel()
-            return
-          }
           const kind = classifyItemModelLoadFailure(error)
           if (kind === 'unexpected') {
             fail(error)
@@ -248,7 +278,7 @@ export class ItemGLTFLoader extends GLTFLoader {
 
           const delay = this.retryDelaysMs[retryCount] ?? 0
           retryCount += 1
-          setTimeout(attempt, delay)
+          retryTimer = setTimeout(attempt, delay)
         })
       } catch (error) {
         if (finished) throw error
@@ -256,6 +286,8 @@ export class ItemGLTFLoader extends GLTFLoader {
       }
     }
 
+    requests.add(cancel)
+    activeLoads.set(url, requests)
     pendingItemModelLoads.set(this.hostManager, getPendingItemModelLoadCount(this.hostManager) + 1)
     try {
       this.hostManager.itemStart(url)

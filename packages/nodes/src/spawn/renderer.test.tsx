@@ -73,7 +73,10 @@ test('the viewer hides the editing marker but walkthrough still starts at its re
     expect(object.visible).toBe(false)
     expect(object.getWorldPosition(new Vector3()).toArray()).toEqual([13, 2, -4])
     await act(async () => useViewer.getState().setWalkthroughMode(true))
-    await renderer.advanceFrames(1, 1 / 60)
+    // The ground under the walker is built in slices of a few milliseconds per frame, so a cold
+    // start can take a second frame, and React needs its turn between the two.
+    for (let frame = 0; frame < 60 && camera.position.x === 0; frame++)
+      await act(async () => void (await renderer!.advanceFrames(1, 1 / 60)))
     expect(camera.position.x).toBeCloseTo(13)
     expect(camera.position.z).toBeCloseTo(-4)
     expect(camera.position.y).toBeGreaterThan(2)
