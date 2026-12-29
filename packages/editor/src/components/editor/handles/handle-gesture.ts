@@ -18,6 +18,7 @@ import { pointOnLevel } from '../../../lib/point-on-level'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
 import { sayChanged } from '../../../lib/say-changed'
 import { sfxEmitter } from '../../../lib/sfx-bus'
+import { dragNotice } from '../../../lib/shown-edit'
 import { writeSurfaceEdit } from '../../../lib/surface-edit'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import { clearHandleReadout, useHandleReadout } from '../../../store/use-handle-readout'
@@ -60,6 +61,7 @@ export function runHandleGesture<I>(
   // The drag's own patch, and what of it changes the node as it stands now.
   let drawn: Partial<AnyNode> | null = null
   let lastPatch: Partial<AnyNode> | null = null
+  const notice = dragNotice()
   let valid = true
   const initial = useScene.document.get(session.overrideId)
   const linked = !!initial && !session.commit && !!linkPorts(initial)?.length
@@ -114,10 +116,12 @@ export function runHandleGesture<I>(
         const node = useScene.document.get(session.overrideId)
         const { stop, refused: wasRefused } = useHandleReadout.getState()
         const reason = refusal()
+        const plan = session.plan?.()
+        notice.show(plan?.refused ? null : plan?.notice)
         const { outline } = session
         // No builder sees an outline that is not taken: what stands is drawn, and the outline in
         // hand by its own handles.
-        if (outline && node && lastPatch && (reason || session.plan?.()?.refused)) {
+        if (outline && node && lastPatch && (reason || plan?.refused)) {
           valid = false
           useHandleReadout.setState({
             nodeId: options.nodeId,
@@ -139,7 +143,7 @@ export function runHandleGesture<I>(
             reason ?? stop?.reason,
             reason ? null : stop?.at,
           )
-        valid &&= followed && !session.plan?.()?.refused
+        valid &&= followed && !plan?.refused
         const related = (session.related?.() ?? []).map(([id, data]) => ({ id, data }))
         return nodePatchesPreview([
           ...(lastPatch ? [{ id: session.overrideId, data: lastPatch }] : []),
@@ -176,6 +180,7 @@ export function runHandleGesture<I>(
       gesture: options.nodeId,
       holds: initial && session.overrideId,
       onEnd: () => {
+        notice.show()
         clearSurfacePlanSnapFeedback()
         usePlacementPreview.getState().clear()
         clearHandleReadout()
@@ -210,6 +215,7 @@ export function runHandleGesture<I>(
             return
           }
         }
+        if (notice.unseen) return sayChanged(notice.unseen)
         commit()
       })
       if (done && nodes !== useScene.getState().nodes) sfxEmitter.emit('sfx:item-place')

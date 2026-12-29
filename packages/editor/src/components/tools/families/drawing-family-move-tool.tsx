@@ -48,6 +48,7 @@ import { meetPlane } from '../../../lib/placement-scene'
 import { runGesture } from '../../../lib/run-gesture'
 import { sayChanged } from '../../../lib/say-changed'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { dragNotice } from '../../../lib/shown-edit'
 import { writeSurfaceEdit } from '../../../lib/surface-edit'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import { swallowNextClick } from '../../../lib/swallow-click'
@@ -173,6 +174,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
     const points = source.position ? [source.position] : (drawnPoints(node) ?? [])
     // A kind that declares its own grip moves by it: the same snaps and the same commit.
     const grip = ownMoveHandle(node)
+    const notice = dragNotice()
     const sceneApi = createSceneApi(useScene)
     let drag: ReturnType<typeof createPointDrag> | null = null
     let committedId = node.id
@@ -281,7 +283,9 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
             if (grip) {
               const preview = gripPreview(point, rayOf(event))
               const { stop } = useHandleReadout.getState()
-              valid = !drag?.plan?.()?.refused
+              const plan = drag?.plan?.()
+              notice.show(plan?.refused ? null : plan?.notice)
+              valid = !plan?.refused
               usePlacementPreview
                 .getState()
                 .setValidity(!stop || stop.notice, stop?.reason, stop && point)
@@ -372,6 +376,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
           holds: stored && !isUnplaced(node.id) ? node.id : undefined,
           stale: stored ? () => !useScene.document.get(node.id) : undefined,
           onEnd: (cancelled) => {
+            notice.show()
             clearSurfacePlanSnapFeedback()
             clearHandleReadout()
             // Someone else hung it elsewhere: it is out of hand, where they put it.
@@ -464,7 +469,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
     const commit = (event: PointerEvent | null) => {
       if (!asShown()) return stay(event)
       if (!held || !gesture.active) return
-      if (!valid) return stay(event)
+      if (!valid || notice.unseen) return stay(event)
       const { nodes } = useScene.getState()
       if (!commitOrSay(() => gesture.commit())) {
         committed = false

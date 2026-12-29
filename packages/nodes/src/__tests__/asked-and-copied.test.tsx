@@ -13,6 +13,7 @@ import {
   type ZoneNode,
 } from '@pascal-app/core'
 import {
+  deleteByHand,
   useEditor,
   useFloorplanMode,
   useInteractionScope,
@@ -22,11 +23,11 @@ import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { duplicateSelectionAndPickUp } from '../../../editor/src/components/editor/group-actions'
 import { commitDimensionValue } from '../../../editor/src/components/editor-2d/renderers/floorplan-dimension-edit-overlay'
-import { deleteByHand, watchQuestion } from '../../../editor/src/lib/edit-consent'
 import { runUndo } from '../../../editor/src/lib/history'
 import { commitParametricNodeFields } from '../../../editor/src/lib/parametric-node-update'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { installEditorScene, level } from './editor-scene'
+import { paintFrame } from './harness'
 import { planHandleDrag } from './plan-handle-drag'
 import { drawn, yes } from './question'
 import { JOINS, MID, rooms, twoStoreyHouse } from './two-storeys'
@@ -73,13 +74,8 @@ const select = (...ids: string[]) =>
 const walls = (from = nodes()) => Object.keys(from).filter((id) => id.startsWith('wall_'))
 
 async function twoStoreys(mode: '2d' | '3d') {
-  const undetect = await twoStoreyHouse(mode)
+  stop = await twoStoreyHouse(mode)
   view = await openView(mode)
-  const unwatch = watchQuestion()
-  stop = () => {
-    unwatch()
-    undetect()
-  }
 }
 
 test('2d: an arrow key says which rooms become one, and only the same key again does it', async () => {
@@ -188,7 +184,11 @@ test('a wall bent by its handle says so beside the pointer, and a release takes 
   const again = planHandleDrag('wall_e', 'curveOffset', [4, 2])
   await act(async () => again.move([5, 2]))
   expect(said()).toMatch(/^(Study will join Nursery|Nursery will join Study)\.$/)
-  await act(async () => again.release())
+  await act(async () => {
+    paintFrame()
+    paintFrame()
+    again.release()
+  })
   expect(rooms()).toHaveLength(1)
   expect((nodes().wall_e as WallNode).curveOffset).toBeCloseTo(1)
   await undo()

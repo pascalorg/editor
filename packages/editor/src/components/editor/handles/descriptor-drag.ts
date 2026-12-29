@@ -55,6 +55,7 @@ export type DraggedOutline = { field: string; at: () => [number, number, number]
 export type ShownPlan = {
   /** The whole edit as one string: the same for two that leave the scene alike. */
   readonly key: string
+  readonly notice?: string | null
   /** It cannot be built. */
   refused: boolean
 }
@@ -67,6 +68,7 @@ export function shownAs(edit: HandleEditPlan, nodes: Readonly<Record<string, Any
       key ??= editKey(edit, nodes)
       return key
     },
+    notice: edit.notice,
     refused: !!edit.refused,
   }
 }

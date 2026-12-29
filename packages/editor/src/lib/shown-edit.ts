@@ -5,6 +5,29 @@ import { nodeWith } from './node-with'
 type Edit = Pick<HandleEditPlan, 'changes'> & Partial<HandleEditPlan>
 type Nodes = Readonly<Record<string, AnyNode>>
 
+/** The first frame draws the notice. By the next it has stood through a paint. */
+export function dragNotice() {
+  let text: string | null | undefined
+  let frame: number | undefined
+  return {
+    show(next?: string | null) {
+      if (next === text) return
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      text = next
+      frame = undefined
+      if (text)
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            frame = undefined
+          })
+        })
+    },
+    get unseen() {
+      return frame === undefined ? null : text
+    },
+  }
+}
+
 const createdBy = ({ changes, rooms = [] }: Edit) => [
   ...(changes.create ?? []).map(({ node }) => node),
   ...rooms.flatMap((patch: NodePatch) => (patch.op === 'create' ? [patch.node] : [])),

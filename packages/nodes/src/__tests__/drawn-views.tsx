@@ -28,8 +28,10 @@ import { createRoot as createDomRoot } from 'react-dom/client'
 import { Group, PerspectiveCamera, Vector3, type WebGLRenderer } from 'three'
 import { FloorplanPanel } from '../../../editor/src/components/editor/floorplan-panel'
 import { EditorThreeContextBridge } from '../../../editor/src/components/editor/three-context-bridge'
+import { watchQuestion } from '../../../editor/src/lib/edit-consent'
 import { checkRelease, type InputKind } from './edit-checker'
 import { building, level, seed } from './editor-scene'
+import { paintFrame } from './harness'
 
 type At = [number, number]
 type Extra = Record<string, unknown>
@@ -51,8 +53,6 @@ const DOM = [
   'Node',
   'localStorage',
   'getComputedStyle',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
 ] as const
 
 function Keys() {
@@ -83,19 +83,11 @@ async function openPlan(Mode: typeof StrictMode) {
   const saved = DOM.map(
     (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
   )
-  const frames: FrameRequestCallback[] = []
   for (const name of DOM)
     Object.defineProperty(globalThis, name, {
       configurable: true,
       writable: true,
-      value:
-        name === 'window'
-          ? dom
-          : name === 'requestAnimationFrame'
-            ? (callback: FrameRequestCallback) => frames.push(callback)
-            : name === 'cancelAnimationFrame'
-              ? () => {}
-              : (dom as never as Record<string, unknown>)[name],
+      value: name === 'window' ? dom : (dom as never as Record<string, unknown>)[name],
     })
   // One plan metre is a hundred pixels; happy-dom measures nothing.
   const matrix = { a: 100, b: 0, c: 0, d: 100, e: 0, f: 0, inverse: () => ({ scale: 0.01 }) }
@@ -154,9 +146,6 @@ async function openPlan(Mode: typeof StrictMode) {
             ? new dom.PointerEvent(type, { pointerId: 1, ...init } as never)
             : new dom.MouseEvent(type, init as never)) as never,
         )
-      })
-      await act(async () => {
-        for (const callback of frames.splice(0)) callback(0)
       })
     },
     press(event: Event) {
@@ -246,13 +235,16 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
       for (const subscriber of state.internal.subscribers) subscriber.ref.current(state, 0.016)
     })
   await frame()
+  const screen = ([x, z]: At) => {
+    const p = new Vector3(x, 0, z).project(camera)
+    return { clientX: (p.x + 1) * 500, clientY: (1 - p.y) * 500 }
+  }
   return {
     scene: () => state.scene,
-    async event(type: string, [x, z]: At, extra: Extra = {}) {
-      const p = new Vector3(x, 0, z).project(camera)
+    screen,
+    async event(type: string, at: At, extra: Extra = {}) {
       const init = {
-        clientX: (p.x + 1) * 500,
-        clientY: (1 - p.y) * 500,
+        ...screen(at),
         pointerId: 1,
         button: 0,
         buttons: 0,
@@ -307,6 +299,7 @@ export async function openView(
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   const plan = view === '3d' ? null : await openPlan(Mode)
   const canvas = view === '2d' ? null : await openCanvas(Mode, also, !plan)
+  const unwatch = watchQuestion()
   const shown = (canvas ?? plan)!
   const keyed = (plan ?? canvas)!
   // Every release a test makes saves what the last preview showed, unless the press was lost.
@@ -339,6 +332,7 @@ export async function openView(
       sending = true
       try {
         await shown.event(type, at, extra)
+        await act(async () => paintFrame())
       } finally {
         sending = false
       }
@@ -349,6 +343,8 @@ export async function openView(
   return {
     plan,
     canvas,
+    /** Several inputs can arrive before the next paint. */
+    input: shown.event,
     move,
     event,
     async click(at: At, extra: Extra = {}) {
@@ -378,6 +374,7 @@ export async function openView(
     },
     async close() {
       for (const type of LOSES) window.removeEventListener(type, lose)
+      unwatch()
       unsubscribe()
       await canvas?.close()
       await plan?.close()

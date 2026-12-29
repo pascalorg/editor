@@ -26,7 +26,7 @@ import { endWallGroupDimensions, showWallGroupDimensions } from '../../lib/room-
 import { runGesture } from '../../lib/run-gesture'
 import { sayChanged } from '../../lib/say-changed'
 import { sfxEmitter } from '../../lib/sfx-bus'
-import { drawnEdit } from '../../lib/shown-edit'
+import { dragNotice, drawnEdit } from '../../lib/shown-edit'
 import type { SpatialPointerId } from '../../lib/spatial-pointer-input'
 import useAlignmentGuides from '../../store/use-alignment-guides'
 import useEditor, {
@@ -58,7 +58,7 @@ export type GroupSession = {
   /** Turns it one step further, as R (1) and T (-1) do. */
   turnStep(direction: 1 | -1): void
   /** Writes what is shown. Stays in hand where that cannot be, or has changed since. */
-  drop(): void
+  drop(keepsRefused?: boolean): void
   /** What is shown, and the scene it was made from. */
   readonly shown: {
     edit: HandleEditPlan
@@ -131,6 +131,7 @@ export function beginGroupSession({
   let at: Vec2 = pivot
   let moved = !!copies
   let edit: HandleEditPlan | null = null
+  const notice = dragNotice()
   let shown: ShownPlan | null = null
   /** What the hand itself last led to: shown anew after someone else's edit, it is not agreed to. */
   let agreed: ShownPlan | null = null
@@ -151,6 +152,7 @@ export function beginGroupSession({
         edit = plan(seen, { turn, by })
         const { writes, drafts } = drawnEdit(edit, seen)
         shown = shownAs(edit, seen)
+        notice.show(edit.notice)
         const stop = stopOf(edit, [at[0], 0, at[1]])
         useHandleReadout.setState({
           nodeId: (wallIds[0] ?? starts[0]!.id) as AnyNodeId,
@@ -185,6 +187,7 @@ export function beginGroupSession({
       refresh: () => show(false),
       view,
       onEnd: (reason) => {
+        notice.show()
         cancelled = reason
         useAlignmentGuides.getState().clear()
         clearHandleReadout()
@@ -265,7 +268,7 @@ export function beginGroupSession({
       sfxEmitter.emit('sfx:item-rotate')
       show()
     },
-    drop() {
+    drop(keepsRefused = true) {
       if (!gesture.active) return
       if (!moved) return gesture.end()
       // Someone else's edit since it was shown: what comes out otherwise is shown first.
@@ -273,11 +276,15 @@ export function beginGroupSession({
       if (!gesture.active) return
       const before = agreed
       agreed = shown
-      if (shown !== before && (before ? shown?.key !== before.key : edit?.notice)) {
-        if (before) sayChanged()
+      if (before && shown !== before && shown?.key !== before.key) {
+        sayChanged()
         return
       }
       if (!edit || edit.refused) return
+      if (notice.unseen) {
+        if (!keepsRefused) sayChanged(notice.unseen)
+        return
+      }
       const { create = [], update = [], delete: gone = [] } = edit.changes
       if (!copies && !create.length && !update.length && !gone.length) return gesture.end()
       const { changes } = edit
@@ -371,7 +378,7 @@ export function holdGroup({
     onClick,
     onMove: (event) => session && follow(session, event, held.alt),
     onRelease: () => {
-      session?.drop()
+      session?.drop(keepsRefused)
       if (!session?.active) return
       if (keepsRefused) return 'carry'
       session.cancel()
