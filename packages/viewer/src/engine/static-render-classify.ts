@@ -310,6 +310,18 @@ export function bakeSlice(root: Object3D, opts: BakeSliceOptions): BakedSlice {
       return
     }
 
+    // `updateLawnLOD` shows the blade chunks and the flowers of a lawn as the camera comes near.
+    // Its ground, and the lawns of a portable bake, are merged like any other mesh.
+    if (
+      !obj.visible &&
+      obj.parent?.name === 'lawn-detail' &&
+      /^lawn-(blades|flowers)/.test(obj.name)
+    ) {
+      pushLive(obj, false, obj, null, false, true, clipped, transversalRoot)
+      meshCounts.liveOther++
+      return
+    }
+
     // Ceiling caps start with `visible = false` when ceiling tops are off and toggle live later.
     if (obj.name === 'ceiling-cap' && 'isMesh' in obj) {
       pushLive(obj, false, obj, null, false, false, clipped, transversalRoot)
