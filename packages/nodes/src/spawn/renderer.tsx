@@ -138,6 +138,8 @@ const SpawnRenderer = ({ node }: { node: SpawnNode }) => {
       position={liveTransform?.position ?? effectiveNode.position}
       ref={ref}
       rotation={[0, liveTransform?.rotation ?? effectiveNode.rotation, 0]}
+      // Drawn live: a bake made before the walk would keep the marker under the walker's feet.
+      userData-dynamicPart={true}
       visible={renderContext === 'editor' && !walkthroughMode && effectiveNode.visible !== false}
     >
       <SpawnVisual node={effectiveNode} />
