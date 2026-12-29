@@ -121,7 +121,7 @@ export type MeasureOptions = {
   /** Grid step of the clearance field, metres. 2 cm for checks, 5 cm for the editor. */
   cell?: number
   entranceDoorId?: string
-  /** The most cells to lay over the floors, `MAX_CELLS` when left out. */
+  /** The most cells to lay over one building's floors, `MAX_CELLS` when left out. */
   maxCells?: number
 }
 
@@ -393,12 +393,14 @@ export function* measureUsageSteps(
   }
   const groups: GroupMeasure[] = []
   const allGroups = floorGroups(shapes)
-  let cellsLeft = options.maxCells ?? MAX_CELLS
+  const cellsLeft = new Map<string, number>()
   for (const group of allGroups) {
     const floor = floors.find((f) => f.id === group.levelId)
     if (!floor) continue
     const size = makeGrid(group.domain, cell)
-    if (size.W * size.H > cellsLeft) {
+    const building = nodes[group.levelId]?.parentId ?? ''
+    const left = cellsLeft.get(building) ?? options.maxCells ?? MAX_CELLS
+    if (size.W * size.H > left) {
       groups.push({
         levelId: group.levelId,
         y: group.y,
@@ -414,7 +416,7 @@ export function* measureUsageSteps(
       })
       continue
     }
-    cellsLeft -= size.W * size.H
+    cellsLeft.set(building, left - size.W * size.H)
     const { arrival, body, feet, grid, arrivalCells, plate, stairMask, doorsHere } =
       yield* prepareGroupSteps(nodes, shapes, group, cell, underlay)
 

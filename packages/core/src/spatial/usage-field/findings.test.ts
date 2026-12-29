@@ -615,4 +615,49 @@ describe('a floor of thousands of square metres', () => {
     expect(step.value.groups[0]!.rooms.length).toBeGreaterThan(0)
     expect(measureUsage(nodes, shapes, { cell: 0.05, maxCells: 1000 }).groups[0]!.rooms).toEqual([])
   })
+
+  test('says which part of a split floor was left out', () => {
+    setSdfChecks(true)
+    const nodes = twoRooms()
+    const deck = SlabNode.parse({
+      id: 'slab_deck',
+      parentId: 'level_1',
+      polygon: [
+        [10, 0],
+        [650, 0],
+        [650, 640],
+        [10, 640],
+      ],
+      elevation: 0.45,
+    })
+    const split = { ...nodes, slab_deck: deck } as Nodes
+    const groups = measureUsage(split, usageShapes(split)).groups
+    expect(groups.map((group) => !!group.tooLarge).sort()).toEqual([false, true])
+    const found = (
+      verifyScene(split, undefined, { activeLevelId: null }).result as {
+        issues: { type: string; message: string }[]
+      }
+    ).issues.filter((issue) => issue.type === 'usage_not_measured')
+    expect(found).toHaveLength(1)
+    expect(found[0]!.message).toContain('the part of the floor at 0.45 m')
+  })
+
+  test('each building has a limit of its own', () => {
+    const one = twoRooms()
+    const other = Object.fromEntries(
+      Object.values(one).map((node) => {
+        const text = JSON.stringify(node).replace(
+          /"(building|level|slab|wall|door|zone)_(\w+)"/g,
+          '"$1_$2b"',
+        )
+        const copy = JSON.parse(text) as AnyNode
+        return [copy.id, copy]
+      }),
+    )
+    const both = { ...one, ...other } as Nodes
+    const single = measureUsage(one, usageShapes(one), { cell: 0.05, maxCells: 20_000 })
+    const { groups } = measureUsage(both, usageShapes(both), { cell: 0.05, maxCells: 20_000 })
+    expect(single.groups.map((group) => !!group.tooLarge)).toEqual([false])
+    expect(groups.map((group) => !!group.tooLarge)).toEqual([false, false])
+  })
 })

@@ -317,7 +317,10 @@ function* circulationIssues(
         size: [width, depth],
         at,
       } = group.tooLarge
-      const said = `the floor (${Math.round(width)} m × ${Math.round(depth)} m) is too large for the clearance grid: passages, turning circles and pockets were not measured here`
+      // a level with a step or a deck has a group for each height, and the others may be measured
+      const split = measure.groups.filter((g) => g.levelId === group.levelId).length > 1
+      const what = split ? `the part of the floor at ${group.y.toFixed(2)} m` : 'the floor'
+      const said = `${what} (${Math.round(width)} m × ${Math.round(depth)} m) is past what the clearance grid can cover in one building: passages, turning circles and pockets were not measured on it`
       issues.push({
         type: 'usage_not_measured',
         message: `${quote(name)}: ${said}.`,
