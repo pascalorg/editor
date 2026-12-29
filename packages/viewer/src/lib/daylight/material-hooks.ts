@@ -1155,4 +1155,10 @@ export function installDaylightMaterialHooks(): void {
       return light
     return light.mul(daylightUniforms.emitterExpInv)
   }
+
+  // As the methods of a class are. `NodeMaterial.copy` gives a clone every property it can list as
+  // one of its own, and with those Three gives it a program key, and a build, apart from the original.
+  for (const patched of [proto, stdProto, physical, basic])
+    for (const method of Object.keys(patched))
+      Object.defineProperty(patched, method, { enumerable: false })
 }
