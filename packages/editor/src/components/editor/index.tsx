@@ -65,7 +65,7 @@ import {
 import { ViewerOverlay } from '../../components/viewer-overlay'
 import { ViewerZoneSystem } from '../../components/viewer-zone-system'
 import { useAutoFrame } from '../../hooks/use-auto-frame'
-import { type SaveStatus, useAutoSave } from '../../hooks/use-auto-save'
+import { type SaveFlush, type SaveStatus, useAutoSave } from '../../hooks/use-auto-save'
 import { useKeyboard } from '../../hooks/use-keyboard'
 import { useSaveShortcut } from '../../hooks/use-save-shortcut'
 import { startSceneLoad } from '../../hooks/use-scene-arriving'
@@ -322,6 +322,11 @@ export interface EditorProps {
   onSaveShortcut?: () => boolean | undefined
   onDirty?: () => void
   onSaveStatusChange?: (status: SaveStatus) => void
+  /**
+   * Hands the host autosave's authoritative flush (`SaveFlush`) once the editor mounts, and
+   * `null` when it unmounts: a host that works on the stored copy calls it first.
+   */
+  onSaveFlushReady?: (flush: SaveFlush | null) => void
 
   // Version preview
   previewScene?: SceneGraph
@@ -1513,6 +1518,7 @@ function EditorContent({
   onSaveShortcut,
   onDirty,
   onSaveStatusChange,
+  onSaveFlushReady,
   previewScene,
   isVersionPreviewMode = false,
   isLoading = false,
@@ -1566,7 +1572,7 @@ function EditorContent({
 
   useAutoFrame()
 
-  const { beginSceneLoad, completeSceneLoad, saveNow } = useAutoSave({
+  const { beginSceneLoad, completeSceneLoad, saveNow, flushSave } = useAutoSave({
     guardAgainstSceneWipe,
     onSave,
     onSaveSerialized,
@@ -1574,6 +1580,12 @@ function EditorContent({
     onSaveStatusChange,
     isVersionPreviewMode,
   })
+
+  useEffect(() => {
+    if (!onSaveFlushReady) return
+    onSaveFlushReady(flushSave)
+    return () => onSaveFlushReady(null)
+  }, [onSaveFlushReady, flushSave])
 
   const handleSaveShortcut = useCallback(() => {
     if (onSaveShortcut?.() === true) return

@@ -101,6 +101,55 @@ export function decideExitFlush(opts: {
 
 export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'paused' | 'error'
 
+/** How long `flushSave` keeps writing while new edits keep arriving before it gives up. */
+const FLUSH_TIMEOUT_MS = 10_000
+/** How long `flushSave` waits before trying again while a save is held (history paused). */
+const FLUSH_HELD_RETRY_MS = 50
+
+/**
+ * Why `flushSave` could not get the editor's edits written:
+ * - `loading`: a scene is still loading (or only partly loaded), so the store holds nothing to write yet.
+ * - `paused`: a version preview is open, and saving waits for it to close.
+ * - `blocked`: the write would drop a populated scene to a bare scaffold (the wipe guard).
+ * - `failed`: serializing or writing failed.
+ * - `busy`: edits kept arriving, or history stayed paused, for as long as the flush waited.
+ */
+export type SaveFlushFailure = 'loading' | 'paused' | 'blocked' | 'failed' | 'busy'
+
+export class SaveFlushError extends Error {
+  readonly reason: SaveFlushFailure
+  constructor(reason: SaveFlushFailure) {
+    super(`The editor's edits could not be saved (${reason})`)
+    this.name = 'SaveFlushError'
+    this.reason = reason
+  }
+}
+
+export type SaveFlushOptions = {
+  /**
+   * Write the editor's graph even when autosave holds nothing unsaved: the host skipped or lost
+   * a write it had accepted, so its own record says the server lacks the graph.
+   */
+  force?: boolean
+}
+
+/**
+ * Resolves once every edit made so far has been written; rejects with a `SaveFlushError` when
+ * one cannot be. Never resolves while anything is unsaved.
+ */
+export type SaveFlush = (options?: SaveFlushOptions) => Promise<void>
+
+type SaveOutcome = 'saved' | 'retry' | 'paused' | 'stale' | 'blocked' | 'failed'
+
+type SaveRunOptions = {
+  /**
+   * Write while the scene is read-only. Only `flushSave` asks: its host holds the editor read-only
+   * so no edit lands while it works, and every other read-only lease (a scene loading, a version
+   * preview, a held scene preview) is settled before the flush writes.
+   */
+  whileReadOnly?: boolean
+}
+
 interface UseAutoSaveOptions {
   guardAgainstSceneWipe?: boolean
   onSaveSerialized?: (scene: SerializedScene, options?: { keepalive?: boolean }) => Promise<void>
@@ -127,6 +176,7 @@ export function useAutoSave({
   beginSceneLoad: () => void
   completeSceneLoad: () => void
   saveNow: () => void
+  flushSave: SaveFlush
 } {
   const saveTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined)
   const isSavingRef = useRef(false)
@@ -138,7 +188,9 @@ export function useAutoSave({
   // pre-hydration state, and flushing it wipes the scene server-side.
   const isLoadingSceneRef = useRef(true)
   const pendingSaveRef = useRef(false)
-  const executeSaveRef = useRef<(() => Promise<void>) | null>(null)
+  const executeSaveRef = useRef<((options?: SaveRunOptions) => Promise<SaveOutcome>) | null>(null)
+  // The save being written right now, so a flush can wait for it.
+  const inFlightSaveRef = useRef<Promise<SaveOutcome> | null>(null)
   const hasDirtyChangesRef = useRef(false)
   const loadEpochRef = useRef(0)
 
@@ -206,26 +258,36 @@ export function useAutoSave({
       retryDelay = Math.min(MAX_RETRY_MS, retryDelay * 2)
     }
 
-    async function executeSave() {
+    function executeSave({ whileReadOnly = false }: SaveRunOptions = {}): Promise<SaveOutcome> {
+      // A write already in flight only arms the follow-up; a flush waits on that write itself.
       if (isSavingRef.current) {
         pendingSaveRef.current = true
-        return
+        return Promise.resolve('retry')
       }
+      const save = writeSave(whileReadOnly)
+      inFlightSaveRef.current = save
+      void save.finally(() => {
+        if (inFlightSaveRef.current === save) inFlightSaveRef.current = null
+      })
+      return save
+    }
+
+    async function writeSave(whileReadOnly: boolean): Promise<SaveOutcome> {
       // A held scene preview is on screen, not in the document: wait for it to end.
       if (isScenePreviewing()) {
         pendingSaveRef.current = true
-        return
+        return 'retry'
       }
       if (
         isLoadingSceneRef.current ||
         useScene.document.isPartialLoad ||
         isVersionPreviewModeRef.current ||
         !useScene.temporal.getState().isTracking ||
-        useScene.getState().readOnly
+        (useScene.getState().readOnly && !whileReadOnly)
       ) {
         pendingSaveRef.current = true
         setSaveStatus('paused')
-        return
+        return 'paused'
       }
 
       const savingCommit = dirtyCommit
@@ -247,7 +309,7 @@ export function useAutoSave({
             isLoadingSceneRef.current ||
             useScene.document.isPartialLoad
           )
-            return
+            return 'stale'
         } else {
           sceneGraph = getSavedSceneDocument() as SceneGraph
           if (onSaveSerializedRef.current)
@@ -269,14 +331,14 @@ export function useAutoSave({
             `[autosave] Blocked: scene dropped from ${previousNodeCount} to ${currentNodeCount} nodes. Likely accidental deletion.`,
           )
           setSaveStatus('error')
-          return
+          return 'blocked'
         }
 
         if (serialized && onSaveSerializedRef.current) await onSaveSerializedRef.current(serialized)
         else if (onSaveRef.current) await onSaveRef.current(sceneGraph!)
         else if (serialized) localStorage.setItem('pascal-editor-scene', serialized.json)
         else saveSceneToLocalStorage(sceneGraph!)
-        if (loadEpochRef.current !== savingEpoch) return
+        if (loadEpochRef.current !== savingEpoch) return 'stale'
         storedNodeCount.trackLoadedGraph(currentNodeCount)
         retryDelay = AUTOSAVE_DEBOUNCE_MS
         if (dirtyCommit === savingCommit) {
@@ -284,13 +346,15 @@ export function useAutoSave({
           unexplained = false
         }
         setSaveStatus(hasDirtyChangesRef.current ? 'pending' : 'saved')
+        return 'saved'
       } catch (error) {
-        if (loadEpochRef.current !== savingEpoch) return
+        if (loadEpochRef.current !== savingEpoch) return 'stale'
         if (error instanceof StaleWorkerResultError) {
           pendingSaveRef.current = true
-          return
+          return 'retry'
         }
         retry()
+        return 'failed'
       } finally {
         if (loadEpochRef.current === savingEpoch) {
           isSavingRef.current = false
@@ -564,6 +628,44 @@ export function useAutoSave({
     executeSaveRef.current?.()
   }, [])
 
+  // The authoritative flush for a host that works on the stored copy (the assistant): it writes
+  // through the same `executeSave`, so the wipe guard and status callbacks stay in the loop, and
+  // it fails closed. A scene still loading, an open version preview, a blocked or failed write
+  // and edits that never settle all reject; nothing short of a written graph resolves.
+  const flushSave = useCallback<SaveFlush>(async ({ force = false } = {}) => {
+    const deadline = Date.now() + FLUSH_TIMEOUT_MS
+    let mustWrite = force
+    for (;;) {
+      if (isLoadingSceneRef.current || useScene.document.isPartialLoad)
+        throw new SaveFlushError('loading')
+      if (isVersionPreviewModeRef.current) throw new SaveFlushError('paused')
+      const inFlight = inFlightSaveRef.current
+      if (inFlight) {
+        // Whatever it wrote, edits may have arrived meanwhile: look again once it is done.
+        await inFlight
+        continue
+      }
+      if (!mustWrite && !hasDirtyChangesRef.current && !pendingSaveRef.current) return
+      if (Date.now() > deadline) throw new SaveFlushError('busy')
+      // What is on screen may be a preview: the live scene is what gets written.
+      endScenePreview()
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current)
+        saveTimeoutRef.current = undefined
+      }
+      const execute = executeSaveRef.current
+      if (!execute) throw new SaveFlushError('failed')
+      // Its host holds the editor read-only while it works: that hold does not hold the flush.
+      const outcome = await execute({ whileReadOnly: true })
+      if (outcome === 'blocked' || outcome === 'failed') throw new SaveFlushError(outcome)
+      if (outcome === 'saved') mustWrite = false
+      // A save held while history is paused waits for that to lift.
+      if (outcome === 'paused')
+        await new Promise((resolve) => setTimeout(resolve, FLUSH_HELD_RETRY_MS))
+      // `retry`, `stale` and `paused` go round again: the checks above settle them.
+    }
+  }, [])
+
   const beginSceneLoad = useCallback(() => {
     loadEpochRef.current++
     if (isSavingRef.current) {
@@ -588,5 +690,5 @@ export function useAutoSave({
     }
   }, [])
 
-  return { beginSceneLoad, completeSceneLoad, saveNow }
+  return { beginSceneLoad, completeSceneLoad, saveNow, flushSave }
 }
