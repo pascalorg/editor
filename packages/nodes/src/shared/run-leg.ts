@@ -191,6 +191,7 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
   ordered: AnyNode[],
   changes: RunChange[],
   splits: Cut[],
+  fitting: F['type'] & ('pipe-fitting' | 'duct-fitting'),
   fixedStart: boolean,
 ): RunPlan<R, F> {
   const outgoing = runs.at(-1)!
@@ -212,6 +213,7 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
           endpoint: 'end',
           nextEndpoint: 'end',
         })),
+        fitting,
       )
       return {
         creates: ordered.map((node) => ({ node, parentId: input.parentId })),

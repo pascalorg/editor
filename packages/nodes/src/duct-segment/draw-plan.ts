@@ -306,6 +306,7 @@ export function planDuctLeg(
     [...fittings, ...joins.splits.map((s) => s.tail), ...runs],
     changes,
     joins.splits,
+    'duct-fitting',
     !!a.fixed,
   )
 }

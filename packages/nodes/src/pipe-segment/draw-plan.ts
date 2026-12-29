@@ -132,6 +132,7 @@ export function planPipeLeg(
     ordered,
     changes,
     joins.splits,
+    'pipe-fitting',
     !!a.collar,
   )
 }

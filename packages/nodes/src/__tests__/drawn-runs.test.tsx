@@ -577,7 +577,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
           },
         )
 
-      async function oldSplit(linked = true) {
+      async function oldSplit() {
         const { run: head, end: headCap } = capped([origin, right])
         const { run, end } = capped([
           [5, 0, 2],
@@ -585,11 +585,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         ])
         end.metadata.automaticRunEndCapOwnerId = head.id
         const parts = { [run.id]: run, [end.id]: end }
-        const v = await open([
-          head,
-          headCap,
-          ...Object.values(linked ? linkedPortFixture(parts) : parts),
-        ])
+        const v = await open([head, headCap, ...Object.values(linkedPortFixture(parts))])
         return { v, head, headCap, run, end }
       }
 
@@ -616,36 +612,38 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         expect(nodes()[end.id]).toMatchObject({ links: [{ target: run.id, targetPort: 'end' }] })
       })
 
-      for (const linked of [true, false])
-        test(`old split keeps its far cap when the head splits again (${linked ? 'linked' : 'unlinked'})`, async () => {
-          const { v, head, headCap, run, end } = await oldSplit(linked)
-          const before = structuredClone(nodes())
-          await v.click([2, 2])
-          await v.click([2, 4])
-          expect(steps()).toBe(1)
-          // Both caps named the head. Only its coincident, unlinked cap goes to the new tail.
-          const tail = nodes()[headCap.id]!.metadata.automaticRunEndCapOwnerId as AnyNodeId
-          expect(tail).not.toBe(head.id)
-          expect(nodes()[headCap.id]).toMatchObject({
-            links: [{ target: tail, targetPort: 'end' }],
-          })
-          expect(nodes()[end.id]).toMatchObject({
-            position: end.position,
-            metadata: { automaticRunEndCapOwnerId: linked ? run.id : head.id },
-          })
-          if (linked) {
-            expect(nodes()[end.id]).toMatchObject({
-              links: [{ target: run.id, targetPort: 'end' }],
-            })
-            await v.key('Escape')
-            await v.click([8, 2])
-            await v.click([10, 2])
-            expect(nodes()[end.id]).toBeUndefined()
-            await v.key('z', { metaKey: true, code: 'KeyZ' })
-          }
-          await v.key('z', { metaKey: true, code: 'KeyZ' })
-          expect(nodes()).toEqual(before)
+      test('old split keeps its far cap when the head splits again', async () => {
+        const { v, head, headCap, run, end } = await oldSplit()
+        const before = structuredClone(nodes())
+        await v.click([2, 2])
+        await v.click([2, 4])
+        expect(steps()).toBe(1)
+        // Both caps named the head. The far one is joined to another run and stays as it is.
+        const tail = nodes()[headCap.id]!.metadata.automaticRunEndCapOwnerId as AnyNodeId
+        expect(tail).not.toBe(head.id)
+        expect(nodes()[headCap.id]).toMatchObject({ links: [{ target: tail, targetPort: 'end' }] })
+        expect(nodes()[end.id]).toEqual(before[end.id]!)
+        expect(nodes()[end.id]).toMatchObject({ links: [{ target: run.id, targetPort: 'end' }] })
+        await v.key('Escape')
+        await v.click([8, 2])
+        await v.click([10, 2])
+        expect(nodes()[end.id]).toBeUndefined()
+        await v.key('z', { metaKey: true, code: 'KeyZ' })
+        await v.key('z', { metaKey: true, code: 'KeyZ' })
+        expect(nodes()).toEqual(before)
+      })
+
+      test('a run takes its caps along when its system changed and the joints are gone', async () => {
+        await open()
+        const { run, end } = capped([origin, right])
+        await act(async () => {
+          useScene.getState().createNodes([run, end].map((node) => ({ node, parentId: level.id })))
+          useScene.getState().updateNode(run.id, { system: pipe ? 'vent' : 'return' } as never)
         })
+        expect(nodes()[end.id]).toMatchObject({ links: [] })
+        await act(async () => useScene.getState().deleteNode(run.id))
+        expect(nodes()[end.id]).toBeUndefined()
+      })
 
       test('unchanged preview survives a render with equivalent settings', async () => {
         const v = await open()

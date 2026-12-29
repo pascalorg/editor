@@ -4,12 +4,9 @@ import {
   DuctFittingNode,
   type DuctSegmentNode,
   linkedPortLinks,
-  linkPorts,
   PipeFittingNode,
   type PipeSegmentNode,
-  PORTS_MEET_M,
   portDistributionRole,
-  portsCoincide,
 } from '@pascal-app/core'
 import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
@@ -159,24 +156,18 @@ export function isRunEndCapPort(
 type Cap = DuctFittingNode | PipeFittingNode
 type Nodes = Readonly<Record<string, AnyNode>>
 
-// Old splits rewired the joint but left the original run in the metadata.
-// Without a joint, require both the recorded owner and a coincident collar.
+// The recorded owner, unless the cap is joined to other runs only: old splits rewired the joint
+// but left the original run in the metadata.
 function automaticOwner(cap: Cap, nodes: Nodes) {
-  const id = cap.metadata[END_CAP_OWNER_ID_KEY]
-  const endpoint = cap.metadata[END_CAP_ENDPOINT_KEY]
-  if (typeof id !== 'string' || (endpoint !== 'start' && endpoint !== 'end')) return
-  const links = linkedPortLinks(cap, (key) => nodes[key])
-  if (links.length) {
-    const [link] = links
-    const target = link && nodes[link.target]
-    return links.length === 1 && target && portDistributionRole(target) === 'run' ? link : undefined
-  }
-  const run = nodes[id]
-  if (!run || run.parentId !== cap.parentId) return
-  const port = linkPorts(run)?.find((p) => p.id === endpoint)
-  const inlet = linkPorts(cap)?.[0]
-  if (port && inlet && portsCoincide(port, inlet, PORTS_MEET_M))
-    return { target: id, targetPort: endpoint }
+  const target = cap.metadata[END_CAP_OWNER_ID_KEY]
+  const targetPort = cap.metadata[END_CAP_ENDPOINT_KEY]
+  if (typeof target !== 'string' || (targetPort !== 'start' && targetPort !== 'end')) return
+  const joined = linkedPortLinks(cap, (key) => nodes[key]).filter((link) => {
+    const node = nodes[link.target]
+    return node && portDistributionRole(node) === 'run'
+  })
+  if (!joined.length || joined.some((link) => link.target === target)) return { target, targetPort }
+  return joined[0]
 }
 
 type Transfer = { from: string; to: string; endpoint: string; nextEndpoint: string }
@@ -205,16 +196,14 @@ export function runEndCapEdits(
     const transfer = transfers.find(
       (t) => t.from === owner.target && t.endpoint === owner.targetPort,
     )
-    const recorded = cap.metadata[END_CAP_OWNER_ID_KEY]
-    const repair = recorded !== owner.target && transfers.some((t) => t.from === recorded)
-    if (!transfer && !repair) continue
+    if (!transfer) continue
     changes.push({
       id: cap.id,
       data: {
         metadata: {
           ...cap.metadata,
-          [END_CAP_OWNER_ID_KEY]: transfer?.to ?? owner.target,
-          [END_CAP_ENDPOINT_KEY]: transfer?.nextEndpoint ?? owner.targetPort,
+          [END_CAP_OWNER_ID_KEY]: transfer.to,
+          [END_CAP_ENDPOINT_KEY]: transfer.nextEndpoint,
         },
       },
     })
