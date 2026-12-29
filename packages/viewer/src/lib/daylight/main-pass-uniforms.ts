@@ -8,7 +8,9 @@ import {
 import { roomProbeBindings } from './room-pmrem'
 import { daylightRooms } from './rooms'
 import { daylightUniforms } from './runtime'
-import { uShadowMotion } from './shadow-pcss'
+import { uShadowJitterPhase, uShadowMotion } from './shadow-pcss'
+import { windowSky } from './sky'
+import { windowAdaptation, windowGlare, windowInView } from './window-radiance'
 
 /**
  * Main-pass twins of the daylight uniforms.
@@ -56,7 +58,13 @@ function globalTwins(): Twins {
     daylightUniforms.emitterExpInv,
     daylightUniforms.cameraOutside,
     uShadowMotion,
+    uShadowJitterPhase,
     blend,
+    windowAdaptation,
+    windowInView,
+    daylightUniforms.ultraRoomFill,
+    daylightUniforms.ultraFillFloor,
+    daylightUniforms.ultraLampMood,
     // Written by an event (time of day, quality tier, room rebuild).
     daylightUniforms.eon,
     daylightUniforms.albedoClamp,
@@ -66,9 +74,16 @@ function globalTwins(): Twins {
     daylightUniforms.windowGlow,
     daylightUniforms.glassOpacity,
     daylightUniforms.glassTint,
+    daylightUniforms.ultraMicroTile,
+    daylightUniforms.ultraSkyScale,
     daylightUniforms.ultraNightGlow,
     daylightUniforms.ultraCloseLight,
+    daylightUniforms.ultraWindowGain,
     daylightUniforms.ultraHallBounce,
+    windowGlare,
+    windowSky.light,
+    windowSky.pane,
+    windowSky.fill,
     rooms.portalGain,
     rooms.bounceGain,
     rooms.lampGain,
@@ -120,8 +135,8 @@ export function getMainPassUniformTwins(renderer?: object | null): Twins {
 }
 
 /**
- * The same context with the twins installed. Flat on purpose: a pass that
- * spreads `contextNode.value` would lose the room hooks of a nested context.
+ * The same context with the twins installed. Flat on purpose: `enableIndirectAO` spreads
+ * `contextNode.value`, which would lose the room hooks of a nested context.
  */
 export function withMainPassUniformOverrides(
   base: ContextNode<unknown> | null | undefined,
@@ -138,7 +153,8 @@ export function withMainPassUniformOverrides(
 type BeautyPass = { contextNode: ContextNode<unknown> | null; renderTarget: RenderTarget }
 
 /**
- * Declares `pass` the beauty pass of the viewport. Never call it for a capture or a snapshot.
+ * Declares `pass` the beauty pass of the viewport. Call it before `enableIndirectAO`, and never
+ * for a capture or a snapshot.
  */
 export function installMainPass(
   pass: BeautyPass,

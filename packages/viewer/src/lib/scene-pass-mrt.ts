@@ -7,9 +7,11 @@ import {
   float,
   int,
   ivec2,
+  mix,
   modelViewProjection,
   mrt,
   positionView,
+  renderGroup,
   screenUV,
   texture,
   uniform,
@@ -24,6 +26,7 @@ import {
   type PassNode,
   type TextureNode,
 } from 'three/webgpu'
+import { insideReflectionCapture } from './daylight/reflection-capture'
 import { isHighlight } from './editor-highlight'
 import { importedUnlitMaterial } from './gltf-unlit'
 import { type LayerPassIndex, LayerPassNode } from './layer-pass'
@@ -43,8 +46,8 @@ export function spritePassThroughMrt(outputs: Parameters<typeof mrt>[0]) {
 
 /**
  * Whether a pass has attachments that every draw overwrites, whatever its blending and alpha
- * (`reflection`, `surface`, `keyRG`, `velocity`). An additive sprite must not draw there:
- * whatever reads them would stop at the outline of its disc.
+ * (`reflection`, `surface`, `keyRG`, `velocity`). An additive sprite must not draw there: Ultra's
+ * GI, AO and reflections would stop at the outline of its disc.
  */
 export function overwritesAttachments(target: MRTNode | null): boolean {
   if (!target) return false
@@ -66,14 +69,21 @@ export class LampGlowPass extends LayerPassNode {
   }
 }
 
+const inReflection = uniform(0)
+  .setGroup(renderGroup)
+  .onRenderUpdate(() => (insideReflectionCapture() ? 1 : 0))
+
 /**
  * Where a halo's quad goes: off screen, every corner on one point behind the far plane, in a pass
  * whose attachments it would overwrite; {@link LampGlowPass} draws it there. Any other pass (mirror,
  * capture, direct draw) blends it in place under the hardware depth test. Three keys programs by the
- * pass's MRT, so each branch is a program of its own.
+ * pass's MRT, so each branch is a program of its own. A reflection has the MRT of the view, and only
+ * its colour is read.
  */
 export const lampGlowClip = Fn(({ renderer }: NodeBuilder) =>
-  overwritesAttachments(renderer.getMRT()) ? vec4(0, 0, 2, 1) : modelViewProjection,
+  overwritesAttachments(renderer.getMRT())
+    ? mix(vec4(0, 0, 2, 1), vec4(modelViewProjection as Node<'vec4'>), inReflection)
+    : modelViewProjection,
 )
 
 /** 0 where the scene hides a halo in {@link LampGlowPass}, whose own depth buffer is empty. */

@@ -7,6 +7,7 @@ import { readCompilerCensus } from '../../lib/compiler-census'
 import { readAOHistory } from '../../lib/daylight/frame-history'
 import { getRoomShadowSpots } from '../../lib/daylight/room-shadow-lighting'
 import { daylightRooms } from '../../lib/daylight/rooms'
+import { getUltraSdfStats } from '../../lib/daylight/ultra-sdf-volume'
 import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
 import { readFrameDemand } from '../../lib/frame-demand'
 import { readGpuComputeFrameSamples, readGpuComputeTotals } from '../../lib/gpu-compute-timing'
@@ -155,6 +156,7 @@ export const PerfMonitor = () => {
       daylightProbesPending: areDaylightProbesPending,
       daylightProbesPaused: areDaylightProbesPaused,
       roomPmremStats: readRoomPmremStats,
+      ultraSdfStats: getUltraSdfStats,
       daylightStats() {
         const { camera, scene, gl } = getThree()
         const { rooms, gi } = daylightRooms

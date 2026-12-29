@@ -1,42 +1,70 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { MaterialPresetPayloadSchema, MaterialProperties } from '@pascal-app/core'
+import {
+  MaterialPresetPayloadSchema,
+  MaterialProperties,
+  registerLibraryMaterials,
+  unregisterLibraryMaterials,
+} from '@pascal-app/core'
 import {
   BackSide,
   BoxGeometry,
   ClampToEdgeWrapping,
+  Color,
   DataTexture,
   DirectionalLight,
   EquirectangularReflectionMapping,
   FrontSide,
+  HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   type Material,
+  Matrix3,
   Mesh,
   NearestFilter,
+  NoColorSpace,
+  NoToneMapping,
   PerspectiveCamera,
   RepeatWrapping,
   Scene,
+  SRGBColorSpace,
   Texture,
   TextureLoader,
+  Vector2,
+  WebGPUCoordinateSystem,
 } from 'three'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
-import { LightsNode, MeshStandardNodeMaterial, WebGPURenderer } from 'three/webgpu'
+import { context, float, vec3, vec4 } from 'three/tsl'
+import {
+  LightsNode,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+  NodeMaterial,
+  WebGPURenderer,
+  WGSLNodeBuilder,
+} from 'three/webgpu'
 import { ensureKtx2Support, ktx2Loader, resetKtx2SupportForTests } from './ktx2-loader'
+import { packedTexture } from './material-sampler-pack'
+import { opaqueShadowState } from './material-shadow'
 import {
   applyMaterialPresetToMaterials,
   areMaterialTexturesResident,
   clearMaterialCache,
   createMaterial,
   createMaterialFromPreset,
+  createMaterialFromPresetRef,
   drainTexturePrewarmQueue,
   enqueueMaterialPrewarm,
   getMaterialTextureVersion,
+  hasPendingTexturePrewarm,
+  isSharedCachedTexture,
   MAP_BATCH_FLUSH_MS,
   materialMapsSettled,
+  materialPresetRefSignature,
   setMapBatchFlushMsForTests,
 } from './materials'
+import { applyPomFinish } from './pbr-pom'
 import { configureViewer } from './viewer-config'
 
 const TEXTURE_SLOTS = [
@@ -1401,6 +1429,659 @@ describe('KTX2 maps the servers do not have', () => {
   })
 })
 
+describe('Parallax occlusion mapping via pomHeightMap', () => {
+  test('loads pomHeightMap as linear data and binds separate main + normalNode POM graphs without vertex displacement', async () => {
+    const requested: Array<{ url: string; tex: Texture }> = []
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = ((url: string) => {
+      const tex = new Texture()
+      requested.push({ url, tex })
+      return Promise.resolve(tex)
+    }) as typeof original
+    try {
+      const pomPreset = MaterialPresetPayloadSchema.parse({
+        maps: {
+          albedoMap: 'https://cdn.test/material/burj/coffer_albedo.png',
+          normalMap: 'https://cdn.test/material/burj/coffer_normal.png',
+          roughnessMap: 'https://cdn.test/material/burj/coffer_roughness.png',
+          aoMap: 'https://cdn.test/material/burj/coffer_ao.png',
+          pomHeightMap: 'https://cdn.test/material/burj/coffer_height.png',
+        },
+        mapProperties: {
+          roughness: 1,
+          metalness: 0,
+          displacementScale: 0,
+          aoMapChannel: 0,
+        },
+        manifest: {
+          version: 1,
+          kind: 'seamless',
+          sourceWidth: 1024,
+          sourceHeight: 1024,
+          physicalWidthM: 2.5,
+          physicalHeightM: 2.5,
+          pomRecommendedScale: 0.028,
+        },
+      })
+
+      const material = createMaterialFromPreset(pomPreset) as MeshStandardNodeMaterial
+      await settle()
+
+      expect(materialMapsSettled(material)).toBe(true)
+      expect(material.map).toBeInstanceOf(Texture)
+      expect(material.normalMap).toBeInstanceOf(Texture)
+      expect(material.roughnessMap).toBeInstanceOf(Texture)
+      expect(material.aoMap).toBeInstanceOf(Texture)
+      expect(material.displacementMap).toBeNull()
+      expect(material.displacementScale).toBe(0)
+
+      expect(material.colorNode).not.toBeNull()
+      expect(material.normalNode).not.toBeNull()
+      expect(material.roughnessNode).not.toBeNull()
+      expect(material.aoNode).not.toBeNull()
+      expect(material.metalnessNode).toBeNull()
+
+      const pomEntry = requested.find((entry) => entry.url.endsWith('coffer_height.png'))
+      expect(pomEntry).toBeDefined()
+      expect(pomEntry!.tex.colorSpace).toBe('')
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+
+  test('reassignment to a non-POM preset clears all POM-owned node slots', async () => {
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = (() => Promise.resolve(new Texture())) as typeof original
+    try {
+      const pomPreset = MaterialPresetPayloadSchema.parse({
+        maps: {
+          albedoMap: 'https://cdn.test/material/burj/gold_albedo.png',
+          normalMap: 'https://cdn.test/material/burj/gold_normal.png',
+          roughnessMap: 'https://cdn.test/material/burj/gold_roughness.png',
+          metalnessMap: 'https://cdn.test/material/burj/gold_metalness.png',
+          pomHeightMap: 'https://cdn.test/material/burj/gold_height.png',
+        },
+        mapProperties: { roughness: 1, metalness: 1, displacementScale: 0 },
+        manifest: {
+          version: 1,
+          kind: 'seamless',
+          sourceWidth: 1024,
+          sourceHeight: 1024,
+          physicalWidthM: 1.6,
+          physicalHeightM: 1.6,
+          pomRecommendedScale: 0.025,
+        },
+      })
+      const flatPreset = MaterialPresetPayloadSchema.parse({
+        maps: {},
+        mapProperties: { color: '#dddddd', roughness: 0.6, metalness: 0 },
+      })
+
+      const material = new MeshStandardNodeMaterial()
+      applyMaterialPresetToMaterials(material, pomPreset)
+      await settle()
+      expect(material.colorNode).not.toBeNull()
+      expect(material.normalNode).not.toBeNull()
+      expect(material.metalnessNode).not.toBeNull()
+
+      applyMaterialPresetToMaterials(material, flatPreset)
+      await settle()
+      expect(materialMapsSettled(material)).toBe(true)
+      expect(material.colorNode).toBeNull()
+      expect(material.normalNode).toBeNull()
+      expect(material.metalnessNode).toBeNull()
+      expect(material.roughnessNode).toBeNull()
+      expect(material.aoNode).toBeNull()
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+
+  test('POM node graphs use zero MaterialReferenceNodes and keep valid uniforms on override passes', () => {
+    const material = new MeshStandardNodeMaterial({
+      color: '#c8a86b',
+      roughness: 0.42,
+      metalness: 0.9,
+    })
+    material.map = new Texture()
+    material.normalMap = new Texture()
+    material.roughnessMap = new Texture()
+    material.metalnessMap = new Texture()
+    material.aoMap = new Texture()
+    const heightMap = new Texture()
+
+    expect(applyPomFinish(material, heightMap, 0.025)).toBe(true)
+
+    const slots = [
+      material.colorNode,
+      material.normalNode,
+      material.roughnessNode,
+      material.metalnessNode,
+      material.aoNode,
+    ]
+    expect(slots.every(Boolean)).toBe(true)
+
+    const uniforms: Array<{ update?: (frame: unknown) => unknown; value: unknown }> = []
+    for (const root of slots) {
+      root!.traverse(
+        (node: { type?: string; update?: (frame: unknown) => unknown; value?: unknown }) => {
+          expect(node.type).not.toBe('MaterialReferenceNode')
+          if (node.type === 'UniformNode' && typeof node.update === 'function') {
+            uniforms.push(node as { update?: (frame: unknown) => unknown; value: unknown })
+          }
+        },
+      )
+    }
+    expect(uniforms.length).toBeGreaterThanOrEqual(7)
+
+    // Simulate Three.js r187 shadow pass overrideMaterial (MeshDepthNodeMaterial lacks `.color` etc.)
+    for (const node of uniforms) {
+      node.update?.({ material: {} })
+      const v = node.value
+      expect(v).toBeDefined()
+      expect(v).not.toBeNull()
+      if (v instanceof Color) {
+        expect(Number.isFinite(v.r)).toBe(true)
+        expect(Number.isFinite(v.g)).toBe(true)
+        expect(Number.isFinite(v.b)).toBe(true)
+      } else if (v instanceof Vector2) {
+        expect(Number.isFinite(v.x)).toBe(true)
+        expect(Number.isFinite(v.y)).toBe(true)
+      } else if (!(v instanceof Matrix3)) {
+        expect(typeof v).toBe('number')
+        expect(Number.isFinite(v as number)).toBe(true)
+      }
+    }
+
+    // Mutated scalar values on the active standard material still propagate on normal render updates
+    material.color.set('#ffffff')
+    material.normalScale.set(1.5, -1.5)
+    material.roughness = 0.77
+    material.metalness = 0.25
+    material.aoMapIntensity = 0.65
+    for (const node of uniforms) {
+      node.update?.({ material })
+    }
+    expect(
+      uniforms.some((u) => u.value instanceof Color && u.value.r === 1 && u.value.b === 1),
+    ).toBe(true)
+    expect(
+      uniforms.some((u) => u.value instanceof Vector2 && u.value.x === 1.5 && u.value.y === -1.5),
+    ).toBe(true)
+    expect(uniforms.some((u) => u.value === 0.77)).toBe(true)
+    expect(uniforms.some((u) => u.value === 0.25)).toBe(true)
+    expect(uniforms.some((u) => u.value === 0.65)).toBe(true)
+  })
+
+  test('distinct opaque POM materials share node graphs and PSO keys while short-circuiting shadow alpha', () => {
+    const makePomMaterial = (colorHex: string, roughness: number, scale: number) => {
+      const m = new MeshStandardNodeMaterial({ color: colorHex, roughness, metalness: 0.2 })
+      m.map = new Texture()
+      m.normalMap = new Texture()
+      m.roughnessMap = new Texture()
+      m.metalnessMap = new Texture()
+      m.aoMap = new Texture()
+      const heightMap = new Texture()
+      expect(applyPomFinish(m, heightMap, scale)).toBe(true)
+      return { m, heightMap }
+    }
+
+    const { m: matA, heightMap: hA } = makePomMaterial('#ff1122', 0.35, 0.02)
+    const { m: matB, heightMap: hB } = makePomMaterial('#1188ff', 0.65, 0.04)
+
+    expect(matA.colorNode).toBe(matB.colorNode)
+    expect(matA.normalNode).toBe(matB.normalNode)
+    expect(matA.roughnessNode).toBe(matB.roughnessNode)
+    expect(matA.metalnessNode).toBe(matB.metalnessNode)
+    expect(matA.aoNode).toBe(matB.aoNode)
+    expect(matA.customProgramCacheKey()).toBe(matB.customProgramCacheKey())
+
+    const updatedTexNodes: Array<{
+      update?: (frame: unknown) => unknown
+      updateType?: string
+      value: unknown
+    }> = []
+    const updatedUniforms: Array<{
+      update?: (frame: unknown) => unknown
+      updateType?: string
+      value: unknown
+    }> = []
+    for (const root of [
+      matA.colorNode,
+      matA.normalNode,
+      matA.roughnessNode,
+      matA.metalnessNode,
+      matA.aoNode,
+    ]) {
+      root!.traverse(
+        (node: {
+          type?: string
+          update?: (frame: unknown) => unknown
+          updateType?: string
+          value?: unknown
+        }) => {
+          if (node.updateType === 'none') return
+          if (node.type === 'TextureNode' && typeof node.update === 'function') {
+            updatedTexNodes.push(node)
+          } else if (node.type === 'UniformNode' && typeof node.update === 'function') {
+            updatedUniforms.push(node)
+          }
+        },
+      )
+    }
+
+    for (const n of [...updatedTexNodes, ...updatedUniforms]) n.update?.({ material: matA })
+    expect(updatedTexNodes.some((n) => n.value === matA.map)).toBe(true)
+    expect(updatedUniforms.some((n) => n.value === 0.35)).toBe(true)
+
+    for (const n of [...updatedTexNodes, ...updatedUniforms]) n.update?.({ material: matB })
+    expect(updatedTexNodes.some((n) => n.value === matB.map)).toBe(true)
+    expect(updatedUniforms.some((n) => n.value === 0.65)).toBe(true)
+
+    // Full WGSL build verifies Fn-scoped pomHeightMap updates & zero textures/raymarch on shadow pass.
+    const fakeRenderer = {
+      backend: {
+        compatibilityMode: false,
+        hasFeature: () => true,
+        isWebGPUBackend: true,
+        getMaxAnisotropy: () => 16,
+        utils: { getTextureSampleData: () => ({ primarySamples: 1 }) },
+      },
+      hasFeature: () => true,
+      debug: { diagnostics: { keywords: false } },
+      library: { fromMaterial: (m: unknown) => m },
+      getRenderTarget: () => null,
+      getMRT: () => null,
+      outputColorSpace: SRGBColorSpace,
+      toneMapping: NoToneMapping,
+      depth: true,
+      shadowMap: { enabled: true, type: 1 },
+      hasCompatibility: () => true,
+      contextNode: context(),
+      nodes: { getCacheKey: () => 0 },
+      _nodes: { getCacheKey: () => 0 },
+      getOutputColorSpace: () => SRGBColorSpace,
+      colorBufferType: HalfFloatType,
+      samples: 1,
+      coordinateSystem: WebGPUCoordinateSystem,
+      lighting: { getNode: () => null },
+      _getEnvironmentNode: () => null,
+      getClearColor: () => new Color(0),
+    }
+    const mesh = new Mesh(new BoxGeometry(), matA)
+    const scene = new Scene()
+    const camera = new PerspectiveCamera()
+    const mainBuilder = new WGSLNodeBuilder(mesh, fakeRenderer as never)
+    mainBuilder.material = matA
+    mainBuilder.scene = scene
+    mainBuilder.camera = camera
+    mainBuilder.build()
+
+    const builtUpdates = mainBuilder.updateNodes as Array<{
+      update?: (frame: unknown) => unknown
+      isTextureNode?: boolean
+      isUniformNode?: boolean
+      value?: unknown
+    }>
+    const frameBase = { camera, object: mesh, geometry: mesh.geometry }
+    for (const n of builtUpdates) {
+      if (n.isTextureNode || n.isUniformNode) n.update?.({ ...frameBase, material: matA })
+    }
+    const boundA = mainBuilder.uniforms.fragment
+      .filter((u) => u.type === 'texture')
+      .map((u) => (u.node as { value: unknown }).value)
+    expect(boundA).toContain(hA)
+    expect(boundA).toContain(matA.map)
+    expect(builtUpdates.some((n) => n.isUniformNode && n.value === 0.02)).toBe(true)
+
+    for (const n of builtUpdates) {
+      if (n.isTextureNode || n.isUniformNode) n.update?.({ ...frameBase, material: matB })
+    }
+    const boundB = mainBuilder.uniforms.fragment
+      .filter((u) => u.type === 'texture')
+      .map((u) => (u.node as { value: unknown }).value)
+    expect(boundB).toContain(hB)
+    expect(boundB).toContain(matB.map)
+    expect(builtUpdates.some((n) => n.isUniformNode && n.value === 0.04)).toBe(true)
+
+    // Material.clone() JSON-serializes userData; cloned POM materials must keep valid live Texture bindings.
+    const cloned = matA.clone()
+    expect(cloned.userData.__pomHeightId).toBe(hA.id)
+    expect(cloned.userData.__pomScale).toBe(0.02)
+    expect(cloned.userData.__pomHeightMap).toBeUndefined()
+    for (const n of builtUpdates) {
+      if (n.isTextureNode || n.isUniformNode) n.update?.({ ...frameBase, material: cloned })
+    }
+    const boundCloned = mainBuilder.uniforms.fragment
+      .filter((u) => u.type === 'texture')
+      .map((u) => (u.node as { value: unknown }).value)
+    expect(boundCloned).toContain(hA)
+    expect(boundCloned).toContain(cloned.map)
+    expect(boundCloned.every((t) => (t as { isTexture?: boolean }).isTexture === true)).toBe(true)
+    expect(builtUpdates.some((n) => n.isUniformNode && n.value === 0.02)).toBe(true)
+
+    // Opaque colorNode short-circuits during shadow passes; alphaTest keeps sampled alpha.
+    const shadowMat = new NodeMaterial()
+    ;(shadowMat as unknown as { isShadowPassMaterial: boolean }).isShadowPassMaterial = true
+    shadowMat.colorNode = vec4(
+      vec3(0),
+      float(1).mul((matA.colorNode as unknown as { a: unknown }).a as never),
+    )
+    const shadowBuilder = new WGSLNodeBuilder(mesh, fakeRenderer as never)
+    shadowBuilder.material = shadowMat
+    shadowBuilder.scene = scene
+    shadowBuilder.camera = camera
+    shadowBuilder.build()
+    expect(shadowBuilder.fragmentShader.includes('texture_2d')).toBe(false)
+
+    const shadowSetup = (
+      matA.colorNode as unknown as { setup: (b: unknown) => { type?: string } }
+    ).setup({
+      material: { isShadowPassMaterial: true },
+    })
+    expect(shadowSetup.type).toBe('ConstNode')
+
+    const matCutout = new MeshStandardNodeMaterial({ alphaTest: 0.5 })
+    matCutout.map = new Texture()
+    expect(applyPomFinish(matCutout, hA, 0.02)).toBe(true)
+    expect(matCutout.colorNode).not.toBe(matA.colorNode)
+
+    applyPomFinish(matA, null, 0)
+    expect(matA.colorNode).toBeNull()
+    expect(matA.normalNode).toBeNull()
+    expect(matA.roughnessNode).toBeNull()
+    expect(matA.metalnessNode).toBeNull()
+    expect(matA.aoNode).toBeNull()
+    expect(matA.userData.__pomHeightId).toBeUndefined()
+    expect(matA.userData.__pomScale).toBeUndefined()
+  })
+
+  test('drainTexturePrewarmQueue initializes ready preset textures progressively and skips disposed/incomplete entries', async () => {
+    clearMaterialCache()
+    const loaded: Texture[] = []
+    const originalLoadAsync = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = async (url: string) => {
+      const tex = new Texture({ complete: true, naturalWidth: 64, naturalHeight: 64 } as never)
+      tex.userData.__testUrl = url
+      loaded.push(tex)
+      return tex
+    }
+    try {
+      const preset = MaterialPresetPayloadSchema.parse({
+        maps: {
+          albedoMap: 'https://cdn.example.com/prewarm-albedo.png',
+          normalMap: 'https://cdn.example.com/prewarm-normal.png',
+          roughnessMap: 'https://cdn.example.com/prewarm-roughness.png',
+        },
+        mapProperties: {},
+      })
+      const mat = createMaterialFromPreset(preset) as MeshStandardNodeMaterial
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(loaded.length).toBe(3)
+      expect(hasPendingTexturePrewarm()).toBe(true)
+
+      // Uninitialized or incompatible renderer does not consume the queue.
+      expect(drainTexturePrewarmQueue({}, 2)).toBe(0)
+      expect(drainTexturePrewarmQueue({ initTexture: () => {}, _initialized: false }, 2)).toBe(0)
+      expect(hasPendingTexturePrewarm()).toBe(true)
+
+      // Dispose one assigned texture before draining to ensure it is skipped safely.
+      mat.normalMap?.dispose()
+
+      const initialized: Texture[] = []
+      const fakeRenderer = {
+        _initialized: true,
+        initTexture: (tex: Texture) => initialized.push(tex),
+      }
+      expect(drainTexturePrewarmQueue(fakeRenderer, 1)).toBe(1)
+      expect(hasPendingTexturePrewarm()).toBe(true)
+      expect(drainTexturePrewarmQueue(fakeRenderer, 4)).toBe(1)
+      expect(hasPendingTexturePrewarm()).toBe(false)
+      expect(initialized.length).toBe(2)
+      expect(initialized).not.toContain(mat.normalMap!)
+
+      createMaterialFromPreset(
+        MaterialPresetPayloadSchema.parse({
+          maps: { albedoMap: 'https://cdn.example.com/prewarm-clear.png' },
+          mapProperties: {},
+        }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(hasPendingTexturePrewarm()).toBe(true)
+      clearMaterialCache()
+      expect(hasPendingTexturePrewarm()).toBe(false)
+    } finally {
+      TextureLoader.prototype.loadAsync = originalLoadAsync
+      clearMaterialCache()
+    }
+  })
+
+  test('cached preset materials share identical cached textures with Copy-on-Write while uncached previews clone and no-op updates skip version bumps', async () => {
+    clearMaterialCache()
+    const loaded: Texture[] = []
+    const originalLoadAsync = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = async (url: string) => {
+      const tex = new Texture({ complete: true, naturalWidth: 64, naturalHeight: 64 } as never)
+      tex.userData.__testUrl = url
+      loaded.push(tex)
+      return tex
+    }
+    try {
+      const presetA = MaterialPresetPayloadSchema.parse({
+        maps: { albedoMap: 'https://cdn.example.com/shared-albedo.png' },
+        mapProperties: { color: '#ffffff', repeatX: 2, repeatY: 2 },
+      })
+      const presetB = MaterialPresetPayloadSchema.parse({
+        maps: { albedoMap: 'https://cdn.example.com/shared-albedo.png' },
+        mapProperties: { color: '#cccccc', repeatX: 2, repeatY: 2 },
+      })
+
+      const matA = createMaterialFromPreset(presetA) as MeshStandardNodeMaterial
+      const matB = createMaterialFromPreset(presetB) as MeshStandardNodeMaterial
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      // Both cached preset materials share one cached Texture instance without duplicating GPU uploads.
+      expect(loaded).toHaveLength(1)
+      expect(matA.map).toBeInstanceOf(Texture)
+      expect(matB.map).toBe(matA.map)
+      expect(isSharedCachedTexture(matA.map)).toBe(true)
+
+      const initialized: Texture[] = []
+      expect(
+        drainTexturePrewarmQueue(
+          { _initialized: true, initTexture: (tex: Texture) => initialized.push(tex) },
+          8,
+        ),
+      ).toBe(1)
+      expect(initialized).toEqual([matA.map!])
+
+      // Standalone uncached preview material clones so preview disposal cannot affect cached scene textures.
+      const previewMat = new MeshStandardNodeMaterial()
+      applyMaterialPresetToMaterials(previewMat, presetA)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(previewMat.map).toBeInstanceOf(Texture)
+      expect(previewMat.map).not.toBe(matA.map)
+      expect(isSharedCachedTexture(previewMat.map)).toBe(false)
+
+      // Re-applying identical mapProperties does NOT bump texture.version.
+      const beforeSharedVersion = matA.map!.version
+      applyMaterialPresetToMaterials(matA, presetA)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(matA.map!.version).toBe(beforeSharedVersion)
+      expect(matA.map).toBe(matB.map)
+
+      // Copy-on-Write: changing repeatX on matA detaches/updates only matA without mutating matB's shared texture.
+      const editedPresetA = MaterialPresetPayloadSchema.parse({
+        maps: { albedoMap: 'https://cdn.example.com/shared-albedo.png' },
+        mapProperties: { color: '#ffffff', repeatX: 4, repeatY: 4 },
+      })
+      applyMaterialPresetToMaterials(matA, editedPresetA)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(matB.map!.repeat.x).toBe(2)
+      expect(matB.map!.version).toBe(beforeSharedVersion)
+      expect(matA.map).toBeInstanceOf(Texture)
+      expect(matA.map).not.toBe(matB.map)
+      expect(matA.map!.repeat.x).toBe(4)
+    } finally {
+      TextureLoader.prototype.loadAsync = originalLoadAsync
+      clearMaterialCache()
+    }
+  })
+
+  test('native loadTexture enqueues prewarm only after onLoad completes rather than poisoning pending textures', () => {
+    clearMaterialCache()
+    const originalLoad = TextureLoader.prototype.load
+    let capturedOnLoad: ((texture: Texture) => void) | undefined
+    const pendingTex = new Texture()
+    TextureLoader.prototype.load = ((_url: string, onLoad?: (texture: Texture) => void) => {
+      capturedOnLoad = onLoad
+      return pendingTex
+    }) as typeof TextureLoader.prototype.load
+
+    try {
+      const mat = createMaterial({
+        texture: { url: 'https://cdn.example.com/native-project-albedo.png' },
+      }) as MeshStandardNodeMaterial
+      expect(mat.map).toBe(pendingTex)
+      expect(pendingTex.version).toBe(0)
+      expect(pendingTex.userData.pendingLoad).toBe(true)
+      // Must NOT queue unready texture or poison enqueuedPrewarmTextures.
+      expect(hasPendingTexturePrewarm()).toBe(false)
+
+      // Complete TextureLoader image assignment and invoke onLoad callback.
+      pendingTex.image = { complete: true, naturalWidth: 64, naturalHeight: 64 } as never
+      pendingTex.needsUpdate = true
+      capturedOnLoad?.(pendingTex)
+
+      expect(pendingTex.userData.pendingLoad).toBe(false)
+      expect(hasPendingTexturePrewarm()).toBe(true)
+
+      const initialized: Texture[] = []
+      expect(
+        drainTexturePrewarmQueue(
+          { _initialized: true, initTexture: (tex: Texture) => initialized.push(tex) },
+          8,
+        ),
+      ).toBe(1)
+      expect(initialized).toEqual([pendingTex])
+      expect(hasPendingTexturePrewarm()).toBe(false)
+    } finally {
+      TextureLoader.prototype.load = originalLoad
+      clearMaterialCache()
+    }
+  })
+
+  test('drainTexturePrewarmQueue retries transient initTexture failures and reports residency via areMaterialTexturesResident', async () => {
+    clearMaterialCache()
+    const originalLoadAsync = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = async (url: string) => {
+      const tex = new Texture({ complete: true, naturalWidth: 64, naturalHeight: 64 } as never)
+      tex.userData.__testUrl = url
+      return tex
+    }
+    try {
+      const preset = MaterialPresetPayloadSchema.parse({
+        maps: {
+          albedoMap: 'https://cdn.example.com/retry-prewarm-albedo.png',
+          normalMap: 'https://cdn.example.com/retry-prewarm-normal.png',
+        },
+        mapProperties: {},
+      })
+      const mat = createMaterialFromPreset(preset) as MeshStandardNodeMaterial
+      // While cold maps are fetching, material is not resident.
+      expect(areMaterialTexturesResident(mat)).toBe(false)
+      await settle()
+
+      // Maps landed on CPU, not yet uploaded to GPU.
+      expect(materialMapsSettled(mat)).toBe(true)
+      expect(areMaterialTexturesResident(mat)).toBe(false)
+      expect(hasPendingTexturePrewarm()).toBe(true)
+
+      // First upload attempt throws transiently on albedoMap; must re-queue for retry rather than dropping forever.
+      let failOnce = true
+      const uploaded: Texture[] = []
+      const fakeRenderer = {
+        _initialized: true,
+        initTexture: (tex: Texture) => {
+          if (failOnce && tex === mat.map) {
+            failOnce = false
+            throw new Error('transient GPU upload error')
+          }
+          uploaded.push(tex)
+        },
+      }
+      expect(drainTexturePrewarmQueue(fakeRenderer, 4)).toBe(1)
+      expect(uploaded).toEqual([mat.normalMap!])
+      expect(hasPendingTexturePrewarm()).toBe(true)
+      expect(areMaterialTexturesResident(mat, fakeRenderer)).toBe(false)
+
+      // Next drain retries albedoMap and succeeds.
+      expect(drainTexturePrewarmQueue(fakeRenderer, 4)).toBe(1)
+      expect(uploaded).toEqual([mat.normalMap!, mat.map!])
+      expect(hasPendingTexturePrewarm()).toBe(false)
+      expect(areMaterialTexturesResident(mat, fakeRenderer)).toBe(true)
+
+      // Bumping a texture version invalidates residency until re-enqueued and drained.
+      mat.map!.needsUpdate = true
+      expect(areMaterialTexturesResident(mat, fakeRenderer)).toBe(false)
+      expect(enqueueMaterialPrewarm(mat)).toBe(1)
+      expect(drainTexturePrewarmQueue(fakeRenderer, 4)).toBe(1)
+      expect(areMaterialTexturesResident(mat, fakeRenderer)).toBe(true)
+    } finally {
+      TextureLoader.prototype.loadAsync = originalLoadAsync
+      clearMaterialCache()
+    }
+  })
+
+  test('opaqueShadowState stays shadow-neutral for opaque POM materials and pending non-shadow maps', async () => {
+    clearMaterialCache()
+    const held: Array<() => void> = []
+    const originalLoadAsync = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = (() =>
+      new Promise<Texture>((resolve) => {
+        held.push(() => resolve(new Texture()))
+      })) as typeof originalLoadAsync
+    try {
+      const pomPreset = MaterialPresetPayloadSchema.parse({
+        maps: {
+          albedoMap: 'https://cdn.example.com/pom-shadow-albedo.png',
+          normalMap: 'https://cdn.example.com/pom-shadow-normal.png',
+          roughnessMap: 'https://cdn.example.com/pom-shadow-roughness.png',
+          aoMap: 'https://cdn.example.com/pom-shadow-ao.png',
+          pomHeightMap: 'https://cdn.example.com/pom-shadow-height.png',
+        },
+        mapProperties: { roughness: 1, metalness: 0, displacementScale: 0 },
+        manifest: {
+          version: 1,
+          kind: 'seamless',
+          sourceWidth: 1024,
+          sourceHeight: 1024,
+          physicalWidthM: 2,
+          physicalHeightM: 2,
+          pomRecommendedScale: 0.025,
+        },
+      })
+      const mat = createMaterialFromPreset(pomPreset) as MeshStandardNodeMaterial
+      await settle(1)
+      // Pending non-shadow PBR/POM maps must NOT make opaqueShadowState unknown.
+      expect(mat.userData.pendingTextures).toBe(5)
+      expect(mat.userData.pendingShadowTextures).toBe(0)
+      expect(opaqueShadowState(mat)).not.toBeNull()
+
+      for (const land of held) land()
+      await settle()
+      // Settled opaque POM material (ShadowOpaqueColorNode + normalNode/roughnessNode/aoNode) stays shadow-neutral.
+      expect(mat.colorNode).not.toBeNull()
+      expect(mat.normalNode).not.toBeNull()
+      expect(opaqueShadowState(mat)).not.toBeNull()
+    } finally {
+      TextureLoader.prototype.loadAsync = originalLoadAsync
+      clearMaterialCache()
+    }
+  })
+})
+
 test('prewarm distinguishes renderer, layout, disposal and device replacement', () => {
   clearMaterialCache()
   const texture = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1)
@@ -1473,5 +2154,215 @@ test('tiled AO builds against UV0 alone while explicit UV2 and light maps stay s
   } finally {
     load.mockRestore()
     warn.mockRestore()
+  }
+})
+
+describe('physical scene and library materials', () => {
+  const slots = [
+    'clearcoatMap',
+    'clearcoatRoughnessMap',
+    'iridescenceMap',
+    'iridescenceThicknessMap',
+    'anisotropyMap',
+    'sheenColorMap',
+    'sheenRoughnessMap',
+    'thicknessMap',
+  ] as const
+  const maps = Object.fromEntries(slots.map((slot) => [slot, `https://assets.test/${slot}.ktx2`]))
+  const base = MaterialPresetPayloadSchema.parse({ maps: {}, mapProperties: {} })
+
+  test('native cache separates scalar-only variants while inactive lobes stay standard', () => {
+    const props = MaterialProperties.parse({})
+    const standard = createMaterial({
+      properties: { ...props, clearcoat: 0, anisotropy: 0, sheen: 0 },
+    })
+    expect(standard.constructor).toBe(MeshStandardNodeMaterial)
+    const variants = [
+      { clearcoat: 0.3 },
+      { clearcoat: 0.8 },
+      { iridescence: 1 },
+      { anisotropy: 0.6 },
+      { sheen: 1 },
+      { ior: 1.55 },
+      { specularIntensity: 0.5 },
+      { specularColor: '#ffeeaa' },
+      {
+        transmission: 0.7,
+        thickness: 1,
+        dispersion: 0.7,
+        attenuationColor: '#ff6611',
+        attenuationDistance: 0.3,
+      },
+    ]
+    const materials = variants.map((physical) =>
+      createMaterial({ properties: { ...props, ...physical } }),
+    )
+    expect(new Set(materials).size).toBe(variants.length)
+    expect(materials.every((m) => m instanceof MeshPhysicalNodeMaterial)).toBe(true)
+    const glass = materials.at(-1) as MeshPhysicalNodeMaterial
+    expect(glass.attenuationColor.getHexString()).toBe('ff6611')
+    expect(glass.dispersion).toBe(0.7)
+    expect(glass.attenuationDistance).toBe(0.3)
+    expect(createMaterial({ properties: { ...props, clearcoat: 0.3 } })).toBe(materials[0]!)
+  })
+
+  test('late library registration invalidates unresolved and standard signatures', () => {
+    const id = 'mtl_tier4_test_stone'
+    const ref = `library:${id}`
+    const item = { id, label: 'Test stone', category: 'stone' as const, preset: base }
+    try {
+      expect(materialPresetRefSignature(ref)).toBe(`${ref}#unresolved`)
+      registerLibraryMaterials([item])
+      const standard = materialPresetRefSignature(ref)
+      expect(standard).toBe(ref)
+      expect(createMaterialFromPresetRef(ref)?.constructor).toBe(MeshStandardNodeMaterial)
+      const preset = { ...base, mapProperties: { ...base.mapProperties, clearcoat: 1 } }
+      registerLibraryMaterials([{ ...item, preset }])
+      expect(materialPresetRefSignature(ref)).not.toBe(standard)
+      expect(createMaterialFromPresetRef(ref)).toBeInstanceOf(MeshPhysicalNodeMaterial)
+    } finally {
+      unregisterLibraryMaterials([id])
+    }
+  })
+
+  test('loads embedded physical maps without rewriting their data URLs', async () => {
+    const data = 'data:image/png;base64,AAAA'
+    const load = spyOn(TextureLoader.prototype, 'loadAsync').mockImplementation(
+      async () => new Texture(),
+    )
+    try {
+      const m = createMaterialFromPreset({
+        ...base,
+        maps: { iridescenceMap: data },
+      }) as MeshPhysicalNodeMaterial
+      await settle()
+      expect(load.mock.calls[0]?.[0]).toBe(data)
+      expect(m.iridescenceMap?.colorSpace).toBe(NoColorSpace)
+      expect(m.iridescenceNode).not.toBeNull()
+    } finally {
+      load.mockRestore()
+    }
+  })
+
+  test('upgrades a live standard target before cold maps land, detaches its old key and resets on repaint', async () => {
+    const server = ktx2Server(() => true)
+    try {
+      const first = createMaterialFromPreset(base)
+      const mesh = new Mesh(new BoxGeometry(), first)
+      const oldId = first.uuid
+      applyMaterialPresetToMaterials(first, {
+        maps: { ...maps, albedoMap: 'https://assets.test/base.ktx2' },
+        mapProperties: {
+          ...base.mapProperties,
+          clearcoat: 0,
+          iridescenceThicknessMinimum: 180,
+          iridescenceThicknessMaximum: 620,
+          iridescenceIOR: 1.62,
+        },
+      })
+      const m = mesh.material as MeshPhysicalNodeMaterial
+      expect(m).toBeInstanceOf(MeshPhysicalNodeMaterial)
+      expect(m.uuid).toBe(oldId)
+      expect(createMaterialFromPreset(base).constructor).toBe(MeshStandardNodeMaterial)
+      expect(m.iridescence).toBe(1)
+      expect(m.clearcoat).toBe(0)
+      expect(m.iridescenceThicknessMinimum).toBe(180)
+      expect(m.iridescenceThicknessMaximum).toBe(620)
+      expect(m.iridescenceIOR).toBe(1.62)
+      expect(m.sheenColor.getHexString()).toBe('ffffff')
+      expect(m.anisotropy).toBe(0.9)
+      await settle()
+      expect(materialMapsSettled(m)).toBe(true)
+      for (const slot of slots)
+        expect(m[slot]?.colorSpace).toBe(slot === 'sheenColorMap' ? SRGBColorSpace : NoColorSpace)
+      expect(m.iridescenceNode).not.toBeNull()
+      expect(m.sheenRoughnessNode).not.toBeNull()
+      applyMaterialPresetToMaterials(m, base)
+      expect(mesh.material.constructor).toBe(MeshStandardNodeMaterial)
+      expect('anisotropyMap' in m).toBe(false)
+    } finally {
+      server.restore()
+    }
+  })
+
+  test('native KTX2 maps share placement, retain color spaces and separate cache entries', async () => {
+    const server = ktx2Server(() => true)
+    try {
+      const texture = {
+        url: 'https://assets.test/albedo.ktx2',
+        ...maps,
+        repeat: [2, 3] as [number, number],
+        offset: [0.1, 0.2] as [number, number],
+      }
+      const m = createMaterial({ texture }) as MeshPhysicalNodeMaterial
+      expect(m).toBeInstanceOf(MeshPhysicalNodeMaterial)
+      expect(m.clearcoat).toBe(1)
+      expect(m.sheen).toBe(1)
+      expect(m.thickness).toBe(1)
+      expect(
+        createMaterial({
+          texture: { ...texture, anisotropyMap: 'https://assets.test/brush.ktx2' },
+        }),
+      ).not.toBe(m)
+      await settle()
+      for (const slot of slots) {
+        expect(m[slot]?.colorSpace).toBe(slot === 'sheenColorMap' ? SRGBColorSpace : NoColorSpace)
+        expect(m[slot]?.matrix.equals(m.map!.matrix)).toBe(true)
+      }
+      expect(m.iridescenceNode).not.toBeNull()
+      expect(m.sheenRoughnessNode).not.toBeNull()
+    } finally {
+      server.restore()
+    }
+  })
+})
+
+test('constrained preset prewarm queues both scalar packs and releases them on reassignment', async () => {
+  const load = spyOn(TextureLoader.prototype, 'loadAsync').mockImplementation(
+    async () => new DataTexture(new Uint8Array([64, 128, 255, 255]), 1, 1),
+  )
+  try {
+    const slots = [
+      'albedoMap',
+      'normalMap',
+      'aoMap',
+      'roughnessMap',
+      'metalnessMap',
+      'pomHeightMap',
+      'clearcoatMap',
+      'clearcoatRoughnessMap',
+      'iridescenceMap',
+      'iridescenceThicknessMap',
+    ]
+    const base = MaterialPresetPayloadSchema.parse({ maps: {}, mapProperties: { aoMapChannel: 0 } })
+    const material = createMaterialFromPreset({
+      ...base,
+      maps: Object.fromEntries(slots.map((slot) => [slot, `https://assets.test/pack/${slot}.png`])),
+      mapProperties: { ...base.mapProperties, iridescence: 1, clearcoat: 1 },
+    }) as MeshPhysicalNodeMaterial
+    await settle()
+    expect(materialMapsSettled(material)).toBe(true)
+    const gpu = { backend: { device: { limits: { maxSampledTexturesPerShaderStage: 32 } } } }
+    enqueueMaterialPrewarm(material, gpu)
+    expect(packedTexture(material, 'ormh')).toBeUndefined()
+    const renderer = { backend: { isWebGLBackend: true, state: { maxTextures: 16 } } }
+    enqueueMaterialPrewarm(material, renderer)
+    const ormh = packedTexture(material, 'ormh')
+    const tier4 = packedTexture(material, 'tier4')
+    expect(ormh).toBeInstanceOf(DataTexture)
+    expect(tier4).toBeInstanceOf(DataTexture)
+    expect(material.roughnessMap).not.toBe(ormh)
+    const retired: string[] = []
+    ormh!.addEventListener('dispose', () => retired.push('ormh'))
+    tier4!.addEventListener('dispose', () => retired.push('tier4'))
+    applyMaterialPresetToMaterials(
+      material,
+      MaterialPresetPayloadSchema.parse({ maps: {}, mapProperties: {} }),
+    )
+    expect(retired.sort()).toEqual(['ormh', 'tier4'])
+    expect(packedTexture(material, 'ormh')).toBeUndefined()
+    expect(packedTexture(material, 'tier4')).toBeUndefined()
+  } finally {
+    load.mockRestore()
   }
 })

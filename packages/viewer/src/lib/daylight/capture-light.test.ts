@@ -6,22 +6,26 @@ import { daylightRoomContext } from './room-context'
 import { RoomProbeCapture, type roomProbeBox } from './room-pmrem'
 import { daylightUniforms } from './runtime'
 
-const { emitterDisplay, ultraCloseLight, ultraHallBounce } = daylightUniforms
+const { emitterDisplay, ultraCloseLight, ultraRoomFill, ultraHallBounce } = daylightUniforms
 const initial = [emitterDisplay.value, ultraCloseLight.value] as const
 afterEach(() => {
   ;[emitterDisplay.value, ultraCloseLight.value] = initial
+  ultraRoomFill.value.set(0, 0, 0, 0)
   ultraHallBounce.value = 0
 })
 
 test('a probe captures what every tier shows, and the frame gets its own light back', () => {
   emitterDisplay.value = 20
   ultraCloseLight.value = 1
+  ultraRoomFill.value.set(0, 0, 2, 0.5)
   ultraHallBounce.value = 1
   const restore = calibrateCaptureLight()
   expect([emitterDisplay.value, ultraCloseLight.value]).toEqual([CALIBRATED_EMITTER, 0])
+  expect(ultraRoomFill.value.toArray()).toEqual([0, 0, 0, 0])
   expect(ultraHallBounce.value).toBe(0)
   restore()
   expect([emitterDisplay.value, ultraCloseLight.value]).toEqual([20, 1])
+  expect(ultraRoomFill.value.toArray()).toEqual([0, 0, 2, 0.5])
   expect(ultraHallBounce.value).toBe(1)
 })
 

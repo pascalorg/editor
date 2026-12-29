@@ -1,6 +1,6 @@
 'use client'
 
-import { useInteractive } from '@pascal-app/core'
+import { computeSceneBounds3D, useInteractive, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackSide, Color, MathUtils, Mesh, Scene, SphereGeometry, Vector3 } from 'three'
@@ -20,6 +20,9 @@ import {
   DAYLIGHT_WB_SETTLE_EPS_SQ,
   daylightAdaptationAlpha,
 } from '../../lib/daylight/adaptation'
+import { driveHorizon, horizonHeading } from '../../lib/daylight/atmospheric-horizon'
+import { applyDaylightBalance, daylightBalance } from '../../lib/daylight/daylight-balance'
+import { lampMood, openDimRoom } from '../../lib/daylight/dim-room'
 import { invalidateHistory } from '../../lib/daylight/frame-history'
 import { restoreLampEmitters } from '../../lib/daylight/lamp-emitters'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
@@ -32,17 +35,20 @@ import {
   setActiveDaylightAtmosphere,
   setDaylightRenderer,
 } from '../../lib/daylight/runtime'
-import { createDaylightSky, WEATHER_COVER } from '../../lib/daylight/sky'
+import { createDaylightSky, WEATHER_COVER, WEATHER_LIGHT } from '../../lib/daylight/sky'
 import {
   presetInstant,
   type SolarLight,
   solarClockInstant,
   solarLight,
 } from '../../lib/daylight/solar'
+import { isStaticPresentationUltra } from '../../lib/daylight/ultra-csm'
 import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
+import { driftClouds } from '../../lib/daylight/volumetric-clouds'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
-import useViewer, { type RenderQuality } from '../../store/use-viewer'
+import useViewer, { type LightingQuality, lightingQuality } from '../../store/use-viewer'
 import { SceneAtmosphere } from './scene-atmosphere'
+import { StormLightning } from './storm-lightning'
 import { useDaylightRooms } from './use-daylight-rooms'
 
 const MOON_COLOR = new Color('#9fb4ff')
@@ -57,9 +63,12 @@ const WHITE_BALANCE = 0.75
  */
 const LAMP_VIEW_COMP = 0.8
 /** Sun shadow map per quality tier. */
-const SHADOW_MAP: Record<RenderQuality, number> = { high: 4096, medium: 2048, low: 1024 }
+const SHADOW_MAP: Record<LightingQuality, number> = { high: 4096, medium: 2048, low: 1024 }
 /** EON rough diffuse per quality tier. */
-const EON: Record<RenderQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
+const EON: Record<LightingQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
+/** What a flash of lightning adds to the light of the sky: irradiance on screen, and the most of it. */
+const FLASH_LIGHT = 1
+const FLASH_MOST = 40
 const luminance = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
 /**
@@ -94,7 +103,8 @@ export function DaylightAtmosphere() {
   const skyLive = useViewer((s) => s.skyLive)
   const weather = useViewer((s) => s.weather)
   const transparent = useViewer((s) => s.transparentBackground)
-  const quality = useViewer((s) => s.renderQuality)
+  const isUltra = useViewer((s) => isStaticPresentationUltra(s))
+  const quality = useViewer((s) => lightingQuality(s.renderQuality))
   const { location, northRotation } = useDaylightSite()
 
   const sky = useMemo(() => createDaylightSky(), [])
@@ -144,9 +154,13 @@ export function DaylightAtmosphere() {
       skyRadiance: (dir) => sky.skyRadiance(dir),
       reflectionRadiance: (dir) => daylightReflectionRadiance(environment.target, sky, dir),
       // Just above the horizon in the view's heading: what the ground fog and the backdrop meet at.
-      fogRadiance: (dir) => sky.horizonRadiance(vec3(dir.x, 0.004, dir.z)),
+      fogRadiance: (dir) => sky.horizonRadiance(horizonHeading(dir)),
       environmentNode: Fn(() =>
-        environment.target ? pmremTexture(environment.target.texture).mul(ENV_INTENSITY) : vec3(0),
+        environment.target
+          ? pmremTexture(environment.target.texture)
+              .mul(ENV_INTENSITY)
+              .mul(daylightUniforms.ultraSkyScale)
+          : vec3(0),
       )(),
       sunDirection: new Vector3(0, 1, 0),
       sunColor: new Color(1, 1, 1),
@@ -177,11 +191,16 @@ export function DaylightAtmosphere() {
     skyLum: 0,
     outdoor: new Color(1, 1, 1),
   })
+  const built = useRef<{ nodes: object | null; height: number }>({ nodes: null, height: 0 })
   const wbTarget = useMemo(() => new Vector3(1, 1, 1), [])
   const easingRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
   easingRef.current ??= pendingPerfWork('daylight-easing')
   const easing = easingRef.current
   useEffect(() => () => easing.set(false), [easing])
+  const storm = weather === 'storm' && isUltra && !transparent
+  const flash = useRef(0)
+  const flashed = useRef(0)
+  const skyScale = useRef(1)
   const skyRevision = useRef(0)
   useDaylightRooms(skyRevision)
 
@@ -203,6 +222,8 @@ export function DaylightAtmosphere() {
       daylightUniforms.glowComp.value = 1
       daylightUniforms.emitterExpInv.value = 1
       daylightUniforms.cameraOutside.value = 1
+      daylightUniforms.ultraRoomFill.value.set(0, 0, 0, 0)
+      applyDaylightBalance(daylightBalance(0, false))
       daylightRooms.lampView.value = 1
     }
   }, [renderer, source])
@@ -232,7 +253,9 @@ export function DaylightAtmosphere() {
   // (pinned to a neutral fair midday for transparent captures).
   // biome-ignore lint/correctness/useExhaustiveDependencies: clockTick re-runs the live sky.
   useLayoutEffect(() => {
-    const cover = transparent ? WEATHER_COVER.fair : WEATHER_COVER[weather]
+    const shown = transparent ? 'fair' : weather
+    const cover = WEATHER_COVER[shown]
+    const through = WEATHER_LIGHT[shown]
     const today = new Date()
     const when = transparent
       ? presetInstant(today, location.lat, location.lng, 'midday')
@@ -249,11 +272,18 @@ export function DaylightAtmosphere() {
       solar.current ?? undefined,
     )
     solar.current = sun
-    sky.update(sun, cover)
+    // The light is the same whatever the height of the camera when it is captured.
+    driveHorizon({ y: 0 }, getThree().camera.far, isUltra)
+    sky.update(sun, cover, through.sky)
     source.elevation = sun.elevation
 
     // One key light: the sun, or below 1° a cool, dim moon high on the other side of the sky.
     // Clouds dim the sun statistically (no cloud shadows) and soften its shadows.
+    const balance = daylightBalance(sun.elevation, isUltra)
+    applyDaylightBalance(balance)
+    skyScale.current = balance.skyScale
+    flashed.current = 0
+
     if (sun.elevation < 1) {
       source.sunDirection
         .set(-sun.direction.x, Math.max(0.5, Math.abs(sun.direction.y)), -sun.direction.z)
@@ -263,7 +293,8 @@ export function DaylightAtmosphere() {
     } else {
       source.sunDirection.copy(sun.direction)
       source.sunColor.copy(sun.color)
-      source.sunIntensity = 3.4 * sun.strength * (1 - 0.5 * cover ** 1.6)
+      source.sunIntensity =
+        3.4 * balance.sunBoost * sun.strength * (1 - 0.5 * cover ** 1.6) * through.sun
     }
     source.moonIntensity = 0
     source.shadow.radius = 1.6 + 2.2 * (1 - MathUtils.smoothstep(sun.elevation, 2, 30)) + cover * 3
@@ -271,7 +302,7 @@ export function DaylightAtmosphere() {
     meter.current.night = sun.night
 
     // The outdoor illuminant (sky irradiance + the key light), for the white balance.
-    const skyIrr = skyIrradiance(sky.radianceCpu)
+    const skyIrr = skyIrradiance(sky.radianceCpu).multiplyScalar(balance.skyScale)
     source.skyColor.copy(skyIrr).multiplyScalar(1 / Math.PI)
     meter.current.skyLum = luminance(skyIrr)
     meter.current.outdoor
@@ -298,7 +329,9 @@ export function DaylightAtmosphere() {
 
     // Re-capture the sky environment.
     environment.capture()
-    invalidateHistory(getThree().camera, 'lighting')
+    // The day/night cycle moves the sun a hair at every frame. Restarted at each, the temporal
+    // anti-aliasing would never have a history to resolve from.
+    if (!useViewer.getState().dayNightCycle) invalidateHistory(getThree().camera, 'lighting')
     skyRevision.current++
   }, [
     clockTick,
@@ -306,6 +339,7 @@ export function DaylightAtmosphere() {
     location,
     northRotation,
     environment,
+    isUltra,
     skyLive,
     sky,
     source,
@@ -340,8 +374,11 @@ export function DaylightAtmosphere() {
   useFrame(({ camera, invalidate }, delta) => {
     const dt = Math.min(delta, 0.1)
     // The ground must be fully fogged before the far plane clips it (no hard horizon line).
-    source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
-    source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
+    Object.assign(source, driveHorizon(camera.position, camera.far, isUltra))
+    const { nodes } = useScene.getState()
+    if (built.current.nodes !== nodes)
+      built.current = { nodes, height: computeSceneBounds3D(nodes)?.max[1] ?? 0 }
+    driftClouds(dt, built.current.height)
     ;(sky.cloudTime.value as number) += dt
     // Metered exposure: the irradiance where the camera stands — outside: sun + sky; inside a
     // room: its windows + bounce + lamps — exposed towards mid-grey with partial adaptation (dark
@@ -366,24 +403,50 @@ export function DaylightAtmosphere() {
           meter.current.outdoor,
           meter.current.skyLum,
         )
-    const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE)
+    const target = inside
+      ? indoorEV(viewed.sceneE) + lampMood(daylightRooms, room)
+      : meterEV(viewed.sceneE)
     meter.current.ev = adaptAndSnapDaylightValue(
       meter.current.ev,
       target,
       gain,
       DAYLIGHT_EV_SETTLE_EPS,
     )
-    const { ev } = meter.current
+    const lift = openDimRoom(daylightRooms, inside ? room : -1, viewed.sceneE, gain)
+    const roomEv = meter.current.ev + lift.stops
+    // On top of the meter, so that the sky's own gain comes down with the exposure and not after it.
+    const eye = indoorEye.update(daylightRooms, {
+      ultra: isUltra,
+      room: inside ? room : -1,
+      camera: camera as PerspectiveCamera,
+      ev: roomEv,
+      outdoorE: meter.current.keyE + skyE,
+      delta,
+    })
+    const ev = roomEv + eye.stops
     source.exposure = 2 ** ev
+    // Lightning lights the surfaces through the sky's own light: no lamp, no shader of its own. The
+    // meter does not see it, so it stays a flash.
+    if (flash.current !== flashed.current) {
+      flashed.current = flash.current
+      const flare = FLASH_LIGHT / Math.max(1e-4, skyE * source.exposure)
+      daylightUniforms.ultraSkyScale.value =
+        skyScale.current * (1 + flash.current * Math.min(FLASH_MOST, flare))
+    }
     // Glows (window panes, lamp shades) stay out of the night exposure lift.
     daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, ev - 0.5)
     daylightUniforms.emitterExpInv.value = 1 / source.exposure
     // Lamp light seen from outside gives back most of the exposure it gets above what those rooms
     // meter at from inside (back to 1 indoors), so lit rooms look from out there as they do in them.
+    const viewComp = MathUtils.lerp(
+      LAMP_VIEW_COMP,
+      LAMP_VIEW_COMP * 0.55,
+      daylightUniforms.ultraNightGlow.value,
+    )
     const lampView =
       inside || viewed.roomsE <= 0
         ? 1
-        : 2 ** (-LAMP_VIEW_COMP * Math.max(0, ev - indoorEV(viewed.roomsE)))
+        : 2 ** (-viewComp * Math.max(0, ev - indoorEV(viewed.roomsE)))
     const shown = daylightRooms.lampView.value as number
     daylightRooms.lampView.value = adaptAndSnapDaylightValue(
       shown,
@@ -421,11 +484,21 @@ export function DaylightAtmosphere() {
     const adapting =
       Math.abs(outside - Number(daylightUniforms.cameraOutside.value)) > 0.0001 ||
       Math.abs(target - meter.current.ev) > DAYLIGHT_EV_SETTLE_EPS ||
+      !lift.settled ||
+      !eye.settled ||
       Math.abs(lampView - Number(daylightRooms.lampView.value)) > DAYLIGHT_LAMP_VIEW_SETTLE_EPS ||
       source.whiteBalance.distanceToSquared(wbTarget) > DAYLIGHT_WB_SETTLE_EPS_SQ
     easing.set(adapting)
     if (adapting) invalidate()
   }, -2)
 
-  return <SceneAtmosphere source={source} />
+  return (
+    <>
+      <SceneAtmosphere source={source} />
+      {storm && <StormLightning flash={flash} />}
+    </>
+  )
 }
+
+import type { PerspectiveCamera } from 'three'
+import { indoorEye } from '../../lib/daylight/indoor-eye-adaptation'

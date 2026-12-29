@@ -1,13 +1,13 @@
 import {
   abs,
+  cameraPosition,
+  cameraProjectionMatrix,
   clamp,
   dot,
   Fn,
   float,
   hash,
   If,
-  int,
-  Loop,
   max,
   mix,
   positionWorld,
@@ -16,6 +16,7 @@ import {
   vec3,
 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
+import { paneRoomNode, roomBoxNode, roomFinishNode, roomInteriorNode } from './interior-parallax'
 import { daylightRooms } from './rooms'
 import { daylightUniforms } from './runtime'
 
@@ -23,8 +24,17 @@ import { daylightUniforms } from './runtime'
 const ROOM_DEPTH_RATIO = 1.5
 /** Lamplight in that room, for an eye adapted to the night: scene radiance × exposure. */
 const ROOM_LIGHT = [0.2, 0.156, 0.108] as const
-/** Further in than `openingRoomNode` looks: glass that leans out overhangs its room. */
-const OVERHANG_M = 1.6
+/** The same on a white wall under a room's own lamps, before their colour. */
+const ROOM_LAMP = 0.9
+/**
+ * A white wall just inside the glass by day, × display white, and under lamps left on. The room table
+ * is no guide: it counts windows and doors, and holds no daylight at all for a room behind a wall of
+ * glass. Whatever is seen through a pane has that pane to light it.
+ */
+const ROOM_DAY = [0.32, 0.34, 0.36] as const
+const DAY_LAMP = 0.16
+/** Pixels up the picture that a pane's detail is resolved for. */
+const VIEW_LINES = 1080
 
 /** 1 on a wall of glass, 0 on a skylight, which has no storey behind it. */
 export function uprightPane(N: Node<'vec3'>) {
@@ -71,34 +81,119 @@ function lampTintNode(glow: Node<'vec3'>) {
   return tint.div(max(1, max(tint.r, max(tint.g, tint.b))))
 }
 
-type ClosingPane = { N: Node<'vec3'>; fresnel: Node<'float'> }
+type ClosingPane = {
+  V: Node<'vec3'>
+  N: Node<'vec3'>
+  fresnel: Node<'float'>
+  nearOpacity: Node<'float'>
+  opacity: Node<'float'>
+}
 
-/** The room a pane looks into, from just behind the glass. -1 without one. */
-const paneRoomNode = Fn(([position, normal]: [Node<'vec3'>, Node<'vec3'>]) => {
-  const room = int(-1).toVar()
-  Loop({ start: int(0), end: int(3), type: 'int', condition: '<' }, ({ i }) => {
-    If(room.lessThan(0), () => {
-      // Resolve the step before the nested map loops reuse the TSL index.
-      const probe = position.sub(normal.mul(float(i).mul(OVERHANG_M / 2))).toVar()
-      room.assign(daylightRooms.openingRoomNode(probe, normal))
+/**
+ * `share` of the room in perspective, under lamps that give a white wall `lamp`. `standIn` where the
+ * tables hold no box to look into: a grid of made-up storeys would cut across real panes.
+ */
+function paneInterior(
+  { V, N, fresnel }: ClosingPane,
+  room: Node<'int'>,
+  glow: Node<'vec3'>,
+  tint: Node<'vec3'>,
+  share: Node<'float'>,
+  lamp: Node<'vec3'>,
+  standIn: Node<'vec3'>,
+) {
+  const { emitterExpInv, lampLevel } = daylightUniforms
+  const radiance = vec3(standIn).toVar()
+  If(room.greaterThanEqual(0), () => {
+    const box = roomBoxNode(room)
+    const size = box.size.toVar()
+    If(size.x.mul(size.y).mul(size.z).greaterThan(0), () => {
+      const facing = abs(dot(N, V)).toVar()
+      const finish = roomFinishNode(box.bounce, glow).toVar()
+      const day = emitterExpInv.mul(lampLevel.oneMinus()).mul(fresnel.oneMinus()).toVar()
+      const zoom = (
+        cameraProjectionMatrix as unknown as { element(index: number): Node<'vec4'> }
+      ).element(1).y
+      const texel = cameraPosition
+        .sub(positionWorld)
+        .length()
+        .mul(2 / VIEW_LINES)
+        .div(zoom.mul(facing.max(0.3)))
+      radiance.assign(
+        roomInteriorNode({
+          room,
+          origin: positionWorld,
+          ray: V.negate(),
+          low: box.low,
+          size,
+          facing,
+          texel: texel.toVar(),
+          seed: float(room).mul(7),
+          hue: finish.xyz,
+          lamp: lamp.add(tint.mul(day.mul(DAY_LAMP))).mul(finish.w),
+          day: vec3(...ROOM_DAY).mul(day),
+        }).mul(share),
+      )
     })
   })
-  return room
-})
+  return radiance
+}
 
-/** Lamplight a clear pane shows at night: a flat veil in the colour of the lit room behind it. */
+/**
+ * Lamplight a clear pane shows at night. Near, a flat veil over the real room; as the pane closes the
+ * veil gives way to the room in perspective, and by day to its shaded depth.
+ */
 export function clearPaneRoomNode(pane: ClosingPane, far: Node<'float'>): Node<'vec3'> {
   const u = daylightUniforms
-  // Only a lit room can glow. No emission facing the interior.
-  const room = paneRoomNode(positionWorld, pane.N)
-  return lampTintNode(daylightRooms.roomGlowNode(room))
-    .mul(u.windowGlow)
-    .mul(u.emitterExpInv)
-    .mul(u.lampLevel)
-    .mul(u.cameraOutside)
-    .mul(mix(0.55, 1, hash(float(room).add(7.13))))
-    .mul(mix(1, 0.35, pane.fresnel))
-    .mul(mix(0.4, 1, far))
+  return Fn(() => {
+    // Only a lit room can glow. No emission facing the interior.
+    const room = paneRoomNode(positionWorld, pane.N).toVar()
+    const glow = daylightRooms.roomGlowNode(room).toVar()
+    const tint = lampTintNode(glow).toVar()
+    const veil = tint
+      .mul(u.windowGlow)
+      .mul(u.emitterExpInv)
+      .mul(u.lampLevel)
+      .mul(u.cameraOutside)
+      .mul(mix(0.55, 1, hash(float(room).add(7.13))))
+      .mul(mix(1, 0.35, pane.fresnel))
+      .mul(mix(0.4, 1, far))
+      .toVar()
+    const share = closedShare(pane.nearOpacity, pane.opacity).toVar()
+    const radiance = veil.toVar()
+    If(share.greaterThan(0), () => {
+      radiance.mulAssign(share.oneMinus())
+      radiance.addAssign(paneInterior(pane, room, glow, tint, share, veil, veil.mul(share)))
+    })
+    return radiance
+  })()
+}
+
+/**
+ * The same for tinted glass, which has no veil: nothing is added until the pane starts to close.
+ * `night` is the exposure's own scale. Without a room to look into it keeps `tone` under lamplight.
+ */
+export function tintedPaneRoomNode(
+  pane: ClosingPane,
+  tone: Node<'vec3'>,
+  night: Node<'float'>,
+): Node<'vec3'> {
+  return Fn(() => {
+    const share = closedShare(pane.nearOpacity, pane.opacity).toVar()
+    const radiance = vec3(0).toVar()
+    If(share.greaterThan(0), () => {
+      const room = paneRoomNode(positionWorld, pane.N).toVar()
+      const glow = daylightRooms.roomGlowNode(room).toVar()
+      const tint = lampTintNode(glow).toVar()
+      const lamp = tint
+        .mul(night.mul(ROOM_LAMP))
+        .mul(mix(1, 0.35, pane.fresnel))
+        .toVar()
+      const standIn = roomStandInNode(tone, night, pane.nearOpacity, pane.opacity)
+      radiance.assign(paneInterior(pane, room, glow, tint, share, lamp, standIn))
+    })
+    return radiance
+  })()
 }
 
 /**

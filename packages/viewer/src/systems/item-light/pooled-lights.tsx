@@ -78,7 +78,9 @@ function poolSizes() {
 
 // A point light's shadow is six renders and a spot's one, so spots win the shadow slots.
 const POINT_SHADOW_FACTOR = 0.25
-const GLOW_CAPACITY = 256
+const GLOW_CAPACITY = 1024
+// Only Ultra lights a whole city; the other tiers keep the halos they have always drawn.
+const STANDARD_GLOW_CAPACITY = 256
 // How bright a glow stays in full daylight, against 1 at night.
 const DAYLIGHT_GLOW = 0.08
 const SHADED_GLOW = 0.3
@@ -353,26 +355,46 @@ function updateGlows<T extends PooledLight>(
   const { appearance } = viewerState.sceneAppearance
   const darkness = glowDarkness(atmosphere?.sunDirection ?? null, appearance)
   const daylight = isDaylightAtmosphere(atmosphere)
+  const isUltra = viewerState.renderQuality === 'ultra'
+  const capacity = isUltra ? GLOW_CAPACITY : STANDARD_GLOW_CAPACITY
+  const isUltraNight =
+    isUltra && (daylight ? daylightUniforms.ultraNightGlow.value > 0.2 : darkness > 0.5)
+  if (isUltraNight) camera.getWorldPosition(_camPos)
   const gain = GLOW_GAIN * (daylight ? daylightUniforms.glowComp.value : 1)
   let count = 0
   for (const light of lights) {
-    if (count >= GLOW_CAPACITY) break
+    if (count >= capacity) break
     if (!light.glow) continue
     const now = intensity(light)
     if (now <= 0 || !light.getWorldPosition(_pos)) continue
     const level = light.peak ? Math.min(1, now / light.peak) : 1
     let visibility = darkness
+    let size = light.glow.size
+    let distScale = 1
     const shaded = daylight && darkness < SHADED_GLOW
-    const room = shaded ? daylightRooms.rooms[daylightRooms.roomAt(_pos)] : undefined
+    const room =
+      shaded || isUltraNight ? daylightRooms.rooms[daylightRooms.roomAt(_pos)] : undefined
     const enclosed = Boolean(room?.enclosed && _pos.y <= room.ceilingY)
     if (shaded && enclosed && room) {
       const sunlit = MathUtils.smoothstep(room.dayE, DARK_ROOM_DAY_E, 0.2)
       visibility = MathUtils.lerp(SHADED_GLOW, darkness, sunlit)
     }
-    _color.set(light.color).multiplyScalar(gain * (light.glow.strength ?? 1) * level * visibility)
+    // Keep an angular floor on exterior halos beyond the shading grid at night.
+    if (isUltraNight && !enclosed) {
+      const dist = _pos.distanceTo(_camPos)
+      if (dist > 40) {
+        const farFactor = MathUtils.smoothstep(dist, 40, 120)
+        const angularSize = Math.min(dist * 0.013, 3.4)
+        size = Math.max(size, MathUtils.lerp(size, angularSize, farFactor))
+        distScale = MathUtils.lerp(1, 0.72, MathUtils.smoothstep(dist, 160, 480))
+      }
+    }
+    _color
+      .set(light.color)
+      .multiplyScalar(gain * (light.glow.strength ?? 1) * level * visibility * distScale)
     glows.positions.setXYZ(count, _pos.x, _pos.y, _pos.z)
     glows.colors.setXYZ(count, _color.r, _color.g, _color.b)
-    glows.sizes.setX(count, light.glow.size)
+    glows.sizes.setX(count, size)
     count++
   }
   glows.sprite.count = count

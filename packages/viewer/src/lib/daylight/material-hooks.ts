@@ -70,21 +70,40 @@ import {
 } from 'three/webgpu'
 import { isHighlight } from '../editor-highlight'
 import { SCENE_LAYER } from '../layers'
+import { prepareSamplerPacks, tier4Slots } from '../material-sampler-pack'
+import { applyStochasticFinish, stochasticFinish } from '../materials/surface-finish'
+import {
+  applyPackedPhysicalMasks,
+  applyPomFinish,
+  clearPomFinish,
+  resolvePomHeight,
+  shareMaterialSamplers,
+} from '../pbr-pom'
 import { applyRingDitherToMaterial, canApplyRingDither, type FadeTier } from '../ring-dither-fade'
 import { installDaylightContextCompat } from '../three-internals'
+import { frostedEmission } from './backlit-pane'
+import { installCityWindows } from './city-windows'
 import { EMITTER_ATTRIBUTE, emitterNode } from './emitter-table'
 import {
   clearPaneRoomNode,
   mirrorRadianceNode,
-  roomStandInNode,
   roomToneNode,
+  tintedPaneRoomNode,
   uprightPane,
 } from './facade-glass'
+import { weatherHardSurface } from './hard-surface-weathering'
 import { practicalIrradianceDelta } from './ies-profiles'
 import { roomProbeBindings } from './room-pmrem'
 import { daylightRooms } from './rooms'
 import { daylightUniforms, isDaylightRenderer } from './runtime'
 import { computeMaterialSamplerBudget, isConstrainedSamplerBackend } from './sampler-budget'
+import { isStainedGlassMaterial, stainedGlassEmission } from './stained-glass-transmittance'
+import {
+  tintedPaneUniform,
+  ultraDistantCityWindows,
+  ultraMicroTileNormal,
+  ultraMicroTileRoughness,
+} from './ultra-micro-tile'
 import { physicalFeatureMask } from './variant-registry'
 
 /**
@@ -97,6 +116,7 @@ import { physicalFeatureMask } from './variant-registry'
  * - lamp shades and screens glow brighter at night (× the time-of-day lamp level);
  * - tuned glass: clear up close, more opaque and reflective with distance and grazing angle, and
  *   at night warm with the light of the room behind it;
+ * - stained glass lit from behind by the sky and the sun (see `stainedGlassEmission`);
  * - unlit surfaces in the scene (pool water, guides) keep their authored display brightness: the
  *   metered exposure (up to ×4.6 at night) is for lit surfaces only.
  *
@@ -246,6 +266,10 @@ function filterSpecular(material: HookedMaterial, builder: NodeBuilder) {
   roughness.assign(filtered)
 }
 
+function surroundingWalls(material: HookedMaterial) {
+  return !material.isMeshPhysicalNodeMaterial && material.name === 'surrounding-massing-walls'
+}
+
 function emitter(material: HookedMaterial): boolean {
   return (
     !material.emissiveNode &&
@@ -324,13 +348,18 @@ export function daylightMaterialProgramKey(material: HookedMaterial): string {
       ? 'h'
       : emitter(material)
         ? 'e'
-        : '0'
+        : surroundingWalls(material)
+          ? 'c'
+          : '0'
     : '0'
   const waterFlag = isWater ? '1' : '0'
   const physical = isPhysical ? `-p${physicalFeatureMask(material)}` : ''
   const tier = ringVariants.get(material)
   const ring = tier ? `|ring:${tier}` : ''
-  return `${glassKind}${glassStyle}-r${noRooms}-m${matteFlag}-e${emitFlag}-w${waterFlag}${physical}${ring}`
+  const finish = stochasticFinish(material)
+  const surface = finish ? `|surface:${finish.key}` : ''
+  const stained = isStainedGlassMaterial(material) ? '|stained' : ''
+  return `${glassKind}${glassStyle}-r${noRooms}-m${matteFlag}-e${emitFlag}-w${waterFlag}${physical}${ring}${surface}${stained}`
 }
 
 /**
@@ -427,18 +456,18 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
           .add(far.mul(0.18).mul(u.cameraOutside))
           .add(fresnel.mul(mix(0.12, 0.55, u.cameraOutside)))
     const opacity = mix(nearOp, float(0.992), mirrorFar)
-    const pane = { N, fresnel }
+    const pane = { V, N, fresnel, nearOpacity: nearOp, opacity }
     // The sky and scene the pane really mirrors, at every distance.
     const mirror = mirrorRadianceNode(output.rgb)
     let radiance: Node<'vec3'>
     let coating: Node<'float'> = float(0)
     if (custom) {
+      const packed = tintedPaneUniform()
       const map =
         material.metalnessMap &&
         (materialReference('metalnessMap', 'texture') as unknown as Node<'vec4'>)
-      coating = map ? materialMetalness.mul(map.b) : materialMetalness
-      const night = u.lampLevel.mul(u.emitterExpInv).mul(u.cameraOutside).mul(upright)
-      radiance = mirror.add(roomStandInNode(tone, night, nearOp, opacity))
+      coating = map ? packed.x.mul(map.b) : packed.x
+      radiance = mirror.add(tintedPaneRoomNode(pane, tone, packed.y.mul(upright)))
     } else {
       // Up close a dark coat keeps clear glass quiet over the room. It wears off with distance.
       const peak = max(output.r, max(output.g, output.b))
@@ -461,6 +490,7 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
   const nearFrostedOp = clamp(baseOp.add(fresnel.mul(0.24)), 0, 0.94)
   return {
     opacityNode: clamp(mix(nearFrostedOp, float(0.95), mirrorFar), 0, 0.95),
+    emissiveNode: frostedEmission(material),
   }
 }
 
@@ -477,6 +507,7 @@ function tunedInteriorGlassNodes(material: HookedMaterial) {
     const baseOp = clamp(materialOpacity, 0.04, 1)
     return {
       opacityNode: clamp(baseOp.add(fresnel.mul(0.22)), 0, 0.92),
+      ...((material.roughness ?? 0.1) > 0.25 && { emissiveNode: frostedEmission(material) }),
     }
   }
   return {
@@ -634,6 +665,7 @@ const samplerPriority = [
   'alphaMap',
   'aoMap',
   'metalnessMap',
+  'pomHeight',
   'iridescenceMap',
   'clearcoatRoughnessMap',
   'sheenColorMap',
@@ -648,13 +680,40 @@ const samplerPriority = [
   'transmissionMap',
   'diffuseRoughnessMap',
 ] as const
+const ormSlots = new Set<string>(['aoMap', 'roughnessMap', 'metalnessMap', 'pomHeight'])
+const physicalSlots = new Set<string>(tier4Slots)
 
 function samplerPlan(material: HookedMaterial, pass: SamplerPass) {
   if (!isConstrainedSamplerBackend(pass.renderer)) return
-  const slots = material as MeshPhysicalNodeMaterial
+  const height = resolvePomHeight(material)
+  const physical = material as MeshPhysicalNodeMaterial
+  const packs =
+    pass.material === material &&
+    material instanceof StandardNodeMaterial &&
+    (height || physical.clearcoatMap)
+      ? prepareSamplerPacks(material, height)
+      : undefined
+  const units = new Set<string>()
+  const shed: string[] = []
   const budget = computeMaterialSamplerBudget(pass.renderer, globalSamplers(material, pass))
-  const shed = samplerPriority.filter((slot) => slots[slot]).slice(budget)
-  if (shed.length) return { shed, key: `|shed:${shed.join(',')}` }
+  for (const slot of samplerPriority) {
+    if (!(slot === 'pomHeight' ? height : physical[slot])) continue
+    const unit =
+      packs?.ormh && ormSlots.has(slot)
+        ? 'ormh'
+        : packs?.tier4 && physicalSlots.has(slot)
+          ? 'tier4'
+          : slot
+    if (units.has(unit)) continue
+    if (units.size < budget) units.add(unit)
+    else shed.push(slot)
+  }
+  const ormh = units.has('ormh')
+  const tier4 = units.has('tier4')
+  if (!ormh && !tier4 && !shed.length) return
+  const layout = (ormh ? '|ormh' : '') + (tier4 ? '|t4' : '')
+  const key = layout + (shed.length ? `|shed:${shed.join(',')}` : '')
+  return { height, ormh, tier4, shed, key }
 }
 
 function samplerVariant(material: HookedMaterial, pass: SamplerPass) {
@@ -664,8 +723,20 @@ function samplerVariant(material: HookedMaterial, pass: SamplerPass) {
   // branches (including setupNormal) must see the selected slots after setup returns.
   const variant: HookedMaterial = Object.create(material)
   variant.userData = { ...material.userData }
-  for (const slot of plan.shed) Reflect.set(variant, slot, null)
-  if (plan.shed.includes('roughnessMap')) variant.roughnessNode = null
+  for (const slot of plan.shed) {
+    if (slot !== 'pomHeight') Reflect.set(variant, slot, null)
+  }
+  if (plan.height && !plan.shed.includes('pomHeight')) {
+    if (plan.ormh) variant.userData.__pomHeightChannel = 'a'
+    applyPomFinish(variant, plan.height, material.userData.__pomScale, {
+      keepGraphAtZero: true,
+      packedTier4: plan.tier4,
+    })
+  } else {
+    clearPomFinish(variant)
+    if (plan.shed.includes('roughnessMap')) variant.roughnessNode = null
+    if (plan.tier4 && variant instanceof MeshPhysicalNodeMaterial) applyPackedPhysicalMasks(variant)
+  }
   return variant
 }
 
@@ -792,13 +863,17 @@ export function installDaylightMaterialHooks(): void {
 
   const setup = proto.setup
   proto.setup = function (builder) {
+    shareMaterialSamplers(builder)
     const variant = samplerVariant(this, builder)
     const daylight = isDaylightRenderer(builder.renderer)
     const kind = daylight && classifyDaylightGlass(this, builder.object)
+    const finish = daylight && stochasticFinish(this)
     // For auto-converted GLBs, builder.material still holds the draw identity.
     const tier = ringVariants.get(builder.material)
-    if (!kind && !tier && variant === this) return setup.call(this, builder)
+    if (!kind && !tier && !finish && variant === this) return setup.call(this, builder)
     const local: HookedMaterial = variant === this ? Object.create(this) : variant
+    if (finish && (finish.mode === 'off' || builder.geometry.hasAttribute('uv')))
+      applyStochasticFinish(local, finish)
     if (tier) applyRingDitherToMaterial(local, tier)
     if (kind)
       Object.assign(
@@ -900,14 +975,32 @@ export function installDaylightMaterialHooks(): void {
         : smoothstep(0.006, 0.026, reliefFootprint())
       n = normalize(mix(n, normalView, fade))
     }
+    if (
+      !this.isMeshPhysicalNodeMaterial &&
+      !this.userData?.isGlass &&
+      !this.userData?.isWaterReflector
+    ) {
+      n = ultraMicroTileNormal(n)
+    }
     return n
   }
 
   const setupVariants = proto.setupVariants
   proto.setupVariants = function (builder) {
+    const weather = isDaylightRenderer(builder.renderer) && weatherHardSurface(this, builder)
     setupVariants.call(this, builder)
     if (!isDaylightRenderer(builder.renderer)) return
-    if (!this.transparent) filterSpecular(this, builder)
+    if (!this.transparent) {
+      filterSpecular(this, builder)
+      if (
+        !this.isMeshPhysicalNodeMaterial &&
+        !this.userData?.isGlass &&
+        !this.userData?.isWaterReflector
+      ) {
+        roughness.assign(ultraMicroTileRoughness(roughness))
+      }
+    }
+    if (weather) weather()
     if (hooked(this, builder) && matte(this)) diffuseRoughness.assign(daylightUniforms.eon)
     // Exterior architectural panes get a neutral low-E reflection coat without dulling interiors.
     if (
@@ -980,12 +1073,13 @@ export function installDaylightMaterialHooks(): void {
     const room =
       !this.transparent && isDaylightRenderer(builder.renderer) && gi && ctx.getProbeRoom?.(builder)
     if (!room || !gi) return baseLighting.call(this, builder)
-    // Constrained devices and complex physical graphs retain every map.
+    // Constrained devices and complex physical/POM graphs retain every map.
     // The branch depends only on the backend and material, never on a fixture.
     const analytic =
       (builder.renderer.backend as { isWebGLBackend?: boolean }).isWebGLBackend === true ||
       isConstrainedSamplerBackend(builder.renderer) ||
-      !!this.isMeshPhysicalNodeMaterial
+      !!this.isMeshPhysicalNodeMaterial ||
+      !!resolvePomHeight(this)
     ctx.getGI = (input, pass) => {
       const base = gi(input, pass)
       const fixtures = Fn(() => {
@@ -1007,20 +1101,31 @@ export function installDaylightMaterialHooks(): void {
   }
   proto.setupLighting = function (builder) {
     // Build-time only: the emission joins this compile without touching the material.
+    const backlit =
+      isDaylightRenderer(builder.renderer) &&
+      isStainedGlassMaterial(this) &&
+      stainedGlassEmission(this, daylightRooms)
     const emitting = (node: Node<'vec3' | 'color'>) => {
       const own = this.emissiveNode
-      this.emissiveNode = node
+      this.emissiveNode = backlit ? (node as Node<'vec3'>).add(backlit) : node
       try {
         return setupLighting.call(this, builder)
       } finally {
         this.emissiveNode = own
       }
     }
+    const lit = () =>
+      backlit
+        ? emitting((this.emissiveNode ?? materialEmissive) as Node<'vec3'>)
+        : setupLighting.call(this, builder)
     // Editor highlights: the tint keeps its on-screen strength whatever the exposure.
     if (hooked(this, builder) && !this.emissiveNode && isHighlight(this))
       return emitting(materialEmissive.mul(daylightUniforms.emitterExpInv))
-    if (!isDaylightRenderer(builder.renderer) || this.transparent || !emitter(this))
-      return setupLighting.call(this, builder)
+    if (!isDaylightRenderer(builder.renderer) || this.transparent) return lit()
+    if (!emitter(this)) {
+      if (!this.emissiveNode && surroundingWalls(this)) return emitting(ultraDistantCityWindows())
+      return lit()
+    }
     // Ordinary glowing surfaces (screens and signs) are brighter at night, kept
     // out of the night exposure lift.
     const u = daylightUniforms
@@ -1031,6 +1136,7 @@ export function installDaylightMaterialHooks(): void {
       emitterNode(ordinary, builder.geometry?.hasAttribute(EMITTER_ATTRIBUTE) === true),
     )
   }
+  installCityWindows()
 
   // Unlit scene surfaces: undo the metered exposure (zones and editor overlays are compensated in
   // the post-processing, on their own layers; the sky capture is radiance and keeps it).

@@ -27,7 +27,7 @@ function fakeComputeRenderer(trackTimestamp: boolean) {
 }
 
 test('classifies compute dispatches by explicit label, userData, and node name', () => {
-  expect(classifyGpuComputePass({ name: 'sdf-bake' })).toBe('bake')
+  expect(classifyGpuComputePass({ name: 'ultra-sdf-bake' })).toBe('bake')
   expect(classifyGpuComputePass({ name: 'sdfInjectRadiance' })).toBe('inject')
   expect(classifyGpuComputePass({ name: 'radiancePrefilterMip' })).toBe('prefilter')
   expect(classifyGpuComputePass({ name: 'coneTracePass' })).toBe('trace')
@@ -50,7 +50,7 @@ test('records per-frame and standalone compute timestamps with merged interval s
   try {
     renderer.info.frame = 42
     beginGpuComputeFrame(renderer, 100)
-    renderer.inspector.beginCompute('c:1:f42', { name: 'sdf-bake' })
+    renderer.inspector.beginCompute('c:1:f42', { name: 'ultra-sdf-bake' })
     renderer.inspector.beginCompute('c:2:f42', { name: 'sdf-inject' })
     renderer.inspector.beginCompute('c:3:f42', { name: 'sdf-prefilter' })
     endGpuComputeFrame(renderer, 100)

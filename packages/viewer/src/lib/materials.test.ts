@@ -6,10 +6,13 @@ import {
   MaterialPresetPayloadSchema,
   MaterialProperties,
   type MaterialSchema,
+  OPTICAL_PBR_PRESET_IDS,
+  resolveOpticalMaterialProperties,
   WindowNode,
 } from '@pascal-app/core'
 import { doorStyleLook } from '@pascal-app/core/building'
 import {
+  Color,
   DataTexture,
   DirectionalLight,
   FileLoader,
@@ -28,7 +31,11 @@ import {
 } from 'three'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { WorkerPool } from 'three/examples/jsm/utils/WorkerPool.js'
-import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  MeshLambertNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+} from 'three/webgpu'
 import {
   createMaterial as createSceneMaterial,
   materialCastsShadow,
@@ -862,6 +869,139 @@ test('fitted roof finish stays outside the room map without darkening or relight
   expect(paint()).toBe(paint())
   expect(indoor.userData.noRooms).toBeUndefined()
   expect(materialForGeometrySlot(roofMaterialSlots(node)[3]!, 'front', { materials })).toBe(indoor)
+})
+
+test('opaque native image map load does not invalidate settled shadows while displacementMap and transparent map do', () => {
+  const pending: Array<() => void> = []
+  const load = spyOn(TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+    const texture = new Texture<HTMLImageElement>()
+    pending.push(() => onLoad?.(texture))
+    return texture
+  })
+  const { frame, rest } = shadowFrames()
+  const landNext = () => {
+    pending.shift()!()
+    return frame()
+  }
+  try {
+    clearMaterialCache()
+    finish({ url: '/material/test/opaque-native-albedo.png' })
+    rest()
+    expect(landNext()).toBe(false)
+
+    finish({
+      url: '/material/test/disp-native-albedo.png',
+      displacementMap: '/material/test/disp-native-height.png',
+    })
+    rest()
+    // The opaque albedo lands first, then the displacement map.
+    expect(landNext()).toBe(false)
+    expect(landNext()).toBe(true)
+  } finally {
+    load.mockRestore()
+    clearMaterialCache()
+  }
+})
+
+test('Tier-4 scalar gloss uses shared distance filtering and releases it on repaint', () => {
+  const preset = MaterialPresetPayloadSchema.parse({
+    maps: {},
+    mapProperties: {
+      roughness: 0.07,
+      clearcoat: 1,
+      clearcoatRoughness: 0.04,
+      anisotropy: 0.8,
+      iridescence: 1,
+    },
+  })
+  const a = new MeshPhysicalNodeMaterial()
+  const b = new MeshPhysicalNodeMaterial()
+  applyMaterialPresetToMaterials([a, b], preset)
+  expect(a.roughness).toBe(0.07)
+  expect(a.clearcoatRoughness).toBe(0.04)
+  expect(a.roughnessNode).not.toBeNull()
+  expect(a.clearcoatRoughnessNode).not.toBeNull()
+  expect(a.roughnessNode).toBe(b.roughnessNode)
+  expect(a.clearcoatRoughnessNode).toBe(b.clearcoatRoughnessNode)
+  applyMaterialPresetToMaterials(a, preset)
+  expect(a.roughnessNode).toBe(b.roughnessNode)
+  applyMaterialPresetToMaterials(
+    a,
+    MaterialPresetPayloadSchema.parse({ maps: {}, mapProperties: { roughness: 0.5 } }),
+  )
+  expect(a.roughnessNode).toBeNull()
+  expect(a).not.toBeInstanceOf(MeshPhysicalNodeMaterial)
+})
+
+describe('Tier-4 physical materials', () => {
+  test('constructs MeshPhysicalNodeMaterial for all Tier-4 optical presets with forwarded physical properties and separated cache entries', () => {
+    const plain = createSceneMaterial(
+      { properties: MaterialProperties.parse({ color: '#5b2c36', roughness: 0.9, metalness: 0 }) },
+      'rendered',
+    )
+    expect(plain).toBeInstanceOf(MeshStandardNodeMaterial)
+    expect(plain).not.toBeInstanceOf(MeshPhysicalNodeMaterial)
+
+    for (const id of OPTICAL_PBR_PRESET_IDS) {
+      const properties = resolveOpticalMaterialProperties(id)
+      const mat = createSceneMaterial({ properties }, 'rendered')
+      expect(mat).toBeInstanceOf(MeshPhysicalNodeMaterial)
+      const physical = mat as MeshPhysicalNodeMaterial
+      expect(mat).not.toBe(plain)
+      if (id === 'velvet') {
+        expect(physical.sheen).toBeCloseTo(properties.sheen ?? 0, 5)
+        expect(physical.sheenColor).toBeInstanceOf(Color)
+        expect(`#${physical.sheenColor.getHexString()}`).toBe(properties.sheenColor)
+      }
+      if (id === 'brushed_metal') {
+        expect(physical.anisotropy).toBeCloseTo(properties.anisotropy ?? 0, 5)
+      }
+      if (id === 'polished_marble') {
+        expect(physical.clearcoat).toBeCloseTo(properties.clearcoat ?? 0, 5)
+      }
+      if (id === 'nacre') {
+        expect(physical.iridescence).toBeCloseTo(properties.iridescence ?? 0, 5)
+        expect(physical.iridescenceThicknessMinimum).toBe(properties.iridescenceThicknessMinimum)
+        expect(physical.iridescenceThicknessMaximum).toBe(properties.iridescenceThicknessMaximum)
+      }
+    }
+  })
+
+  test('library presets with physical mapProperties construct MeshPhysicalNodeMaterial and forward them', () => {
+    const mat = createMaterialFromPreset(
+      {
+        maps: {},
+        mapProperties: {
+          color: '#224466',
+          clearcoat: 0.8,
+          clearcoatRoughness: 0.12,
+          sheen: 0.5,
+          sheenColor: '#aabbcc',
+          iridescence: 0.6,
+          iridescenceIOR: 1.4,
+          iridescenceThicknessMinimum: 120,
+          iridescenceThicknessMaximum: 480,
+          specularColor: '#ffeedd',
+          attenuationColor: '#112233',
+          dispersion: 0.4,
+        },
+      } as never,
+      'rendered',
+    )
+    expect(mat).toBeInstanceOf(MeshPhysicalNodeMaterial)
+    const physical = mat as MeshPhysicalNodeMaterial
+    expect(physical.clearcoat).toBeCloseTo(0.8, 5)
+    expect(physical.clearcoatRoughness).toBeCloseTo(0.12, 5)
+    expect(physical.sheen).toBeCloseTo(0.5, 5)
+    expect(`#${physical.sheenColor.getHexString()}`).toBe('#aabbcc')
+    expect(physical.iridescence).toBeCloseTo(0.6, 5)
+    expect(physical.iridescenceIOR).toBeCloseTo(1.4, 5)
+    expect(physical.iridescenceThicknessMinimum).toBe(120)
+    expect(physical.iridescenceThicknessMaximum).toBe(480)
+    expect(`#${physical.specularColor.getHexString()}`).toBe('#ffeedd')
+    expect(`#${physical.attenuationColor.getHexString()}`).toBe('#112233')
+    expect(physical.dispersion).toBeCloseTo(0.4, 5)
+  })
 })
 
 test('material preset zeros legacy vertex displacementScale while preserving displacementMap', async () => {

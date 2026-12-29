@@ -73,6 +73,7 @@ let urgentRequest = 0
 let nearRequest = 0
 /** The caster of the last `near` request, and all it stood in since the one before. */
 const [nearCaster, nearSpan] = [new Box3(), new Box3()]
+let derivedChange = 0
 const requestsByReason = new Map<ShadowReason, number>()
 let shadowUpdateSuppressDepth = 0
 const pending = pendingPerfWork('shadow-cache')
@@ -156,6 +157,14 @@ export function resetShadowCacheStatsForTests(): void {
   events.length = 0
 }
 
+/** Record shadow map renders executed by a custom ShadowNode (e.g. UltraCsmShadowNode). */
+export function recordExternalShadowRender(lightName: string, count = 1): void {
+  if (count <= 0) return
+  shadowStats.renders += count
+  publishedDepth++
+  log(lightName, generation, 'rendered', ['pose'], 'explicit')
+}
+
 export function withSuppressedShadowUpdate<T>(fn: () => T): T {
   shadowUpdateSuppressDepth++
   try {
@@ -195,6 +204,12 @@ export function requestShadowUpdate(
   shadowStats.requests++
   log('*', request, 'requested', [reason], source)
   if (PERF_OVERLAY_ENABLED) pending.set(shadowsAvailable)
+}
+
+/** For cascades, which keep their own dirty state. `far` is the newest urgent change not `near`. */
+export function shadowChangeVersions(): { any: number; urgent: number; far: number } {
+  const urgent = Math.max(urgentRequest, nearRequest)
+  return { any: Math.max(request, derivedChange), urgent, far: urgentRequest }
 }
 
 export function suspendShadowPendingWork(): void {
@@ -461,6 +476,7 @@ export function markCachedShadows(
     readExpAbFlags().localShadowCache
   const changes = typeof reason === 'string' ? new Set([reason]) : reason
   const derived = isDerivedCasterChange(changes)
+  if (sceneChanged && derived) derivedChange = ++generation
   let drawing = false
   let waiting = false
   for (const light of lights) {

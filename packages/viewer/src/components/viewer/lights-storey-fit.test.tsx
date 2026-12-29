@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
 import {
   BoxGeometry,
@@ -18,7 +18,6 @@ import { Lights } from './lights'
 import { noteStoreysMoved } from './shadow-bounds-fit'
 
 test('the sun covers a storey that took its height after the first fit', async () => {
-  useScene.setState({ dirtyNodes: new Set() })
   const previous = useViewer.getState()
   previous.setProjectPresentation({
     shadows: true,

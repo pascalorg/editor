@@ -157,6 +157,7 @@ export {
   prepareBrushForCSG,
   SUBTRACTION,
 } from './lib/csg-utils'
+export { horizonAerialFade } from './lib/daylight/atmospheric-horizon'
 export {
   createDaylightGroundMaterial,
   DAYLIGHT_GROUND,
@@ -181,7 +182,7 @@ export {
   getActiveDaylightAtmosphere,
   subscribeActiveDaylightAtmosphere,
 } from './lib/daylight/runtime'
-export { WEATHER_COVER, type Weather } from './lib/daylight/sky'
+export { paneTintNode, WEATHER_COVER, type Weather } from './lib/daylight/sky'
 export {
   presetInstant,
   type SkyPhase,
@@ -198,6 +199,17 @@ export {
   timeTargetMinutes,
   transitionTimeOfDay,
 } from './lib/daylight/time-transition'
+export {
+  type AttachedPlanarMirror,
+  createPlanarMirrorMaterial,
+} from './lib/daylight/ultra-planar-mirror'
+export { surfaceFromBelow, underwaterFactorNode } from './lib/daylight/underwater-volume'
+export { CAUSTIC_MEAN, causticLight, waterOverBed } from './lib/daylight/water-caustics'
+export {
+  type AttachedWaterReflector,
+  createWaterReflectorMaterial,
+} from './lib/daylight/water-reflector'
+export { windowGainNode } from './lib/daylight/window-radiance'
 export {
   DEBUG_AOVS,
   type DebugAov,
@@ -364,6 +376,7 @@ export {
   setOverlaySceneDepth,
   subscribeOverlaySceneDepth,
 } from './lib/overlay-scene-depth'
+export { createRefractiveGlass } from './lib/pbr-micro-detail'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
 export { pendingPerfWork, pendingSceneWork } from './lib/perf-pending-work'
@@ -573,6 +586,7 @@ export {
   DEFAULT_UNDERGROUND_LOOK,
   default as useViewer,
   type GroundMode,
+  type GroundPastLot,
   groundVeiled,
   type MetricNotation,
   type RendererHealth,
@@ -581,6 +595,7 @@ export {
   type RenderQualityChoice,
   siteGroundShown,
   type UndergroundEdge,
+  type UndergroundGround,
   type UndergroundLook,
   type UndergroundTransition,
   type WalkthroughMovement,

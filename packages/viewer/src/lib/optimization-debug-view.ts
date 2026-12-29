@@ -22,7 +22,15 @@ import {
   Vector3,
   WebGLCoordinateSystem,
 } from 'three'
-import { color, normalViewGeometry, vec3, vec4 } from 'three/tsl'
+import {
+  cameraPosition,
+  color,
+  normalViewGeometry,
+  positionWorld,
+  select,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {
   MeshBasicNodeMaterial,
   type MeshPhysicalNodeMaterial,
@@ -31,6 +39,7 @@ import {
 import type { RenderCompiler } from '../engine/compiler/render-compiler'
 import { BATCHED_LAYER, SCENE_LAYER, SHADOW_ONLY_LAYER } from './layers'
 import { linkedVisualSources } from './linked-visual'
+import { resolvePomHeight } from './pbr-pom'
 import type {
   LodCounts,
   LodTier,
@@ -55,10 +64,13 @@ export const debugColors = {
   kept: '#93e9ac',
   hidden: '#ff4858',
   frustum: '#ffef24',
+  pom: '#ff4925',
   physical: '#ffda36',
   standard: '#4bdd83',
 } as const
 type Tint = keyof typeof debugColors
+// Match the world-space march cutoff in pbr-pom.ts (including orthographic views).
+export const POM_BAND_METRES = 15
 
 export function bundleTint(mesh: Mesh, bundled: boolean): Tint {
   if (bundled) return 'bundle'
@@ -206,8 +218,16 @@ export function lodTint(mesh: Mesh, compiler?: RenderCompiler): LodTier {
   return landscapeTint(mesh) ?? levelTint(tier, multi)
 }
 
-export function shadingTint(material: Material): Tint {
+export function shadingTint(material: Material, distance: number): Tint {
   const m = material as MeshPhysicalNodeMaterial
+  if (
+    !m.transparent &&
+    !m.userData.__pomPlaceholder &&
+    !m.userData.__isFarPomVariant &&
+    m.userData.__pomScale > 0.0005 &&
+    resolvePomHeight(m)
+  )
+    return distance < POM_BAND_METRES ? 'pom' : 'standard'
   return m.anisotropy > 0 ||
     m.clearcoat > 0 ||
     m.iridescence > 0 ||
@@ -431,6 +451,8 @@ function emptyCounts(): OptimizationCounts {
     hiddenMeshes: 0,
     visibleTriangles: 0,
     hiddenTriangles: 0,
+    nearPom: 0,
+    farPom: 0,
   }
 }
 
@@ -565,7 +587,14 @@ export class OptimizationDebugView {
       })
       // Use a fragment output so authored vertex/instance colors cannot change
       // the diagnostic category. A little directional contrast keeps edges legible.
-      const base = color(debugColors[tint])
+      const base =
+        tint === 'pom'
+          ? select(
+              cameraPosition.sub(positionWorld).length().lessThan(POM_BAND_METRES),
+              color(debugColors.pom),
+              color(debugColors.standard),
+            )
+          : color(debugColors[tint])
       const light = normalViewGeometry
         .dot(vec3(0.35, 0.8, 0.48))
         .mul(0.32)
@@ -668,7 +697,11 @@ export class OptimizationDebugView {
         counts.lod[tint].triangles += visible
       }
       const submitted = this.drawnMaterials.get(mesh)
+      let meshDistance: number | undefined
       const paint = (material: Material, slotIndex = 0) => {
+        const slotDrawn =
+          !submitted ||
+          (Array.isArray(mesh.material) ? submitted.has(slotIndex) : submitted.size > 0)
         const slotSubmitted = submitted?.get(slotIndex)
         const effective =
           slotSubmitted && slotSubmitted !== material
@@ -676,7 +709,12 @@ export class OptimizationDebugView {
             : !Array.isArray(mesh.material) && submitted?.size === 1
               ? submitted.values().next().value!
               : material
-        const shader = shadingTint(effective)
+        const shader = shadingTint(effective, 0)
+        if (slotDrawn && shader === 'pom' && material.visible) {
+          meshDistance ??= this.bounds(mesh).distanceToPoint(this.eye)
+          if (meshDistance < POM_BAND_METRES) counts.nearPom++
+          else counts.farPom++
+        }
         return this.paint(material, mode === 'shading' ? shader : tint)
       }
       copy.material = Array.isArray(mesh.material)

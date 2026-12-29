@@ -4,20 +4,33 @@ import {
   abs,
   clamp,
   color,
+  Fn,
   float,
   getViewPosition,
+  If,
   max,
   mix,
   mx_noise_float,
   screenUV,
+  select,
   smoothstep,
   uniform,
   vec2,
   vec3,
   vec4,
 } from 'three/tsl'
-import type { GroundMode } from '../store/use-viewer'
+import type { GroundMode, GroundPastLot } from '../store/use-viewer'
 import { backdropGradient } from './backdrop'
+import {
+  type DryLook,
+  holdUnderwater,
+  underwaterBackdrop,
+  underwaterFactorNode,
+  underwaterNow,
+  underwaterOverScene,
+  underwaterOverSky,
+  underwaterVignette,
+} from './daylight/underwater-volume'
 import { UNDERGROUND_PALETTE } from './scene-themes'
 
 /**
@@ -115,6 +128,32 @@ export function eyeUnderTheGround(previous: boolean, eyeY: number, groundY: numb
 }
 
 /**
+ * The height of the ground the eye is measured against at a world XZ: the ground that is drawn
+ * there. Inside the property line that is the site's own (`siteGround`, asked only then); past
+ * the line of a sculpted site (`pastLot`) no sculpted ground is drawn, whatever the height field
+ * says of the hill beyond, and the ground is the horizon disc under the lot's block.
+ */
+export function groundUnderEye(
+  x: number,
+  z: number,
+  siteGround: () => number,
+  pastLot: GroundPastLot | null,
+): number {
+  if (pastLot && !insideLot(pastLot.lot, x, z)) return pastLot.y
+  return siteGround()
+}
+
+export function insideLot(lot: GroundPastLot['lot'], x: number, z: number): boolean {
+  let inside = false
+  for (let a = 0, b = lot.length - 1; a < lot.length; b = a, a += 1) {
+    const [ax, az] = lot[a]!
+    const [bx, bz] = lot[b]!
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside
+  }
+  return inside
+}
+
+/**
  * One step of the crossing: `progress` moves toward `target` (0 or 1) in a straight line over
  * `seconds`, and is exactly the target once it has arrived. `seconds <= 0` is instant.
  */
@@ -161,6 +200,14 @@ let factor = 0
 let earth = 0
 let held = false
 
+/**
+ * An eye in water wears the water, not the slate, through the same guards of the pipeline: the
+ * factors keep this much, which opens them and is too little to show or to hide the ground.
+ */
+const WATER_GATE = 1 / 1024
+const shown = (dry: number) =>
+  held ? 0 : Math.max(dry, underwaterNow().factor > 0 ? WATER_GATE : 0)
+
 /** The factor as shaders read it: zero while a capture holds the ambiance off. */
 export function undergroundAmbianceNode() {
   return factorNode
@@ -197,21 +244,24 @@ export function ambianceNow(): number {
   return held ? 0 : factor
 }
 
-/** How far the backdrop is the earth's now: the eased value, or `0` while a capture holds it off. */
+/**
+ * How far the backdrop is no longer the sky's now: the eased value, just above 0 in water, or `0`
+ * while a capture holds it off.
+ */
 export function earthNow(): number {
-  return held ? 0 : earth
+  return shown(earth)
 }
 
 /** Sets the live factor (the system's word); shaders and lights follow the held value. */
 export function setAmbianceFactor(next: number): void {
   factor = next
-  factorNode.value = held ? 0 : next
+  factorNode.value = shown(next)
 }
 
 /** Sets the live earth factor of the backdrop (the system's word). */
 export function setEarthFactor(next: number): void {
   earth = next
-  earthNode.value = held ? 0 : next
+  earthNode.value = shown(next)
 }
 
 /**
@@ -223,14 +273,16 @@ export function setEarthFactor(next: number): void {
 export function temporarilyWithoutAmbiance(): () => void {
   const wasHeld = held
   held = true
+  holdUnderwater(true)
   factorNode.value = 0
   earthNode.value = 0
   holeNode.value = 0
   restoreSkyLights()
   return () => {
     held = wasHeld
-    factorNode.value = held ? 0 : factor
-    earthNode.value = held ? 0 : earth
+    holdUnderwater(held)
+    factorNode.value = shown(factor)
+    earthNode.value = shown(earth)
     holeNode.value = held ? 0 : hole
   }
 }
@@ -267,13 +319,29 @@ export function ambianceFocus(): { min: number[]; max: number[] } {
  * theme's colours. The fog dissolves into this same colour per pixel, so what is far leaves no seam.
  */
 export function undergroundBackdrop(dirY: any): any {
-  return backdropGradient({
+  return underwaterBackdrop(slate(dirY))
+}
+
+const slate = (dirY: any): any =>
+  backdropGradient({
     dirY,
     background: color(BACKDROP.background),
     haze: color(BACKDROP.haze),
     sky: color(BACKDROP.sky),
     skyDeep: color(BACKDROP.skyDeep),
   })
+
+const inWater = () => underwaterFactorNode().greaterThan(0)
+
+/** `dry` weight, or the water's while the eye is in it. */
+function dryOrWater(dry: any, factor: any, water: (look: DryLook) => any): any {
+  return Fn(() => {
+    const weight = vec3(dry).toVar()
+    If(inWater(), () => {
+      weight.assign(water({ weight: factor, colour: slate }))
+    })
+    return weight
+  })()
 }
 
 /**
@@ -285,7 +353,8 @@ export function undergroundFogAmount(worldPosition: any): any {
   const centre = focusMin.add(focusMax).mul(0.5)
   const half = focusMax.sub(focusMin).mul(0.5)
   const outside = max(abs(worldPosition.sub(centre)).sub(half), vec3(0)).length()
-  return smoothstep(float(FOG_START), float(FOG_END), outside).mul(FOG_CAP)
+  const fog = smoothstep(float(FOG_START), float(FOG_END), outside).mul(FOG_CAP)
+  return dryOrWater(fog, fog.mul(factorNode), (dry) => underwaterOverScene(worldPosition, dry))
 }
 
 /**
@@ -293,11 +362,20 @@ export function undergroundFogAmount(worldPosition: any): any {
  * a pixel and handed to every {@link undergroundDissolve} that needs it.
  */
 export function undergroundDissolveGrain(uv: any = screenUV): any {
-  // Perlin is centred on 0 with a short spread: stretch it so the mask covers 0..1.
-  const grain = mx_noise_float(vec3(uv.mul(vec2(9, 5.8)), 0.37))
-    .mul(0.62)
-    .add(mx_noise_float(vec3(uv.mul(vec2(21, 13.5)), 1.91)).mul(0.22))
-  return clamp(grain.add(0.5), 0, 1)
+  return Fn(() => {
+    const result = float(0).toVar()
+    // Above ground (factor == 0 and earth == 0), dissolve evaluates to 0 for any grain in [0, 1];
+    // guard both Perlin octaves behind the uniform check so above-ground frames skip them cleanly.
+    // Water closes over the lens with no mask.
+    If(factorNode.greaterThan(0).or(earthNode.greaterThan(0)).and(inWater().not()), () => {
+      // Perlin is centred on 0 with a short spread: stretch it so the mask covers 0..1.
+      const grain = mx_noise_float(vec3(uv.mul(vec2(9, 5.8)), 0.37))
+        .mul(0.62)
+        .add(mx_noise_float(vec3(uv.mul(vec2(21, 13.5)), 1.91)).mul(0.22))
+      result.assign(clamp(grain.add(0.5), 0, 1))
+    })
+    return result
+  })()
 }
 
 /**
@@ -306,6 +384,8 @@ export function undergroundDissolveGrain(uv: any = screenUV): any {
  * blobs of the dark world spreading (a fine perlin mask in screen space, not a cross-fade). Weighs
  * the backdrop, the fog and the vignette; above and below the crossing it is exactly 0 and 1.
  * With the simple fade chosen (`grainWeightNode` 0) it is `amount` itself, the same everywhere.
+ * In water it is 1 over the fog and the vignette, which weigh themselves, and the water's own
+ * weight over the sky (`amount` the earth's), whose backdrop has no other.
  */
 export function undergroundDissolve(
   uv: any = screenUV,
@@ -314,7 +394,9 @@ export function undergroundDissolve(
 ): any {
   const softness = 0.32
   const t = amount.mul(1 + 2 * softness).sub(softness)
-  return mix(amount, smoothstep(grain.sub(softness), grain.add(softness), t), grainWeightNode)
+  const mask = mix(amount, smoothstep(grain.sub(softness), grain.add(softness), t), grainWeightNode)
+  if (amount === earthNode) return dryOrWater(mask, earthNode, underwaterOverSky)
+  return amount === factorNode ? select(inWater(), 1, mask) : mask
 }
 
 /** The world position of the pixel at `uv` from the scene pass's raw depth. */
@@ -331,7 +413,8 @@ export function worldPositionFromDepth(
 /** The screen's edges closing in: 0 at the centre, 1 at the corners (weigh it with the dissolve). */
 export function undergroundVignette(uv: any = screenUV): any {
   const radial = uv.sub(0.5).length().mul(2)
-  return smoothstep(float(0.55), float(1.45), radial).mul(VIGNETTE_STRENGTH)
+  const dry = smoothstep(float(0.55), float(1.45), radial).mul(VIGNETTE_STRENGTH)
+  return select(inWater(), underwaterVignette(uv, dry.mul(factorNode)), dry)
 }
 
 // ── The sky's light, brought down for the frame ──────────────────────────────────────────────

@@ -2,7 +2,7 @@ import type { Camera, LightShadow, Object3D } from 'three'
 
 type ShadowOwner = { castShadow?: boolean; shadow?: LightShadow }
 
-/** A `shadow.shadowNode` that draws several maps for its light. */
+/** A `shadow.shadowNode` that draws several maps for its light, such as `UltraCsmShadowNode`. */
 export type ShadowCascades = {
   /** r187's cascade lights are plain objects: no `isLight`, and no place in the scene walk. */
   readonly lights: readonly (Object3D & ShadowOwner)[]

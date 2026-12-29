@@ -1,16 +1,7 @@
-import {
-  Fn,
-  If,
-  mix,
-  saturation,
-  screenUV,
-  smoothstep,
-  float as tslFloat,
-  vec3,
-  vec4,
-} from 'three/tsl'
-import type { NodeBuilder } from 'three/webgpu'
+import { Fn, If, mix, saturation, screenUV, smoothstep, float as tslFloat, vec3 } from 'three/tsl'
 import { backdropGradient } from '../../lib/backdrop'
+import { daylightUniforms } from '../../lib/daylight/runtime'
+import { backdropDirection, windowGainNode } from '../../lib/daylight/window-radiance'
 import {
   undergroundAmbianceNode,
   undergroundBackdrop,
@@ -20,19 +11,6 @@ import {
   undergroundFogAmount,
   worldPositionFromDepth,
 } from '../../lib/underground-ambiance'
-
-/** The far plane: with reversed depth 1 is the near one, which an orthographic ray cannot start from. */
-const farDepth = Fn((builder: NodeBuilder) =>
-  tslFloat(builder.renderer.reversedDepthBuffer ? 0 : 1),
-)
-
-/** The world direction of the view ray through this fragment. */
-function backdropDirection(projectionInverse: any, world: any) {
-  const x = screenUV.x.mul(2).sub(1)
-  const y = tslFloat(1).sub(screenUV.y).mul(2).sub(1)
-  const ray = projectionInverse.mul(vec4(x, y, farDepth(), 1))
-  return world.mul(vec4(ray.xyz, 0)).xyz.normalize()
-}
 
 export function buildGuardedCompositedScene({
   contentAlpha,
@@ -45,6 +23,8 @@ export function buildGuardedCompositedScene({
   graded,
   gradeRgb,
   transparentBackground,
+  premultiplied = false,
+  glow,
 }: {
   contentAlpha: any
   sceneRgb: any
@@ -61,6 +41,10 @@ export function buildGuardedCompositedScene({
   graded: boolean
   gradeRgb: (rgb: any) => any
   transparentBackground: boolean
+  /** `sceneRgb` already carries its coverage, and indoors the sky outshines the room (Ultra). */
+  premultiplied?: boolean
+  /** Bloom to lay over the sky a camera indoors sees. `sceneRgb` holds it everywhere else. */
+  glow?: any
 }) {
   // Backdrop: world-space view ray per pixel → background / horizon haze / sky gradient
   // (shared formula in lib/backdrop.ts). Guarded behind contentAlpha < 0.999 so opaque
@@ -78,6 +62,7 @@ export function buildGuardedCompositedScene({
             sky: backdropUniforms.sky,
             skyDeep: backdropUniforms.skyDeep,
           })
+      if (premultiplied) bg = bg.mul(windowGainNode())
       if (graded) {
         bg = gradeRgb(bg)
       }
@@ -111,6 +96,7 @@ export function buildGuardedCompositedScene({
       If(undergroundAmbianceNode().greaterThan(0), () => {
         const worldDir = backdropDirection(camProjInv, camWorld)
         const backdrop = undergroundBackdrop(worldDir.y)
+        const dark = premultiplied ? backdrop.mul(contentAlpha) : backdrop
         const grain = undergroundDissolveGrain()
         const dive = undergroundDissolve(screenUV, undergroundAmbianceNode(), grain)
         const worldPosition = worldPositionFromDepth(
@@ -118,11 +104,22 @@ export function buildGuardedCompositedScene({
           camProjInv,
           camWorld,
         )
-        out.assign(mix(out, backdrop, undergroundFogAmount(worldPosition).mul(dive)))
+        out.assign(mix(out, dark, undergroundFogAmount(worldPosition).mul(dive)))
       })
       return out
     })(sceneRgb)
   }
 
-  return { composited: mix(bgGradient, sceneComposite, contentAlpha), sceneComposite }
+  if (!premultiplied) {
+    return { composited: mix(bgGradient, sceneComposite, contentAlpha), sceneComposite }
+  }
+  // Blending over the clear target weighted the colour once already. Only drop what fog, outlines
+  // and the SDF trace leave where nothing was drawn: the clearest glazing covers more than 1/256.
+  const covered = contentAlpha.mul(256).clamp(0, 1)
+  let composited = bgGradient.mul(contentAlpha.oneMinus()).add(sceneComposite.mul(covered))
+  if (glow) {
+    const uncovered = covered.oneMinus().mul(daylightUniforms.cameraOutside.oneMinus())
+    composited = composited.add((graded ? gradeRgb(glow) : glow).mul(uncovered))
+  }
+  return { composited, sceneComposite }
 }

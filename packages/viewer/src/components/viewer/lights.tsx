@@ -7,7 +7,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
-import { type RefObject, useEffect, useMemo, useRef } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type {
   AmbientLight,
   DirectionalLight,
@@ -22,6 +22,12 @@ import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/g
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
 import { supportsRoomShadowSpots } from '../../lib/daylight/room-context'
 import { contactShadowFilter, shadowNormalBias } from '../../lib/daylight/shadow-pcss'
+import {
+  attachUltraCsm,
+  isStaticPresentationUltra,
+  supportsUltraCsm,
+  type UltraCsmShadowNode,
+} from '../../lib/daylight/ultra-csm'
 import { requestViewerFrame } from '../../lib/frame-demand'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
@@ -37,7 +43,11 @@ import {
 import { registerSkyLights } from '../../lib/underground-ambiance'
 import { syncLodShadow } from '../../lib/visual-lod-shadow'
 import { viewerShadowSignature } from '../../lib/xray'
-import useViewer, { groundVeiled, type RenderQuality } from '../../store/use-viewer'
+import useViewer, {
+  groundVeiled,
+  lightingQuality,
+  type RenderQuality,
+} from '../../store/use-viewer'
 import { linkedCullGates } from '../../systems/level/interior-cull/suspension'
 import {
   getLinkedProxyRevision,
@@ -109,9 +119,11 @@ function UndergroundFill({ lightRef }: { lightRef: RefObject<DirectionalLight | 
 export function Lights({ inspectionQuality = false }: { inspectionQuality?: boolean } = {}) {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
+  const isUltra = useViewer(isStaticPresentationUltra)
   const gl = useThree((state) => state.gl)
   const roomShadows =
-    useViewer((state) => state.renderQuality === 'high') && supportsRoomShadowSpots(gl)
+    useViewer((state) => lightingQuality(state.renderQuality) === 'high') &&
+    supportsRoomShadowSpots(gl)
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there
@@ -134,6 +146,8 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
   const keyCastsShadow =
     !SHADOWS_DISABLED && (atmosphere ? true : Boolean(theme.lights[0]?.castShadow))
   const camera = useThree((state) => state.camera)
+  const useCsm = daylight && shadows && keyCastsShadow && isUltra && supportsUltraCsm(camera, gl)
+  const csmRef = useRef<UltraCsmShadowNode | null>(null)
   const lightSlots = useMemo(
     () =>
       Array.from(
@@ -170,8 +184,20 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
     const sun = lightRefs.current[0]
     if (pipeline && shadows && sun?.castShadow)
       return registerSunSweep(scene, sun, pipeline, linkedCullGates, boundsBox.current)
-  }, [scene, renderer, shadows, lightSlots])
+  }, [scene, renderer, shadows, lightSlots, useCsm])
 
+  // Attach stationary-safe Cascaded Shadow Maps on Ultra WebGPU daylight, cleanly disposing
+  // cascade targets when switching back to High/Medium/Low (`ΔE2000 = 0` on non-Ultra tiers).
+  useLayoutEffect(() => {
+    const sun = lightRefs.current[0]
+    if (!useCsm || !sun) return
+    const { node, detach } = attachUltraCsm(sun, camera)
+    csmRef.current = node
+    return () => {
+      csmRef.current = null
+      detach()
+    }
+  }, [useCsm, camera, lightSlots])
   const shadowCamera = useRef<OrthographicCamera>(null)
   // Initial ortho half-size; overridden each refresh to fit the building.
   const shadowCameraSize = 50
@@ -422,13 +448,26 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
           light.shadow.radius = resolvedShadow.radius
           light.updateMatrixWorld()
           const viewer = useViewer.getState()
-          stageShadowInputs(
-            light,
-            walkedRevision === undefined ? casterState.current : undefined,
-            viewerShadowSignature(viewer),
-            viewer.geometryRevision,
-            readGeometryRevision,
-          )
+          if (useCsm && csmRef.current) {
+            light.shadow.needsUpdate = false
+            csmRef.current.setMainCamera(state.camera)
+            csmRef.current.syncInputs({
+              geometryRevision: viewer.geometryRevision,
+              shadowSignature: viewerShadowSignature(viewer),
+              casterVersion: walkedRevision === undefined ? casterState.current : undefined,
+              sunDirection: shadowDir.current,
+              shadowRadius: resolvedShadow.radius,
+              bounds: boundsBox.current,
+            })
+          } else {
+            stageShadowInputs(
+              light,
+              walkedRevision === undefined ? casterState.current : undefined,
+              viewerShadowSignature(viewer),
+              viewer.geometryRevision,
+              readGeometryRevision,
+            )
+          }
           if (SHADOW_CAMERA_DEBUG) {
             let helper = shadowHelpers.current[0]
             if (!helper) {
@@ -575,7 +614,7 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         return (
           <directionalLight
             castShadow={index === 0 && keyCastsShadow}
-            key={index}
+            key={index === 0 ? `${index}:${useCsm ? 'csm' : 'std'}` : index}
             position={
               direction
                 ? [direction.x * 100, direction.y * 100, direction.z * 100]
@@ -703,7 +742,7 @@ export function rendererMaxTextureSize(gl: unknown): number {
 
 /**
  * Resolve directional shadow map size and texel-proportional biases, upgrading large/tall scenes
- * (`shadowRadius > 60 m`) to up to 4096² on high quality when GPU limits allow and
+ * (`shadowRadius > 60 m`) to up to 4096² on high/ultra quality when GPU limits allow and
  * `daylightShadow` does not cap lower.
  */
 export function resolveDirectionalShadowConfig({
@@ -722,7 +761,7 @@ export function resolveDirectionalShadowConfig({
   cam: THREE.OrthographicCamera
 }): { mapSize: number; bias: number; normalBias: number; radius: number } {
   const isLargeScene = shadowRadius > TALL_SHADOW_RADIUS_THRESHOLD
-  const isHighQuality = renderQuality === 'high'
+  const isHighQuality = renderQuality === 'high' || renderQuality === 'ultra'
   let mapSize = daylightShadow?.mapSize ?? sourceShadow?.mapSize ?? THEME_MAP_SIZE
   if (isLargeScene && isHighQuality && !sourceShadow?.mapSize) {
     const upgraded = Math.min(TALL_SHADOW_MAX_MAP_SIZE, maxTexSize)
