@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
+  Cache,
   type CompressedTexture,
   RGBA_ASTC_4x4_Format,
   RGBA_BPTC_Format,
@@ -8,7 +9,12 @@ import {
   UnsignedByteType,
 } from 'three'
 import { createRecordedRenderer } from '../engine/__tests__/gpu-recorder'
-import { ensureKtx2Support, ktx2Loader, resetKtx2SupportForTests } from './ktx2-loader'
+import {
+  ensureKtx2Support,
+  ktx2Loader,
+  resetKtx2SupportForTests,
+  withKtx2Levels,
+} from './ktx2-loader'
 
 type Any = Record<string, any>
 type Config = Record<string, boolean>
@@ -95,6 +101,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   ;[globalThis.fetch, globalThis.Worker] = saved
+  Cache.enabled = false
+  Cache.clear()
   // A page starts with a loader that has not looked for its transcoder yet.
   Object.assign(ktx2Loader.dispose(), { transcoderPending: null })
 })
@@ -206,4 +214,52 @@ test('the same file can be parsed again once the transcoder is there', async () 
   await expect(parse()).rejects.toThrow('404')
   missing = false
   expect((await parse()).format).toBe(RGBA_ASTC_4x4_Format)
+})
+
+test('an export after the device changed names the format its levels are in', async () => {
+  const first = await device('texture-compression-astc')
+  const finish = await ktx2Loader.loadManagedAsync(URL_OF('oak'))
+  const [other, exported] = [finish.clone(), finish.clone()]
+  first.show(finish)
+
+  const second = await device()
+  // Its levels are freed: they are read again, for the device of now.
+  const read = await withKtx2Levels(finish)
+  expect([read.format, read.type]).toEqual([RGBAFormat, UnsignedByteType])
+  expect(read.mipmaps![0]!.data).toHaveLength(8 * 8 * 4)
+  expect(finish.format).toBe(RGBA_ASTC_4x4_Format)
+
+  // Another placement has brought the levels back, and this one was not drawn since.
+  second.show(other)
+  await settle()
+  expect(exported.format).toBe(RGBA_ASTC_4x4_Format)
+  const shared = await withKtx2Levels(exported)
+  expect([shared.format, shared.mipmaps![0]!.data.length]).toEqual([RGBAFormat, 8 * 8 * 4])
+})
+
+test('a file that three keeps in its cache is transcoded again for the next device', async () => {
+  Cache.enabled = true
+  const first = await device('texture-compression-astc')
+  // The second goes through the loader for sides that a compressed texture cannot have.
+  for (side of [8, 6]) {
+    const url = URL_OF(`oak-${side}`)
+    first.use()
+    const decoded = await ktx2Loader.loadLevels(url)
+    expect(decoded.format).toBe(side === 8 ? RGBA_ASTC_4x4_Format : (RGBAFormat as never))
+    await device('texture-compression-bc')
+    const again = await ktx2Loader.loadLevels(url)
+    expect(again.format).toBe(side === 8 ? RGBA_BPTC_Format : (RGBAFormat as never))
+    expect(requests.filter((request) => request === url)).toHaveLength(1)
+  }
+})
+
+test('levels freed after an upload come back from a file in the cache of three', async () => {
+  Cache.enabled = true
+  const { show } = await device('texture-compression-astc')
+  const finish = await ktx2Loader.loadManagedAsync(URL_OF('oak'))
+  show(finish)
+  const read = await withKtx2Levels(finish)
+  expect(read).not.toBe(finish)
+  expect(read.mipmaps![0]).not.toBe(finish.mipmaps![0])
+  expect(Object.getOwnPropertyDescriptor(read.mipmaps![0]!, 'data')).toHaveProperty('value')
 })

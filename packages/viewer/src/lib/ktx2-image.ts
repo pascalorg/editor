@@ -237,10 +237,13 @@ function replaceLevels(image: Ktx2Image, texture: Texture): void {
  */
 export async function withKtx2Levels(texture: Texture): Promise<Texture> {
   const image = ktx2Images.get(texture.source)
-  if (!image?.released) return texture
-  const { mipmaps } = await image.reload()
+  if (!image || (!image.released && texture.format === image.properties.format)) return texture
+  const { mipmaps, format, type } = image.released
+    ? await image.reload()
+    : { ...image.properties, mipmaps: image.levels }
   const readable = texture.clone()
-  readable.mipmaps = mipmaps
+  // The levels may be in the format of another device than the one the texture was drawn on.
+  Object.assign(readable, { mipmaps, format, type })
   readable.onUpdate = null
   return readable
 }
