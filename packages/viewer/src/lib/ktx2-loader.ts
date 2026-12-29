@@ -1,4 +1,5 @@
 import {
+  Cache,
   CompressedTexture,
   DataTexture,
   FileLoader,
@@ -246,7 +247,9 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     const tasks = this.alignedTaskCache
     const task = this.runCreateAlignedTexture(buffer, config)
     tasks.set(buffer, task)
-    task.catch(() => tasks.delete(buffer))
+    const forget = () => tasks.delete(buffer)
+    // Three's cache hands out this buffer for good, and the first upload frees the levels of `task`.
+    task.then(() => Cache.enabled && forget(), forget)
     return task
   }
 
@@ -270,13 +273,15 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     config?: Record<string, unknown>,
   ): Promise<unknown> {
     const misaligned = readMisalignedBasisSize(buffer)
+    // The worker takes its buffer away, and the one in three's cache is read again.
+    const file = Cache.enabled ? buffer.slice(0) : buffer
     if (misaligned) {
       console.warn(
         `[viewer] KTX2 texture is ${misaligned.width}x${misaligned.height} (not multiple-of-4); ` +
           'transcoding uncompressed so WebGPU can create it.',
       )
       const transcoded = (await this.fallbackLoader()._createTexture(
-        buffer,
+        file,
         config,
       )) as CompressedTexture
       // The RGBA32 result still arrives as a CompressedTexture; three's WebGPU
@@ -313,7 +318,7 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     }
     return (KTX2Loader.prototype as unknown as KTX2LoaderInternals)._createTexture.call(
       this,
-      buffer,
+      file,
       config,
     )
   }
