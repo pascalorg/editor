@@ -30,6 +30,7 @@ import { publishParkedCar } from './driven-car'
 import { NEAR_CAR_DISTANCE, STANDING_EYE_HEIGHT, useDrivingHudStore } from './driving-physics'
 import { createFirstPersonBodyRig } from './first-person-body'
 import { cycleLength, type FloorAt } from './first-person-feet'
+import { keepOutOfPictures } from './out-of-pictures'
 import {
   CROUCH_REST,
   clearanceFor,
@@ -475,11 +476,13 @@ export function useWalkEmbodiment(options: Options) {
     const created = createFirstPersonBodyRig()
     created.setVisible(false)
     scene.add(created.root)
+    const releasePictures = keepOutOfPictures([created.root])
     rig.current = created
     gait.current = createGait()
     looked.current = { revision: -1, wait: 0 }
     return () => {
       rig.current = null
+      releasePictures()
       created.dispose()
       const hud = useDrivingHudStore.getState()
       hud.setSnapshot({ nearCar: false })

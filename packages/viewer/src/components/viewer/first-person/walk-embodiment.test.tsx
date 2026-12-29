@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { ItemNode, LevelNode, SiteNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { emitter, ItemNode, LevelNode, SiteNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import {
   BoxGeometry,
@@ -371,7 +371,13 @@ test('the driver who gets out walks on from the very same eyes', async () => {
   }
   expect(camera.near).toBeLessThanOrEqual(0.1)
   expect(useViewer.getState().walkthroughSpawnPose).toBeNull()
-  expect(renderer!.scene.instance.getObjectByName('first-person-body')).toBeDefined()
+  const body = renderer!.scene.instance.getObjectByName('first-person-body')!
+  expect(body.visible).toBe(true)
+  // The thumbnail that is saved meanwhile is of the house.
+  emitter.emit('thumbnail:before-capture', undefined)
+  expect(body.visible).toBe(false)
+  emitter.emit('thumbnail:after-capture', undefined)
+  expect(body.visible).toBe(true)
 })
 
 test('beside the car, E gets in; a host that takes pictures has neither body nor car', async () => {

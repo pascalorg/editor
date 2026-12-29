@@ -38,6 +38,7 @@ import {
   ROADSTER_FLOOR,
   STAND_IN_FLOOR,
 } from './first-person-feet'
+import { keepOutOfPictures } from './out-of-pictures'
 import { prepareWalk } from './walk-ahead'
 import { carryKeys } from './walk-keys'
 import { WINDSHIELD } from './windshield-rain'
@@ -505,9 +506,15 @@ function createDrivingSession({
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   audio.resume()
   const release = holdDriver()
+  // A picture shows the car, which the view from its seat may have hidden.
+  const releasePictures = keepOutOfPictures([cockpit.root, body.root, effects.root], () => {
+    const object = car && objectOf(car.node.id)
+    if (object) clearShadowOnly(object)
+  })
 
   function dispose() {
     release(finished)
+    releasePictures()
     walk?.release()
     prewarm.release()
     pointer.dispose()
