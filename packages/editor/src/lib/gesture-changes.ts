@@ -1,4 +1,4 @@
-import type { AnyNode } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, authoredProjection, useScene } from '@pascal-app/core'
 import { nodeWith } from './node-with'
 
 // Someone else can edit what a gesture holds. A gesture writes the fields it changed onto the node
@@ -35,6 +35,23 @@ export function changedFields(previous: AnyNode, next: AnyNode): Partial<AnyNode
   )
 }
 
+/**
+ * Whether `patch`, made from `start`, is over a field someone else changed as well. A value that
+ * only follows from another node, as a bound height does, is no edit of theirs.
+ */
+export function isTheirs(start: AnyNode, patch: Partial<AnyNode>, current: AnyNode): boolean {
+  if (start === current) return false
+  const get = (id: string) => useScene.document.get(id as AnyNodeId)
+  const authored = (key: string, node: AnyNode) =>
+    authoredProjection(key, (node as Fields)[key], node, get)
+  return Object.entries(patch).some(([key, ours]) => {
+    const [was, now] = [authored(key, start), authored(key, current)]
+    if (same((start as Fields)[key], ours) || same(was, now)) return false
+    // Edits that do not meet come to the same whichever is made last.
+    return !same(merge(was, ours, now), merge(was, now, ours))
+  })
+}
+
 /** The fields of `patch` that say something else than `node` does. */
 export function newFields(node: AnyNode, patch: Partial<AnyNode>): Partial<AnyNode> {
   return Object.fromEntries(
@@ -42,12 +59,14 @@ export function newFields(node: AnyNode, patch: Partial<AnyNode>): Partial<AnyNo
   )
 }
 
-/** A record edited twice from `start`: `ours` for the keys we changed, `theirs` for the rest. */
-function mergeRecord(start: Fields, ours: Fields, theirs: Fields): Fields {
+/** A value edited twice from `start`: of untagged records, `ours` for the keys we changed. */
+function merge(start: unknown, ours: unknown, theirs: unknown): unknown {
+  if (!isRecord(start) || !isRecord(ours) || !isRecord(theirs)) return ours
+  if ([start, ours, theirs].some((side) => 'kind' in side)) return ours
   const merged = { ...theirs }
   for (const key of new Set([...Object.keys(start), ...Object.keys(ours)])) {
     if (same(start[key], ours[key])) continue
-    if (key in ours) merged[key] = ours[key]
+    if (key in ours) merged[key] = merge(start[key], ours[key], theirs[key])
     else delete merged[key]
   }
   return merged
@@ -68,11 +87,7 @@ export function rebasePatch(
   const rebased: Fields = {}
   for (const [key, value] of Object.entries(patch)) {
     if (same(from[key], value)) continue
-    const parts = [from[key], value, now[key]]
-    rebased[key] =
-      parts.every(isRecord) && !parts.some((part) => 'kind' in (part as Fields))
-        ? mergeRecord(from[key] as Fields, value as Fields, now[key] as Fields)
-        : value
+    rebased[key] = merge(from[key], value, now[key])
   }
   return rebased as Partial<AnyNode>
 }

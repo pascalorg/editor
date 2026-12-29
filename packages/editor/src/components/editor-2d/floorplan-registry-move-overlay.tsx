@@ -174,6 +174,7 @@ export function FloorplanRegistryMoveOverlay() {
             }) => FloorplanMoveTargetSession
           )({ node: movingNode, nodes: sceneNodes, sceneApi }),
         movingNode.id,
+        () => setMovingNode(null),
       )
 
       const initialAffectedIds = session.affectedIds.filter((id) => sceneNodes[id])
@@ -408,7 +409,7 @@ export function FloorplanRegistryMoveOverlay() {
             session.commit?.()
             endTransientMarkers()
           })
-          sfxEmitter.emit('sfx:item-place')
+          if (!session.refused) sfxEmitter.emit('sfx:item-place')
           // The moved node stays selected, as after a 3D move: the joined walls and
           // rooms a wall move reshapes are part of its write, not a pick.
           useViewer.getState().setSelection({

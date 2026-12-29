@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { clearSceneHistory, useScene } from '@pascal-app/core'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { ColumnNode, clearSceneHistory, useScene } from '@pascal-app/core'
 import { Window } from 'happy-dom'
 import { type BrushConsumer, createBrushGesture, installBrushInput } from './brush-gesture'
-import { cancelGestures } from './gesture-lifecycle'
+import { cancelGestures, hasLiveGestures } from './gesture-lifecycle'
 
 type Point = [number, number]
 const GLOBALS = ['window', 'document'] as const
@@ -125,4 +125,55 @@ test('moves between strokes aim nothing unless a cursor is drawn', () => {
   } finally {
     cursor.uninstall()
   }
+})
+
+test('a stroke someone else edits under is shown again as it is by then', async () => {
+  const ground = ColumnNode.parse({ id: 'column_ground' })
+  useScene.getState().setScene({ [ground.id]: ground }, [ground.id])
+  const { consumer } = recorder()
+  const gesture = createBrushGesture<{ points: Point[] }, Point>({
+    ...consumer,
+    preview: ({ points }) => ({
+      overrides: {
+        [ground.id]: { height: points.length, name: useScene.document.get(ground.id)?.name },
+      },
+    }),
+  })
+  gesture.down({ pointerId: 1, button: 0 }, [0, 0])
+  gesture.move(1, [1, 0])
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(ground.id, { name: 'Theirs' }),
+  )
+  await Promise.resolve()
+  expect(useScene.document.transient.proposed().overrides?.[ground.id]).toEqual({
+    height: 3,
+    name: 'Theirs',
+  })
+  gesture.cancel()
+})
+
+test('a stroke that can no longer be shown ends at pointer-up, unwritten', () => {
+  const ground = ColumnNode.parse({ id: 'column_ground' })
+  useScene.getState().setScene({ [ground.id]: ground }, [ground.id])
+  const warned = spyOn(console, 'warn').mockImplementation(() => {})
+  const { committed, consumer } = recorder()
+  let broken = false
+  const gesture = createBrushGesture<{ points: Point[] }, Point>({
+    ...consumer,
+    preview: () => {
+      if (broken) throw new Error('no such ground')
+      return { overrides: { [ground.id]: { height: 1 } } }
+    },
+  })
+  gesture.down({ pointerId: 1, button: 0 }, [0, 0])
+  gesture.move(1, [1, 0])
+  broken = true
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(ground.id, { name: 'Theirs' }),
+  )
+  gesture.up(1)
+  expect(gesture.state).toBeNull()
+  expect(hasLiveGestures()).toBe(false)
+  expect(committed).toHaveLength(0)
+  warned.mockRestore()
 })

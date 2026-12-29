@@ -9,9 +9,12 @@ import {
 import { createGestureScene } from './gesture-scene'
 import { isUnplaced } from './placement-metadata'
 import { runGesture } from './run-gesture'
+import { sayChanged } from './say-changed'
 
 export type FloorplanGestureSession<S> = S &
   Pick<FloorplanAffordanceSession, 'commit' | 'cancel'> & {
+    /** It was called off, or let go over what someone else changed: nothing is written. */
+    readonly refused: boolean
     /** A dispatcher committed through its own legacy path: close without cancelling. */
     end(): void
   }
@@ -19,11 +22,17 @@ export type FloorplanGestureSession<S> = S &
 /** Stage legacy SceneApi edits; the runner owns their single authored commit. */
 export function startFloorplanGesture<
   S extends FloorplanAffordanceSession | FloorplanMoveTargetSession,
->(start: (scene: SceneApi) => S, nodeId: string): FloorplanGestureSession<S> {
+>(
+  start: (scene: SceneApi) => S,
+  nodeId: string,
+  /** Someone else hung what is in hand elsewhere: it is let go of. */
+  onRehung?: () => void,
+): FloorplanGestureSession<S> {
   const staged = createGestureScene(createSceneApi(useScene))
   const session = start(staged.api)
   // A fresh draft is replaced by what its placement commits.
   const stored = !isUnplaced(nodeId as AnyNodeId)
+  let refused = false
   const gesture = runGesture<Parameters<S['apply']>[0]>(
     {
       begin: () => {},
@@ -32,6 +41,11 @@ export function startFloorplanGesture<
         return staged.preview()
       },
       commit: (tx) => {
+        refused = staged.isTheirs(nodeId as AnyNodeId)
+        if (refused) {
+          session.cancel?.()
+          return sayChanged()
+        }
         session.commit?.()
         staged.commit(tx)
       },
@@ -41,8 +55,12 @@ export function startFloorplanGesture<
       kind: 'floorplan-session',
       gesture: nodeId,
       keepSelection: true,
-      stale: stored ? () => !useScene.document.get(nodeId as AnyNodeId) : undefined,
-      onEnd: staged.clear,
+      holds: stored ? (nodeId as AnyNodeId) : undefined,
+      onEnd: (cancelled) => {
+        refused ||= !!cancelled
+        staged.clear()
+        if (cancelled === 'stale' && useScene.document.get(nodeId as AnyNodeId)) onRehung?.()
+      },
     },
   )
   let lastInput: Parameters<S['apply']>[0] | undefined
@@ -62,6 +80,9 @@ export function startFloorplanGesture<
           },
         }
       : {}),
+    get refused() {
+      return refused
+    },
     get commit() {
       // Global-store legacy sessions still require the dispatcher snapshot path.
       // SceneApi sessions commit the captured edits even without an old commit hook.

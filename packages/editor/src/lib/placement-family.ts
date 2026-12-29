@@ -276,6 +276,13 @@ export function createPlacementFamilyGesture(args: {
           { ...input, moving: as === 'moved' && !!stored, faces: args.moving },
           scene,
         )
+        // What someone else changed since the pickup, and this move does not, stays theirs.
+        const now = stored && useScene.document.get(origin.id)
+        if (now && now.parentId === stored.parentId && next.node.parentId === stored.parentId) {
+          const { position: _, ...theirs } = changedFields(stored, now) as Record<string, unknown>
+          for (const key of Object.keys(changedFields(stored, next.node))) delete theirs[key]
+          next.node = nodeWith(next.node, theirs)
+        }
         // Alt lets an opening overlap another, never run past its wall.
         return next.valid && !openingFitsWall(next.node, scene)
           ? { ...next, valid: false, reason: placementMessages.fit() }
@@ -515,6 +522,8 @@ export function createPlacementFamilyGesture(args: {
         kind: args.moving ? 'family-move' : 'family-place',
         gesture: args.node.id,
         keepSelection: true,
+        // Its tool shows it anew, where it still can be.
+        refresh: () => {},
         stale: stored ? () => !useScene.document.get(args.node.id) : undefined,
       })
       return {

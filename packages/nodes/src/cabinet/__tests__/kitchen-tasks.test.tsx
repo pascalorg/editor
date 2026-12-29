@@ -24,6 +24,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createExtentDrag } from '../../../../editor/src/components/editor/handles/descriptor-drag'
 import { PlacementReason3DLayer } from '../../../../editor/src/components/editor/placement-reason-3d-layer'
 import { FloorplanPlacementPreviewLayer } from '../../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
+import { startFloorplanGesture } from '../../../../editor/src/lib/floorplan-gesture'
 import { renderCurrentMarkup } from '../../../../editor/src/test-utils/render-current-markup'
 import { installMountedScene, mount, settle } from '../../__tests__/harness'
 import { wallDefinition } from '../../wall/definition'
@@ -244,6 +245,36 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     usePlacementTyping.getState().clear()
     useLiveNodeOverrides.getState().clearAll()
     useScene.temporal.getState().clear()
+  })
+
+  test('two people move two modules of one run at once: both moves are kept', async () => {
+    const { modA, modB, extra } = makeStraightRunOnBackWall({ constrained: false })
+    makeBaseScene(extra)
+    const sceneApi = createSceneApi(useScene)
+    const target = (node: CabinetModuleNode, scene = sceneApi) =>
+      cabinetModuleFloorplanMoveTarget({
+        node,
+        nodes: useScene.getState().nodes,
+        sceneApi: scene,
+      })!
+    const to = (x: number) => ({
+      planPoint: [x, 0.4] as [number, number],
+      modifiers: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false },
+    })
+    const x = (id: string) =>
+      (useScene.document.get(id as AnyNodeId) as CabinetModuleNode).position[0]
+    const [a, b] = [x(modA.id), x(modB.id)]
+    const mine = startFloorplanGesture((scene) => target(modA, scene), modA.id)
+    mine.apply(to(1.25))
+    const theirs = target(modB)
+    theirs.apply(to(2.75))
+    theirs.commit!()
+    const put = x(modB.id)
+    mine.commit!()
+    expect(mine.refused).toBe(false)
+    expect(put).toBeGreaterThan(b)
+    expect(x(modB.id)).toBe(put)
+    expect(x(modA.id)).toBeLessThan(a)
   })
 
   test('single placement commits a run and its first module in one undo step', async () => {

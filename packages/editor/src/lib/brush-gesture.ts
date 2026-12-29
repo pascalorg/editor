@@ -83,10 +83,10 @@ export function createBrushGesture<S, P>(
   let state: S | null = null
   let owner: number | null = null
   let full = false
-  let running: RunningGesture<GesturePreview> | null = null
+  let running: RunningGesture<S> | null = null
 
   const publish = () => {
-    if (state !== null) running?.preview(consumer.preview(state))
+    if (state !== null) running?.preview(state)
   }
   const apply = (point: P) => {
     if (state === null || full) return 'skip' as const
@@ -137,10 +137,10 @@ export function createBrushGesture<S, P>(
       full = false
       // A camera move can start without any pointer motion (a wheel zoom under a held button).
       const unwatch = watchCamera?.(() => consumer.cameraMoved?.(started))
-      running = runGesture<GesturePreview>(
+      running = runGesture<S>(
         {
           begin() {},
-          preview: (preview) => preview,
+          preview: (stroke) => consumer.preview(stroke),
           commit: (tx) => consumer.commit(started, tx),
           cancel() {},
         },

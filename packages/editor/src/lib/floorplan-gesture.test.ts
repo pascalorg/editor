@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  type AnyNode,
   ColumnNode,
   clearSceneHistory,
+  type DocumentTx,
   type FloorplanAffordanceSession,
   type FloorplanMoveTargetSession,
   useLiveNodeOverrides,
@@ -158,3 +160,85 @@ test('a session that only creates and deletes again has nothing to commit', () =
   expect(session.commit).toBeUndefined()
   session.cancel?.()
 })
+
+describe('someone else edits what a plan session holds', () => {
+  const theirs = (write: (tx: DocumentTx) => void) =>
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, write)
+  const drag = (onRehung?: () => void) => {
+    const session = startFloorplanGesture(
+      (scene): FloorplanAffordanceSession => ({
+        affectedIds: [column.id],
+        apply: ({ planPoint }: typeof input) =>
+          scene.update(column.id, { height: planPoint[0], width: column.width }),
+        canCommit: () => true,
+      }),
+      column.id,
+      onRehung,
+    )
+    session.apply(input)
+    return session
+  }
+  const shown = () => useLiveNodeOverrides.getState().get(column.id)
+
+  test('its preview comes back with only what the session changes', async () => {
+    const session = drag()
+    theirs((tx) => tx.updateNode(column.id, { width: 0.8 }))
+    expect(shown()).toBeUndefined()
+    await Promise.resolve()
+    expect(shown()).toEqual({ height: 6 })
+    session.commit!()
+    expect(session.refused).toBe(false)
+    expect(useScene.document.get(column.id)).toMatchObject({ height: 6, width: 0.8 })
+  })
+
+  test('the value they changed too is theirs', () => {
+    const session = drag()
+    theirs((tx) => tx.updateNode(column.id, { height: 9 }))
+    session.commit!()
+    expect(session.refused).toBe(true)
+    expect(useScene.document.get(column.id)).toMatchObject({ height: 9 })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  })
+
+  test('hung elsewhere it is let go of; deleted, it was already', () => {
+    const other = ColumnNode.parse({ id: 'column_plan_beside' })
+    useScene.getState().createNode(other)
+    let rehung = 0
+    const session = drag(() => rehung++)
+    theirs((tx) => tx.reparentNode(column.id, other.id))
+    expect(session.refused).toBe(true)
+    expect(rehung).toBe(1)
+    expect(shown()).toBeUndefined()
+    drag(() => rehung++)
+    theirs((tx) => tx.deleteNode(column.id))
+    expect(rehung).toBe(1)
+  })
+})
+
+test.each(['another key', 'the same key'])(
+  '%s of one record set by someone else meanwhile',
+  (which) => {
+    const box = (width: number, depth: number) =>
+      ({ metadata: { box: { width, depth } } }) as Partial<AnyNode>
+    useScene.getState().updateNode(column.id, box(1, 1))
+    clearSceneHistory()
+    const session = startFloorplanGesture(
+      (scene): FloorplanAffordanceSession => ({
+        affectedIds: [column.id],
+        apply: () => scene.update(column.id, box(2, 1)),
+        canCommit: () => true,
+      }),
+      column.id,
+    )
+    session.apply(input)
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+      tx.updateNode(column.id, which === 'another key' ? box(1, 4) : box(3, 1)),
+    )
+    session.commit!()
+    expect(session.refused).toBe(which === 'the same key')
+    expect(useScene.document.get(column.id)).toMatchObject(
+      which === 'another key' ? box(2, 4) : box(3, 1),
+    )
+    expect(useScene.temporal.getState().pastStates).toHaveLength(which === 'another key' ? 1 : 0)
+  },
+)

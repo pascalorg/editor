@@ -19,7 +19,12 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { useEditor, useInteractionScope, usePlacementPreview } from '@pascal-app/editor'
+import {
+  useEditor,
+  useFloorplanMode,
+  useInteractionScope,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Mesh } from 'three'
@@ -75,6 +80,7 @@ afterEach(async () => {
   stop()
   stop = () => {}
   useLiveNodeOverrides.getState().clearAll()
+  useFloorplanMode.getState().dismissNotice()
 })
 installEditorScene()
 

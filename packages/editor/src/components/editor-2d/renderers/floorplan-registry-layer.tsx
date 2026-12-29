@@ -341,8 +341,11 @@ export function holdAffordanceDrag(
         drag.historyPaused = false
       }
       drag.session.commit()
-      commitPerfAction()
-      sfxEmitter.emit('sfx:structure-build')
+      if (drag.session.refused) cancelPerfAction()
+      else {
+        commitPerfAction()
+        sfxEmitter.emit('sfx:structure-build')
+      }
       clearSurfacePlanSnapFeedback()
       setActiveDragId(null)
       setRotationOverlay(null)
