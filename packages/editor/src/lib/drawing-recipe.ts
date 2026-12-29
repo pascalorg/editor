@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   generateId,
   nodeRegistry,
+  type PascalI18n,
   type PlacementEditPlan,
   placementEditChanges,
   placementEditPreview,
@@ -22,15 +23,17 @@ export type DrawingEdit = Omit<PlacementEditPlan, 'node'> & { node?: AnyNode }
 
 export type DrawingRecipeInput<S> = {
   /**
-   * `press`, `sample` and `release` are the pointer's, `finish` is Enter, `interrupt` a camera move
-   * under the held pointer, and `replan` asks for the same stroke again after someone's edit.
+   * `press`, `sample` and `release` are the pointer's, `finish` is Enter, and `replan` asks for the
+   * same stroke again after someone's edit or another preset.
    */
-  action: 'press' | 'sample' | 'release' | 'finish' | 'interrupt' | 'replan'
+  action: 'press' | 'sample' | 'release' | 'finish' | 'replan'
+  /** The camera moved under the held brush since the last sample: this one does not join it. */
+  interrupted: boolean
   /** In the frame of the parent the kind is drawn in; the last one heard, where none comes along. */
   point: Point
   parentId: string | null
   nodes: Readonly<Record<string, AnyNode>>
-  /** The kind's own tool options, as they are picked. */
+  /** The kind's own tool options, as they were at the press. */
   options: Readonly<Record<string, string>>
   /** What was held at the press; empty after it. */
   modifiers: Pick<BrushPress, 'shiftKey' | 'ctrlKey' | 'metaKey'>
@@ -40,9 +43,10 @@ export type DrawingRecipeInput<S> = {
   id: (kind: string) => string
 }
 
+type Message = (i18n: PascalI18n) => string
 export type DrawingRecipeReply<S> =
   /** Nothing changes. `full`: nor will it for any later sample, so the stroke keeps what it has. */
-  | { accepted: false; refusal?: string; full?: boolean }
+  | { accepted: false; refusal?: Message; full?: boolean }
   | {
       accepted: true
       /** Shown while drawing, and written by a release or a finish; without one those drop it. */
@@ -50,7 +54,7 @@ export type DrawingRecipeReply<S> =
       /** What the next input goes on from, with the points drawn so far where others may see them. */
       next: { state: S; points?: readonly Point[] } | null
       /** Said beside the cursor until the next accepted input. */
-      notice?: string
+      notice?: Message
       /** Written, it ends the tool. */
       leave?: boolean
     }
@@ -76,8 +80,11 @@ type Stroke = {
   point: Point
   reply: Accepted
   state: unknown
-  /** The scene the reply was planned from. */
+  /** The scene and the preset the reply was planned from. */
   nodes: Readonly<Record<string, AnyNode>>
+  preset: unknown
+  options: Record<string, string>
+  interrupted: boolean
   ids: Map<string, string>
   written: boolean
 }
@@ -97,8 +104,9 @@ export function recipeStroke({
   /** It paints what is stored under a brush of its own; else it draws a new node, shown as drawn. */
   paints?: boolean
   options?: () => Record<string, string>
-  say?: (message: string | null) => void
+  say?: (message: Message | null) => void
 }): BrushConsumer<Stroke, Point> {
+  const preset = () => useEditor.getState().toolDefaults[kind]
   const ask = (
     stroke: Stroke,
     action: DrawingRecipeInput<unknown>['action'],
@@ -107,49 +115,66 @@ export function recipeStroke({
   ) => {
     const { nodes } = useScene.getState()
     const reply = recipe({
-      ...{ action, point, parentId, nodes, state: stroke.state, options: options() },
+      action,
+      interrupted: stroke.interrupted,
+      point,
+      parentId,
+      nodes,
+      state: stroke.state,
+      options: stroke.options,
       modifiers: { shiftKey, ctrlKey, metaKey },
       id: (of) => {
         if (!stroke.ids.has(of)) stroke.ids.set(of, generateId(of))
         return stroke.ids.get(of)!
       },
     })
-    if (reply.accepted)
-      Object.assign(stroke, { point, reply, nodes, state: reply.next?.state ?? stroke.state })
-    else if (reply.refusal) say(reply.refusal)
+    if (reply.accepted) {
+      const state = reply.next?.state ?? stroke.state
+      Object.assign(stroke, { point, reply, nodes, preset: preset(), state })
+      if (action === 'sample') stroke.interrupted = false
+    } else if (reply.refusal) say(reply.refusal)
     return reply
   }
-  const isCurrent = (stroke: Stroke) =>
-    stroke.nodes === useScene.getState().nodes || ask(stroke, 'replan').accepted
   return {
     kind: `draw-${kind}`,
     scope: paints ? 'painting' : undefined,
     modified: true,
     start(point, press) {
-      const stroke = { point, ids: new Map(), state: null, written: false } as unknown as Stroke
+      const stroke = { point, ids: new Map(), state: null, options: options() } as unknown as Stroke
+      stroke.interrupted = stroke.written = false
       const reply = ask(stroke, 'press', point, press)
       if (!reply.accepted) return null
       say(reply.notice ?? null)
       return stroke
     },
     sample(stroke, point) {
+      const [x, z] = stroke.point
+      if (x === point[0] && z === point[1] && !stroke.interrupted) return 'skip'
       const reply = ask(stroke, 'sample', point)
       if (!reply.accepted) return reply.full ? 'full' : 'skip'
       say(reply.notice ?? null)
       return 'apply'
     },
     preview(stroke) {
-      isCurrent(stroke)
       const { edit, next } = stroke.reply
       if (!paints) {
-        useFenceCurveDraft.getState().setDraft([...(next?.points ?? [])], stroke.point)
+        useFenceCurveDraft.getState().setDraft(next?.points ?? [], stroke.point)
         usePlacementPreview.getState().set(edit?.node ?? null)
       }
       return { overrides: edit ? placementEditPreview(edit).overrides : {} }
     },
-    cameraMoved: (stroke) => !ask(stroke, 'interrupt').accepted,
-    stale: (stroke) =>
-      !isCurrent(stroke) || (!!parentId && !useScene.getState().nodes[parentId as AnyNodeId]),
+    cameraMoved(stroke) {
+      stroke.interrupted = true
+    },
+    stale(stroke, show) {
+      const { nodes } = useScene.getState()
+      if (parentId && !nodes[parentId as AnyNodeId]) return true
+      if (stroke.nodes === nodes && stroke.preset === preset()) return false
+      if (!ask(stroke, 'replan').accepted) return true
+      // At once, so that a release never writes what was not shown.
+      show()
+      return false
+    },
     settle(stroke, how, point) {
       const reply = ask(stroke, how, point ?? undefined)
       if (reply.accepted) return reply.edit ? 'commit' : 'drop'

@@ -12,6 +12,13 @@ type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
 type CanvasBounds = {
   getBoundingClientRect: () => Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
 }
+
+/** Whether a pointer is over a view, which may hold it while it is elsewhere. */
+export function isOver(view: CanvasBounds, { clientX, clientY }: PointerPosition): boolean {
+  const { left, top, width, height } = view.getBoundingClientRect()
+  return clientX >= left && clientX <= left + width && clientY >= top && clientY <= top + height
+}
+
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number }
 type GroundPlane = Bounds & { x: number; z: number; height: number; slopeX: number; slopeZ: number }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import {
   type AnyNode,
   buildLawn,
@@ -15,6 +15,7 @@ import { addSiteSurface, lawnPatchFacts } from '@pascal-app/core/agent-operation
 import { createBrushGesture, type DrawingRecipe, recipeStroke } from '@pascal-app/editor'
 import { type LawnBrushRefusal, lawnStroke } from './brush'
 import { lawnRefusalMessage } from './refusal'
+import { LAWN_STROKE_REBUILD_MS, lawnGeometryKey } from './stroke-rebuild'
 
 type Point = [number, number]
 const outline: Point[] = [
@@ -62,11 +63,9 @@ const CODES: LawnBrushRefusal[] = [
 const recorded: DrawingRecipe<any> = (input) => {
   const reply = lawnStroke(input)
   if (!reply.accepted) {
-    if (reply.refusal)
-      refused.push(
-        CODES.find((code) => lawnRefusalMessage(code, defaultI18n) === reply.refusal) ??
-          reply.refusal,
-      )
+    const said = reply.refusal?.(defaultI18n)
+    if (said)
+      refused.push(CODES.find((code) => lawnRefusalMessage(code, defaultI18n) === said) ?? said)
     return reply
   }
   const strokes = reply.edit?.changes?.[0]?.data.strokes as LawnStroke[]
@@ -547,3 +546,39 @@ test('detailed strokes may exceed 128 points without resampling away their corne
   drag(points, { effect: 'taller' }).up(1)
   expect(current().strokes[0]?.points).toEqual(points)
 })
+
+test('a suppressed camera move asks the recipe for nothing', () => {
+  const gesture = drag([
+    [1, 1],
+    [1.5, 1],
+  ])
+  const asked = counts.length
+  dragging = true
+  for (let i = 0; i < 3; i++) gesture.move(1, [3, 3])
+  expect(counts).toHaveLength(asked)
+  dragging = false
+  gesture.move(1, [3, 3])
+  expect(counts).toHaveLength(asked + 1)
+})
+
+for (const end of ['a rebuild', 'the end of the stroke'])
+  test(`a rebuild put off is not made after ${end}`, () => {
+    jest.useFakeTimers()
+    const scene = useScene.getState()
+    let rebuilds = 0
+    const { markDirty } = scene
+    try {
+      drag([[1, 1]])
+      const first = lawnGeometryKey(lawn, 0)
+      expect(lawnGeometryKey(lawn, 50)).toBe(first)
+      if (end === 'a rebuild')
+        expect(lawnGeometryKey(lawn, LAWN_STROKE_REBUILD_MS + 10)).not.toBe(first)
+      else gestures[0]!.cancel()
+      useScene.setState({ markDirty: () => void rebuilds++ })
+      jest.advanceTimersByTime(LAWN_STROKE_REBUILD_MS * 2)
+      expect(rebuilds).toBe(0)
+    } finally {
+      useScene.setState({ markDirty })
+      jest.useRealTimers()
+    }
+  })

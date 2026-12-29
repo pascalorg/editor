@@ -65,8 +65,7 @@ type FreehandStroke = { samples: FencePlanPoint[]; points: FencePlanPoint[] }
 /** A fence drawn by dragging. Every other one is drawn by the shared path tool (`placement`). */
 export const freehandFence: DrawingRecipe<FreehandStroke> = (input) => {
   const { action, parentId, point, nodes } = input
-  // A camera move does not interrupt it: the next sample goes on from the last.
-  if (!parentId || action === 'interrupt') return { accepted: false }
+  if (!parentId) return { accepted: false }
   let stroke = input.state ?? { samples: [point], points: [point] }
   const ends = action === 'release' || action === 'finish'
   if (

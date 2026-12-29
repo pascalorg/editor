@@ -1,11 +1,13 @@
 'use client'
 
 import {
+  type AnyNode,
   type GridEvent,
   levelFrame,
   nodeRegistry,
   resolveSiteGround,
   siteFrame,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import { getLevelPresentationY, useViewer } from '@pascal-app/viewer'
@@ -21,13 +23,16 @@ import {
 import { createBrushGesture, installBrushInput } from '../../../lib/brush-gesture'
 import { recipeStroke, strokeExtension } from '../../../lib/drawing-recipe'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
-import { siteGroundPoint } from '../../../lib/site-ground-pointer'
+import { groundHeightAt } from '../../../lib/ground-surface'
+import { isOver, siteGroundPoint } from '../../../lib/site-ground-pointer'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import { TOOL_INVALID_COLOR } from '../../../lib/tool-preview-colors'
 import useEditor from '../../../store/use-editor'
 import useFenceCurveDraft from '../../../store/use-fence-curve-draft'
+import { useFloorplanDraftPreview } from '../../../store/use-floorplan-draft-preview'
 import usePlacementPreview from '../../../store/use-placement-preview'
+import { VIEW_2D, VIEW_3D } from '../../../store/view-layout'
 import { CursorSphere } from '../shared/cursor-sphere'
 import { pointedRunSurface } from '../shared/drawn-run-base'
 import { ToolPreviewLine } from '../shared/tool-preview-line'
@@ -37,17 +42,22 @@ type Point = [number, number]
 const UP = new Vector3(0, 1, 0)
 
 /** One held stroke of the armed kind's recipe, in the view its press lands in. */
-function useStroke(kind: string) {
+function useStroke(kind: string, view: string) {
   const definition = nodeRegistry.get(kind)
   const { recipe, brush } = strokeExtension(kind)!
   const selection = useViewer((s) => s.selection)
-  // Outside any site, a kind of the site goes to the only one.
-  const parentId = useScene(
-    () => drawingParentId(definition, selection) ?? drawingParentId(definition, {}),
-  )
+  const parentId = useScene(() => {
+    const { document } = useScene
+    const { levelId, buildingId } = selection
+    const chosen = levelId || buildingId ? drawingParentId(definition, selection) : null
+    // Outside any site, a kind of the site goes to the only one.
+    const root = chosen ? undefined : document.get(drawingParentId(definition, {}) ?? '')
+    return chosen ?? (root && document.byKind(root.type).length === 1 ? root.id : null)
+  })
   const radius = useToolOptions(definition, () => brush?.radius() ?? 0)
   const color = useToolOptions(definition, () => brush?.color() ?? '')
-  const [message, say] = useState<string | null>(null)
+  const i18n = usePascalI18n()
+  const [message, setMessage] = useState<((of: typeof i18n) => string) | null>(null)
   /** Where the brush is, in the parent's frame. */
   const [cursor, setCursor] = useState<Point | null>(null)
   // What is drawn has one cursor, kept for both views until it is somewhere else.
@@ -56,25 +66,40 @@ function useStroke(kind: string) {
     () =>
       createBrushGesture(
         recipeStroke({
-          ...{ kind, recipe, parentId, say, paints: !!brush },
+          kind,
+          recipe,
+          parentId,
+          paints: !!brush,
+          say: (next) => setMessage(() => next),
           options: () =>
             Object.fromEntries((definition?.toolOptions ?? []).map((o) => [o.id, o.value()])),
         }),
+        // A camera move lifts a brush; what is drawn goes on under the pointer.
+        { view, isCameraDragging: brush ? undefined : () => false },
       ),
-    [kind, recipe, parentId, brush, definition],
+    [kind, recipe, parentId, brush, definition, view],
   )
-  return { gesture, parentId, brush: brush && { radius, color }, message, cursor, hover }
+  const look = brush && { radius, color }
+  return { gesture, parentId, brush: look, message: message?.(i18n), cursor, hover }
 }
 const followDraft = (point: Point | null) => {
   const { points, setDraft } = useFenceCurveDraft.getState()
-  if (point) setDraft(points, point)
+  // A held stroke moves it itself.
+  if (point && !points.length) setDraft(points, point)
 }
+type Building = Parameters<typeof siteFrame>[0]
+/** The building of a storey, whichever is selected. */
+const buildingOf = (
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string | null,
+  otherwise: string | null = null,
+) => (nodes[nodes[levelId ?? '']?.parentId ?? otherwise ?? ''] ?? null) as Building
 const RINGS = [0.25, 0.5, 0.75, 1]
 const ringOpacity = (fraction: number) => (1 - fraction * 0.7) * 0.6
 
 /** The canvas side: strokes begun on it, and what is drawn in either view. */
 export function CanvasStroke({ kind }: { kind: string }) {
-  const { gesture, parentId, brush, message, cursor, hover } = useStroke(kind)
+  const { gesture, parentId, brush, message, cursor, hover } = useStroke(kind, VIEW_3D)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
   const paints = !!brush
@@ -124,7 +149,7 @@ export function CanvasStroke({ kind }: { kind: string }) {
     }
   }, [paints, kind])
   return brush ? (
-    <CanvasBrush {...{ ...brush, cursor, message, parentId }} />
+    <CanvasBrush {...brush} cursor={cursor} message={message} parentId={parentId} />
   ) : (
     <CanvasDraft kind={kind} levelId={parentId} aimed={aimed} />
   )
@@ -148,8 +173,13 @@ function CanvasDraft({
     .map((of) => (of as { height?: unknown } | null | undefined)?.height)
     .find((value) => typeof value === 'number') as number | undefined
   const floor = levelId ? getLevelPresentationY(levelId, nodes, levelMode) : 0
-  // A cursor the plan moved stands on the floor.
-  const lift = cursor && aimed?.[0] === cursor[0] && aimed[2] === cursor[1] ? aimed[1] : floor
+  const building = buildingOf(nodes, levelId)
+  const lift = ([x, z]: Point) => {
+    if (aimed?.[0] === x && aimed[2] === z) return aimed[1]
+    // A cursor the plan moved stands on the ground there, or on the floor.
+    const base = building?.position[1] ?? 0
+    return (groundHeightAt(...siteFrame(building)(x, z), base + floor) ?? base + floor) - base
+  }
   return (
     <group>
       {node && (
@@ -159,7 +189,7 @@ function CanvasDraft({
           </Suspense>
         </group>
       )}
-      {cursor && <CursorSphere height={height} position={[cursor[0], lift, cursor[1]]} />}
+      {cursor && <CursorSphere height={height} position={[cursor[0], lift(cursor), cursor[1]]} />}
     </group>
   )
 }
@@ -190,7 +220,7 @@ type BrushLook = {
   radius: number
   color: string
   cursor: Point | null
-  message: string | null
+  message?: string
 }
 
 function CanvasBrush({
@@ -245,15 +275,16 @@ export function PlanStroke({
   kind: string
   drawingType: 'floor-plan' | 'site-plan'
 }) {
-  const { gesture, brush, message, cursor, hover } = useStroke(kind)
+  const { gesture, brush, message, cursor, hover } = useStroke(kind, VIEW_2D)
   const groupRef = useRef<SVGGElement>(null)
   // The Site drawing is in Site metres already; a floor's is the building's.
-  const buildingId = useViewer((s) => s.selection.buildingId)
+  const { buildingId, levelId } = useViewer((s) => s.selection)
   const building = useScene((s) =>
-    buildingId && placesOnSiteGround(kind) && drawingType === 'floor-plan'
-      ? s.nodes[buildingId]
+    placesOnSiteGround(kind) && drawingType === 'floor-plan'
+      ? buildingOf(s.nodes, levelId, buildingId)
       : null,
-  ) as Parameters<typeof siteFrame>[0]
+  )
+  const paints = !!brush
   useEffect(() => {
     const group = groupRef.current
     const svg = group?.ownerSVGElement
@@ -262,12 +293,22 @@ export function PlanStroke({
       element: svg,
       gesture,
       point: (event): Point | null => {
+        // The press holds the pointer, and what is drawn stays in the drawing.
+        if (!paints && !isOver(svg, event)) return null
         const point = clientToPlan(event.clientX, event.clientY, group)
         return point && [...siteFrame(building)(...point)]
       },
       hover,
     })
-  }, [gesture, building, hover])
+  }, [gesture, building, hover, paints])
+  useEffect(
+    () => () => {
+      const plan = useFloorplanDraftPreview.getState()
+      plan.setCursorPoint(null)
+      plan.setCursorPosition(null)
+    },
+    [],
+  )
   const [x, y] = cursor ? levelFrame(building)(...cursor) : []
   return (
     <g pointerEvents="none" ref={groupRef}>

@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  defaultI18n,
   LAWN_LIMITS,
   LawnBuildError,
   LawnNode,
@@ -100,8 +99,6 @@ type LawnStrokeState = {
   /** Segments closed by a camera move; the stroke resumes as a new segment, never a bridge. */
   segments: Point[][]
   path: Path
-  /** A camera move ended the current segment; the next sample starts another. */
-  detached: boolean
   savedPointCount: number
   /** The parts of the plan no stroke can change, worked out once a stroke. */
   memo: LawnPlanMemo
@@ -158,7 +155,7 @@ function lawnAt(point: Point, siteId: string | null, nodes: Nodes): LawnNode | n
 
 const refuse = (code: LawnBrushRefusal, full = false): DrawingRecipeReply<LawnStrokeState> => ({
   accepted: false,
-  refusal: lawnRefusalMessage(code, defaultI18n),
+  refusal: (i18n) => lawnRefusalMessage(code, i18n),
   full,
 })
 const ignored = { accepted: false } as const
@@ -169,7 +166,7 @@ function keep(state: LawnStrokeState): DrawingRecipeReply<LawnStrokeState> {
     edit: { changes: [{ id: state.node.id, data: patchOf(state) }] },
     next: { state },
     ...(pointCount(state) >= LAWN_LIMITS.maxStrokePoints * 0.9 && {
-      notice: lawnNearBudgetMessage(defaultI18n),
+      notice: lawnNearBudgetMessage,
     }),
   }
 }
@@ -190,7 +187,9 @@ export const lawnStroke: DrawingRecipe<LawnStrokeState> = (input) => {
     if (!node) return refuse('target')
     const { radiusM, effect, strength, flowerSpecies, flowerDensity } = input.options
     const parsed = LawnStroke.safeParse({
-      ...{ radiusM: Number(radiusM), effect, strength: Number(strength) },
+      radiusM: Number(radiusM),
+      effect,
+      strength: Number(strength),
       points: [point],
     })
     if (!parsed.success || !validPoint(point)) return refuse('invalid-stroke')
@@ -211,28 +210,29 @@ export const lawnStroke: DrawingRecipe<LawnStrokeState> = (input) => {
     )
       return refuse('flowers-required')
     const started: LawnStrokeState = {
-      ...{ node, stroke: parsed.data, flowers, savedPointCount, path: startPath(point) },
-      ...{ segments: [], detached: false, memo: {} },
+      node,
+      stroke: parsed.data,
+      flowers,
+      segments: [],
+      path: startPath(point),
+      savedPointCount,
+      memo: {},
     }
     const refusal = strokeRefusal(started, nodes)
     return refusal ? refuse(refusal) : keep(started)
   }
   if (action === 'finish') return ignored
-  if (action === 'interrupt') return keep({ ...state, detached: true })
   if (action === 'replan') return isCurrent(state, nodes) ? keep(state) : ignored
   let next = state
   if (action === 'sample') {
     if (!validPoint(point)) return refuse('invalid-stroke')
-    const last = state.path.points.at(-1)!
-    if (state.detached)
+    if (input.interrupted)
       // After a camera move the ground under the pointer is somewhere else: start a new segment.
       next = {
         ...state,
         segments: [...state.segments, state.path.points],
         path: startPath(point),
-        detached: false,
       }
-    else if (last[0] === point[0] && last[1] === point[1]) return ignored
     else next = { ...state, path: extendPath(state.path, point, state.stroke.radiusM) }
   }
   // Out of budget: keep what was painted and take no more samples. The release asks once more, of

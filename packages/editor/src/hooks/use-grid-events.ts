@@ -35,6 +35,7 @@ import {
   registeredDraftingConfig,
   registeredDraftingSurface,
 } from '../lib/interaction/registered-drafting'
+import { isOver } from '../lib/site-ground-pointer'
 import { placesOnSiteGround } from '../lib/site-ground-tools'
 import useEditor from '../store/use-editor'
 import useInteractionScope, { useMovingNode } from '../store/use-interaction-scope'
@@ -382,9 +383,12 @@ export function useGridEvents(gridY: number) {
       if (!navigating(nativeEvent)) entered = true
       emitter.emit(`grid:${suffix}` as `grid:${EventSuffix}`, payload)
     }
-    // While the camera moves it is read as often as the grid's own moves are.
-    const readNow = (event: PointerEvent) =>
-      useViewer.getState().cameraDragging ? lastEvent : read(event)
+    // Under a moving camera, moves are read as often as the grid's own are. Else nothing is, as the
+    // grid hears nothing: not while it is navigated, nor beside the canvas.
+    const readNow = (event: PointerEvent) => {
+      if (event.type === 'pointermove' && useViewer.getState().cameraDragging) return lastEvent
+      return navigating(event) || !isOver(canvas, event) ? null : read(event)
+    }
     reader = readNow
 
     let press: { x: number; y: number; blocked: boolean } | null = null

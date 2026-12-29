@@ -94,13 +94,12 @@ export function lawnGeometryKey(node: { id: string }, now = performance.now()): 
       return held
     exact.delete(node.id)
   }
+  clearTimeout(stroke?.catchUp)
   if (stroke?.key !== undefined && now - stroke.at < spacing(stroke)) {
     // A pointer that now rests still gets its last samples drawn.
-    clearTimeout(stroke.catchUp)
-    stroke.catchUp = setTimeout(
-      () => useScene.getState().markDirty(node.id as LawnNode['id']),
-      spacing(stroke),
-    )
+    stroke.catchUp = setTimeout(() => {
+      if (lawnStrokeInProgress(node.id)) useScene.getState().markDirty(node.id as LawnNode['id'])
+    }, spacing(stroke))
     return stroke.key
   }
   const key = `lawn-build-${++builds}`

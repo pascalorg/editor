@@ -5,6 +5,8 @@
 import {
   type AnyNode,
   createSceneApi,
+  defaultI18n,
+  PascalI18nProvider,
   sceneRegistry,
   spatialGridManager,
   useScene,
@@ -78,7 +80,7 @@ export function storey(nodes: AnyNode[] = [], view: '2d' | '3d' | 'split' = '2d'
   useViewer.setState({ unit: 'metric', metricNotation: 'meters' })
 }
 
-async function openPlan(Mode: typeof StrictMode) {
+async function openPlan(Mode: typeof StrictMode, i18n = defaultI18n) {
   const dom = new Window({ url: 'http://localhost' })
   const saved = DOM.map(
     (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
@@ -116,10 +118,12 @@ async function openPlan(Mode: typeof StrictMode) {
   )
   await act(async () =>
     root.render(
-      <Mode>
-        <Keys />
-        <FloorplanPanel />
-      </Mode>,
+      <PascalI18nProvider i18n={i18n}>
+        <Mode>
+          <Keys />
+          <FloorplanPanel />
+        </Mode>
+      </PascalI18nProvider>,
     ),
   )
   const svg = () => dom.document.querySelector('[data-pascal-floorplan-2d]')!
@@ -289,15 +293,19 @@ const LOSES = ['blur', 'pointercancel', 'lostpointercapture', 'pointerup']
 /**
  * Opens one view on the seeded storey; close it before the test ends. `strict` mounts every
  * component twice, as development does. `also` is mounted in the canvas with the tools. `split`
- * mounts both views at once, the pointer in the canvas.
+ * mounts both views at once, the pointer in the canvas. The plan speaks `i18n`.
  */
 export async function openView(
   view: '2d' | '3d' | 'split',
-  { strict = false, also }: { strict?: boolean; also?: ReactNode } = {},
+  {
+    strict = false,
+    also,
+    i18n,
+  }: { strict?: boolean; also?: ReactNode; i18n?: typeof defaultI18n } = {},
 ) {
   const Mode = strict ? StrictMode : Fragment
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  const plan = view === '3d' ? null : await openPlan(Mode)
+  const plan = view === '3d' ? null : await openPlan(Mode, i18n)
   const canvas = view === '2d' ? null : await openCanvas(Mode, also, !plan)
   const unwatch = watchQuestion()
   const shown = (canvas ?? plan)!
