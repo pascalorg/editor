@@ -526,6 +526,41 @@ describe('rain in a material', () => {
     }
   })
 
+  test('only darkens and smooths what holds no water: the leaves, blades and other cutouts', () => {
+    const wet = (material: MeshStandardNodeMaterial) => {
+      applyRainFinish(material)
+      const { fragmentShader, uniforms } = shaders(new Mesh(new PlaneGeometry(), material))
+      const read = new Set(uniforms.fragment.map(({ node }) => node as unknown))
+      const { rainWetness: wetness, rainPuddleCoverage: puddles, rainTime: time } = rainUniforms
+      return {
+        ownNormal: Object.hasOwn(material, 'setupNormal'),
+        reads: [wetness, puddles, time].map((node) => read.has(node)),
+        derivatives: count(fragmentShader, /dpd[xy]|fwidth/g),
+        roofs: count(fragmentShader, /= .*rainShelter\(/g),
+        roughens: count(fragmentShader, /^\t+Roughness = /gm),
+      }
+    }
+    const moved = () => Object.assign(new MeshStandardNodeMaterial(), { positionNode: vec3(1) })
+    const leaves = [() => new MeshStandardNodeMaterial({ alphaTest: 0.29 }), moved]
+    const dry = shaders(new Mesh(new PlaneGeometry(), moved())).fragmentShader
+    for (const covered of [false, true]) {
+      bindRainCover(covered ? coverField() : null)
+      setRainProgram(true)
+      for (const leaf of leaves)
+        expect(wet(leaf())).toEqual({
+          ownNormal: false,
+          reads: [true, false, false],
+          derivatives: count(dry, /dpd[xy]|fwidth/g),
+          roofs: +covered,
+          roughens: count(dry, /^\t+Roughness = /gm) + 1,
+        })
+      // A solid keeps its puddles, its rings, its drips and its shelter.
+      const solid = wet(new MeshStandardNodeMaterial())
+      expect(solid).toMatchObject({ ownNormal: true, reads: [true, true, true], roofs: +covered })
+      expect(solid.derivatives).toBeGreaterThan(count(dry, /dpd[xy]|fwidth/g))
+    }
+  })
+
   test('is in the program of solids and panes, not of water, sky and other blends', () => {
     const material = new MeshStandardNodeMaterial()
     const pane = new MeshStandardNodeMaterial({ transparent: true, name: 'glass' })
