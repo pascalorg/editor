@@ -32,6 +32,7 @@ import {
   WebGPURenderer,
   WGSLNodeBuilder,
 } from 'three/webgpu'
+import { countSkippedDraw } from '../deferred-programs'
 import { cpuSurface } from './__tests__/node-cpu'
 import { type CpuTexture, compileWgsl } from './__tests__/wgsl-cpu'
 import { daylightRooms } from './rooms'
@@ -444,6 +445,31 @@ describe('the pass that draws the shade', () => {
     cameraOutside.value = 0
     ready.value = 0
     expect(advance()).toBe(0)
+    target.dispose()
+    pass.dispose()
+  })
+
+  test('draws its neutral frame again until its program is there', () => {
+    const { renderer, pass, ready, target } = fixture()
+    let [draws, compiling] = [0, true]
+    Object.assign(renderer, {
+      render: () => {
+        draws++
+        if (compiling) countSkippedDraw()
+      },
+    })
+    const frame = new NodeFrame()
+    frame.renderer = renderer
+    const advance = () => {
+      frame.update()
+      target.updateBefore(frame)
+      return draws
+    }
+    ready.value = 0
+    // Left out, it is black: no light at all instead of light that nothing shades.
+    expect([advance(), advance()]).toEqual([1, 2])
+    compiling = false
+    expect([advance(), advance(), advance()]).toEqual([3, 3, 3])
     target.dispose()
     pass.dispose()
   })

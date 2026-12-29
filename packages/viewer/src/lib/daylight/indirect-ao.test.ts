@@ -28,6 +28,7 @@ import {
   WGSLNodeBuilder,
 } from 'three/webgpu'
 import { isActiveBeautyRenderHook, projectedBeautyTracker } from '../beauty-pass-hook'
+import { countSkippedDraw } from '../deferred-programs'
 import { setExpAbFlagsForTests } from './exp-ab-flags'
 import { historyState, invalidateHistory, projectionChanged, readAOHistory } from './frame-history'
 import {
@@ -450,6 +451,31 @@ test('history AO skips producers while camera + draws are idle and re-runs on an
   pass.renderAO = true
   frame()
   expect(runs.length).toBe(before + 3)
+  pass.dispose()
+})
+
+test('AO that lacks a program is drawn again, and rests once it has them all', () => {
+  const camera = new PerspectiveCamera(50, 2, 0.1, 100)
+  const pass = new IndirectAOScenePass('color', new Scene(), camera)
+  pass.enableIndirectAO(float(1), { frameHistory: true })
+  const { runs, frame } = harness(pass, [
+    { mesh: new Mesh(new BoxGeometry()), material: new MeshStandardMaterial() },
+  ])
+  frame()
+  const [stage] = pass['producers']!.stages
+  const { updateBefore } = stage!
+  stage!.updateBefore = (nodeFrame) => {
+    countSkippedDraw()
+    return updateBefore.call(stage, nodeFrame)
+  }
+  for (const count of [3, 6, 9]) {
+    frame()
+    expect(runs.length).toBe(count)
+  }
+  stage!.updateBefore = updateBefore
+  frame()
+  frame()
+  expect(runs.length).toBe(12)
   pass.dispose()
 })
 

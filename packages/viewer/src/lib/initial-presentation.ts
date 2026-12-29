@@ -30,6 +30,12 @@ export class InitialPresentation {
     return !incomplete.has(this)
   }
 
+  /** Every surface is about to need a new program: until all have one, it is like a load. */
+  startOver(): void {
+    this.pending = true
+    incomplete.add(this)
+  }
+
   /** Runs `render`, one synchronous frame. `hydrating`: a scene is loading, the first or another. */
   draw(render: () => void, hydrating: boolean, scene?: SceneProgress): void {
     if (hydrating) this.pending = true

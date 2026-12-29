@@ -66,6 +66,7 @@ import {
 } from 'three/webgpu'
 import { type DrawObserver, observeRetainedDraws } from '../../engine/static-render-retained-draw'
 import { type BeautyRenderHook, setActiveBeautyRenderHook } from '../beauty-pass-hook'
+import { drawsWhole } from '../deferred-programs'
 import { importedUnlitMaterial } from '../gltf-unlit'
 import { createEdgeDepthSampler } from '../ink-edges'
 import { packNormalToRGB, unpackRGBToNormal } from '../tsl-compat'
@@ -641,7 +642,10 @@ export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
       }
       this.aoSourceKey = key
     }
-    for (const stage of producers.stages) stage.updateBefore(frame)
+    const whole = drawsWhole(() => {
+      for (const stage of producers.stages) stage.updateBefore(frame)
+    })
+    if (!whole) this.aoSourceKey = Number.NaN
   }
 
   private updateHistoryProducers(
@@ -681,14 +685,17 @@ export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
           .multiplyMatrices(history.proj.value, history.view.value)
           .multiply(this.rendered.world)
       }
+      let whole = false
       try {
-        for (const stage of producers.stages) {
-          if (!reuse || stage !== history.broad) stage.updateBefore(frame)
-        }
+        whole = drawsWhole(() => {
+          for (const stage of producers.stages) {
+            if (!reuse || stage !== history.broad) stage.updateBefore(frame)
+          }
+        })
       } finally {
         applyRenderedCamera(camera, this.swapped)
       }
-      this.aoSourceKey = this.renderedKey
+      this.aoSourceKey = whole ? this.renderedKey : Number.NaN
       this.aoSourceWorld.copy(this.rendered.world)
       history.view.value.copy(this.rendered.view)
       history.proj.value.copy(this.rendered.proj)
@@ -833,8 +840,8 @@ export class ContactAO extends GTAONode {
       this.beauty.aoSkippedFrames++
       return
     }
-    super.updateBefore(frame)
-    this.lastKey = this.beauty.contentKey
+    const whole = drawsWhole(() => super.updateBefore(frame))
+    this.lastKey = whole ? this.beauty.contentKey : Number.NaN
     this.generation = this.beauty.generation
   }
 }
