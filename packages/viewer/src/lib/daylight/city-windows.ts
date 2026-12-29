@@ -248,4 +248,7 @@ export function installCityWindows(): void {
       positionPrevious.addAssign(rise)
     return position
   }
+
+  for (const method of ['setupLighting', 'setupPosition'] as const)
+    Object.defineProperty(proto, method, { enumerable: false })
 }
