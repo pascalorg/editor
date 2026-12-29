@@ -1,5 +1,6 @@
 import { Data3DTexture, type Material, MathUtils, Vector3 } from 'three'
 import {
+  bool,
   dFdx,
   dFdy,
   diffuseColor,
@@ -266,14 +267,12 @@ type RainSurface = {
   point: RGB
   /** Size of a pixel on it, in metres. */
   footprint: Scalar
-  /** Water may stand on it. Not on leaves, wires and other cutouts. */
-  pools?: boolean
 }
 /** The water on it. */
 type Water = { depth: Scalar; mask: Scalar; film: Scalar; slope: Scalar }
 
 /** Where water stands on level ground: the low spots of a slow world-space relief, deepest first. */
-function puddles({ normal, point, footprint, pools = true }: RainSurface) {
+function puddles({ normal, point, footprint }: RainSurface) {
   const octave = (size: number, shift: number) =>
     relief(point.xz.div(size).add(shift), footprint.div(size))
   const depth = octave(2.9, 0)
@@ -285,7 +284,7 @@ function puddles({ normal, point, footprint, pools = true }: RainSurface) {
   const mask = smoothstep(shore, shore.add(0.07), depth)
     .mul(smoothstep(0, 0.04, rainPuddleCoverage))
     .mul(smoothstep(0.78, 0.92, normal.y))
-  return { depth, mask: pools ? mask : float(0) }
+  return { depth, mask }
 }
 
 /** Slope along x and z of the rings that drops open in standing water. */
@@ -476,6 +475,7 @@ export function withRainProgram<T>(override: RainProgram, task: () => T): T {
   }
 }
 
+/** Water stands on it and runs down it. Not on leaves, blades of grass, wires and other cutouts. */
 const holdsWater = (material: MeshStandardNodeMaterial) =>
   !material.transparent &&
   !(material.alphaTest > 0) &&
@@ -514,6 +514,28 @@ function countMaps(material: N) {
 const raining = rainWetness.greaterThan(1e-3)
 
 /**
+ * What holds no water only darkens and turns satin under the open sky. With the water as well, the
+ * compiler of a Mac aborts on leaves and grass: nothing here takes a derivative or a normal.
+ */
+function applyDampFinish(local: N, maps: number) {
+  const { setupVariants } = local
+  local.setupVariants = (builder: N) => {
+    setupVariants.call(local, builder)
+    const cover = canReadCover(builder.renderer, maps)
+    If(raining, () => {
+      const open = cover ? rainShelterNode(positionWorld) : outsideRooms(positionWorld, bool(false))
+      const wet = smoothstep(0, 1, rainWetness).mul(open).toVar()
+      const porosity = roughness.sub(0.45).div(0.45).clamp().mul(metalness.oneMinus())
+      const dark = porosity.mul(0.3).mul(wet).oneMinus()
+      diffuseColor.assign(vec4(diffuseColor.rgb.mul(dark), diffuseColor.a))
+      diffuseContribution.assign(diffuseColor.rgb.mul(metalness.oneMinus()))
+      // Blades face the sky: any smoother, and a lawn is as grey as the clouds that it mirrors.
+      roughness.mulAssign(mix(1, 0.85, wet))
+    })
+  }
+}
+
+/**
  * Build only on a compile-local material. The rain comes last, on what the material and the hooks
  * have made of the surface. As a node of the material it would come before them, and their filter
  * takes the mirror off every puddle whose ground has texels finer than a pixel.
@@ -528,9 +550,9 @@ export function applyRainFinish(local: MeshStandardNodeMaterial) {
       eachLamp: (point, visit) => (daylightRooms as N).eachExteriorLamp(point, visit),
       lampGain: () => (daylightRooms as N).lampGain.mul((daylightRooms as N).lampView),
     })
+  if (!holdsWater(local)) return applyDampFinish(local, maps)
   const own: N = local
   const { setupNormal, setupVariants } = own
-  const pools = holdsWater(local)
 
   // The normal comes first, and leaves these for the roughness: two of each are half of the program,
   // and the compiler of a Mac aborts on the largest ones.
@@ -541,7 +563,7 @@ export function applyRainFinish(local: MeshStandardNodeMaterial) {
     const base = setupNormal.call(local, builder)
     return Fn(() => {
       const out = vec3(base).toVar()
-      const surface = { ...surfaceOf(builder), pools }
+      const surface = surfaceOf(builder)
       const cover = canReadCover(builder.renderer, maps)
       If(raining, () => {
         If(surface.normal.y.greaterThan(-0.4), () => {
@@ -564,7 +586,7 @@ export function applyRainFinish(local: MeshStandardNodeMaterial) {
 
   own.setupVariants = (builder: N) => {
     setupVariants.call(local, builder)
-    const surface = { ...surfaceOf(builder), pools }
+    const surface = surfaceOf(builder)
     const [dx, dy] = [dFdx(normalView), dFdy(normalView)]
     const spread = dx.dot(dx).add(dy.dot(dy)).mul(0.25).min(0.18).toVar()
     If(raining.and(surface.normal.y.greaterThan(-0.4)), () => {
