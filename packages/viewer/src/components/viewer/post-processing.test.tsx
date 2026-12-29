@@ -17,7 +17,7 @@ import { daylightGradeRgb } from '../../lib/daylight/look'
 import PostProcessingPasses, { getViewerSceneSnapshot, SceneTemporal } from './post-processing'
 import { ViewerEngineContext } from './viewer-island'
 
-test('daylight rolls the exposed peak off once per pixel with one RGB gain and no samplers', () => {
+test('the daylight grade reads no texture and leaves the highlights to tone mapping', () => {
   const renderer = new WebGPURenderer({
     canvas: { width: 16, height: 16, style: {} } as HTMLCanvasElement,
   })
@@ -35,12 +35,8 @@ test('daylight rolls the exposed peak off once per pixel with one RGB gain and n
     builder.build()
     const shader = builder.fragmentShader
     expect(shader).not.toMatch(/: (sampler|texture_)/)
-    expect(shader.match(/\bexp\(/g)).toHaveLength(1)
-    const peak = shader.match(/let (\w+) = max\( .* \* render\.\w+ \), 0\.65 \);/)?.[1]
-    expect(peak).toBeDefined()
-    // The same clamped peak both starts the exponential and normalizes it.
-    expect(shader).toContain(`exp( ( ( ${peak} - 0.65 )`)
-    expect(shader).toContain(`+ 0.65 ) / ${peak} )`)
+    // A roll-off of its own would follow the exposure.
+    expect(shader).not.toMatch(/\bexp\(|toneMappingExposure|render\.\w+/)
   } finally {
     material.dispose()
   }

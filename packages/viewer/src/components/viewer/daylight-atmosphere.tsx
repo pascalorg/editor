@@ -148,7 +148,6 @@ export function DaylightAtmosphere() {
       environmentNode: Fn(() =>
         environment.target ? pmremTexture(environment.target.texture).mul(ENV_INTENSITY) : vec3(0),
       )(),
-      getSkyPmremTexture: () => environment.target?.texture ?? null,
       sunDirection: new Vector3(0, 1, 0),
       sunColor: new Color(1, 1, 1),
       sunIntensity: 3,
