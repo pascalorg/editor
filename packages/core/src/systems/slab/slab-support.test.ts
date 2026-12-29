@@ -322,6 +322,47 @@ describe('stacked storeys over a floorless void', () => {
     expect(support([platform]).baseSegments).toEqual([{ start: 0, end: 1, elevation: 2.5 }])
   })
 
+  it('keeps a wall on a raised platform there when a thick slab elsewhere is as high', () => {
+    const platform = { ...plate, id: 'slab_platform', elevation: 0.35 } as SlabNode
+    const elsewhere = SlabNode.parse({
+      id: 'slab_elsewhere',
+      parentId: upper.id,
+      polygon: [
+        [20, 20],
+        [24, 20],
+        [24, 24],
+        [20, 24],
+      ],
+      elevation: 0.35,
+      thickness: 0.35,
+    })
+    const raised = [{ start: 0, end: 1, elevation: 0.35 }]
+    expect(support([platform]).baseSegments).toEqual(raised)
+    expect(support([platform, elsewhere]).baseSegments).toEqual(raised)
+  })
+
+  it('tells the platform from the floor along one wall whose base is level', () => {
+    const half = (id: string, from: number, to: number, thickness: number) =>
+      ({
+        ...plate,
+        id,
+        elevation: 0.35,
+        thickness,
+        polygon: [
+          [0, from],
+          [8.6, from],
+          [8.6, to],
+          [0, to],
+        ],
+      }) as SlabNode
+    const { baseSegments } = support([
+      half('slab_platform', 0, 1.5, 0.05),
+      half('slab_floor', 1.5, 3, 0.35),
+    ])
+    expect(baseSegments.map(({ elevation }) => elevation)).toEqual([0.35, 0])
+    expect(baseSegments[1]!.start).toBeCloseTo(0.5, 1)
+  })
+
   it('fills only beside the floorless room, not along the rest of the wall', () => {
     const long = { ...wall, start: [9, -3], end: [9, 3] } as WallNode
     const wide = { ...plate, polygon: plate.polygon.map(([x, z]) => [x, z || -3]) } as SlabNode

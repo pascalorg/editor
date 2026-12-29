@@ -220,6 +220,25 @@ describe('a thickness written on a plate that holds its underside', () => {
     })
   })
 
+  // Just under the minimum, and still under it once rounded to the micrometre it is stored at.
+  for (const thickness of [0.0199991, 0.0199994, 0.019999])
+    test(`${thickness} m, a hair under the minimum, is raised to it on the same floor`, () => {
+      const nodes = upperRoom()
+      const raised = { elevation: 0.05, thickness: MIN_SLAB_THICKNESS }
+      expect(write(nodes, { thickness })).toMatchObject(raised)
+      const data = { thickness } as Partial<AnyNode>
+      const once = expandFloorIntentChanges(nodes, [{ id: 'slab_up' as SlabNode['id'], data }])
+      expect(once[0]!.data).toMatchObject(raised)
+      expect(expandFloorIntentChanges(nodes, once)).toEqual(once)
+    })
+
+  test('a thickness that rounds to the minimum is the minimum', () => {
+    expect(write(upperRoom(), { thickness: 0.0199996 })).toMatchObject({
+      elevation: MIN_SLAB_THICKNESS,
+      thickness: MIN_SLAB_THICKNESS,
+    })
+  })
+
   test('the minimum itself, and more, hold the underside', () => {
     expect(write(upperRoom(), { thickness: MIN_SLAB_THICKNESS })).toMatchObject({
       elevation: MIN_SLAB_THICKNESS,

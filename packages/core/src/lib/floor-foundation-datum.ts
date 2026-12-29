@@ -208,9 +208,10 @@ export function upperFloorThicknessWrite(
   thickness: number,
 ): { elevation: number; thickness: number } {
   const top = plate.floorHeight ?? plate.elevation
-  if (thickness < MIN_SLAB_THICKNESS - 1e-6)
-    return { elevation: top, thickness: MIN_SLAB_THICKNESS }
-  return upperFloorTopWrite(plate, top + thickness - plate.thickness)
+  // Rounded as it is stored, so what stores under the minimum is what is raised to it.
+  const asked = Math.round(thickness * 1e6) / 1e6
+  if (asked < MIN_SLAB_THICKNESS) return { elevation: top, thickness: MIN_SLAB_THICKNESS }
+  return upperFloorTopWrite(plate, top + asked - plate.thickness)
 }
 
 /** Whether a top and a thickness are what one of the two writes above gives: safe to read again. */

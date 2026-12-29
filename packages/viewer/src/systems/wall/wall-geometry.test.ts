@@ -80,7 +80,8 @@ function stack(slabs: Array<Parameters<typeof SlabNode.parse>[0]>, upperStart = 
       ),
       new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
     )
-    mesh.position.set(0, getLevelElevations(nodes).get(levelId)!.baseY + support.elevation, 0)
+    const base = getLevelElevations(nodes).get(levelId)!.baseY + support.elevation
+    mesh.position.set(0, base, wall.start[1])
     mesh.rotation.y = -Math.PI / 2
     mesh.updateMatrixWorld()
     return mesh
@@ -136,6 +137,18 @@ describe('storey joint between stacked walls', () => {
     }
     const joint = stack([tower, terrace])
     for (const z of [0.5, 7.5, 14.5]) expect(openHeights(joint, z)).toEqual([])
+  })
+
+  test('raises only the stretch an upper wall stands on, not the rest of the open run', () => {
+    const roof = { polygon: rectangle(-14, -1, 14, 5), elevation: 0, thickness: 0.3 }
+    const joint = stack([roof], 12)
+    for (const z of [12.2, 13.5, 14.8]) expect(openHeights(joint, z)).toEqual([])
+    // Past the slab and short of the upper wall, the top stays where the slab above put it.
+    for (const z of [5.5, 9, 11.8]) {
+      const open = openHeights(joint, z)
+      expect(open[0]).toBeLessThan(-290)
+      expect(open.at(-1)).toBeGreaterThan(90)
+    }
   })
 
   test('leaves the wall low where no wall stands on it', () => {

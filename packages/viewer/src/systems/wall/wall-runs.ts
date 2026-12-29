@@ -88,22 +88,6 @@ function onRing(x: number, y: number, ring: ReadonlyArray<[number, number]>): bo
   })
 }
 
-/** Whether any of the plan `outlines` lies over the band `[start, end]` of the wall. */
-function liesUnder(
-  wall: WallNode,
-  start: number,
-  end: number,
-  length: number,
-  outlines: ReadonlyArray<Array<[number, number]>>,
-): boolean {
-  const samples = Math.max(1, Math.ceil(((end - start) * length) / 0.25))
-  for (let i = 0; i < samples; i++) {
-    const { x, y } = getWallCurveFrameAt(wall, start + ((end - start) * (i + 0.5)) / samples).point
-    if (outlines.some((outline) => pointInPolygon(x, y, outline))) return true
-  }
-  return false
-}
-
 export type WallTopProfile = {
   /** The storey plane the wall reaches to meet a wall standing on it. */
   plane: number
@@ -152,7 +136,14 @@ export function resolveWallTopProfile(
     outer: getRenderableSlabPolygon(slab, prepared),
     holes: (slab.holes ?? []).filter((hole) => hole.length >= 3),
   }))
-  const cuts = [0, 1]
+  const wallsAbove = context.walls.map((other) => {
+    const { a, b } = getWallFaceOffsets(other)
+    return wallRunFootprint(other, 0, 1, { left: a, right: b }, 0).map(
+      ({ x, y }): [number, number] => [x, y],
+    )
+  })
+  // Cut at the walls above too: only what one stands on rises, not the rest of its open stretch.
+  const cuts = [0, 1, ...wallsAbove.flatMap((outline) => ringCrossings(line, outline))]
   for (const { outer, holes } of bodies)
     for (const ring of [outer, ...holes]) cuts.push(...ringCrossings(line, ring))
   cuts.sort((a, b) => a - b)
@@ -160,12 +151,6 @@ export function resolveWallTopProfile(
   const length = line
     .slice(1)
     .reduce((sum, point, i) => sum + Math.hypot(point.x - line[i]!.x, point.y - line[i]!.y), 0)
-  const wallsAbove = context.walls.map((other) => {
-    const { a, b } = getWallFaceOffsets(other)
-    return wallRunFootprint(other, 0, 1, { left: a, right: b }, 0).map(
-      ({ x, y }): [number, number] => [x, y],
-    )
-  })
   const covered: WallTopProfile['covered'] = []
   let open = false
   for (let i = 1; i < cuts.length; i++) {
@@ -182,7 +167,7 @@ export function resolveWallTopProfile(
         lowest = Math.min(lowest, body.underside)
     if (lowest === plane) {
       if ((end - start) * length < MIN_OPEN_RUN) continue
-      if (liesUnder(wall, start, end, length, wallsAbove)) {
+      if (wallsAbove.some((outline) => pointInPolygon(x, y, outline) || onRing(x, y, outline))) {
         open = true
         continue
       }

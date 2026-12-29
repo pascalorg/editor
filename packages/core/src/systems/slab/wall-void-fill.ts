@@ -28,6 +28,17 @@ export function intervalsLength(intervals: readonly LengthInterval[]): number {
   return total
 }
 
+/** Each line's intervals as fractions of its length. */
+export const asFractions = (
+  lines: readonly (readonly LengthInterval[])[],
+  lengths: readonly number[],
+): LengthInterval[][] =>
+  lines.map((intervals, line) =>
+    lengths[line]! < 1e-9
+      ? []
+      : intervals.map(([a, b]): LengthInterval => [a / lengths[line]!, b / lengths[line]!]),
+  )
+
 /** `base` minus `cut`. Both inputs may be unsorted; the result is merged. */
 export function subtractIntervals(base: LengthInterval[], cut: LengthInterval[]): LengthInterval[] {
   if (base.length === 0 || cut.length === 0) return mergeIntervals(base)
@@ -83,17 +94,21 @@ export function floorlessRooms(
     .map((zone) => ({ outer: zone.polygon, holes: zone.holes ?? [] }))
 }
 
-/** Whether a base this high is the top of a floor resting on the storey plane, not a raised platform's. */
-export const isFloorOnPlane = (
-  elevation: number,
-  plane: number,
-  slabs: readonly { slab: SlabNode; elevation: number }[],
-) =>
-  slabs.some(
-    (entry) =>
-      Math.abs(entry.elevation - elevation) <= 1e-4 &&
-      entry.elevation - entry.slab.thickness <= plane + 1e-4,
-  )
+/** A slab a wall stands on: its top, and where it carries each of the wall's lines, as fractions. */
+export type WallSupport = {
+  slab: SlabNode
+  elevation: number
+  runs: readonly (readonly LengthInterval[])[]
+}
+
+/** Where a wall stands on a floor resting on the storey plane, not on a raised platform. */
+const floorsOnPlane = (supports: readonly WallSupport[], plane: number) =>
+  supports
+    .filter(({ slab, elevation }) => elevation - slab.thickness <= plane + 1e-4)
+    .map(({ elevation, runs }) => ({
+      elevation,
+      runs: mergeIntervals(runs.flat() as LengthInterval[]),
+    }))
 
 /**
  * An upper storey's wall base, taken down to the storey plane over a void. The walls below stop at
@@ -104,18 +119,26 @@ export const isFloorOnPlane = (
  *
  * `covered` holds, slab by slab, the stretches of each of the wall's `faces` lines its body lies
  * under, as fractions of that line; `floorless` the stretches of each line in a floorless room.
- * `isFloor` tells a floor's top from a raised platform's, whose walls keep their base.
+ * `supports` are the slabs this wall stands on, which tell a floor from a raised platform, whose
+ * walls keep their base: a slab elsewhere on the storey says nothing about it.
  */
 export function fillBaseOverVoid(
   base: readonly WallSlabSupportSegment[],
   plane: number,
   covered: readonly (readonly (readonly LengthInterval[])[])[],
   floorless: readonly (readonly LengthInterval[])[],
-  isFloor: (elevation: number) => boolean,
+  supports: readonly WallSupport[],
 ): WallSlabSupportSegment[] {
-  const marks = [...covered.flat(2), ...floorless.flat()].flat()
+  const floors = floorsOnPlane(supports, plane)
+  const marks = [
+    ...covered.flat(2),
+    ...floorless.flat(),
+    ...floors.flatMap(({ runs }) => runs),
+  ].flat()
   const within = (runs: readonly LengthInterval[], t: number) =>
     runs.some(([from, to]) => t >= from - SAME_MARK && t <= to + SAME_MARK)
+  const onFloor = (elevation: number, t: number) =>
+    floors.some((floor) => Math.abs(floor.elevation - elevation) <= 1e-4 && within(floor.runs, t))
   const overVoid = (t: number) =>
     floorless.some((runs) => within(runs, t)) &&
     floorless.some((_, face) => !covered.some((body) => within(body[face]!, t)))
@@ -127,8 +150,9 @@ export function fillBaseOverVoid(
     for (let i = 1; i < cuts.length; i++) {
       const [start, end] = [cuts[i - 1]!, cuts[i]!]
       if (end - start < SAME_MARK) continue
+      const middle = (start + end) / 2
       const elevation =
-        segment.elevation > plane && isFloor(segment.elevation) && overVoid((start + end) / 2)
+        segment.elevation > plane && onFloor(segment.elevation, middle) && overVoid(middle)
           ? plane
           : segment.elevation
       const previous = filled.at(-1)

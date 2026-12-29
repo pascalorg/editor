@@ -21,14 +21,15 @@ import {
 } from '../wall/wall-frame'
 import { MIN_WALL_HEIGHT, wallFollowsStorey } from '../wall/wall-top'
 import {
+  asFractions,
   fillBaseOverVoid,
   floorlessRooms,
   intervalsLength,
-  isFloorOnPlane,
   type LengthInterval,
   mergeIntervals,
   standsOnLowerStorey,
   subtractIntervals,
+  type WallSupport,
 } from './wall-void-fill'
 
 export type SlabElevationClamp = {
@@ -1031,6 +1032,7 @@ type RawWallSlabSupport = {
   baseSegments: WallSlabSupportSegment[]
   rawFaceDatumA: WallSlabSupportSegment[]
   rawFaceDatumB: WallSlabSupportSegment[]
+  supports: WallSupport[]
 }
 
 type PrevLevelSupportCache = {
@@ -1722,16 +1724,13 @@ function wrapRawWallSlabSupport(
     const lines = polylines.length >= 3 ? polylines.slice(1) : polylines
     const lengths = lines.map(polylineLength)
     const runsIn = (area: MultiPolygon) =>
-      coveredIntervals(lines, area, polygonPartBounds(area), raw.band).map((intervals, line) =>
-        intervals.map(([a, b]): LengthInterval => [a / lengths[line]!, b / lengths[line]!]),
-      )
+      asFractions(coveredIntervals(lines, area, polygonPartBounds(area), raw.band), lengths)
     baseSegments = fillBaseOverVoid(
       baseSegments,
       levelBase,
       over.bodies.map(runsIn),
       runsIn(over.rooms),
-      (elevation) =>
-        isFloorOnPlane(elevation, levelBase, ensureMemoSlabEntries(memo, slabs, levelWalls, nodes)),
+      raw.supports,
     )
     baseElevation = Math.min(...baseSegments.map((segment) => segment.elevation))
   }
@@ -1985,6 +1984,7 @@ function computeWallSlabSupportUncached(
     ...wallLike,
     thickness: Math.max(wallLike.thickness ?? DEFAULT_WALL_THICKNESS, 0),
   })
+  const supports: WallSupport[] = []
   for (const { slab, elevation, perPolyline, polygon } of candidates) {
     if (
       slab.id !== preferredSlabId &&
@@ -2004,6 +2004,7 @@ function computeWallSlabSupportUncached(
       groups.push(group)
     }
     group.slabIds.push(slab.id)
+    supports.push({ slab, elevation, runs: asFractions(perPolyline, polylineLengths) })
     for (let i = 0; i < perPolyline.length; i++) {
       group.perPolyline[i]!.push(...perPolyline[i]!)
     }
@@ -2017,18 +2018,9 @@ function computeWallSlabSupportUncached(
     mergedPerPolyline: group.perPolyline.map(mergeIntervals),
   }))
 
-  const normalizedIntervals = (group: EvaluatedGroup, polylineIndex: number) => {
-    const lineLength = polylineLengths[polylineIndex]!
-    if (lineLength < 1e-9) return []
-    return group.mergedPerPolyline[polylineIndex]!.map(
-      ([intervalStart, intervalEnd]) =>
-        [intervalStart / lineLength, intervalEnd / lineLength] as LengthInterval,
-    )
-  }
-
   const normalizedByGroup = evaluatedGroups.map((group) => ({
     elevation: group.elevation,
-    perPolyline: group.mergedPerPolyline.map((_, index) => normalizedIntervals(group, index)),
+    perPolyline: asFractions(group.mergedPerPolyline, polylineLengths),
   }))
   const breakpoints = [0, 1]
   for (const group of normalizedByGroup) {
@@ -2188,6 +2180,7 @@ function computeWallSlabSupportUncached(
     baseSegments,
     rawFaceDatumA: faceDatum.a,
     rawFaceDatumB: faceDatum.b,
+    supports,
   }
   if (rawKey && memo.rawByKey) {
     if (memo.rawByKey.size >= 1024) memo.rawByKey.clear()
