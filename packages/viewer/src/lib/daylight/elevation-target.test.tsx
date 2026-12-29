@@ -330,3 +330,57 @@ test.each([2, 60])(
     }
   },
 )
+
+test('the live atmosphere meters the PMREM sky at winter noon and eases through a doorway', async () => {
+  setSystemTime(new Date(2026, 11, 12, 12))
+  useViewer.setState({ timeOfDay: 'midday', timeOfDayMinutes: null })
+  let source: DaylightAtmosphereSource | null = null
+  function Probe() {
+    source = useSceneAtmosphere() as DaylightAtmosphereSource | null
+    return null
+  }
+  const enclosure = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({
+    room: -1,
+    inside: false,
+  })
+  const renderer = await create(
+    <>
+      <DaylightAtmosphere />
+      <Probe />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(180, 1 / 60)
+    expect(source!.elevation).toBeCloseTo(18.1, 1)
+    expect(source!.exposure).toBeCloseTo(1.465, 2)
+    await act(async () =>
+      useViewer.setState({ daylightSite: { lat: 25.2, lng: 55.27, northRotation: 0 } }),
+    )
+    await renderer.advanceFrames(180, 1 / 60)
+    expect(source!.elevation).toBeCloseTo(41.73, 1)
+    expect(source!.exposure).toBeCloseTo(1.081, 2)
+    const meter = spyOn(daylightRooms, 'meter').mockReturnValue(0.35)
+    const illuminant = spyOn(daylightRooms, 'roomIlluminant').mockReturnValue(null)
+    try {
+      enclosure.mockReturnValue({ room: 0, inside: true })
+      await renderer.advanceFrames(1, 1 / 60)
+      expect(daylightUniforms.cameraOutside.value).toBeGreaterThan(0)
+      expect(daylightUniforms.cameraOutside.value).toBeLessThan(1)
+      const first = source!.exposure
+      await renderer.advanceFrames(180, 1 / 60)
+      expect(daylightUniforms.cameraOutside.value).toBeCloseTo(0, 4)
+      expect(source!.exposure).toBeGreaterThan(first)
+      expect(source!.exposure).toBeCloseTo(2 ** 1.68, 5)
+      expect(daylightUniforms.emitterExpInv.value).toBeCloseTo(2 ** -1.68, 5)
+      meter.mockReturnValue(0.8)
+      await renderer.advanceFrames(180, 1 / 60)
+      expect(source!.exposure).toBeCloseTo(2 ** 1.04, 5)
+    } finally {
+      meter.mockRestore()
+      illuminant.mockRestore()
+    }
+  } finally {
+    await renderer.unmount()
+    enclosure.mockRestore()
+  }
+})

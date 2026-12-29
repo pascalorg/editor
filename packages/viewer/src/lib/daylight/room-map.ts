@@ -1,13 +1,6 @@
-import {
-  DataTexture,
-  FloatType,
-  NearestFilter,
-  RGBAFormat,
-  RGFormat,
-  UnsignedByteType,
-  Vector2,
-} from 'three'
+import { DataTexture, NearestFilter, RGFormat, UnsignedByteType, Vector2 } from 'three'
 import { Fn, floor, If, int, ivec2, Loop, renderGroup, round, uniform, vec2 } from 'three/tsl'
+import { DaylightLut, daylightTable } from './daylight-lut'
 import { lookupTexture } from './runtime'
 
 /**
@@ -64,6 +57,10 @@ export type MapLevel = {
 
 export type MapRoom = {
   level: number
+  /** Covered volumes continue across intermediate storeys until their measured ceiling. */
+  ceilingY?: number
+  /** Its ceiling at its highest, where a volume that continues comes to its end. */
+  crownY?: number
   /** World XZ. */
   polygon: [number, number][]
   holes?: [number, number][][]
@@ -196,6 +193,7 @@ export class RoomMap {
   private indexBytes = 0
   warnedOverflow = false
 
+  readonly lut = new DaylightLut()
   readonly u = {
     origin: uniform(new Vector2()).setGroup(renderGroup) as N,
     dirOrigin: uniform(new Vector2()).setGroup(renderGroup) as N,
@@ -211,11 +209,12 @@ export class RoomMap {
     searchSteps: uniform(0, 'int').setGroup(renderGroup),
     atlasTilesW: uniform(1, 'int').setGroup(renderGroup),
     indexW: uniform(1, 'int').setGroup(renderGroup),
-    index: lookupTexture(floatTexture(new Float32Array(4), 1, 1)) as N,
-    levels: lookupTexture(floatTexture(new Float32Array(8), 2, 1)) as N,
+    index: this.lut.index,
+    levels: this.lut.levels,
     atlas: lookupTexture(byteTexture(new Uint8Array(2), 1, 1)) as N,
   }
   private levelData = new Float32Array(8)
+  private rooms: Pick<MapRoom, 'level' | 'crownY'>[] = []
 
   private tiles = new Map<string, CachedTile>()
   private wallBuckets = new Map<number, CachedWallBuckets>()
@@ -227,7 +226,7 @@ export class RoomMap {
   /** Transfer CPU state and texture values without replacing shader node identities. */
   adopt(next: RoomMap) {
     for (const key of Object.keys(next)) {
-      if (key === 'u' || key === 'roomAtNode') continue
+      if (key === 'u' || key === 'lut' || key === 'roomAtNode') continue
       ;(this as any)[key] = (next as any)[key]
     }
     for (const key of Object.keys(this.u) as (keyof typeof this.u)[]) {
@@ -238,6 +237,7 @@ export class RoomMap {
   }
 
   dispose() {
+    this.lut.dispose()
     this.tiles.clear()
     this.wallBuckets.clear()
     for (const node of Object.values(this.u))
@@ -324,11 +324,12 @@ export class RoomMap {
       return turn === IDENTITY
         ? room
         : {
-            level: room.level,
+            ...room,
             polygon: turned(room.polygon, turn),
             holes: room.holes?.map((hole) => turned(hole, turn)),
           }
     })
+    this.rooms = used.map(({ level, crownY }) => ({ level, crownY }))
     const roomSigs = used.map((room, ri) => roomSignature(ri, room))
 
     // Site origin on the tile grid; every rect below is in whole tiles from it.
@@ -441,8 +442,22 @@ export class RoomMap {
     const byLevel: number[][] = levels.map(() => [])
     used.forEach((room, ri) => {
       byLevel[room.level]?.push(ri)
+      if (room.ceilingY === undefined) return
+      // The CPU and shader both look up the highest floor below the point. Keep the
+      // same room ID in empty slices of a tall hall, without allocating extra probes.
+      for (let pos = this.position[room.level]! + 1; pos < this.order.length; pos++) {
+        const index = this.order[pos]!
+        const level = levels[index]!
+        const floor = levels[room.level]!
+        if (level.building !== floor.building || level.y + 0.12 >= room.ceilingY) break
+        if (level.y > floor.y) byLevel[index]!.push(ri)
+      }
     })
-    for (const list of byLevel) list.sort((a, b) => area[b]! - area[a]! || a - b)
+    // An authored room on this floor (including an open terrace) always wins over a
+    // volume continued from below, regardless of polygon area.
+    const rasterOrder = (a: number, b: number) =>
+      levels[used[a]!.level]!.y - levels[used[b]!.level]!.y || area[b]! - area[a]! || a - b
+    for (const list of byLevel) list.sort(rasterOrder)
     for (let li = 0; li < levels.length; li++) {
       const level = this.levels[li]!
       const levelTurn = turnOf(li)
@@ -468,7 +483,7 @@ export class RoomMap {
           entries: new Float32Array((tx1 - tx0 + 1) * (tz1 - tz0 + 1)),
         }
         level.clusters.push(cluster)
-        // Rooms per tile, from each room's own rect (in largest-first order from `members`).
+        // Rooms per tile, from each room's own rect (in the raster order of `members`).
         const buckets: number[][] = Array.from({ length: cluster.entries.length }, () => [])
         for (const ri of members) {
           const r = rects[ri]!
@@ -713,8 +728,11 @@ export class RoomMap {
       const mz = z * cos - x * sin
       const tx = Math.floor((mx - this.originX) / TILE_M)
       const tz = Math.floor((mz - this.originZ) / TILE_M)
-      const room = this.levelRoomAt(this.order[found]!, mx, mz, tx, tz)
-      if (room >= 0) return room
+      const level = this.order[found]!
+      const room = this.levelRoomAt(level, mx, mz, tx, tz)
+      if (room < 0) continue
+      const { level: own, crownY = Infinity } = this.rooms[room]!
+      if (own === level || y <= crownY) return room
     }
     return -1
   }
@@ -766,10 +784,10 @@ export class RoomMap {
   setPresentation(offsets: number[], shown: boolean[], focused: boolean[]) {
     let changed = false
     this.order.forEach((level, pos) => {
-      const off = offsets[level] ?? 0
+      const off = Math.fround(offsets[level] ?? 0)
       const flags = (focused[level] ? 1 : 0) + (shown[level] !== false ? 2 : 0)
       const t = pos * 8
-      const liveY = this.levels[level]!.y + off
+      const liveY = Math.fround(this.levels[level]!.y + (offsets[level] ?? 0))
       if (this.levelData[t] !== liveY) {
         this.levelData[t] = liveY
         changed = true
@@ -780,9 +798,7 @@ export class RoomMap {
         changed = true
       }
     })
-    if (changed) {
-      ;(this.u.levels.value as DataTexture).needsUpdate = true
-    }
+    if (changed) this.u.levels.value.version++
   }
 
   memoryBytes() {
@@ -847,15 +863,15 @@ export class RoomMap {
     })
 
     const aw = this.atlasTilesW * TILE
-    replace(this.u.index, floatTexture(index, indexW, rows))
+    this.u.indexW.value = indexW
+    this.u.index.value = daylightTable(index, indexW)
     yield
-    replace(this.u.levels, floatTexture(this.levelData, LEVEL_W, levelRows))
+    this.u.levels.value = daylightTable(this.levelData, LEVEL_W)
     yield
     replace(this.u.atlas, byteTexture(this.atlas, aw, this.atlas.length / 2 / aw))
     ;(this.u.origin.value as Vector2).set(this.originX, this.originZ)
     ;(this.u.dirOrigin.value as Vector2).set(this.dirX, this.dirZ)
     ;(this.u.turn.value as Vector2).set(...(this.turns[0] ?? IDENTITY))
-    this.u.indexW.value = indexW
     this.u.dirTiles.value = this.dirTiles
     this.u.dirW.value = this.dirW
     this.u.dirH.value = this.dirH
@@ -871,20 +887,19 @@ export class RoomMap {
   // ---- TSL ---------------------------------------------------------------------------------
 
   private indexTexel(i: N): N {
-    const k = int(i)
-    return this.u.index.load(ivec2(k.mod(this.u.indexW), k.div(this.u.indexW)))
+    return this.lut.indexTexel(int(i))
   }
 
   /** [liveY, clusterStart, clusterCount, 0] of the level at GPU position `pos`. */
   levelTexel0(pos: N): N {
     const k = int(pos).mul(2)
-    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W)))
+    return this.lut.levelTexel(k)
   }
 
   /** [0, 0, offset, flags] of the level at GPU position `pos`. */
   levelTexel1(pos: N): N {
     const k = int(pos).mul(2).add(1)
-    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W)))
+    return this.lut.levelTexel(k)
   }
 
   /** Room index (−1 outside) at a world-space position (live heights). */
@@ -1087,26 +1102,35 @@ function markWall(
     const hi = lo + 2 * WALL_REACH
     let xMin = Number.POSITIVE_INFINITY
     let xMax = Number.NEGATIVE_INFINITY
-    for (let a = 0; a < 3; a++) {
-      const xa = t[at + a * 2]!
-      const za = t[at + a * 2 + 1]!
-      const xb = t[at + ((a + 1) % 3) * 2]!
-      const zb = t[at + ((a + 1) % 3) * 2 + 1]!
+    // Visit each directed edge once. Keep multiply-before-divide at both
+    // crossings: reassociating the slope can change a boundary cell by one ulp.
+    let xa = t[at + 4]!
+    let za = t[at + 5]!
+    for (let b = at; b < at + 6; b += 2) {
+      const xb = t[b]!
+      const zb = t[b + 1]!
       if (za >= lo && za <= hi) {
         xMin = Math.min(xMin, xa)
         xMax = Math.max(xMax, xa)
       }
-      for (const z of [lo, hi])
-        if (za < z !== zb < z) {
-          const x = xa + ((xb - xa) * (z - za)) / (zb - za)
-          xMin = Math.min(xMin, x)
-          xMax = Math.max(xMax, x)
-        }
+      if (za < lo !== zb < lo) {
+        const x = xa + ((xb - xa) * (lo - za)) / (zb - za)
+        xMin = Math.min(xMin, x)
+        xMax = Math.max(xMax, x)
+      }
+      if (za < hi !== zb < hi) {
+        const x = xa + ((xb - xa) * (hi - za)) / (zb - za)
+        xMin = Math.min(xMin, x)
+        xMax = Math.max(xMax, x)
+      }
+      xa = xb
+      za = zb
     }
     if (xMin > xMax) continue
     const i0 = Math.max(0, Math.ceil((xMin - WALL_REACH - x0) / CELL - 0.5))
     const i1 = Math.min(width - 1, Math.floor((xMax + WALL_REACH - x0) / CELL - 0.5))
-    if (i1 >= i0) wall.fill(1, j * width + i0, j * width + i1 + 1)
+    if (i0 === i1) wall[j * width + i0] = 1
+    else if (i1 > i0) wall.fill(1, j * width + i0, j * width + i1 + 1)
   }
 }
 
@@ -1122,22 +1146,24 @@ function dilate(
   height: number,
   wall?: Uint8Array,
 ) {
-  const steps = [-1, 1, -width, width]
   for (let pass = 0; pass < 2; pass++) {
     scratch.set(cells)
-    for (let j = 1; j < height - 1; j++)
-      for (let i = 1; i < width - 1; i++) {
-        const k = j * width + i
+    for (let row = width; row < (height - 1) * width; row += width) {
+      for (let k = row + 1; k < row + width - 1; k++) {
         if (scratch[k]) continue
-        const open = !wall || wall[k] === 1
-        for (const step of steps) {
-          const n = scratch[k + step]!
-          if (n && (open || !wall?.[k + step])) {
-            cells[k] = n
-            break
-          }
-        }
+        const left = scratch[k - 1]!
+        const right = scratch[k + 1]!
+        const up = scratch[k - width]!
+        const down = scratch[k + width]!
+        if (!(left | right | up | down)) continue
+        // Preserve the left/right/up/down tie break at shared boundaries.
+        if (!wall || wall[k]) cells[k] = left || right || up || down
+        else if (left && !wall[k - 1]) cells[k] = left
+        else if (right && !wall[k + 1]) cells[k] = right
+        else if (up && !wall[k - width]) cells[k] = up
+        else if (down && !wall[k + width]) cells[k] = down
       }
+    }
   }
 }
 
@@ -1157,13 +1183,6 @@ function majority(cells: Uint16Array, stride: number, i0: number) {
       bestCount = c
     }
   return best
-}
-
-function floatTexture(data: Float32Array, width: number, height: number) {
-  const tex = new DataTexture(data, width, height, RGBAFormat, FloatType)
-  tex.magFilter = tex.minFilter = NearestFilter
-  tex.needsUpdate = true
-  return tex
 }
 
 function byteTexture(data: Uint8Array, width: number, height: number) {
