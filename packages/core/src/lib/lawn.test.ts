@@ -4,6 +4,7 @@ import {
   buildLawn,
   commitTerrainField,
   createTerrainField,
+  encodeTerrainField,
   heightAt,
   LawnNode,
   LevelNode,
@@ -14,6 +15,7 @@ import {
   SiteNode,
   SlabNode,
   sampleLawnStrokes,
+  TerrainTileNode,
   WallNode,
 } from '../index'
 import { area, containsPoint, distanceToBoundary } from './polygon-boolean'
@@ -463,5 +465,28 @@ describe('ordered vector strokes', () => {
           Math.hypot((source[offset] ?? 0) - 5.37, (source[offset + 2] ?? 0) - 5.43) < 0.025,
       ),
     ).toBe(true)
+  })
+
+  test('drapes lawn ground and blades onto #1288 terrain tiles', () => {
+    const field = createTerrainField({ cols: 65, rows: 65, spacing: 0.5 })
+    field.heights.fill(Math.round(1.6 / field.step))
+    const tile = TerrainTileNode.parse({
+      id: 'terrain-tile_0_0',
+      parentId: 'site_lawn',
+      level: 0,
+      ix: 0,
+      iz: 0,
+      step: field.step,
+      heights: encodeTerrainField(field).heights,
+    })
+    const owner = SiteNode.parse({
+      id: 'site_lawn',
+      polygon: { type: 'polygon', points: square(50) },
+      children: [tile.id],
+    })
+    const plan = planLawn(lawn(), { [owner.id]: owner, [tile.id]: tile })
+    expect(plan.groundHeight(5, 5)).toBeCloseTo(1.6, 2)
+    const built = buildLawn(lawn(), { [owner.id]: owner, [tile.id]: tile })
+    expect(built.base.positions[1]).toBeCloseTo(1.6, 2)
   })
 })

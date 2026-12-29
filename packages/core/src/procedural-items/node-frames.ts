@@ -5,6 +5,7 @@ import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
+import { slabTerrainHeightAt } from '../lib/slab-terrain'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import { coreDefinition } from '../registry/core-definitions'
 import { capabilityOf } from '../registry/registry'
@@ -203,12 +204,18 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
     floorConstructionLift(nodesRecord, node)
   if (supportSlabId === 'ground') return ground
   const supports = levelSurfaces(nodes, levelId).supports()
+  const elevationOf = (slab: SlabNode) =>
+    slabTerrainHeightAt(slab, nodesRecord, position[0], position[2])
   const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
     selectSlabSupportForItem(supports.slabs, footprint, supports.outline, {
       preferredSlabId: supportSlabId,
+      elevationOf,
     })
-  const onSlab = (slab: SlabNode, at: Vec3) =>
-    floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2]) ?? slab.elevation ?? 0.05
+  const onSlab = (slab: SlabNode, at: Vec3) => {
+    const elevation = elevationOf(slab)
+    const finishTop = floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2])
+    return finishTop === null ? elevation : finishTop + (elevation - slab.elevation)
+  }
   if (!capability) return 0
   const footprints = getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
   const elected = footprints.map((footprint) => {

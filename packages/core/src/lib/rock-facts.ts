@@ -117,7 +117,7 @@ function wallFacts(
 export function rockFacts(rock: RockNode, nodes: Nodes): RockFacts {
   const plan = planRock(rock)
   const site = rock.parentId ? nodes[rock.parentId] : undefined
-  const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+  const field = site?.type === 'site' ? persistedTerrainFieldOf(site, nodes) : null
   const datum = site?.type === 'site' ? FLAT_GROUND_Y : 0
   const { footY, topY } = rockSpan(rock, field, datum)
   const buildings = site ? buildingsOf(site.id, nodes) : []

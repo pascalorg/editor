@@ -20,6 +20,7 @@ import {
   prepareSlabPolygonContext,
   slabPolygonContextForLevel,
 } from './slab-polygon'
+import { slabTerrainHeightAt } from './slab-terrain'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 
@@ -58,7 +59,10 @@ export function resolveCutterHost(node: AnyNode, name: string, nodes: Nodes): An
       slabs,
       { position: item.position, dimensions: getScaledDimensions(item), rotation: item.rotation },
       (slab) => getRenderableSlabPolygon(slab, context),
-      { preferredSlabId: item.supportSlabId },
+      {
+        preferredSlabId: item.supportSlabId,
+        elevationOf: (slab) => slabTerrainHeightAt(slab, nodes, item.position[0], item.position[2]),
+      },
     )
   })
 }
@@ -99,12 +103,16 @@ export function createCutterHostResolver(
       if (!floors.has(item.id))
         floors.set(
           item.id,
-          selectFromPreparedSupportSlabs(slabsOf(level), {
-            position: item.position,
-            dimensions: getScaledDimensions(item),
-            rotation: item.rotation,
-            supportSlabId: item.supportSlabId,
-          })?.slab,
+          selectFromPreparedSupportSlabs(
+            slabsOf(level),
+            {
+              position: item.position,
+              dimensions: getScaledDimensions(item),
+              rotation: item.rotation,
+              supportSlabId: item.supportSlabId,
+            },
+            (slab) => slabTerrainHeightAt(slab, nodes, item.position[0], item.position[2]),
+          )?.slab,
         )
       return floors.get(item.id)
     })

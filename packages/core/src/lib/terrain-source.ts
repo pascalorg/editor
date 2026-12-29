@@ -1,14 +1,39 @@
-import type { SiteNode } from '../schema/nodes/site'
 import { livePreviewsVisible } from '../store/live-previews'
 import { useDrawnTerrain } from '../store/use-live-terrain'
+import { terrainPreviewField } from './terrain-authority'
 import type { TerrainField } from './terrain-field'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
+import type { TerrainNodes, TerrainSite } from './terrain-tiles'
+import { terrainVersionOf } from './terrain-version'
 
 export {
   commitTerrainField,
   persistedTerrainFieldOf,
   terrainFieldForEdit,
 } from './terrain-source-persisted'
+
+const previewCache = new WeakMap<TerrainField, WeakMap<TerrainField, TerrainField>>()
+let sceneNodesOf: (() => TerrainNodes) | undefined
+
+/** The package entry installs the live scene, so a caller that holds only the site still reads it. */
+export function setTerrainSceneSource(source: () => TerrainNodes): void {
+  sceneNodesOf = source
+}
+
+function previewOf(live: TerrainField, persisted: TerrainField | null): TerrainField {
+  let fields = previewCache.get(live)
+  if (!fields) {
+    fields = new WeakMap()
+    previewCache.set(live, fields)
+  }
+  const key = persisted ?? live
+  let field = fields.get(key)
+  if (!field) {
+    field = terrainPreviewField(live, persisted)
+    fields.set(key, field)
+  }
+  return field
+}
 
 /**
  * The terrain field for a site, or `null` when the site has no sculpted terrain.
@@ -27,11 +52,14 @@ export {
  * showing a hill the raycast cannot hit.
  */
 export function terrainFieldOf(
-  site: (Pick<SiteNode, 'terrain'> & { id?: string }) | null | undefined,
+  site: TerrainSite | null | undefined,
+  nodes?: TerrainNodes,
 ): TerrainField | null {
+  const sceneNodes = nodes ?? (site?.id ? sceneNodesOf?.() : undefined)
+  const persisted = persistedTerrainFieldOf(site, sceneNodes)
   if (site?.id && livePreviewsVisible()) {
     const live = useDrawnTerrain.getState().fieldOf(site.id)
-    if (live) return live
+    if (live) return terrainVersionOf(site, sceneNodes) === 2 ? previewOf(live, persisted) : live
   }
-  return persistedTerrainFieldOf(site)
+  return persisted
 }

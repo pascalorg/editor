@@ -31,6 +31,9 @@ const BUILTIN_FRAMES: {
   [K in BuiltInKind]: (node: Extract<AnyNode, { type: K }>, ctx: FrameContext) => Frame | null
 } = {
   site: storedPlacementFrame,
+  'terrain-tile': storedPlacementFrame,
+  'terrain-break': storedPlacementFrame,
+  ramp: storedPlacementFrame,
   building: storedPlacementFrame,
   elevator: storedPlacementFrame,
   unit: unitFrame,

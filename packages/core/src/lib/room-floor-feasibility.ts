@@ -26,6 +26,7 @@ import {
   wallSupportForNodes,
 } from './opening-floor-datum'
 import { area, intersection, union } from './polygon-boolean'
+import { roomFloorElevationOffset, storedRoomFloorElevation } from './room-floor-elevation'
 import { autoRoomVerticalPlacements } from './room-vertical-placement'
 import { mezzanineCeiling } from './room-volume'
 
@@ -132,6 +133,7 @@ export function automaticRoomBaseElevations(
             hasFloor: node.hasFloor,
             enclosureStatus: node.enclosureStatus,
             support: node.floor?.support,
+            footprint: node.floor?.footprint,
             boundaryWallIds: node.boundaryWallIds,
             boundarySeparatorIds: node.boundarySeparatorIds,
           }
@@ -200,11 +202,18 @@ function computeRoomFloor(
   const level = nodes[zone.parentId!]
   if (level?.type !== 'level') throw new Error(`Level not found: ${zone.parentId}`)
   const candidate =
-    (zone.floor?.elevation ?? getRoomBaseElevation(nodes, zoneId)) === proposedElevation
+    (storedRoomFloorElevation(nodes, zoneId) ?? getRoomBaseElevation(nodes, zoneId)) ===
+    proposedElevation
       ? nodes
       : {
           ...nodes,
-          [zoneId]: { ...zone, floor: { ...zone.floor, elevation: proposedElevation } },
+          [zoneId]: {
+            ...zone,
+            floor: {
+              ...zone.floor,
+              elevation: proposedElevation - roomFloorElevationOffset(nodes, zoneId),
+            },
+          },
         }
   const linked = zone.boundaryWallIds?.length ? new Set(zone.boundaryWallIds) : undefined
   const spans = linked
@@ -366,11 +375,8 @@ export function getRoomRelativeFloorElevation(
   nodes: Readonly<Record<string, AnyNode>>,
   zoneId: string,
 ): number {
-  const zone = nodes[zoneId]
-  return roundFloorElevation(
-    ((zone?.type === 'zone' ? zone.floor?.elevation : undefined) ??
-      getRoomBaseElevation(nodes, zoneId)) - getRoomBaseElevation(nodes, zoneId),
-  )
+  const base = getRoomBaseElevation(nodes, zoneId)
+  return roundFloorElevation((storedRoomFloorElevation(nodes, zoneId) ?? base) - base)
 }
 
 export function roomFloorElevationFromRelative(
@@ -390,7 +396,7 @@ export function clampRoomFloorHandle(
   const zone = nodes[zoneId]
   const current =
     zone?.type === 'zone'
-      ? (zone.floor?.elevation ?? getRoomBaseElevation(nodes, zoneId))
+      ? (storedRoomFloorElevation(nodes, zoneId) ?? getRoomBaseElevation(nodes, zoneId))
       : proposed
   // Existing overloads may improve incrementally without snapping to another floor.
   const max = Math.max(current, Math.floor((check.maxElevation + 1e-9) / 0.05) * 0.05)

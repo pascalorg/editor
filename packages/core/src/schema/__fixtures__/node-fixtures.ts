@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { encodeTerrainField } from '../../lib/terrain-codec'
+import { createTerrainField } from '../../lib/terrain-field'
 import { shelfRecipe } from '../../procedural-items/fixtures'
 import { constructionBranch, isConstructionPipe } from '../construction'
 import { FREE_ELEMENT_CLASSES } from '../element-classes'
@@ -22,6 +24,18 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   element: { bimClass: 'building-element-proxy', containedIn: null },
   'element-type': { bimClass: 'column', shapeSource: { kind: 'none' } },
   beam: { start: [0, 0], end: [4, 0] },
+  'terrain-break': {
+    parentId: 'site_terrain',
+    line: [[-15, 0], [15, 0]],
+    kind: 'cliff',
+    left: 2,
+    right: 'ground',
+  },
+  'terrain-tile': {
+    ix: 0,
+    iz: 0,
+    heights: encodeTerrainField(createTerrainField({ cols: 65, rows: 65, spacing: 0.5 })).heights,
+  },
   ceiling: {
     polygon: [
       [0, 0],
@@ -104,6 +118,11 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
       [2, 2],
       [0, 2],
     ],
+  },
+  ramp: {
+    start: [0, 0],
+    segments: [{ type: 'line', end: [10, 0] }],
+    endHeight: -1,
   },
   slab: {
     polygon: [

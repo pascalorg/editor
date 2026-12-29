@@ -204,6 +204,30 @@ describe('decodeTerrainField — hostile and corrupt input', () => {
     const base = encodeTerrainField(fieldWith([1, 2, 3, 4], 2, 2))
     expect(decodeTerrainField({ ...base, heights: `${base.heights}AAAA` })).toBeNull()
     expect(decodeTerrainField({ ...base, heights: base.heights.replace(/=$/, '') })).toBeNull()
+
+    // 1-sample = 2 bytes (`pad === 1`) and 2-sample = 4 bytes (`pad === 2`) canonical vs non-zero trailing bits
+    const oneSample = encodeTerrainField(fieldWith([1], 1, 1))
+    expect(decodeTerrainField(oneSample)).not.toBeNull()
+    // Flip non-zero unused low bits in char index 2 (`& 0x03 !== 0`) for 2-byte (`=`) payload
+    const oneChars = oneSample.heights.split('')
+    oneChars[2] = 'B' // value 1, low 2 bits = 1 != 0
+    expect(decodeTerrainField({ ...oneSample, heights: oneChars.join('') })).toBeNull()
+
+    const twoSamples = encodeTerrainField(fieldWith([1, 2], 2, 1))
+    expect(decodeTerrainField(twoSamples)).not.toBeNull()
+    // For 4-byte (`==`) payload, `==` sits at indices 6..7 and index 5 must have `val & 0x0f === 0`
+    const twoChars = twoSamples.heights.split('')
+    twoChars[5] = 'B' // value 1, low 4 bits = 1 != 0
+    expect(decodeTerrainField({ ...twoSamples, heights: twoChars.join('') })).toBeNull()
+    // Embedded padding, invalid middle padding, whitespace, and '====' must all be rejected
+    expect(
+      decodeTerrainField({ ...twoSamples, heights: `${twoSamples.heights.slice(0, 6)}=A` }),
+    ).toBeNull()
+    expect(decodeTerrainField({ ...oneSample, heights: '====' })).toBeNull()
+    expect(
+      decodeTerrainField({ ...oneSample, heights: `${oneSample.heights.slice(0, 3)} ` }),
+    ).toBeNull()
+    expect(decodeTerrainField({ ...twoSamples, heights: 'AA==AAAA' })).toBeNull()
   })
 })
 

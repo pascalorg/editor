@@ -426,8 +426,8 @@ const METRES_PER_FOOT = 0.3048
  * lot); with no terrain, what that read found (`metadata.terrainSample`: a lot it found flat
  * gets none), else unread.
  */
-function groundOf(site: SiteNode, lot: readonly Pt[]): SiteGround {
-  const field = persistedTerrainFieldOf(site)
+function groundOf(site: SiteNode, lot: readonly Pt[], nodes: Nodes): SiteGround {
+  const field = persistedTerrainFieldOf(site, nodes)
   const sample = (site.metadata as { terrainSample?: { flat?: unknown; reliefFt?: unknown } })
     ?.terrainSample
   if (field) return { state: 'sloped', reliefM: terrainFall(field, lot) }
@@ -830,7 +830,7 @@ export function siteBrief(
     placeholder: !formatAddress(site) && !parcel && !site.setbacks && isPlaceholderSquare(siteRing),
     buildable,
     street,
-    ground: groundOf(stored, siteRing),
+    ground: groundOf(stored, siteRing, nodes),
     northDeg: (((((site.northRotation ?? 0) + yaw) * DEG) % 360) + 360) % 360,
     address: formatAddress(site),
     parcel: parcel

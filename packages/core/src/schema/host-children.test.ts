@@ -102,6 +102,9 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
             roofMembers.has(kind)) &&
           kind !== 'element-type' &&
           kind !== 'separator' &&
+          kind !== 'ramp' &&
+          kind !== 'terrain-break' &&
+          kind !== 'terrain-tile' &&
           kind !== 'floor-opening' &&
           kind !== 'fence-gate' &&
           kind !== 'fence-opening' &&

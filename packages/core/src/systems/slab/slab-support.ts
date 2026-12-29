@@ -1,6 +1,8 @@
 import { floorConstructionLift, liftedManualSlab } from '../../lib/floor-construction-lift'
 import { floorRoomFaces, roomPolygonKey } from '../../lib/floor-room-faces'
+import { connectedHouseFootprint } from '../../lib/house-footprint'
 import { area, intersection, type MultiPolygon, union } from '../../lib/polygon-boolean'
+import { storedRoomFloorElevation } from '../../lib/room-floor-elevation'
 import {
   getRenderableSlabPolygon,
   prepareSlabPolygonContext,
@@ -8,6 +10,7 @@ import {
   slabPolygonContextChanges,
 } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
+import { resolveSiteTerrainVersion } from '../../lib/terrain-version'
 import { isImmutableNodeRecord, queryNodes, roomById, roomsOf } from '../../runtime/node-queries'
 import { untracked } from '../../runtime/reader'
 import { hasImmutableNodeBase } from '../../runtime/record-edits'
@@ -996,6 +999,31 @@ function renderedSlabPolygon(
   return polygons
 }
 
+/**
+ * A base plate's footprint with the floorless wings that stand with its house, where Terrain v2
+ * lifts them together. Only support reaches this far, never the drawn plate or a sibling's height.
+ */
+function withFloorlessWings(
+  slab: SlabNode,
+  slabs: readonly SlabNode[],
+  plate: MultiPolygon,
+  nodes?: Readonly<Record<string, AnyNode>>,
+): MultiPolygon {
+  if (!nodes || slab.plateRole !== 'base' || !slab.parentId) return plate
+  const floorless = roomsOf(nodes, slab.parentId).filter((room) => room.hasFloor === false)
+  if (!floorless.length || resolveSiteTerrainVersion(nodes) === 1) return plate
+  const siblings = slabs
+    .filter(
+      (other) =>
+        other.parentId === slab.parentId && other.plateRole === 'base' && other.support !== 'open',
+    )
+    .map((other) => ({ outer: other.polygon, holes: other.holes ?? [] }))
+  const wings = connectedHouseFootprint(plate[0]!, floorless, siblings).floorlessRooms
+  return wings.length
+    ? union([...plate, ...wings.map((room) => ({ outer: room.polygon, holes: room.holes ?? [] }))])
+    : plate
+}
+
 function appendBaseSegment(
   segments: WallSlabSupportSegment[],
   start: number,
@@ -1017,6 +1045,8 @@ type RoomFaceBases = Record<'a' | 'b', Array<WallSlabSupportSegment & { thicknes
 type MemoSlabEntry = {
   slab: SlabNode
   renderedPolygon: MultiPolygon
+  /** The plate alone, where {@link renderedPolygon} also takes in the wings it carries. */
+  plateOnly?: MultiPolygon
   bounds: SupportBounds
   partBounds: PartBounds[]
   elevation: number
@@ -1207,7 +1237,7 @@ function roomFaceBases(
     const plate = autoPlateByZoneId.get(zone.id) ?? basePlateByZoneId.get(zone.id)
     const elevation = plate
       ? plate.plateRole
-        ? (zone.floor?.elevation ?? plate.elevation)
+        ? (storedRoomFloorElevation(nodes, zone.id) ?? plate.elevation)
         : plate.elevation
       : undefined
     if (elevation === undefined || zone.hasFloor === false) continue
@@ -1572,8 +1602,9 @@ function ensureMemoSlabEntries(
       slab.polygon.length < 3
     )
       continue
-    const renderedPolygon = renderedSlabPolygon(slab, slabs, levelWalls, nodes)
-    if (renderedPolygon.length === 0) continue
+    const plate = renderedSlabPolygon(slab, slabs, levelWalls, nodes)
+    if (plate.length === 0) continue
+    const renderedPolygon = withFloorlessWings(slab, slabs, plate, nodes)
     const bounds = polygonBounds(renderedPolygon)
     const partBounds = polygonPartBounds(renderedPolygon)
     const elevation =
@@ -1583,6 +1614,7 @@ function ensureMemoSlabEntries(
     const entry: MemoSlabEntry = {
       slab,
       renderedPolygon,
+      ...(renderedPolygon !== plate && { plateOnly: plate }),
       bounds,
       partBounds,
       elevation,
@@ -1613,6 +1645,8 @@ function ensureMemoSlabEntries(
           if (
             prevEntry.slab.plateRole === 'base' &&
             entry.slab.plateRole === 'base' &&
+            !prevEntry.plateOnly &&
+            !entry.plateOnly &&
             prevEntry.slab.polygon === entry.slab.polygon &&
             prevEntry.slab.holes === entry.slab.holes
           ) {
@@ -1956,7 +1990,11 @@ function computeWallSlabSupportUncached(
   const candidates: Candidate[] = []
   for (let s = 0; s < slabEntries.length; s++) {
     const entry = slabEntries[s]!
-    const { slab, renderedPolygon, bounds, partBounds, elevation } = entry
+    const { slab, bounds, elevation } = entry
+    // A wall hosted by hand stands on the plates themselves.
+    const plateOnly = preferredSlabId == null ? undefined : entry.plateOnly
+    const renderedPolygon = plateOnly ?? entry.renderedPolygon
+    const partBounds = plateOnly ? polygonPartBounds(plateOnly) : entry.partBounds
     if (
       bounds.minX > band.maxX ||
       bounds.maxX < band.minX ||

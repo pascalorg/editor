@@ -11,15 +11,64 @@ import { floorIntentConflicts } from './floor-intent-changes'
 import { isFloorAnchoredOpening } from './floor-opening-footprints'
 import { floorRoomFaces } from './floor-room-faces'
 import { getOpeningFloorDatum, wallSupportForNodes } from './opening-floor-datum'
+import {
+  roomFloorElevation,
+  roomFloorElevationOffset,
+  storedRoomFloorElevation,
+} from './room-floor-elevation'
 import { getRoomBaseElevation, roundFloorElevation } from './room-floor-feasibility'
+import { resolveSiteTerrainVersion } from './terrain-version'
 
 type Update = { id: AnyNodeId; data: Partial<AnyNode> }
+
+/** A shared floor that rests on Terrain v2 ground, whose rooms store their steps from it. */
+const floorRidesGround = (nodes: Readonly<Record<string, AnyNode>>, plate: SlabNode) =>
+  resolveSiteTerrainVersion(nodes) === 2 && !floorPlateHoldsUnderside(nodes, plate)
+
+/**
+ * The stored steps that keep every walking surface of an edited level where it was, once its
+ * rooms are measured from the floor they stand on after the edit.
+ */
+function rebasedRoomSteps(
+  nodes: Readonly<Record<string, AnyNode>>,
+  next: Readonly<Record<string, AnyNode>>,
+  updates: readonly Update[],
+  keptTops: ReadonlyMap<string, number>,
+): Array<{ id: AnyNodeId; floor: ZoneNode['floor'] }> {
+  if (resolveSiteTerrainVersion(nodes) === 1) return []
+  const levels = new Set([...keptTops.keys()].map((id) => nodes[id]?.parentId))
+  return Object.values(nodes).flatMap((node) => {
+    if (
+      node.type !== 'zone' ||
+      node.spaceRole !== 'room' ||
+      !levels.has(node.parentId) ||
+      node.hasFloor === false ||
+      node.floor?.support === 'open'
+    )
+      return []
+    const data = updates.find((update) => update.id === node.id)?.data as
+      | Partial<ZoneNode>
+      | undefined
+    const kept = keptTops.get(node.id)
+    if (kept === undefined && Object.hasOwn(data?.floor ?? {}, 'elevation')) return []
+    const top = kept ?? roomFloorElevation(nodes, node.id)
+    const floor = data?.floor ?? node.floor ?? {}
+    const elevation = roundFloorElevation(top - roomFloorElevationOffset(next, node.id))
+    if (
+      floor.elevation === elevation ||
+      (floor.elevation === undefined && Math.abs(roomFloorElevation(next, node.id) - top) < 1e-6)
+    )
+      return []
+    return [{ id: node.id, floor: { ...floor, elevation } }]
+  })
+}
 
 export function ownFloorIntentChanges(
   nodes: Readonly<Record<string, AnyNode>>,
   updates: readonly Update[],
 ) {
   const result: Update[] = []
+  const keptTops = new Map<string, number>()
   let changed = false
   const refuse = (id: string, detail: string) => ({
     updates: [] as Update[],
@@ -97,7 +146,9 @@ export function ownFloorIntentChanges(
         isNativeSlab(node) && node.plateRole === 'base' && !!node.zoneIds?.includes(zone.id),
     )
     if (!base) return refuse(zone.id, 'This room has no single base plate to convert.')
-    const top = roundFloorElevation(zone.floor?.elevation ?? getRoomBaseElevation(nodes, zone.id))
+    const top = roundFloorElevation(
+      storedRoomFloorElevation(nodes, zone.id) ?? getRoomBaseElevation(nodes, zone.id),
+    )
     if (
       mint &&
       floorPlateHoldsUnderside(nodes, base) &&
@@ -107,6 +158,7 @@ export function ownFloorIntentChanges(
     // Room intent stores the level-local walking top, preserving its world height
     // when the destination base is at a different height.
     floor.elevation = top
+    keptTops.set(zone.id, top)
     if (
       !key &&
       !base.zoneIds?.some(
@@ -131,7 +183,9 @@ export function ownFloorIntentChanges(
         result.push({
           id: base.id,
           data: {
-            floorHeight: target.floorHeight ?? target.elevation,
+            floorHeight:
+              target.floorHeight ??
+              (floorRidesGround(nodes, target) ? undefined : target.elevation),
             referenceFloorElevation: target.referenceFloorElevation,
             thickness: target.thickness,
             foundation: target.foundation,
@@ -146,6 +200,17 @@ export function ownFloorIntentChanges(
   const draft = { ...nodes }
   for (const { id, data } of result) draft[id] = { ...draft[id], ...data } as AnyNode
   let next = reconcileStructureWithStableIds({ nodes: draft }).nodes
+  const rebased = rebasedRoomSteps(nodes, next, result, keptTops)
+  if (rebased.length) {
+    for (const { id, floor } of rebased) {
+      const update = result.find((entry) => entry.id === id)
+      const data = { ...update?.data, floor: { ...floor } } as Partial<AnyNode>
+      if (update) update.data = data
+      else result.push({ id, data })
+      draft[id] = { ...draft[id], ...data } as AnyNode
+    }
+    next = reconcileStructureWithStableIds({ nodes: draft }).nodes
+  }
   const beforeLevels = getLevelElevations(nodes)
   const afterLevels = getLevelElevations(next)
   for (const [id, level] of beforeLevels)

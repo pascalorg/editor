@@ -488,6 +488,26 @@ const baseReferences: readonly ExistingReference[] = [
     dependents: ['dormerFace'],
     remaps: ELEMENT_CLONES,
   }),
+  ...(['startTarget', 'endTarget'] as const).map((reference) =>
+    row({
+      kind: 'ramp',
+      path: `${reference}.target`,
+      ...policy('node', 'connection', 'keep', 'strip'),
+      targetKinds: ['door', 'level'],
+      dependents: [`${reference}.partId`, `${reference}.placementId`],
+      remaps: ['clone-scene-graph'],
+      note: 'The modeled endpoint a ramp is measured against, not its host. Missing targets remain unmatched diagnostics; the authored profile stays in place.',
+    }),
+  ),
+  row({
+    kind: 'ramp',
+    path: 'terrainEffect.site.target',
+    ...policy('node', 'internal', 'drop', 'strip'),
+    targetKinds: ['site'],
+    dependents: ['terrainEffect.site.partId', 'terrainEffect.site.placementId'],
+    remaps: ['clone-scene-graph'],
+    note: 'The Site whose ground this grading receipt can restore. The receipt is scene-local ownership, not reusable preset content.',
+  }),
   row({
     kind: 'item',
     path: 'blockFaceId',
@@ -1156,6 +1176,16 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
     reason: "Defines a project wall type's key (what a wall's `assembly.presetId` names).",
   },
   { kind: 'site', path: 'waters[].id', reason: "Defines a water body's key on its own site." },
+  ...(['terrainZones[].id', 'terrainRoads.roads[].id'] as const).map((path) => ({
+    kind: 'site',
+    path,
+    reason: "Defines a painted ground zone's or a road's key on its own site.",
+  })),
+  ...(['albedoUrl', 'biomeSplatUrl', 'erosionUrl', 'fogMaskUrl'] as const).map((name) => ({
+    kind: 'site',
+    path: `terrainGenOverlay.${name}`,
+    reason: 'A generated ground texture, not a scene node.',
+  })),
   {
     kind: 'site',
     path: 'surroundingBuildings[].id',

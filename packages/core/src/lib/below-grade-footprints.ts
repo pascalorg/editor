@@ -8,6 +8,7 @@ import {
   levelPlaneWorldY,
   levelPlateUndersideWorldY,
 } from '../services/storey'
+import { earthOverStorey } from './earth-cover'
 import {
   floorBuriedOnFlatSite,
   type LevelGradeStanding,
@@ -16,7 +17,14 @@ import {
   terrainFieldOverLevel,
 } from './grade-standing'
 import { groundOverPart } from './ground-over-part'
-import { difference, intersection, type MultiPolygon, union } from './polygon-boolean'
+import {
+  area,
+  difference,
+  distanceToBoundary,
+  intersection,
+  type MultiPolygon,
+  union,
+} from './polygon-boolean'
 import { type Point2D, unionPolygons } from './polygon-union'
 import { isSiteFlatwork } from './site-flatwork'
 import { levelLocalToWorldXZ } from './terrain-support-query'
@@ -182,19 +190,81 @@ const OVER_FLOOR_EPSILON = 0.005
 const overFloorsMemo = new WeakMap<object, Point2D[][]>()
 const overFloorCutsMemo = new WeakMap<object, TerrainOverFloorCut[]>()
 
-/** A part of a floor plate that the terrain stands over, and the world height of the slab's top. */
+/**
+ * One terrain-over-floor cut outline paired with its slab identity and world-space floor elevation.
+ * Used to close the exposed vertical earth/rock rim down to the supported floor surface in both
+ * the renderer and the first-person collider.
+ */
 export type TerrainOverFloorCut = {
   slabId: SlabNode['id']
   ring: Point2D[]
   floorY: number
+  /**
+   * Whether the rim meets the building's own buried roof at a point: the ground goes on over the
+   * roof there, so nothing closes the rim down to the floor. Absent when no earth lies over the
+   * storey, and every rim is closed.
+   */
+  meetsRoof?: (x: number, z: number) => boolean
 }
 
-/** {@link terrainOverFloors} slab by slab, with the floor each part is cut down to. */
+/** A rim point this close to the edge of the earth over a roof (m) is on it. */
+const ON_COVER_EDGE = 1e-3
+/** Width (m) of the ground kept across a cut that would close round the earth over a roof. */
+const COVER_BRIDGE_WIDTH = 0.002
+/** Pieces of a cut under this (m²) are what subtracting the cover leaves along its edge. */
+const MIN_CUT_AREA = 0.01
+
+type OpenFloor = { slabId: SlabNode['id']; floorY: number; rings: Point2D[][]; cover: MultiPolygon }
+
+/**
+ * What stays open of the floors the ground stands over once the earth passing over their roof is
+ * whole again. The ground cannot be cut round an island of itself (an outline with an inner one is
+ * dropped by every reader), so where the cuts would close round that earth a hair of ground joins
+ * it to the ground outside.
+ */
+function cutsUnderCover(floors: readonly OpenFloor[]): TerrainOverFloorCut[] {
+  let kept = union(floors.map(({ cover }) => cover))
+  if (kept.length === 0)
+    return floors.flatMap(({ slabId, floorY, rings }) =>
+      rings.map((ring) => ({ slabId, ring, floorY })),
+    )
+  const openOf = (floor: OpenFloor, bridges: MultiPolygon) =>
+    difference(union(floor.rings), union([floor.cover, bridges]))
+  const bridges = union(floors.map((floor) => openOf(floor, []))).flatMap(({ outer, holes }) => {
+    const past = Math.max(...outer.map(([x]) => x)) + 1
+    return holes.map((hole): MultiPolygon[number] => {
+      const [x, z] = hole.reduce((east, point) => (point[0] > east[0] ? point : east))
+      const half = COVER_BRIDGE_WIDTH / 2
+      return {
+        outer: [
+          [x - half, z - half],
+          [past, z - half],
+          [past, z + half],
+          [x - half, z + half],
+        ],
+        holes: [],
+      }
+    })
+  })
+  kept = union([kept, ...bridges])
+  const meetsRoof = (x: number, z: number) => distanceToBoundary(kept, [x, z]) <= ON_COVER_EDGE
+  return floors.flatMap((floor) =>
+    openOf(floor, bridges)
+      .filter((piece) => area([piece]) >= MIN_CUT_AREA)
+      .map(({ outer }) => ({ slabId: floor.slabId, ring: outer, floorY: floor.floorY, meetsRoof })),
+  )
+}
+
+/**
+ * Every terrain-over-floor cut ring paired with the slab's world top elevation (`floorY`). Where the
+ * ground passes over the storey's roof as well ({@link earthOverStorey}) it is a hill over the house,
+ * not a sheet in its rooms, and stays whole. Empty on a site with no terrain.
+ */
 export function terrainOverFloorCuts(nodes: Record<AnyNodeId, AnyNode>): TerrainOverFloorCut[] {
   const hit = overFloorCutsMemo.get(nodes)
   if (hit) return hit
   const elevations = getLevelElevations(nodes)
-  const cuts: TerrainOverFloorCut[] = []
+  const byBuilding = new Map<string | null, OpenFloor[]>()
   for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
     if (level.visible === false) continue
     const field = terrainFieldOverLevel(nodes, level)
@@ -203,15 +273,22 @@ export function terrainOverFloorCuts(nodes: Record<AnyNodeId, AnyNode>): Terrain
     const buildingId = elevations.get(level.id)?.buildingId
     const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
     const placed = building?.type === 'building' ? building : null
+    const floors = byBuilding.get(buildingId ?? null) ?? []
+    byBuilding.set(buildingId ?? null, floors)
     for (const slab of levelSlabs(nodes, level)) {
       if (slab.recessed === true || isSiteFlatwork(slab)) continue
       if (slab.visible === false) continue
       const plate = slab.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z))
       const floorY = plane + slab.elevation
-      for (const ring of groundOverPart(plate, field, floorY + OVER_FLOOR_EPSILON))
-        if (ring.length >= 3) cuts.push({ slabId: slab.id, ring, floorY })
+      const rings = groundOverPart(plate, field, floorY + OVER_FLOOR_EPSILON).filter(
+        (ring) => ring.length >= 3,
+      )
+      if (rings.length === 0) continue
+      const cover = earthOverStorey(nodes, level.id, field)
+      floors.push({ slabId: slab.id, floorY, rings, cover })
     }
   }
+  const cuts = [...byBuilding.values()].flatMap(cutsUnderCover)
   overFloorCutsMemo.set(nodes, cuts)
   return cuts
 }
@@ -233,6 +310,46 @@ export function terrainOverFloors(nodes: Record<AnyNodeId, AnyNode>): Point2D[][
     .map((polygon) => polygon.outer)
   overFloorsMemo.set(nodes, rings)
   return rings
+}
+
+/**
+ * World-space rings of intentional floor/shaft openings (explicit `floor-opening` nodes drawn on
+ * the floor and non-recessed slab holes) on the shown below-grade level, or on all visible
+ * below-grade levels when `shownLevelId` is omitted. Subtracted from the ground pit's dark floor
+ * quad so shafts and deep recessed bays (e.g. multi-level pits below a basement) stay open to view.
+ */
+export function groundPitOpeningRings(
+  nodes: Record<AnyNodeId, AnyNode>,
+  shownLevelId?: string | null,
+): Point2D[][] {
+  const elevations = getLevelElevations(nodes)
+  const rings: Point2D[][] = []
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    if (level.visible === false) continue
+    if (shownLevelId && level.id !== shownLevelId) continue
+    if (levelGradeStanding(nodes, level.id) === 'at-grade') continue
+    const buildingId = elevations.get(level.id)?.buildingId
+    const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
+    const placed = building?.type === 'building' ? building : null
+    for (const childId of level.children) {
+      const child = nodes[childId as AnyNodeId]
+      if (!child || child.visible === false) continue
+      if (
+        child.type === 'floor-opening' &&
+        child.drawnOn !== 'ceiling' &&
+        child.polygon.length >= 3
+      ) {
+        rings.push(child.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z)))
+      } else if (isNativeSlab(child) && child.recessed !== true && !isSiteFlatwork(child)) {
+        for (const hole of child.holes ?? []) {
+          if (hole.length >= 3) {
+            rings.push(hole.map(([x, z]) => levelLocalToWorldXZ(placed, x, z)))
+          }
+        }
+      }
+    }
+  }
+  return unionPolygons(rings)
 }
 
 /**

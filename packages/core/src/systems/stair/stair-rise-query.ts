@@ -1,4 +1,6 @@
 import { containsPoint } from '../../lib/polygon-boolean'
+import { storedRoomFloorElevation } from '../../lib/room-floor-elevation'
+import { isDrapedSurface, slabTerrainHeightAt } from '../../lib/slab-terrain'
 import { levelById, queryNodes, roomsOf } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, SlabNode, StairNode } from '../../schema'
 import { isNativeSlab, isNativeStair, nativeRecord } from '../../schema/element-base-kinds'
@@ -41,13 +43,24 @@ export function resolveStairTotalRise(
   // systems do (persisted `supportSlabId` honored, uncapped election
   // otherwise) keeps base + rise landing precisely on the destination surface.
   const baseElevation = baseElevationFor(stair, nodes, level?.id ?? null)
+  const arrivalPoint = (): [number, number] => {
+    const opening = stairArrivalOpening(stair, nodes)
+    return opening.length
+      ? [
+          opening.reduce((sum, vertex) => sum + vertex[0], 0) / opening.length,
+          opening.reduce((sum, vertex) => sum + vertex[1], 0) / opening.length,
+        ]
+      : [stair.position[0], stair.position[2]]
+  }
 
   if (stair.deckSlabId) {
-    // The deck's `elevation` IS its walking surface (level-local). A stale
+    // Sample the deck's walking surface at the arrival, not the stair's base. A stale
     // reference (deck gone) falls through to the level-derived rise.
     const deck = nodes[stair.deckSlabId]
-    if (isNativeSlab(deck))
-      return (deck.elevation ?? 0.05) + (stair.top?.offset ?? 0) - baseElevation
+    if (isNativeSlab(deck)) {
+      const [x, z] = isDrapedSurface(deck) ? arrivalPoint() : stair.position
+      return slabTerrainHeightAt(deck, nodes, x, z) + (stair.top?.offset ?? 0) - baseElevation
+    }
   }
 
   if (!level) return DEFAULT_LEVEL_HEIGHT
@@ -65,13 +78,7 @@ export function resolveStairTotalRise(
       : findLevelAboveId(level.id, elevations)
   if (!destinationId)
     return getLevelFloorToFloorHeight(level.id, nodes as Record<AnyNodeId, AnyNode>) - baseElevation
-  const opening = stairArrivalOpening(stair, nodes)
-  const point: [number, number] = opening.length
-    ? [
-        opening.reduce((sum, vertex) => sum + vertex[0], 0) / opening.length,
-        opening.reduce((sum, vertex) => sum + vertex[1], 0) / opening.length,
-      ]
-    : [stair.position[0], stair.position[2]]
+  const point = arrivalPoint()
   const covers = (polygon: [number, number][], holes: [number, number][][]) =>
     containsPoint([{ outer: polygon, holes }], point)
   const room = roomsOf(nodes, destinationId).find(
@@ -89,7 +96,7 @@ export function resolveStairTotalRise(
       (node) =>
         node.parentId === destinationId && node.plateRole === 'base' && covers(node.polygon, []),
     )
-  const top = room?.floor?.elevation ?? plate?.elevation ?? 0
+  const top = (room && storedRoomFloorElevation(nodes, room.id)) ?? plate?.elevation ?? 0
   return (
     elevations.get(destinationId)!.baseY -
     elevations.get(level.id)!.baseY +

@@ -17,7 +17,7 @@ const lowestHeight = new WeakMap<TerrainField, number>()
  */
 export function lowestGroundY(nodes: Nodes): number {
   const site = queryNodes(nodes, { type: 'site' })[0]
-  const field = site?.type === 'site' ? terrainFieldOf(site) : null
+  const field = site?.type === 'site' ? terrainFieldOf(site, nodes) : null
   if (!field) return FLAT_GROUND_Y
   let lowest = lowestHeight.get(field)
   if (lowest === undefined) {

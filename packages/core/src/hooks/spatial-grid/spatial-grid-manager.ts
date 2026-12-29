@@ -1,3 +1,4 @@
+import { drapedSlabRayHit, insideSlab } from '../../lib/draped-slab-ray'
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { selectSlabSupportForItem, slabSupportsItemFootprint } from '../../lib/item-slab-support'
 import { resolveLevelId as resolveNodeLevelId } from '../../lib/node-ancestry'
@@ -10,6 +11,8 @@ import {
   scopeSlabPolygonContext,
   slabUsesRenderedPolygon,
 } from '../../lib/slab-polygon'
+import { isDrapedSurface, slabTerrainFrameOf, slabTerrainHeightAt } from '../../lib/slab-terrain'
+import { persistedTerrainFieldOf, terrainFieldOf } from '../../lib/terrain-source'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { floorPlacedCollides } from '../../registry'
 import { capabilityOf, getRegistryVersion } from '../../registry/registry'
@@ -190,7 +193,7 @@ export type ItemSlabSupport = {
 
 export type PointedSupportSurface = ItemSlabSupport & {
   /**
-   * Level-local XZ where the ray meets the pointed surface's plane, or
+   * Level-local XZ where the ray meets the pointed surface, or
    * null when the ray never reaches it (grazing / aimed above the base).
    * This is the plan point the pointer actually indicates: unlike a grid
    * event-plane hit — whose XZ shifts with whatever height the event
@@ -333,6 +336,21 @@ export class SpatialGridManager {
       else if (next) this.handleNodeUpdated(next, levelIdOf(next, after))
     }
     return true
+  }
+
+  /** The ground its slabs drape over: with the stroke in progress only where the source shows one. */
+  private siteFieldReader() {
+    return this.source.terrain() === undefined ? persistedTerrainFieldOf : terrainFieldOf
+  }
+
+  private slabElevationAt(slab: SlabNode, anchor: readonly [number, number]): number {
+    return slabTerrainHeightAt(
+      slab,
+      this.source.nodes(),
+      anchor[0],
+      anchor[1],
+      this.siteFieldReader(),
+    )
   }
 
   private getFloorGrid(levelId: string): SpatialGrid {
@@ -918,10 +936,13 @@ export class SpatialGridManager {
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return 0
 
-    let maxElevation = 0
+    let maxElevation: number | undefined
     for (const stored of slabMap.values()) {
       const slab = this.effectiveSlabRecord(stored)
-      if (slab.polygon.length >= 3 && pointInPolygon(x, z, slab.polygon)) {
+      const polygon = isDrapedSurface(slab)
+        ? this.getRenderedSlabPolygon(levelId, slab)
+        : slab.polygon
+      if (polygon.length >= 3 && pointInPolygon(x, z, polygon)) {
         // Check if point is in any hole
         let inHole = false
         const holes = slab.holes || []
@@ -933,14 +954,17 @@ export class SpatialGridManager {
         }
 
         if (!inHole) {
-          const elevation = slab.elevation ?? 0.05
-          if (elevation > maxElevation) {
+          const sampled = this.slabElevationAt(slab, [x, z])
+          // Legacy flat queries retain their zero floor; draped tops can sit
+          // below the level origin after the site/building frame conversion.
+          const elevation = isDrapedSurface(slab) ? sampled : Math.max(0, sampled)
+          if (maxElevation === undefined || elevation > maxElevation) {
             maxElevation = elevation
           }
         }
       }
     }
-    return maxElevation
+    return maxElevation ?? 0
   }
 
   /**
@@ -965,6 +989,9 @@ export class SpatialGridManager {
    * applies). Returns `{ elevation: 0, slabId: null }` when nothing
    * overlaps.
    *
+   * Heights use the node's anchor XZ, not footprint extrema. Composite callers
+   * pass the same `anchor` for each footprint so their parts stay rigid.
+   *
    * `maxElevation` is the pointer-decided cap: when set, only slabs whose
    * walking surface sits at or below `maxElevation +
    * SUPPORT_ELEVATION_EPSILON` may win — a deck hanging above the surface
@@ -976,6 +1003,7 @@ export class SpatialGridManager {
     dimensions: [number, number, number],
     rotation: [number, number, number],
     maxElevation?: number | null,
+    anchor: readonly [number, number] = [position[0], position[2]],
   ): ItemSlabSupport {
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return { elevation: 0, slabId: null }
@@ -987,22 +1015,22 @@ export class SpatialGridManager {
       ),
       { position, dimensions, rotation },
       (slab) => this.getRenderedSlabPolygon(levelId, slab),
-      { maxElevation },
+      { maxElevation, elevationOf: (slab) => this.slabElevationAt(slab, anchor) },
     )
     return winner
-      ? { elevation: winner.elevation ?? 0.05, slabId: winner.id }
+      ? { elevation: this.slabElevationAt(winner, anchor), slabId: winner.id }
       : { elevation: 0, slabId: null }
   }
 
   /**
    * The walking surface the pointer actually points at: the nearest slab
-   * plane the ray crosses INSIDE that slab's rendered polygon (hole veto
+   * surface the ray crosses INSIDE that slab's rendered polygon (hole veto
    * applies), or the level base (`elevation: 0, slabId: null`) when it
    * crosses none. Ray origin/direction are level-local. Deliberately a
    * point test, not a footprint test — it answers "which surface is under
    * the cursor", which then caps the footprint election so a deck hanging
    * above the aimed-at floor never lifts the placement. `point` is the
-   * ray's crossing of that surface's plane — the stable plan point
+   * ray's crossing of that surface — the stable plan point
    * callers should elect/preview at (see {@link PointedSupportSurface}).
    */
   getPointedSupportSurface(
@@ -1013,29 +1041,28 @@ export class SpatialGridManager {
     const slabMap = this.slabsByLevel.get(levelId)
     const [ox, oy, oz] = rayOrigin
     const [dx, dy, dz] = rayDirection
-    if (Math.abs(dy) < 1e-9) return { elevation: 0, slabId: null, point: null }
-
     let best: { t: number; elevation: number; slabId: string } | null = null
     if (slabMap) {
       for (const stored of slabMap.values()) {
         const slab = this.effectiveSlabRecord(stored)
         if (slab.polygon.length < 3) continue
+        const rendered = this.getRenderedSlabPolygon(levelId, slab)
+        if (rendered.length < 3) continue
+        if (isDrapedSurface(slab)) {
+          const frame = slabTerrainFrameOf(slab, this.source.nodes(), this.siteFieldReader())
+          if (!frame) continue
+          const hit = drapedSlabRayHit(slab, frame, rendered, rayOrigin, rayDirection)
+          if (hit && (!best || hit.t < best.t)) best = { ...hit, slabId: slab.id }
+          continue
+        }
+        if (Math.abs(dy) < 1e-9) continue
         const elevation = slab.elevation ?? 0.05
         const t = (elevation - oy) / dy
         if (t <= 0) continue
         if (best && t >= best.t) continue
         const x = ox + dx * t
         const z = oz + dz * t
-        const rendered = this.getRenderedSlabPolygon(levelId, slab)
-        if (rendered.length < 3 || !pointInPolygon(x, z, rendered)) continue
-        let inHole = false
-        for (const hole of slab.holes || []) {
-          if (hole.length >= 3 && pointInPolygon(x, z, hole)) {
-            inHole = true
-            break
-          }
-        }
-        if (inHole) continue
+        if (!insideSlab(x, z, rendered, slab)) continue
         best = { t, elevation, slabId: slab.id }
       }
     }
@@ -1046,7 +1073,7 @@ export class SpatialGridManager {
         point: [ox + dx * best.t, oz + dz * best.t],
       }
     }
-    const tBase = -oy / dy
+    const tBase = Math.abs(dy) < 1e-9 ? -1 : -oy / dy
     return {
       elevation: 0,
       slabId: null,
@@ -1065,6 +1092,7 @@ export class SpatialGridManager {
     position: [number, number, number],
     dimensions: [number, number, number],
     rotation: [number, number, number],
+    anchor: readonly [number, number] = [position[0], position[2]],
   ): SlabSupportCandidate[] {
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return []
@@ -1077,7 +1105,7 @@ export class SpatialGridManager {
     )) {
       const slab = this.effectiveSlabRecord(stored)
       if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) continue
-      candidates.push({ slabId: slab.id, elevation: slab.elevation ?? 0.05 })
+      candidates.push({ slabId: slab.id, elevation: this.slabElevationAt(slab, anchor) })
     }
     candidates.sort(
       (a, b) =>
@@ -1100,12 +1128,13 @@ export class SpatialGridManager {
     position: [number, number, number],
     dimensions: [number, number, number],
     rotation: [number, number, number],
+    anchor: readonly [number, number] = [position[0], position[2]],
   ): number | null {
     const stored = this.slabsByLevel.get(levelId)?.get(slabId)
     if (!stored) return null
     const slab = this.effectiveSlabRecord(stored)
     if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) return null
-    return slab.elevation ?? 0.05
+    return this.slabElevationAt(slab, anchor)
   }
 
   /**

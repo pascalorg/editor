@@ -148,7 +148,7 @@ export function resolveAutomaticDownspoutLength(
   const worldPoint = rotateAndTranslate(levelPoint, building?.position, buildingRotation)
 
   const site = queryNodes(nodes, { type: 'site' })[0] as SiteNode | undefined
-  const terrain = persistedTerrainFieldOf(site)
+  const terrain = persistedTerrainFieldOf(site, nodes)
   const groundY = terrain ? heightAt(terrain, worldPoint[0], worldPoint[1]) : FLAT_GROUND_Y
   const levelBaseY = level ? (getLevelElevations(nodes).get(level.id)?.baseY ?? 0) : 0
   const outletWorldY =

@@ -141,6 +141,7 @@ export const HELD_ELEMENT_CLASSES = [
   'duct-segment',
   'pipe-fitting',
   'pipe-segment',
+  'ramp',
   'roof',
   'slab',
   'stair',

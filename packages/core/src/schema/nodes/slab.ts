@@ -34,6 +34,12 @@ export const LegacySlabNode = BaseNode.extend({
   holes: z.array(z.array(z.tuple([z.number(), z.number()]))).default([]),
   holeMetadata: z.array(SurfaceHoleMetadata).default([]),
   elevation: z.number().default(DEFAULT_SLAB_ELEVATION), // Walking surface (slab top), meters above the level plane
+  terrainMode: z
+    .enum(['flat', 'draped'])
+    .optional()
+    .describe(
+      'Manual outdoor surfaces only: draped follows Site terrain with elevation as clearance; absent or flat keeps the authored plane.',
+    ),
   floorHeight: z
     .number()
     .finite()

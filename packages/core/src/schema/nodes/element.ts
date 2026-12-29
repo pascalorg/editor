@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { type Recipe, RecipeSchema } from '../../procedural-items/recipe'
 import { Assembly } from '../assembly'
-import { BaseNode, nodeType, objectId } from '../base'
+import { BaseNode, generateId, nodeType, objectId } from '../base'
 import { CommonProperties, NativeShapeSource } from '../construction-properties'
 import { CutShape } from '../cut'
 import {
@@ -354,7 +354,10 @@ export function checkElementInvariants(
     })
 }
 export const ElementNode = BaseNode.extend({
-  id: objectId('element'),
+  // A ramp keeps the id it had while its class was a kind of its own.
+  id: z
+    .templateLiteral([z.enum(['element_', 'ramp_']), z.string()])
+    .default(() => generateId('element')),
   type: nodeType('element'),
   bimClass: HeldOrProxyClass,
   ...ElementBaseShape,

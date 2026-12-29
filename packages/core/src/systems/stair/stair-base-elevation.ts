@@ -6,6 +6,7 @@ import {
   prepareSlabPolygonContext,
   scopeSlabPolygonContext,
 } from '../../lib/slab-polygon'
+import { slabTerrainHeightAt } from '../../lib/slab-terrain'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import { levelById, queryNodes, queryWalls } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode } from '../../schema'
@@ -41,8 +42,10 @@ export function stairBaseElevation(
     const position = footprint.position ?? stair.position
     return slabSupportsItemFootprint(slab, { ...footprint, position }, polygonOf(slab))
   }
-  const elevation = (slab: SlabNode) =>
-    Number.isFinite(slab.elevation ?? 0.05) ? (slab.elevation ?? 0.05) : 0
+  const elevation = (slab: SlabNode) => {
+    const sampled = slabTerrainHeightAt(slab, nodes, stair.position[0], stair.position[2])
+    return Number.isFinite(sampled) ? sampled : 0
+  }
   const host = slabs.find((slab) => slab.id === stair.supportSlabId)
   if (host && footprints.some((footprint) => supports(host, footprint)))
     return stair.position[1] + elevation(host)

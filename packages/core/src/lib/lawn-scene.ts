@@ -2,7 +2,9 @@ import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { hasNativeTrait } from '../schema/element-base-kinds'
 import type { LawnNode } from '../schema/nodes/lawn'
+import { terrainOverFloors } from './below-grade-footprints'
 import { footprintOutline, levelFootprintLoops } from './building-footprint'
+import { earthOverStorey } from './earth-cover'
 import { groundLevelOf } from './ground-level'
 import { resolveGroundSlab } from './ground-read'
 import { plantingAreaOutline, plantingOrganicOutline } from './planting-outline'
@@ -15,6 +17,7 @@ import {
   union,
 } from './polygon-boolean'
 import { isSiteFlatwork } from './site-flatwork'
+import { persistedTerrainFieldOf } from './terrain-source-persisted'
 import { levelLocalToWorldXZ } from './terrain-support-query'
 
 export type LawnExclusion = {
@@ -25,12 +28,24 @@ export type LawnExclusion = {
 type Obstacle = { id: string; category: LawnExclusion['category']; polygons: MultiPolygon }
 type Nodes = Readonly<Record<string, AnyNode>>
 
+/** A house in the hill keeps the lawn off only where it stands out of the ground, or opens it. */
+function lawnOverBuilding(siteId: string, groundLevelId: string, nodes: Nodes): MultiPolygon {
+  const site = nodes[siteId]
+  const field = site?.type === 'site' ? persistedTerrainFieldOf(site, nodes) : null
+  const cover = earthOverStorey(nodes, groundLevelId, field)
+  if (cover.length === 0) return cover
+  return difference(cover, union(terrainOverFloors(nodes as Record<AnyNodeId, AnyNode>)))
+}
+
 function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
   const obstacles: Obstacle[] = []
   for (const building of queryNodes(nodes, { type: 'building', parentId: siteId })) {
     if (building.type !== 'building') continue
     const ground = groundLevelOf(nodes as Record<AnyNodeId, AnyNode>, building.id)?.level
     if (!ground) continue
+    const turfed = lawnOverBuilding(siteId, ground.id, nodes)
+    const standing = (polygons: MultiPolygon) =>
+      turfed.length > 0 ? difference(polygons, turfed) : polygons
     const walls = queryWalls(nodes, ground.id)
     const loops = levelFootprintLoops(
       nodes,
@@ -58,7 +73,7 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
     obstacles.push({
       id: building.id,
       category: 'building',
-      polygons: union([...shells, ...bands]),
+      polygons: standing(union([...shells, ...bands])),
     })
     for (const slab of slabs) {
       if (!hasNativeTrait(slab, 'polygon') || slab.polygon.length < 3) continue
@@ -66,15 +81,16 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
       if (!paving && isSiteFlatwork(slab)) continue
       const surface = resolveGroundSlab(slab, nodes)
       const toSite = ([x, z]: [number, number]) => levelLocalToWorldXZ(building, x, z)
+      const plate: MultiPolygon = [
+        {
+          outer: surface.polygon.map(toSite),
+          holes: surface.holes.map((hole) => hole.map(toSite)),
+        },
+      ]
       obstacles.push({
         id: paving ? slab.id : building.id,
         category: paving ? 'paving' : 'building',
-        polygons: [
-          {
-            outer: surface.polygon.map(toSite),
-            holes: surface.holes.map((hole) => hole.map(toSite)),
-          },
-        ],
+        polygons: paving ? plate : standing(plate),
       })
     }
   }

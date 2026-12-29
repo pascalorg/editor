@@ -25,6 +25,9 @@ type Nodes = Readonly<Record<string, AnyNode>>
 type Ring = [number, number][]
 type ItemCutter = NonNullable<NonNullable<ItemNode['source']>['manifest']['cutters']>[number]
 
+/** What shapes a Site's ground besides its own field: a rock stands on all of it. */
+const TERRAIN_PART_TYPES = ['terrain-tile', 'terrain-break', 'ramp'] as const
+
 /** The node as a gesture shows it now, for what others are built from: builders read only what they are given. */
 export function getEffectiveCutterNode(node: AnyNode): AnyNode {
   if (node.type === 'rock') return effectiveRock(node)
@@ -45,7 +48,8 @@ export function getEffectiveCutterNode(node: AnyNode): AnyNode {
 
 /**
  * What a slab needs from its Site: the building's storey construction for its height, the
- * Site's terrain, and its rocks. Rocks cut slabs instead of climbing them.
+ * Site's terrain with its tiles, breaks and ramps, and its rocks. Rocks cut slabs instead of
+ * climbing them.
  */
 function rockNeighbourhood(surface: Surface, context: GeometryContext): Record<string, AnyNode> {
   if (!isNativeSlab(surface)) return {}
@@ -56,7 +60,8 @@ function rockNeighbourhood(surface: Surface, context: GeometryContext): Record<s
   const children = (ids: readonly string[]) =>
     ids.map(resolve).filter((node): node is AnyNode => !!node)
   const byId = (nodes: AnyNode[]) => Object.fromEntries(nodes.map((node) => [node.id, node]))
-  const rocks = rocksOf(site.id, byId(children(site.children)))
+  const siteChildren = byId(children(site.children))
+  const rocks = rocksOf(site.id, siteChildren)
   if (!rocks.length) return {}
   const levels = queryNodes<LevelNode>(byId(children(building.children)), { type: 'level' })
   // Upper storeys inherit the construction lifts of the storeys below.
@@ -64,7 +69,8 @@ function rockNeighbourhood(surface: Surface, context: GeometryContext): Record<s
   const zones = construction.flatMap((node) =>
     isNativeSlab(node) ? children(node.zoneIds ?? []) : [],
   )
-  return byId([building, site, ...levels, ...construction, ...zones, ...rocks])
+  const terrainParts = queryNodes(siteChildren, { type: TERRAIN_PART_TYPES })
+  return byId([building, site, ...levels, ...construction, ...zones, ...terrainParts, ...rocks])
 }
 
 /** Only the host's neighbourhood is needed, as the context shows it. */

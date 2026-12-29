@@ -39,6 +39,7 @@ import {
 import { floorRoomFaces } from './floor-room-faces'
 import { getOpeningFloorTarget, wallSupportForNodes } from './opening-floor-datum'
 import { area, intersection } from './polygon-boolean'
+import { roomFloorElevationOffset, storedRoomFloorElevation } from './room-floor-elevation'
 import {
   checkRoomFloor,
   getRoomBaseElevation,
@@ -296,11 +297,29 @@ export function expandFloorIntentChanges(
     deleted,
   )
   const result = constructionUpdates.map((update) => ({ ...update }))
-  for (const update of constructionUpdates) {
-    const move = basePlateMove(nodes, update)
-    if (!move) continue
-    const { plate, delta } = move
-    if (!delta) continue
+  const plateUpdates = constructionUpdates.filter(({ id }) => {
+    const plate = nodes[id]
+    return hasNativeTrait(plate, 'polygon') && plate.plateRole === 'base'
+  })
+  if (!plateUpdates.length) return result
+  const constructed = { ...nodes }
+  for (const { id, data } of plateUpdates) {
+    const plate = nodes[id] as SlabNode
+    const next = { ...plate, ...data } as SlabNode
+    constructed[id] = {
+      ...next,
+      elevation:
+        (data as Partial<SlabNode>).elevation ??
+        next.floorHeight ??
+        automaticFloorHeight(nodes, next),
+    }
+  }
+  for (const { id } of plateUpdates) {
+    const plate = nodes[id] as SlabNode
+    const move = plateUpdates
+      .filter((update) => update.id === id)
+      .map((update) => basePlateMove(nodes, update))
+      .find((each) => each?.delta)
     for (const zone of Object.values(nodes)) {
       if (
         zone.type !== 'zone' ||
@@ -318,13 +337,16 @@ export function expandFloorIntentChanges(
       if (data.floor && Object.hasOwn(data.floor, 'elevation')) continue
       const floor = data.floor ?? zone.floor
       if (floor?.elevation === undefined) continue
-      const translated = {
-        id: zone.id,
-        data: {
-          ...data,
-          floor: { ...floor, elevation: roundFloorElevation(floor.elevation + delta) },
-        },
-      }
+      // Authoring or clearing a floor height also changes what a stored step is measured from.
+      const datum =
+        roomFloorElevationOffset(nodes, zone.id) - roomFloorElevationOffset(constructed, zone.id)
+      if (!move?.delta && !datum) continue
+      const delta = datum
+        ? (constructed[id] as SlabNode).elevation - (plate.floorHeight ?? plate.elevation)
+        : move!.delta
+      const elevation = roundFloorElevation(floor.elevation + delta + datum)
+      if (datum && elevation === floor.elevation) continue
+      const translated = { id: zone.id, data: { ...data, floor: { ...floor, elevation } } }
       if (index >= 0) result[index] = translated
       else result.push(translated)
     }
@@ -664,12 +686,13 @@ export function floorIntentConflicts(
     const zone = drafted[id] as ZoneNode
     if (zone.floor?.support === 'open' || zone.spaceRole !== 'room' || zone.hasFloor === false)
       return []
-    const elevation = zone.floor?.elevation ?? getRoomBaseElevation(drafted, zone.id)
+    const elevation =
+      storedRoomFloorElevation(drafted, zone.id) ?? getRoomBaseElevation(drafted, zone.id)
     const check = checkRoomFloor(drafted, id, elevation)
     const previous = nodes[id]
     const oldElevation =
       previous?.type === 'zone'
-        ? (previous.floor?.elevation ?? getRoomBaseElevation(nodes, id))
+        ? (storedRoomFloorElevation(nodes, id) ?? getRoomBaseElevation(nodes, id))
         : elevation
     const before = previous?.type === 'zone' ? checkRoomFloor(nodes, id, oldElevation) : undefined
     return check.conflicts.filter(

@@ -143,7 +143,7 @@ function holesOf(rocks: readonly RockNode[], slab: SlabNode, nodes: Nodes, chain
   if (!reaching.length) return []
   const top = slabTopY(slab, nodes, chain)
   // Only terrain supports the rock: climbing this slab would erase the intended cut.
-  const terrain = persistedTerrainFieldOf(chain.site)
+  const terrain = persistedTerrainFieldOf(chain.site, nodes)
   return reaching.flatMap((rock): Ring[] => {
     const { footY, topY } = rockSpan(rock, terrain, FLAT_GROUND_Y)
     if (top < footY || top > topY) return []

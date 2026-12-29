@@ -1,3 +1,8 @@
+import { setTerrainSceneSource } from './lib/terrain-source'
+import terrainScene from './store/use-scene'
+
+setTerrainSceneSource(() => terrainScene.getState().nodes)
+
 export type {
   PointAskPin,
   PointAskStatus,
@@ -262,6 +267,7 @@ export {
   GROUND_PIT_FLOOR_DROP,
   GROUND_PIT_PLATE_CLEARANCE,
   groundPitFloorY,
+  groundPitOpeningRings,
   type TerrainOverFloorCut,
   terrainOverFloorCuts,
   terrainOverFloors,
@@ -559,7 +565,7 @@ export {
   nearestPointIn,
   resettledPosition,
 } from './lib/geometry-surfaces'
-export { type LevelGradeStanding, levelGradeStanding } from './lib/grade-standing'
+export { groundCovers, type LevelGradeStanding, levelGradeStanding } from './lib/grade-standing'
 export { type GroundLevel, groundLevelOf, levelUnderNamedGround } from './lib/ground-level'
 export {
   FLAT_GROUND,
@@ -913,6 +919,28 @@ export {
 } from './lib/porch-framing'
 export { type PorchPartMetadata, porchPartOf } from './lib/porch-framing-sync'
 export { publishVisualLods } from './lib/publish-visual-lods'
+export {
+  type RampPoint,
+  type RampStation,
+  rampBounds,
+  rampCentrelineMaximumSlopePercent,
+  rampDefaultTransitionLength,
+  rampHeightAt,
+  rampLength,
+  rampMaximumSlopePercent,
+  rampOffsetPoint,
+  rampProjectPoint,
+  rampStations,
+  rampStepForSag,
+} from './lib/ramp'
+export {
+  type RampFacts,
+  type RampTargetMatch,
+  type RampTransitionFacts,
+  type RampWarning,
+  rampFacts,
+} from './lib/ramp-facts'
+export { planRampCreation, planRampEdit, planRampTerrain } from './lib/ramp-terrain'
 export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'
 export { rockHolesIn, rockSlabHoles, rocksOf } from './lib/rock-cuts'
@@ -1120,6 +1148,12 @@ export {
   snapSlabEdgeToWallBand,
 } from './lib/slab-polygon'
 export {
+  isDrapedSurface,
+  type SlabTerrainFrame,
+  slabTerrainFrameOf,
+  slabTerrainHeightAt,
+} from './lib/slab-terrain'
+export {
   deriveSlotId,
   isSlotMaterialName,
   SLOT_MATERIAL_PREFIX,
@@ -1159,6 +1193,29 @@ export {
 export { objectsOnSurfaces } from './lib/surface-owners'
 export { paintRegions } from './lib/surface-paint'
 export {
+  TERRAIN_CONTEXT_HEIGHT,
+  TERRAIN_CONTINUATION_DISTANCE,
+  terrainBaseIdentityOf,
+  terrainContextHeightOf,
+  terrainPreviewField,
+} from './lib/terrain-authority'
+export { terrainBreaksOf } from './lib/terrain-break-query'
+export { validateTerrainBreakRelations } from './lib/terrain-break-validation'
+export {
+  boxCrossesTerrainBreak,
+  evaluateNumericBreakSide,
+  openPolylineHalfPlane,
+  type TerrainBreakHeightValue,
+  type TerrainBreakSide,
+  terrainBreakFacts,
+  terrainBreakHeightAt,
+  terrainBreakIsClosed,
+  terrainBreakIsConvex,
+  terrainBreakIsStraightOpen,
+  terrainBreakSideAt,
+  validateTerrainBreak,
+} from './lib/terrain-breaks'
+export {
   advanceStroke,
   type BrushSettings,
   type BrushShape,
@@ -1166,6 +1223,7 @@ export {
   brushHeightAt,
   DEFAULT_BRUSH_SETTINGS,
   detachStrokeAnchor,
+  diffuseHeights,
   highestOver,
   MIN_BRUSH_RADIUS_IN_SPACINGS,
   maxCoverage,
@@ -1196,13 +1254,17 @@ export {
   heightAt,
   heightAtSample,
   isFlatOver,
+  isTiledGround,
   normalAt,
   quantize,
   sampleRangeOver,
   slopeAt,
+  storedHeightAt,
   surfaceHeightAt,
   type TerrainField,
 } from './lib/terrain-field'
+export { fieldExtentForSite } from './lib/terrain-field-extent'
+export { rampsGradingOf } from './lib/terrain-ramp-cut'
 export { raycastTerrain, type TerrainHit } from './lib/terrain-raycast'
 export {
   commitTerrainField,
@@ -1220,6 +1282,24 @@ export {
   terrainSupportLift,
 } from './lib/terrain-support'
 export { levelLocalToWorldXZ } from './lib/terrain-support-query'
+export { planTerrainTileChanges } from './lib/terrain-tile-changes'
+export {
+  planTerrainTileWrites,
+  type TerrainEditBounds,
+  type TerrainTileWrites,
+  terrainEditField,
+} from './lib/terrain-tile-write'
+export {
+  type TerrainNodes,
+  type TerrainSite,
+  terrainTilesOf,
+  tileFieldOf,
+} from './lib/terrain-tiles'
+export {
+  resolveSiteTerrainVersion,
+  type TerrainVersion,
+  terrainVersionOf,
+} from './lib/terrain-version'
 export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
