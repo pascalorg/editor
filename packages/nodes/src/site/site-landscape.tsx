@@ -16,6 +16,7 @@ import type { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/we
 import { useShallow } from 'zustand/react/shallow'
 import { CoastalWater } from './coastal-water'
 import { noopRaycast } from './ground-veil'
+import type { RoadCorridor } from './road-corridor'
 import { hasLandscape } from './shore-ground'
 import { SiteWater } from './site-water'
 import { buildSchematicSurroundings, buildSurroundingMassing } from './surrounding-massing'
@@ -32,13 +33,14 @@ export type SurroundApron = { geometry: BufferGeometry; material: Material }
 
 /**
  * The land round the lot, from its property line out to the horizon, for a site that says what
- * lies there (`hasLandscape`): it stands in for the flat horizon disc. `null` for every other site
+ * lies there (`hasLandscape`) or whose lot has a relief of its own: it stands in for the flat horizon disc. `null` for every other site
  * and while `shown` is false. It wears the lot's own ground, faded into `haze` far away.
  */
 export function useSurroundApron({
   site,
   polygon,
   field,
+  relief,
   shown,
   ground,
   haze,
@@ -46,12 +48,14 @@ export function useSurroundApron({
   site: SiteNode
   polygon: Polygon | undefined
   field: TerrainField | null
+  /** The lot's own ground stands off the datum, so the land goes on from its edge. */
+  relief: boolean
   shown: boolean
   ground: MeshLambertNodeMaterial | MeshStandardNodeMaterial
   haze: Haze | null
 }): SurroundApron | null {
   const { water, environment } = site
-  const wanted = shown && hasLandscape(site)
+  const wanted = shown && (relief || hasLandscape(site))
   const geometry = useMemo(
     () => (wanted ? buildTerrainSurroundGeometry(field, polygon, water, environment) : null),
     [wanted, field, polygon, water, environment],
@@ -93,6 +97,7 @@ export function SiteLandscape({
   solid,
   haze,
   mainWater,
+  roads,
 }: {
   site: SiteNode
   polygon: Polygon
@@ -104,6 +109,8 @@ export function SiteLandscape({
   haze: Haze | undefined
   /** Whether `site.water` is drawn: not over a level wholly below grade, nor on a replaced ground. */
   mainWater: boolean
+  /** The streets round the lot, which the distant city leaves clear. */
+  roads?: readonly RoadCorridor[]
 }) {
   const water = mainWater ? site.water : undefined
   const sheet = { daylight, fadeBounds, field, fogRadiance: haze, polygon, solid }
@@ -139,7 +146,9 @@ export function SiteLandscape({
         <SiteWater key={body.id} {...sheet} water={body} />
       ))}
       {buildings && <ContextBuildings buildings={buildings} solid={solid} />}
-      {buildings && apron && <DistantCity field={field} polygon={polygon} site={site} />}
+      {buildings && apron && (
+        <DistantCity field={field} polygon={polygon} roads={roads} site={site} />
+      )}
     </>
   )
 }
@@ -167,10 +176,12 @@ function DistantCity({
   site,
   polygon,
   field,
+  roads,
 }: {
   site: SiteNode
   polygon: Polygon
   field: TerrainField | null
+  roads?: readonly RoadCorridor[]
 }) {
   const { surroundingBuildings: buildings, water, environment } = site
   const shore = useMemo(() => resolveWaterShore(field, polygon, water), [field, polygon, water])
@@ -178,8 +189,12 @@ function DistantCity({
     useShallow((nodes) => resolveTerrainFocus(nodes, site, shore)),
   )
   const mesh = useMemo(
-    () => buildSchematicSurroundings(shore, buildings ?? [], water, environment, { focusCenter }),
-    [buildings, shore, water, environment, focusCenter],
+    () =>
+      buildSchematicSurroundings(shore, buildings ?? [], water, environment, {
+        focusCenter,
+        roadCorridors: roads,
+      }),
+    [buildings, shore, water, environment, focusCenter, roads],
   )
   useEffect(
     () => () => {

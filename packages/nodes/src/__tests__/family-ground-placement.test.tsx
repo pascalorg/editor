@@ -95,7 +95,7 @@ for (const transformed of [false, true])
             </>,
           )
           const event = (x: number, z: number) => {
-            const y = groundHeightAt(site, x, z)
+            const y = groundHeightAt(site, useScene.getState().nodes, x, z)
             if (route === 'plan')
               return {
                 position: world([x, 8, z]),
@@ -126,7 +126,7 @@ for (const transformed of [false, true])
           const checkSurface = async (x: number, z: number) => {
             const surface = getPlacementSurface()
             expect(surface).not.toBeNull()
-            const expected = world([x, groundHeightAt(site, x, z), z])
+            const expected = world([x, groundHeightAt(site, useScene.getState().nodes, x, z), z])
             expect(surface!.point.x).toBeCloseTo(expected[0], 5)
             expect(surface!.point.z).toBeCloseTo(expected[2], 5)
             expect(surface!.point.y).toBeCloseTo(expected[1], 5)
@@ -167,7 +167,10 @@ for (const transformed of [false, true])
               expect(point[0]).toBeCloseTo(x, 5)
               expect(point[2]).toBeCloseTo(z, 5)
               if (kind === 'planting' && x === 6)
-                expect(point[1]).toBeCloseTo(groundHeightAt(site, x, z), 5)
+                expect(point[1]).toBeCloseTo(
+                  groundHeightAt(site, useScene.getState().nodes, x, z),
+                  5,
+                )
               await checkSurface(x, z)
             } else {
               const placed = Object.values(useScene.getState().nodes)
@@ -242,7 +245,7 @@ for (const kind of ['tree', 'rock'] as const)
           const renderer = await mount(<PlacementFamilyTool />)
           const position: [number, number, number] = [
             2,
-            obstruction ? 6 : groundHeightAt(site, 2, 4),
+            obstruction ? 6 : groundHeightAt(site, useScene.getState().nodes, 2, 4),
             4,
           ]
           const dispatch = async (action: 'move' | 'click') => {
@@ -328,7 +331,9 @@ for (const terrain of [false, true])
     })
     useEditor.getState().setViewMode('3d')
     useEditor.getState().setSnappingMode('structural', 'grid')
-    const ground = { heightAt: (x: number, z: number) => groundHeightAt(site, x, z) }
+    const ground = {
+      heightAt: (x: number, z: number) => groundHeightAt(site, useScene.getState().nodes, x, z),
+    }
     const points: [number, number][] = []
     const preview = (hover: [number, number] | null) => (
       <>
@@ -512,7 +517,7 @@ for (const route of ['group', 'agent'] as const)
     const check = (delta: number) => {
       for (const [i, tree] of trees.entries()) {
         const x = tree.position[0] + (route === 'group' || i === 0 ? delta : 0)
-        const expected = new Vector3(x, groundHeightAt(site, x, 4), 4)
+        const expected = new Vector3(x, groundHeightAt(site, useScene.getState().nodes, x, 4), 4)
         const base = sceneRegistry.nodes
           .get(tree.id)!
           .getObjectByName('tree-near')!

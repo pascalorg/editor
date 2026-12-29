@@ -15,6 +15,7 @@ import {
   getRenderableSlabPolygon,
   intersection,
   isDeckSlab,
+  isDrapedSurface,
   isFloorPlate,
   isNativeSlab,
   type LevelNode,
@@ -37,6 +38,7 @@ import {
   type SlabNode,
   type SlabSlotId,
   slabPolygonContextFromGeometry,
+  slabTerrainFrameOf,
   surfaceHeightAt,
   terrainFieldOf,
   wallThroughCuts,
@@ -58,10 +60,47 @@ import {
 } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4 } from 'three'
 import { generateFenceSlotGeometries } from '../fence/geometry-parts'
+import { capturedNodes } from '../shared/site-context'
 import { creaseCrossings } from '../site/terrain-drape'
 import { buildDeckMeshParts } from './deck-parts'
 import { laterSlabCover, slabFinishVariant } from './finish-depth'
 import { clipPlateTerrainFill, splitPlateFaces, splitSlabFacesByFacing } from './surface-split'
+import { drapeSlabGeometry } from './terrain-draped'
+
+function drapedSlabFrame(node: SlabNode, ctx: GeometryContext | undefined) {
+  if (!isDrapedSurface(node) || !ctx) return null
+  const captured = capturedNodes(ctx)
+  if (captured) return slabTerrainFrameOf(node, captured)
+  if (ctx.sceneNodes) return slabTerrainFrameOf(node, ctx.sceneNodes, terrainFieldOf)
+  const nodes: Record<string, AnyNode> = {}
+  let ancestor = ctx.parent
+  while (ancestor && !nodes[ancestor.id]) {
+    nodes[ancestor.id] = ancestor
+    if ('children' in ancestor)
+      for (const id of ancestor.children) {
+        const child = ctx.resolve<AnyNode>(id as AnyNodeId)
+        if (!child) continue
+        if (
+          child.type === 'terrain-tile' ||
+          child.type === 'terrain-break' ||
+          child.type === 'ramp'
+        ) {
+          nodes[child.id] = child
+          continue
+        }
+        if (child.type !== 'level') continue
+        nodes[child.id] = child
+        for (const childId of child.children) {
+          const member = ctx.resolve<AnyNode>(childId as AnyNodeId)
+          if (member) nodes[member.id] = member
+        }
+      }
+    ancestor = ancestor.parentId
+      ? (ctx.resolve<AnyNode>(ancestor.parentId as AnyNodeId) ?? null)
+      : null
+  }
+  return slabTerrainFrameOf(node, nodes, terrainFieldOf)
+}
 
 export interface SlabGeometryDeps {
   throughCuts?: Array<Array<[number, number]>>
@@ -196,12 +235,15 @@ function terrainFillContext(ctx: GeometryContext | undefined, foundation: boolea
   if (building?.type !== 'building' || !building.parentId) return null
   const site = ctx.resolve<SiteNode>(building.parentId as AnyNodeId)
   if (site?.type !== 'site') return null
-  const field = terrainFieldOf(site)
 
   const nodes: Record<string, AnyNode> = {
     [site.id]: site,
     [building.id]: building,
     [level.id]: level as LevelNode,
+  }
+  for (const siteChildId of site.children ?? []) {
+    const siteChild = ctx.resolve<AnyNode>(siteChildId as AnyNodeId)
+    if (siteChild) nodes[siteChild.id] = siteChild
   }
   for (const childId of building.children) {
     const child = ctx.resolve<AnyNode>(childId as AnyNodeId)
@@ -212,7 +254,7 @@ function terrainFillContext(ctx: GeometryContext | undefined, foundation: boolea
   const baseWorldY = (building.position?.[1] ?? 0) + elevation.baseY
   if (Math.abs(baseWorldY) >= 1e-4 && !(foundation && level.level === 0)) return null
 
-  return { baseWorldY, building, field }
+  return { baseWorldY, building, field: terrainFieldOf(site, nodes) }
 }
 
 function buildSlabTerrainFillGeometry(
@@ -430,7 +472,9 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
     ctx?.levelBaseAt ??
     ((x: number, z: number) =>
       node.parentId ? levelBaseElevationAt(baseNodes, node.parentId, x, z) : 0)
+  const terrainFrame = drapedSlabFrame(node, ctx)
   const platform =
+    !terrainFrame &&
     isFloorPlate(node) &&
     node.support !== 'open' &&
     !node.plateRole &&
@@ -562,6 +606,11 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
       role: string,
       descriptor: MaterialSlotDescriptor,
     ) => {
+      if (terrainFrame) {
+        const source = geometry
+        geometry = drapeSlabGeometry(source, terrainFrame)
+        source.dispose()
+      }
       const step = parseFloorStepRole(role)
       const edgeOwner = /^edge:(.+)$/.exec(role)?.[1]
       const slotId = step ? 'riser' : edgeOwner ? 'edge' : role
@@ -644,6 +693,7 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
       (foundation || outdoor || (!node.plateRole && node.fillToTerrain)) &&
       !node.recessed &&
       !platform &&
+      !terrainFrame &&
       parts.length > 0
     ) {
       const terrainFill = buildSlabTerrainFillGeometry(

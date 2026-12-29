@@ -64,7 +64,8 @@ export const rockEditContribution: NodeEditContribution<typeof RockNode> = {
       node,
       'polygon',
       node.polygon,
-      rockSpan(node, terrainFieldOf(ground), ground ? FLAT_GROUND_Y : 0).footY + ROCK_EMBED,
+      rockSpan(node, terrainFieldOf(ground, scene?.nodes()), ground ? FLAT_GROUND_Y : 0).footY +
+        ROCK_EMBED,
     )
   },
   parametrics: rockParametrics,

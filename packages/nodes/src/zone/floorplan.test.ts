@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
+  type AnyNode,
+  BuildingNode,
   containsPoint,
   createFloorplanContextExtensions,
   type FloorplanGeometry,
   type GeometryContext,
+  LevelNode,
   readFloorplanGeometryMetadata,
+  SiteNode,
+  SlabNode,
   ZoneNode,
 } from '@pascal-app/core'
 import { buildZoneFloorplan } from './floorplan'
@@ -205,6 +210,93 @@ describe('buildZoneFloorplan floor lift chip', () => {
   test('a room at its footprint floor shows none', () => {
     expect(texts(room(0.05))[0]).toBe('Lounge')
     expect(texts(room())[0]).toBe('Lounge')
+  })
+})
+
+describe('buildZoneFloorplan floor lift chip on a hillside base', () => {
+  const room = (id: string, floor: Record<string, unknown>, rest: Partial<ZoneNode> = {}) =>
+    ZoneNode.parse({
+      id: `zone_${id}`,
+      name: 'Lounge',
+      parentId: 'level_hill',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 3],
+        [0, 3],
+      ],
+      spaceRole: 'room',
+      floor,
+      ...rest,
+    })
+  // The ground carries the base plate up to 1.65 m, as a hillside does.
+  const label = (
+    zone: ZoneNode,
+    terrainVersion: 1 | 2,
+    { host = zone, plate = {} }: { host?: ZoneNode; plate?: Partial<SlabNode> } = {},
+  ) => {
+    const rooms = host === zone ? [zone] : [host, zone]
+    const nodes = [
+      SiteNode.parse({ id: 'site_hill', terrainVersion, children: ['building_hill'] }),
+      BuildingNode.parse({
+        id: 'building_hill',
+        parentId: 'site_hill',
+        children: ['level_hill'],
+      }),
+      LevelNode.parse({
+        id: 'level_hill',
+        parentId: 'building_hill',
+        level: 0,
+        children: ['slab_hill', ...rooms.map((each) => each.id)],
+      }),
+      SlabNode.parse({
+        id: 'slab_hill',
+        parentId: 'level_hill',
+        plateRole: 'base',
+        boundary: 'auto',
+        zoneIds: [host.id],
+        polygon: host.polygon,
+        elevation: 1.65,
+        ...plate,
+      }),
+      ...rooms,
+    ]
+    const sceneNodes: Record<string, AnyNode> = Object.fromEntries(
+      nodes.map((node) => [node.id, node]),
+    )
+    const drawn = buildZoneFloorplan(zone, {
+      ...context,
+      sceneNodes,
+      resolve: ((id: string) => sceneNodes[id]) as GeometryContext['resolve'],
+    })
+    return (textChildren(drawn)[0] as { text: string }).text
+  }
+
+  test('on tiled ground a room is lifted from its base, wherever the ground puts the base', () => {
+    expect(label(room('up', { elevation: 0.2 }), 2)).toBe('+0.15m')
+    expect(label(room('down', { elevation: -0.25 }), 2)).toBe('−0.3m')
+    expect(label(room('flush', { elevation: 0.05 }), 2)).toBe('Lounge')
+  })
+
+  test('on a version 1 site its height stays the level’s own', () => {
+    expect(label(room('up', { elevation: 1.8 }), 1)).toBe('+0.15m')
+    expect(label(room('low', { elevation: 0.05 }), 1)).toBe('−1.6m')
+  })
+
+  test('an authored foundation top keeps room heights absolute', () => {
+    expect(label(room('up', { elevation: 1.8 }), 2, { plate: { floorHeight: 1.65 } })).toBe(
+      '+0.15m',
+    )
+  })
+
+  test('an open floor stays absolute while its host room follows the base', () => {
+    const host = room('host', { elevation: 0.2 })
+    const mezzanine = room(
+      'mezzanine',
+      { elevation: 2.3, support: 'open' },
+      { hostZoneId: host.id },
+    )
+    expect(label(mezzanine, 2, { host })).toBe('+0.5m')
   })
 })
 

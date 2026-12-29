@@ -264,6 +264,7 @@ const HOLDERS: Record<string, string[] | { test: string } | { untested: string }
   'editor/src/lib/floorplan/site-plan/site-plan-layer.tsx': {
     test: 'nodes/src/__tests__/held-gestures-input.test.tsx',
   },
+  'nodes/src/ramp/centreline-editor.tsx': { test: 'nodes/src/ramp/centreline-editor.test.tsx' },
   'nodes/src/measurement/selection.tsx': {
     untested: 'its point is read off rendered surfaces, of which a test has none',
   },

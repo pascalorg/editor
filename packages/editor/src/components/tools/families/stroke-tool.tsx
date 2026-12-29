@@ -124,13 +124,10 @@ export function CanvasStroke({ kind }: { kind: string }) {
       element: canvas,
       gesture,
       point: (event) => {
-        if (placesOnSiteGround(kind))
-          return siteGroundPoint(
-            event,
-            camera,
-            canvas,
-            useScene.getState().nodes[parentId as never],
-          )
+        if (placesOnSiteGround(kind)) {
+          const { nodes } = useScene.getState()
+          return siteGroundPoint(event, camera, canvas, nodes[parentId as never], nodes)
+        }
         const at = gridEventAt(event)
         return at && aim(at)
       },

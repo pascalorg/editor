@@ -149,6 +149,7 @@ export function siteGroundPoint(
   camera: Camera,
   canvas: CanvasBounds,
   site: AnyNode | undefined,
+  nodes?: Readonly<Record<string, AnyNode | undefined>>,
 ): [number, number] | null {
   const rect = canvas.getBoundingClientRect()
   if (
@@ -165,7 +166,7 @@ export function siteGroundPoint(
   const raycaster = new Raycaster()
   raycaster.setFromCamera(ndc, camera)
   const ray = raycaster.ray
-  const field = terrainFieldOf(site)
+  const field = terrainFieldOf(site, nodes as Record<string, AnyNode> | undefined)
   const distance = field
     ? clampedTerrainDistance(ray, field)
     : planeHit(ray, {

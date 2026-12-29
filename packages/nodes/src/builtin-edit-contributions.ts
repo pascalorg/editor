@@ -39,6 +39,7 @@ import { pipeSegmentEditContribution } from './pipe-segment/definition.edit'
 import { pipeTrapEditContribution } from './pipe-trap/definition.edit'
 import { plantingEditContribution } from './planting/definition.edit'
 import { proceduralItemEditContribution } from './procedural-item/definition.edit'
+import { rampEditContribution } from './ramp/definition.edit'
 import { robotEditContribution } from './robot/definition.edit'
 import { rockEditContribution } from './rock/definition.edit'
 import { roofEditContribution } from './roof/definition.edit'
@@ -55,6 +56,8 @@ import { spawnEditContribution } from './spawn/definition.edit'
 import { stairEditContribution } from './stair/definition.edit'
 import { stairSegmentEditContribution } from './stair-segment/definition.edit'
 import { structuralGridEditContribution } from './structural-grid/definition.edit'
+import { terrainBreakEditContribution } from './terrain-break/definition.edit'
+import { terrainTileEditContribution } from './terrain-tile/definition.edit'
 import { treeEditContribution } from './tree/definition.edit'
 import { unitEditContribution } from './unit/definition.edit'
 import { wallEditContribution } from './wall/definition.edit'
@@ -94,6 +97,9 @@ export const builtinEditContributions: BuiltinEditContributions = {
   zone: zoneEditContribution,
   site: siteEditContribution,
   rock: rockEditContribution,
+  'terrain-tile': terrainTileEditContribution,
+  'terrain-break': terrainBreakEditContribution,
+  ramp: rampEditContribution,
   hedge: hedgeEditContribution,
   planting: plantingEditContribution,
   tree: treeEditContribution,

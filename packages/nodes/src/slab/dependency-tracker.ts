@@ -6,6 +6,7 @@ import {
   floorConstructionLift,
   getRenderableSlabPolygon,
   hasNativeTrait,
+  isDrapedSurface,
   isFloorPlate,
   isNativeSlab,
   isNativeWall,
@@ -34,7 +35,8 @@ function inputs(node: AnyNode | undefined) {
   if (node.type === 'level')
     return [node.type, node.parentId, node.level, node.height, node.baseElevation]
   if (node.type === 'building') return [node.type, node.parentId, node.position, node.rotation]
-  if (node.type === 'site') return [node.type, node.terrain]
+  if (node.type === 'site') return [node.type, node.terrain, node.terrainVersion]
+  if (isGroundPart(node)) return [node]
   return isNativeWall(node)
     ? [
         node.type,
@@ -68,6 +70,7 @@ function inputs(node: AnyNode | undefined) {
           node.support,
           node.plateRole,
           node.fillToTerrain,
+          node.terrainMode,
           node.floorHeight,
           node.referenceFloorElevation,
           node.foundation,
@@ -98,12 +101,21 @@ function inputs(node: AnyNode | undefined) {
           : null
 }
 
+/** What the ground is made of beside the site's own heightfield: a draped surface follows it. */
+function isGroundPart(node: AnyNode) {
+  return node.type === 'terrain-tile' || node.type === 'terrain-break' || node.type === 'ramp'
+}
+
 function affectedLevels(before: Nodes, after: Nodes, ids: Iterable<string>) {
   const local = new Set<string>()
   const wallLevels = new Set<string>()
   let stackChanged = false
   function visit(node: AnyNode | undefined, nodes: Nodes) {
     if (!node) return
+    if (isGroundPart(node)) {
+      visit(node.parentId ? nodes[node.parentId] : undefined, nodes)
+      return
+    }
     if (node.type === 'site' || node.type === 'building' || node.type === 'level') {
       stackChanged = true
       if (node.type === 'level') local.add(node.id)
@@ -201,12 +213,17 @@ export function createSlabDependencyTracker(initialNodes: Nodes) {
           slab.elevation + lift,
           slab.thickness,
           slab.recessed,
-          slab.fillToTerrain && !slab.recessed ? transform : null,
+          isDrapedSurface(slab) || (slab.fillToTerrain && !slab.recessed) ? transform : null,
+          isDrapedSurface(slab),
           drawn.length > 1 ? laterSlabCover(slab, drawn, topOf) : [],
         ]
         slabs.set(slab.id, { node: slab, polygon, geometry })
-        // Plates also draw room finishes, partitions and openings on their level.
-        if ((plate && local.has(levelId)) || !areSemanticValuesEqual(prior?.geometry, geometry))
+        // Plates also draw room finishes, partitions and openings on their level, and a draped
+        // surface the ground under it.
+        if (
+          ((plate || isDrapedSurface(slab)) && local.has(levelId)) ||
+          !areSemanticValuesEqual(prior?.geometry, geometry)
+        )
           dirty.push(slab.id)
       }
       cache.set(levelId, { prepared, slabs })

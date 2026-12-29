@@ -77,9 +77,14 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
           node.type === 'ceiling'),
     )
     .map((node) => getDrawnNode(node))
+  const ground = queryNodes(nodes, {
+    type: ['terrain-tile', 'terrain-break', 'ramp'],
+    parentId: siteId,
+  }).map((node) => getDrawnNode(node))
   return JSON.stringify([
     shapes,
     (nodes[siteId] as { terrain?: unknown } | undefined)?.terrain,
+    ground,
     buildings,
     construction,
   ])
