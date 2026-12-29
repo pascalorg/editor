@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { type AnyNode, ElementNode, isElementNode, LevelNode } from '@pascal-app/core'
 import { loadSceneProgressively, SceneDocument } from '@pascal-app/core/document'
-import { BoxGeometry, Matrix4, MeshStandardMaterial } from 'three'
+import { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } from 'three'
 import { createTestEngine } from '../../components/viewer/__tests__/test-engine'
 import type { CompilerBuild } from './document-compiler'
 
@@ -52,8 +52,12 @@ afterEach(() => {
 })
 
 /** The compiler as the engine runs it, over parts a worker builds and this thread finishes. */
-async function fixture(finishes: (node: AnyNode) => boolean, atOnce = false) {
-  const { engine } = await createTestEngine({ now: () => now, bridgeGlobalDemand: false })
+async function fixture(
+  finishes: (node: AnyNode) => boolean,
+  atOnce = false,
+  adapter: { hydrating?(): boolean; never?(node: AnyNode): boolean } = {},
+) {
+  const { engine, renderer } = await createTestEngine({ now: () => now, bridgeGlobalDemand: false })
   const document = new SceneDocument()
   const asked: string[] = []
   const finished: string[] = []
@@ -86,7 +90,9 @@ async function fixture(finishes: (node: AnyNode) => boolean, atOnce = false) {
     preview: () => null,
     changed: () => {},
     inputs: () => ({}),
+    hydrating: adapter.hydrating,
     build: (node) => {
+      if (adapter.never?.(node)) return new Promise(() => {})
       if (atOnce) return build(node)
       return (async () => {
         asked.push(node.id)
@@ -106,6 +112,7 @@ async function fixture(finishes: (node: AnyNode) => boolean, atOnce = false) {
   }
   return {
     engine,
+    renderer,
     document,
     asked,
     finished,
@@ -187,6 +194,36 @@ test('a flush while the engine is paused waits for no frame, and only until it e
     // Left waiting for a frame, it is turned away when the engine goes.
     f.compiler.admitResult(() => admitted++).catch(() => {})
     expect(admitted).toBe(1)
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('a download that never ends holds back readiness, and no picture', async () => {
+  const f = await fixture(() => true, true, {
+    hydrating: () => true,
+    never: (node) => node.id === 'element_0_1',
+  })
+  try {
+    f.engine.setCamera(new PerspectiveCamera())
+    await loadSceneProgressively(f.document, scene(1, 3), {
+      activeLevel: 'level_0',
+      createWorker: () => {
+        throw new Error('No worker')
+      },
+      onStage: f.tick,
+    })
+    for (let i = 0; i < 20; i++) await f.tick()
+    expect(f.engine.compiler.identity.nodes.has('element_0_0')).toBe(true)
+    expect(f.compiler.pendingCount).toBe(1)
+
+    f.renderer.renders = 0
+    for (let i = 0; i < 40; i++) {
+      f.engine.requestFrame('camera')
+      await f.tick()
+    }
+    expect(f.renderer.renders).toBeGreaterThanOrEqual(39)
+    expect(f.compiler.pendingCount).toBe(1)
   } finally {
     await f.dispose()
   }

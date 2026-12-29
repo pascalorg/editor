@@ -36,6 +36,7 @@ import {
 } from '../../lib/device-tier'
 import { afterNextViewerFrame } from '../../lib/frame-demand'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import { isPictureIncomplete } from '../../lib/initial-presentation'
 import { applyIsolation, clearIsolation, isIsolationActive } from '../../lib/isolation'
 import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
 import { holdLiveFrame, isLiveFrameHeld } from '../../lib/live-frame-hold'
@@ -319,7 +320,10 @@ export function whenSceneDrawn(maxWaitMs: number, signal?: AbortSignal): Promise
     document.addEventListener('visibilitychange', onVisibility)
     const afterFrame = () => {
       const pending =
-        !hasCommittedSceneRoot() || hasPendingSceneBuildWork() || hasQueuedSceneBuilds()
+        !hasCommittedSceneRoot() ||
+        hasPendingSceneBuildWork() ||
+        hasQueuedSceneBuilds() ||
+        isPictureIncomplete()
       // A held frame leaves the picture as it was.
       if (pending) settled = 0
       else if (!isLiveFrameHeld()) settled++
@@ -517,14 +521,11 @@ export function SceneReadyTracker({
     if (!(onSceneReadyChangeRef.current || telemetryRef.current) || readyRef.current) return
 
     waitStartRef.current ??= performance.now()
+    const withinWait = performance.now() - waitStartRef.current < (sceneReadyMaxWaitMs ?? 20_000)
     // Large compilations can outlast the dirty-mark cap. Keep builds advancing
     // without rendering partial pages behind an opaque loader. Reserve normal
     // settling frames after publication and bound the hold for stalled workers.
-    if (
-      deferInitialDraw &&
-      pendingCompiledFrameCount() > 0 &&
-      performance.now() - waitStartRef.current < (sceneReadyMaxWaitMs ?? 20_000)
-    ) {
+    if (deferInitialDraw && pendingCompiledFrameCount() > 0 && withinWait) {
       if (!releaseDraw.current) {
         const releases = [holdLiveFrame(), engine?.holdFirstDraw()]
         releaseDraw.current = () => {
@@ -554,7 +555,9 @@ export function SceneReadyTracker({
         (telemetryRef.current !== undefined && hasPendingRoofMerges()))
     // Queued treatment is finite work, unlike a dirty mark with no mounted consumer.
     // Large levels can legitimately outlast the dirty-node readiness timeout.
-    if (scenePendingWork.size > 0 || (!capReached && pending)) {
+    // So are the programs that the last picture still lacked surfaces for.
+    const lacking = withinWait && engine?.initialPresentation.complete === false
+    if (scenePendingWork.size > 0 || lacking || (!capReached && pending)) {
       settledFramesRef.current = 0
       invalidate()
       return

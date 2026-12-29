@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import * as frames from '../../lib/frame-demand'
+import * as presentation from '../../lib/initial-presentation'
 import { holdLiveFrame } from '../../lib/live-frame-hold'
 import * as stairs from '../../systems/stair/stair-system'
 import { whenSceneDrawn } from './index'
@@ -74,6 +75,7 @@ test('the scene is drawn once its stairs are built and frames have shown them', 
   tab('visible')
   let queued = 2
   const merges = spyOn(stairs, 'getPendingStairMergeCount').mockImplementation(() => queued)
+  const picture = spyOn(presentation, 'isPictureIncomplete').mockReturnValue(false)
   try {
     let drawn: boolean | undefined
     void whenSceneDrawn(60_000).then((answer) => {
@@ -93,8 +95,13 @@ test('the scene is drawn once its stairs are built and frames have shown them', 
     const release = holdLiveFrame()
     expect(await draw(6)).toBeUndefined()
     release()
+    // A surface whose program still compiles is not in it.
+    picture.mockReturnValue(true)
+    expect(await draw(6)).toBeUndefined()
+    picture.mockReturnValue(false)
     expect(await draw(6)).toBe(true)
   } finally {
     merges.mockRestore()
+    picture.mockRestore()
   }
 })

@@ -99,7 +99,9 @@ async function mountedProbes(cameraRoom: number, hosted = true) {
     useRoomProbes(useRef(state), useRef(0))
     return null
   }
+  const initialPresentation = { complete: true }
   const engine = {
+    initialPresentation,
     onRest(work: RestWork) {
       works.add(work)
       return () => works.delete(work)
@@ -118,6 +120,7 @@ async function mountedProbes(cameraRoom: number, hosted = true) {
   return {
     works,
     state,
+    initialPresentation,
     renderer,
     /** One step at rest: whether it wants another. */
     step: () => [...works].map((work) => work(0.004)).includes(true),
@@ -154,6 +157,22 @@ test('the room around the camera is shown as soon as it is solved', async () => 
     expect(requests).toEqual(['daylight-probes'])
     probes.step()
     expect(requests).toHaveLength(1)
+  } finally {
+    await probes.renderer.unmount()
+  }
+})
+
+test('a picture that still lacks surfaces has the compiler to itself', async () => {
+  const probes = await mountedProbes(-1)
+  try {
+    const { calls } = (daylightRooms.gi.tick as unknown as ReturnType<typeof spyOn>).mock
+    const submitted = () => (calls.at(-1)![6] as { canSubmit: boolean }).canSubmit
+    probes.initialPresentation.complete = false
+    probes.step()
+    expect(submitted()).toBe(false)
+    probes.initialPresentation.complete = true
+    probes.step()
+    expect(submitted()).toBe(true)
   } finally {
     await probes.renderer.unmount()
   }

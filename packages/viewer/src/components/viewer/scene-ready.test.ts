@@ -311,4 +311,51 @@ describe('deferred first draw', () => {
       stop()
     }
   })
+
+  test('a scene is not ready while its picture lacks surfaces, up to the deadline', async () => {
+    const { create } = await import('@react-three/test-renderer')
+    const { createElement } = await import('react')
+    const { SceneReadyTracker } = await import('./index')
+    const { ViewerEngineContext } = await import('./viewer-island')
+    const clock = spyOn(performance, 'now').mockReturnValue(0)
+    // Nothing is missing from a picture that has not been drawn: the frame after it tells.
+    const initialPresentation = { complete: true }
+    const events: boolean[] = []
+    const mount = () =>
+      create(
+        createElement(
+          ViewerEngineContext.Provider,
+          { value: { initialPresentation } as never },
+          createElement(SceneReadyTracker, {
+            onSceneReadyChange: (ready: boolean) => events.push(ready),
+            sceneReadyMaxWaitMs: 100,
+          }),
+        ),
+      )
+    try {
+      for (const end of [
+        () => {
+          initialPresentation.complete = true
+        },
+        () => clock.mockReturnValue(101),
+      ]) {
+        initialPresentation.complete = true
+        events.length = 0
+        const renderer = await mount()
+        try {
+          await renderer.advanceFrames(1, 0.02)
+          initialPresentation.complete = false
+          await renderer.advanceFrames(20, 0.02)
+          expect(events).toEqual([false])
+          end()
+          await renderer.advanceFrames(2, 0.02)
+          expect(events).toEqual([false, true])
+        } finally {
+          await renderer.unmount()
+        }
+      }
+    } finally {
+      clock.mockRestore()
+    }
+  })
 })

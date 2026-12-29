@@ -17,6 +17,7 @@ import {
   deferNewPrograms,
   hurryNearPrograms,
   installDeferredPrograms,
+  isLeftOut,
   skippedDraws,
 } from './deferred-programs'
 import { subscribeViewerFrameRequests } from './frame-demand'
@@ -56,7 +57,9 @@ function fixture() {
     createProgram() {},
     createRenderPipeline({ pipeline }: Loose, promises: Promise<void>[] | null) {
       const compiled = () => {
-        backend.get(pipeline).pipeline = {}
+        // As three marks one that the device refuses.
+        if (renderer.refused) backend.get(pipeline).error = true
+        else backend.get(pipeline).pipeline = {}
       }
       if (!promises) return compiled()
       promises.push(new Promise<void>((done) => compiling.push(() => done(compiled()))))
@@ -225,4 +228,52 @@ test('near a hurried view two surfaces are built per frame, and none waits for i
   frame(...placed(-6, 'gate', 'door'))
   expect(builds).toHaveLength(6)
   release()
+})
+
+test('a recording made while a surface is held back is made again', async () => {
+  const { renderer, frame, compile } = fixture()
+  const release = deferNewPrograms()
+  const meshes = surfaces('road', 'gate')
+  const bundle = {}
+  const record = () => {
+    renderer._currentRenderBundle = bundle
+    // Three gives the recording the version of its group first, and a missing draw takes it back.
+    const recording = renderer.backend.get(bundle)
+    recording.renderObjects = []
+    recording.version = 1
+    const drawn = frame(...meshes)
+    renderer._currentRenderBundle = null
+    return [drawn, recording.version, meshes.map(isLeftOut)]
+  }
+  expect(record()).toEqual([[], -1, [true, true]])
+  await compile()
+  expect(record()).toEqual([['road'], -1, [false, true]])
+  await compile()
+  expect(record()).toEqual([['road', 'gate'], 1, [false, false]])
+  release()
+})
+
+test('a surface whose program the device refuses is not waited for', async () => {
+  const { renderer, frame, compile } = fixture()
+  const release = deferNewPrograms()
+  const [road] = surfaces('road')
+  renderer.refused = true
+  frame(road!)
+  await compile()
+  const before = skippedDraws()
+  expect(frame(road!)).toEqual([])
+  expect([skippedDraws() - before, isLeftOut(road!)]).toEqual([0, false])
+  release()
+})
+
+test('a loading scene builds more per frame, but not in a view that moves on by itself', () => {
+  const { frame, builds } = fixture()
+  const loading = deferNewPrograms(50)
+  frame(...surfaces('a', 'b', 'c', 'd'))
+  expect(builds).toHaveLength(3)
+  const walking = deferNewPrograms()
+  frame(...surfaces('e', 'f', 'g', 'h'))
+  expect(builds).toHaveLength(4)
+  walking()
+  loading()
 })

@@ -677,6 +677,17 @@ export class DocumentCompiler {
     )
   }
 
+  /** Whether a frame has something to build or publish. What is away, on the network say, is not. */
+  private get runnable(): boolean {
+    return (
+      this.pending.size > 0 ||
+      this.ready.size > 0 ||
+      !!this.applying ||
+      !!this.resumeUpload ||
+      this.results.size > 0
+    )
+  }
+
   /**
    * {@link pendingCount} without what the drag that goes on rebuilds at each of its steps. What
    * waits for the scene to be built, and not for the hand to rest, waits for this.
@@ -1012,7 +1023,7 @@ export class DocumentCompiler {
     if (cold && this.pendingCount) cold.borrowColdSlice(this.hydration)
     const flush = this.flushWithin(budgetMs ?? (cold?.coldFrame ? COLD_FRAME_MS : 6), drain, budget)
     if (cold && this.loading && this.pendingCount)
-      cold.allowColdBuild(this.adapter.hydrating?.() ?? false)
+      cold.allowColdBuild(this.runnable && !!this.adapter.hydrating?.())
     return flush
   }
 
