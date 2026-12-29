@@ -1,7 +1,8 @@
 'use client'
 
-import { ViewerControlsBar, ViewerSceneHeader } from '@pascal-app/viewer/ui'
+import { useDriveShortcut, ViewerControlsBar, ViewerSceneHeader } from '@pascal-app/viewer/ui'
 import { flushSync } from 'react-dom'
+import { startArrivalDrive } from '../lib/arrival-drive'
 import { requestWalkthroughPointerLock } from '../lib/walkthrough-pointer-lock'
 import useEditor from '../store/use-editor'
 
@@ -28,26 +29,30 @@ export const ViewerOverlay = ({
   canShowGuides = true,
   hideBottomBar = false,
   onBack,
-}: ViewerOverlayProps) => (
-  <>
-    <ViewerSceneHeader onBack={onBack} owner={owner} projectName={projectName} />
-    {!hideBottomBar ? (
-      <ViewerControlsBar
-        canShowGuides={canShowGuides}
-        canShowScans={canShowScans}
-        onDroneToggle={() => {
-          // Arm drone before first person so the controller never builds the walk's collider.
-          flushSync(() => {
-            useEditor.getState().setFirstPersonMovementMode('drone')
-            useEditor.getState().setFirstPersonMode(true)
-          })
-          requestWalkthroughPointerLock()
-        }}
-        onWalkthroughToggle={() => {
-          flushSync(() => useEditor.getState().setFirstPersonMode(true))
-          requestWalkthroughPointerLock()
-        }}
-      />
-    ) : null}
-  </>
-)
+}: ViewerOverlayProps) => {
+  useDriveShortcut(() => !hideBottomBar && startArrivalDrive())
+  return (
+    <>
+      <ViewerSceneHeader onBack={onBack} owner={owner} projectName={projectName} />
+      {!hideBottomBar ? (
+        <ViewerControlsBar
+          canShowGuides={canShowGuides}
+          canShowScans={canShowScans}
+          onDriveToggle={startArrivalDrive}
+          onDroneToggle={() => {
+            // Arm drone before first person so the controller never builds the walk's collider.
+            flushSync(() => {
+              useEditor.getState().setFirstPersonMovementMode('drone')
+              useEditor.getState().setFirstPersonMode(true)
+            })
+            requestWalkthroughPointerLock()
+          }}
+          onWalkthroughToggle={() => {
+            flushSync(() => useEditor.getState().setFirstPersonMode(true))
+            requestWalkthroughPointerLock()
+          }}
+        />
+      ) : null}
+    </>
+  )
+}

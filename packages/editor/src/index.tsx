@@ -546,6 +546,7 @@ export {
   type PlacementSurface,
   publishPlacementSurface,
 } from './lib/active-placement-surface'
+export { startArrivalDrive } from './lib/arrival-drive'
 export {
   type BrushConsumer,
   type BrushGesture,

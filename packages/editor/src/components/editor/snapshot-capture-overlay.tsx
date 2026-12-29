@@ -43,7 +43,7 @@ type CropMode = SnapshotCropMode
 type CaptureState = 'idle' | 'capturing' | 'saved'
 /** Which camera the shot is framed with: the editor's orbit camera, or one of
  *  the two first-person controllers. */
-type CaptureCameraNav = 'orbit' | FirstPersonMovementMode
+type CaptureCameraNav = 'orbit' | Exclude<FirstPersonMovementMode, 'drive'>
 
 interface DragPoint {
   x: number
@@ -184,14 +184,14 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
     isPreset || (captureMode.mode === 'standard' && captureMode.lockCrop === true)
 
   const isFirstPersonMode = useEditor((s) => s.isFirstPersonMode)
-  const firstPersonMovementMode = useEditor((s) => s.firstPersonMovementMode)
+  const flying = useEditor((s) => s.firstPersonMovementMode === 'drone')
   const captureFov = useEditor((s) => s.captureFov)
   const captureFovBaseline = useEditor((s) => s.captureFovBaseline)
   const setCaptureFov = useEditor((s) => s.setCaptureFov)
   // Orbit is just "first person off", so deriving the segmented control's value
   // from the walkthrough flag keeps the two from drifting when walkthrough ends
   // on its own (Esc, or a lost pointer lock).
-  const cameraNav: CaptureCameraNav = isFirstPersonMode ? firstPersonMovementMode : 'orbit'
+  const cameraNav: CaptureCameraNav = !isFirstPersonMode ? 'orbit' : flying ? 'drone' : 'walk'
   const setCameraNav = useCallback((next: CaptureCameraNav) => {
     const editor = useEditor.getState()
     if (next === 'orbit') {
