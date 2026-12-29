@@ -32,19 +32,23 @@ const requiresV2 = (what: string, details: Record<string, unknown>) =>
   )
 
 /** What a written record holds that only version 2 draws, in words; null when it holds nothing so. */
-function v2Content(type: unknown, data: Readonly<Record<string, unknown>>): string | null {
+function v2Content(
+  type: unknown,
+  data: Readonly<Record<string, unknown>>,
+  isSiteRecord: boolean,
+): string | null {
   if (TERRAIN_V2_KINDS.has(String(type))) return `a ${type} is part of it`
   if (type === 'slab' && data.terrainMode === 'draped')
     return 'a slab draped over the ground is part of it'
-  if (type !== 'site') return null
+  if (!isSiteRecord) return null
   if (data.terrainVersion === 2) return 'a site moves to it from the editor, not by an edit'
   const field = V2_SITE_FIELDS.find((name) => data[name] != null)
   return field ? `a site's ${field} are part of it` : null
 }
 
 /** A scene with no site has no ground to version: each tool says so itself. */
-const onTerrainV1 = (nodes: SceneNodes) =>
-  queryNodes(nodes, { type: 'site' }).length > 0 && resolveSiteTerrainVersion(nodes) === 1
+const onTerrainV1 = (nodes: SceneNodes, existingSites: ReadonlyMap<string, SiteNode>) =>
+  existingSites.size > 0 && resolveSiteTerrainVersion(nodes) === 1
 
 type NodePatchMap = ReadonlyMap<string, Record<string, unknown> | null>
 
@@ -62,6 +66,8 @@ function readPostNode(
 function ancestorSiteOf(
   nodes: SceneNodes,
   edits: NodePatchMap,
+  existingSites: ReadonlyMap<string, SiteNode>,
+  createdSites: ReadonlySet<string>,
   startId: string | null | undefined,
 ): SiteNode | null {
   let cursor = startId ?? null
@@ -70,7 +76,7 @@ function ancestorSiteOf(
     seen.add(cursor)
     const node = readPostNode(nodes, edits, cursor)
     if (!node) return null
-    if (node.type === 'site') return node as unknown as SiteNode
+    if (existingSites.has(cursor) || createdSites.has(cursor)) return node as unknown as SiteNode
     cursor = typeof node.parentId === 'string' ? node.parentId : null
   }
   return null
@@ -83,13 +89,14 @@ function ancestorSiteOf(
  */
 function isV1Site(
   nodes: SceneNodes,
+  existingSites: ReadonlyMap<string, SiteNode>,
   createdSites: ReadonlySet<string>,
   site: SiteNode | null,
 ): boolean {
-  if (!site) return onTerrainV1(nodes)
+  if (!site) return onTerrainV1(nodes, existingSites)
   if (createdSites.has(site.id) || site.terrainVersion === 1) return true
-  const original = nodes[site.id]
-  if (original?.type !== 'site') return true
+  const original = existingSites.get(site.id)
+  if (!original) return true
   if (
     original.terrainVersion === 2 &&
     site.terrainVersion !== 2 &&
@@ -135,14 +142,29 @@ function subtreeIds(nodes: SceneNodes, edits: NodePatchMap, rootId: string): str
 }
 
 /**
- * The refusal of an ordered write transaction that would bring Terrain v2 content into a Terrain v1
- * site (directly, across multi-op create/update sequences, or by reparenting a container carrying v2
- * descendants); null when the transaction is valid.
+ * The refusal of an ordered write transaction (or terrain authoring tool call) that would bring
+ * Terrain v2 content into a Terrain v1 site; null when valid.
  */
 export function terrainWriteRefusal(
   nodes: SceneNodes,
   writes: readonly NodeWrite[],
+  authoringCall?: { tool: string; targetSiteId?: unknown },
 ): AgentRefusal | null {
+  const existingSites = new Map<string, SiteNode>(
+    queryNodes<SiteNode>(nodes, { type: 'site' }).map((site) => [site.id, site]),
+  )
+  if (authoringCall) {
+    const explicitSite =
+      typeof authoringCall.targetSiteId === 'string'
+        ? (existingSites.get(authoringCall.targetSiteId) ?? null)
+        : null
+    if (
+      explicitSite ? terrainVersionOf(explicitSite, nodes) === 1 : onTerrainV1(nodes, existingSites)
+    )
+      return requiresV2(`${authoringCall.tool} shapes ground with tiles, breaks and ramps`, {
+        tool: authoringCall.tool,
+      })
+  }
   const edits = new Map<string, Record<string, unknown> | null>()
   const createdSites = new Set<string>()
   const touched = new Map<string, { index: number; reparented: boolean }>()
@@ -169,7 +191,7 @@ export function terrainWriteRefusal(
       touched.set(nodeId, { index, reparented: true })
       if (createdNode.type === 'site') {
         createdSites.add(nodeId)
-        const what = v2Content('site', createdNode)
+        const what = v2Content(createdNode.type, createdNode, true)
         if (what) return requiresV2(what, { id: nodeId, index })
       }
       continue
@@ -181,10 +203,8 @@ export function terrainWriteRefusal(
       : { id: write.id, ...(write.data as Record<string, unknown>) }
     edits.set(write.id, updated)
     const nextParent = typeof updated.parentId === 'string' ? updated.parentId : null
-    const downgradedSite =
-      updated.type === 'site' &&
-      (updated.terrainVersion === 1 ||
-        ('terrainVersion' in write.data && updated.terrainVersion !== 2))
+    const isSiteId = existingSites.has(write.id) || createdSites.has(write.id)
+    const downgradedSite = isSiteId && updated.terrainVersion !== existing?.terrainVersion
     const prevTouched = touched.get(write.id)
     touched.set(write.id, {
       index,
@@ -203,10 +223,12 @@ export function terrainWriteRefusal(
     for (const checkId of idsToCheck) {
       const candidate = readPostNode(nodes, edits, checkId)
       if (!candidate) continue
-      const what = v2Content(candidate.type, candidate)
+      const isSiteRecord = existingSites.has(checkId) || createdSites.has(checkId)
+      const what = v2Content(candidate.type, candidate, isSiteRecord)
       if (!what) continue
-      const owningSite = ancestorSiteOf(nodes, edits, checkId)
-      if (isV1Site(nodes, createdSites, owningSite)) return requiresV2(what, { id: checkId, index })
+      const owningSite = ancestorSiteOf(nodes, edits, existingSites, createdSites, checkId)
+      if (isV1Site(nodes, existingSites, createdSites, owningSite))
+        return requiresV2(what, { id: checkId, index })
     }
   }
   return null
@@ -229,14 +251,8 @@ export const keepingTerrainVersion = <Operations extends Record<string, AgentOpe
                 input && typeof input === 'object' && 'siteId' in input
                   ? (input as { siteId?: unknown }).siteId
                   : undefined
-              const explicitSite =
-                typeof targetSiteId === 'string' && nodes[targetSiteId]?.type === 'site'
-                  ? (nodes[targetSiteId] as SiteNode)
-                  : null
-              if (explicitSite ? terrainVersionOf(explicitSite, nodes) === 1 : onTerrainV1(nodes))
-                throw requiresV2(`${name} shapes ground with tiles, breaks and ramps`, {
-                  tool: name,
-                })
+              const preRefusal = terrainWriteRefusal(nodes, [], { tool: name, targetSiteId })
+              if (preRefusal) throw preRefusal
             }
             const outcome = operation(nodes, input, context)
             const refusal = outcome.changes && terrainWriteRefusal(nodes, writesOf(outcome.changes))

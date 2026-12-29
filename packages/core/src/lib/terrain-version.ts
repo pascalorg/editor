@@ -26,13 +26,26 @@ const isSite = (source: VersionedSite | Nodes): source is SiteNode =>
  * tiles or breaks under it can only have been drawn by the second one. Everything that reads,
  * draws or edits the ground asks here, so no two of them can disagree about a scene.
  */
-export function resolveSiteTerrainVersion(source: SiteNode | Nodes, nodes?: Nodes): TerrainVersion {
-  if (isSite(source)) return terrainVersionOf(source, nodes)
+export function resolveSiteTerrainVersion(
+  source: SiteNode | Nodes,
+  nodesOrRoots?: Nodes | readonly string[],
+): TerrainVersion {
+  if (isSite(source))
+    return terrainVersionOf(
+      source,
+      Array.isArray(nodesOrRoots) ? undefined : (nodesOrRoots as Nodes | undefined),
+    )
+  const sites = queryNodes<SiteNode>(source, { type: 'site' })
+  if (Array.isArray(nodesOrRoots)) {
+    const byId = new Map(sites.map((site) => [site.id, site]))
+    for (const id of nodesOrRoots) {
+      const rootSite = byId.get(id)
+      if (rootSite) return terrainVersionOf(rootSite, source)
+    }
+  }
   const tiled =
     queryNodes(source, { type: TILED_TYPES }).length > 0 ||
-    queryNodes(source, { type: 'site' }).some(
-      (site) => site.type === 'site' && site.terrainVersion === 2,
-    )
+    sites.some((site) => site.type === 'site' && site.terrainVersion === 2)
   return tiled ? 2 : 1
 }
 
