@@ -26,3 +26,473 @@ diff --git a/src/pathways/definition.ts b/src/pathways/definition.ts
 +  capabilities: { selectable: { hitVolume: 'mesh' }, paint: pathwayPaint, deletable: true,
 +    place: { points: ['vertices[].point', 'edges[].controls[]'] } },
    geometry: buildPathwayGeometry,
+diff --git a/src/irrigation/drawing.ts b/src/irrigation/drawing.ts
+--- a/src/irrigation/drawing.ts
++++ b/src/irrigation/drawing.ts
+@@ -1,9 +1,9 @@
+-import { type AnyNodeId } from '@pascal-app/core'
+-import type { RunConnection } from '@pascal-app/editor/distribution'
+-import { IrrigationRunNode } from './run'
+-import { applyIrrigationPlan, planBranch, planConnection, type IrrigationPlan } from './network'
+-import { irrigationPorts, unit, type IrrigationPort, type Point } from './ports'
+-import type { SceneApi } from '@pascal-app/core'
+-export function planDrawing(start: Point, end: Point, startConnection: RunConnection, endConnection: RunConnection, depth: number, nodes: Readonly<Record<string, unknown>>): IrrigationPlan {
++import { type AnyNodeId, TUNING } from '@pascal-app/core'
++import { isSnappingOff, type LegInput, type LegRecipe } from '@pascal-app/editor'
++import { findNearestRunBody, type RunConnection } from '@pascal-app/editor/distribution'
++import { IRRIGATION_RUN_KIND, IrrigationRunNode } from './run'
++import { branchAxis, irrigationChanges, planBranch, planConnection, type Connection, type IrrigationPlan } from './network'
++import { distance, irrigationPorts, portIsOccupied, resolveIrrigationPort, unit, type IrrigationPort, type Point } from './ports'
++export function planDrawing(start: Point, end: Point, startConnection: RunConnection, endConnection: RunConnection, depth: number, nodes: Readonly<Record<string, unknown>>, id: LegInput<null>['id']): IrrigationPlan {
+   let source: IrrigationPort | undefined
+   let branch: IrrigationPlan | undefined
+@@ -11,5 +11,5 @@
+   if (startConnection.body) {
+     const hit = startConnection.body, run = IrrigationRunNode.parse(nodes[hit.nodeId])
+-    const result = planBranch(run, hit.segmentIndex, hit.point, unit([end[0], start[1], end[2]], start), run.diameter, nodes)
++    const result = planBranch(run, hit.segmentIndex, hit.point, unit([end[0], start[1], end[2]], start), run.diameter, nodes, id)
+     source = result.port; branch = result.plan
+   }
+@@ -20,18 +20,71 @@
+     const hit = endConnection.body
+     if (hit.nodeId === startConnection.body?.nodeId) throw new Error('Choose a different pipe for the end connection.')
+-    const result = planBranch(IrrigationRunNode.parse(nodes[hit.nodeId]), hit.segmentIndex, hit.point, unit([start[0], end[1], start[2]], end), source.diameter, nodes)
++    const result = planBranch(IrrigationRunNode.parse(nodes[hit.nodeId]), hit.segmentIndex, hit.point, unit([start[0], end[1], start[2]], end), source.diameter, nodes, id)
+     target = result.port
+     branch = { create: [...(branch?.create ?? []), ...result.plan.create], update: [...(branch?.update ?? []), ...result.plan.update] }
+     for (const n of result.plan.create) proposedNodes[n.id] = n
+   }
+-  const plan = planConnection(source, target, end, [], depth, proposedNodes)
++  const plan = planConnection(source, target, end, [], depth, proposedNodes, id)
+   if (branch) { plan.create.unshift(...branch.create); plan.update.unshift(...branch.update) }
+   return plan
+ }
+-export function commitDrawing(api: SceneApi, plan: IrrigationPlan, level: AnyNodeId) {
+-  applyIrrigationPlan(api, plan, level)
+-  const runs = plan.create.flatMap(n => { const p = IrrigationRunNode.safeParse(n); return p.success ? [p.data] : [] })
+-  const last = runs.at(-1)!
+-  const port = irrigationPorts(last).find(p => p.id === 'end')!
+-  return { nextStart: port.position, nextConnection: { port: { ...port, nodeId: port.nodeId as AnyNodeId }, body: null } }
++
++const minimum = 0.05
++const begin = (point: Point, connection: RunConnection) => ({
++  state: null, start: { point, connection }, points: [point],
++})
++function fromPort(port: IrrigationPort) {
++  return begin(port.position, { port: { ...port, nodeId: port.nodeId as AnyNodeId }, body: null })
+ }
++
++export const drawPipe: LegRecipe<null> = {
++  takesLength: true,
++  section: {
++    systems: ['irrigation'], sizes: [], minimum, radius: TUNING.run.pipeSide,
++    clearance: () => 0,
++    freeEnd: (start, end) => [end[0], start[1], end[2]],
++    accepts: ({ nodeId, id }, nodes) => {
++      const port = resolveIrrigationPort({ nodeId, portId: id }, nodes)
++      return !!port && !portIsOccupied(port, nodes)
++    },
++  },
++  plan({ action, options, nodes, parentId, sample, start, length, modifiers, id }) {
++    if (!parentId) return { accepted: false }
++    if (action === 'arm') {
++      const seed = options.continuation as Connection | undefined
++      const port = seed && resolveIrrigationPort(seed, nodes)
++      if (!port || port.parentId !== parentId || nodes[port.nodeId]?.visible === false || portIsOccupied(port, nodes))
++        return { accepted: false }
++      return { accepted: true, next: fromPort(port) }
++    }
++    if (!sample) return { accepted: false }
++    let { point, connection } = sample
++    // A plan sample gives the pointer in metres without the screen scale. Buried runs can be at any depth.
++    if (sample.view === '2d' && !connection && length == null && !modifiers.altKey && !isSnappingOff()) {
++      const body = findNearestRunBody(sample.raw, TUNING.run.pipeSide, {
++        kinds: [IRRIGATION_RUN_KIND], levelId: parentId as AnyNodeId, excludeNodeId: start?.connection?.port?.nodeId,
++      }, nodes, true)
++      if (body) { point = body.point; connection = { port: null, body } }
++    }
++    try {
++      if (!start) {
++        if (!(connection?.port || connection?.body) || action === 'finish') return { accepted: false }
++        // A used socket is filtered from the ports, but the same point can still hit the body.
++        const hit = connection.body
++        if (hit) branchAxis(IrrigationRunNode.parse(nodes[hit.nodeId]), hit.segmentIndex, hit.point)
++        return { accepted: true, next: begin(point, connection) }
++      }
++      if (!start.connection || length === 0 || distance(start.point, point) < minimum - 1e-8)
++        return { accepted: false, refusal: () => 'Enter a pipe length of at least 0.05 m.' }
++      const depth = Number(options.depth ?? 0.3)
++      const plan = planDrawing(start.point, point, start.connection, connection ?? { port: null, body: null }, depth, nodes, id)
++      const { create, update, delete: removals } = irrigationChanges(plan, parentId as AnyNodeId, nodes)
++      const edit = { creates: create, changes: update, removals }
++      if (connection?.port || connection?.body) return { accepted: true, edit, next: null, leave: true }
++      const port = irrigationPorts(plan.create.at(-1)).find(p => p.id === 'end')!
++      return { accepted: true, edit, next: fromPort(port) }
++    } catch (error) {
++      return { accepted: false, refusal: () => (error as Error).message }
++    }
++  },
++}
+diff --git a/src/irrigation/network.ts b/src/irrigation/network.ts
+--- a/src/irrigation/network.ts
++++ b/src/irrigation/network.ts
+@@ -4,6 +4,6 @@
+ import { irrigationObstacles, pathHitsObstacle } from './routing-obstacles'
+ import { type AnyNode, type AnyNodeId, type SceneApi } from '@pascal-app/core'
+-import { IrrigationRunNode, irrigationRunIssues } from './run'
+-import { FITTING_LEG, IrrigationFittingNode } from './fitting'
++import { IRRIGATION_RUN_KIND, IrrigationRunNode, irrigationRunIssues } from './run'
++import { FITTING_KIND, FITTING_LEG, IrrigationFittingNode } from './fitting'
+ import { connectionProblem, distance, irrigationPorts, portIsOccupied, resolveIrrigationPort, unit, type IrrigationPort, type Point } from './ports'
+ export type Connection = { nodeId: string; portId: string }
+@@ -13,5 +13,8 @@
+ export function applyIrrigationPlan(api: SceneApi, plan: IrrigationPlan, parentId: AnyNodeId) {
+   if (!api.applyChanges) throw new Error('The editor must support atomic scene changes.')
+-  const nodes: Record<string, unknown> = { ...api.nodes() }
++  api.applyChanges(irrigationChanges(plan, parentId, api.nodes()))
++}
++export function irrigationChanges(plan: IrrigationPlan, parentId: AnyNodeId, scene: Readonly<Record<string, unknown>>) {
++  const nodes: Record<string, unknown> = { ...scene }
+   for (const n of plan.create) nodes[n.id] = n
+   for (const u of plan.update) nodes[u.id] = { ...(nodes[u.id] as object), ...u.data }
+@@ -23,5 +26,5 @@
+     if (issues.length) throw new Error(`Cannot connect water pipe: ${issues.join(' ')}`)
+   }
+-  api.applyChanges({ create: plan.create.map(node => ({ node, parentId })), update: plan.update, delete: plan.delete })
++  return { create: plan.create.map(node => ({ node, parentId })), update: plan.update, delete: plan.delete }
+ }
+ export function cleanPath(points: Point[]): Point[] {
+@@ -38,12 +41,13 @@
+   return result
+ }
+-export function pipePathPlan(points: Point[], diameter: number, zone: string, parentId: string, start?: Connection, end?: Connection): IrrigationPlan {
++type DrawingId = (kind: string, role: string) => string
++export function pipePathPlan(points: Point[], diameter: number, zone: string, parentId: string, start?: Connection, end?: Connection, id?: string): IrrigationPlan {
+   const path = cleanPath(points)
+   if (path.length < 2) throw new Error('Draw a longer pipe.')
+   // Bends belong to the run. Only actual branch/diameter junctions are nodes.
+-  const run = IrrigationRunNode.parse({ parentId, path, diameter, zone, name: 'Water pipe', startConnection: start, endConnection: end })
++  const run = IrrigationRunNode.parse({ id, parentId, path, diameter, zone, name: 'Water pipe', startConnection: start, endConnection: end })
+   return { create: [run as unknown as AnyNode], update: [] }
+ }
+-export function planConnection(source: IrrigationPort, target: IrrigationPort | null, cursor: Point, waypoints: Point[], depth: number, nodes: Readonly<Record<string, unknown>>): IrrigationPlan {
++export function planConnection(source: IrrigationPort, target: IrrigationPort | null, cursor: Point, waypoints: Point[], depth: number, nodes: Readonly<Record<string, unknown>>, id?: DrawingId): IrrigationPlan {
+   if (!source.parentId) throw new Error('Choose a connection on a level.')
+   if (portIsOccupied(source, nodes)) throw new Error('This socket is occupied. Branch from its pipe instead.')
+@@ -54,10 +58,10 @@
+   let destination = target, reducer: IrrigationFittingNode | null = null, adapterRun: IrrigationRunNode | null = null
+   if (target && Math.abs(diameter - (target.diameter ?? diameter)) > 1e-6) {
+-    reducer = IrrigationFittingNode.parse({ parentId: source.parentId, name: 'Pipe reducer', fittingType: 'reducer', zone,
++    reducer = IrrigationFittingNode.parse({ id: id?.(FITTING_KIND, 'reducer'), parentId: source.parentId, name: 'Pipe reducer', fittingType: 'reducer', zone,
+       position: add(target.position, target.direction, 0.25), directions: [target.direction, target.direction.map(v => -v)], diameters: [diameter, target.diameter],
+     })
+     const sockets = irrigationPorts(reducer)
+     destination = sockets[0]!
+-    adapterRun = IrrigationRunNode.parse({ parentId: source.parentId, zone, diameter: target.diameter, name: 'Reducer connection', path: [sockets[1]!.position, target.position], startConnection: ref(sockets[1]!), endConnection: ref(target) })
++    adapterRun = IrrigationRunNode.parse({ id: id?.(IRRIGATION_RUN_KIND, 'adapter'), parentId: source.parentId, zone, diameter: target.diameter, name: 'Reducer connection', path: [sockets[1]!.position, target.position], startConnection: ref(sockets[1]!), endConnection: ref(target) })
+   }
+   const startLead = add(source.position, source.direction, 0.25)
+@@ -116,5 +120,5 @@
+     if (existingPaths.some(existing => pathOverlaps(path, existing) || pathsCross(path, existing))) continue
+     if (obstacles.some(box => pathHitsObstacle(path, box))) { blocked = true; continue }
+-    plan = pipePathPlan(path, diameter, zone, source.parentId, ref(source), destination ? ref(destination) : undefined)
++    plan = pipePathPlan(path, diameter, zone, source.parentId, ref(source), destination ? ref(destination) : undefined, id?.(IRRIGATION_RUN_KIND, 'pipe'))
+     break routes
+   } catch { continue }
+@@ -132,5 +136,5 @@
+   return plan
+ }
+-export function planBranch(run: IrrigationRunNode, segmentIndex: number, point: Point, branchDirection: Point, diameter = run.diameter, nodes: Readonly<Record<string, unknown>> = {}): { plan: IrrigationPlan; port: IrrigationPort } {
++export function branchAxis(run: IrrigationRunNode, segmentIndex: number, point: Point) {
+   const a = run.path[segmentIndex], b = run.path[segmentIndex + 1]
+   if (!a || !b || !run.parentId) throw new Error('Choose a valid pipe segment.')
+@@ -138,14 +142,17 @@
+   const t = projected / distance(a, b) ** 2
+   if (!Number.isFinite(t) || t <= 0 || t >= 1 || distance(point, a.map((v, i) => v + (b[i]! - v) * t) as Point) > .001) throw new Error('The branch must lie on the selected pipe segment.')
+-  const axis = unit(b, a), along = branchDirection.reduce((sum, v, i) => sum + v * axis[i]!, 0)
++  if (distance(point, a) < FITTING_LEG + 0.05 || distance(point, b) < FITTING_LEG + 0.05) throw new Error('Move the branch farther from the pipe end.')
++  return unit(b, a)
++}
++export function planBranch(run: IrrigationRunNode, segmentIndex: number, point: Point, branchDirection: Point, diameter = run.diameter, nodes: Readonly<Record<string, unknown>> = {}, id?: DrawingId): { plan: IrrigationPlan; port: IrrigationPort } {
++  const axis = branchAxis(run, segmentIndex, point), along = branchDirection.reduce((sum, v, i) => sum + v * axis[i]!, 0)
+   const perpendicular = branchDirection.map((v, i) => v - along * axis[i]!) as Point
+   const branch = unit(perpendicular, [0, 0, 0])
+   if (Math.hypot(...branch) < 0.9) throw new Error('Draw the branch away from the pipe.')
+-  if (distance(point, a) < FITTING_LEG + 0.05 || distance(point, b) < FITTING_LEG + 0.05) throw new Error('Move the branch farther from the pipe end.')
+-  const fitting = IrrigationFittingNode.parse({ parentId: run.parentId, fittingType: run.zone ? 'tee' : 'manifold', zone: run.zone, zoneId: run.zoneId, name: run.zone ? 'Zone tee' : 'Supply manifold', position: point,
++  const fitting = IrrigationFittingNode.parse({ id: id?.(FITTING_KIND, run.id), parentId: run.parentId, fittingType: run.zone ? 'tee' : 'manifold', zone: run.zone, zoneId: run.zoneId, name: run.zone ? 'Zone tee' : 'Supply manifold', position: point,
+     directions: [axis.map(v => -v), axis, branch], diameters: [run.diameter, run.diameter, diameter] })
+   const sockets = irrigationPorts(fitting)
+   const headPath = [...run.path.slice(0, segmentIndex + 1), sockets[0]!.position]
+-  const tail = IrrigationRunNode.parse({ ...run, id: undefined, name: run.name, path: [sockets[1]!.position, ...run.path.slice(segmentIndex + 1)], startConnection: ref(sockets[1]!) })
++  const tail = IrrigationRunNode.parse({ ...run, id: id?.(IRRIGATION_RUN_KIND, run.id), name: run.name, path: [sockets[1]!.position, ...run.path.slice(segmentIndex + 1)], startConnection: ref(sockets[1]!) })
+   const update: IrrigationPlan['update'] = [{ id: run.id as AnyNodeId, data: { path: headPath, endConnection: ref(sockets[0]!) } as Partial<AnyNode> }]
+   if (run.endConnection) {
+diff --git a/src/irrigation/pipe-floorplan-tool.tsx b/src/irrigation/pipe-floorplan-tool.tsx
+deleted file mode 100644
+--- a/src/irrigation/pipe-floorplan-tool.tsx
++++ /dev/null
+@@ -1,125 +0,0 @@
+-'use client'
+-import { irrigationPlanPreview } from './preview'
+-import { emitter, type GridEvent, type AnyNodeId, useScene } from '@pascal-app/core'
+-import { type FloorplanToolContext, getGridEventScreenProjection, isGridSnapActive, isAngleSnapActive, isMagneticSnapActive, useEditor, useInteractionScope, usePlacementPreview } from '@pascal-app/editor'
+-import { findScreenPort, projectRunToAngleLock, snapRunLength, type RunConnection } from '@pascal-app/editor/distribution'
+-import { useEffect, useRef, useState } from 'react'
+-import { createPortal } from 'react-dom'
+-import { commitDrawing, planDrawing } from './drawing'
+-import { distance, irrigationPorts, portIsOccupied, type Point } from './ports'
+-import { IrrigationRunNode } from './run'
+-
+-export default function PipeFloorplanTool(context: FloorplanToolContext) {
+-  const view = useEditor(s => s.viewMode)
+-  return view === '2d' ? <PlanDrawing {...context} /> : null
+-}
+-function PlanDrawing({ activeLevelId, sceneApi, finishTool, toolDefaults }: FloorplanToolContext) {
+-  const [status, setStatus] = useState('Click a socket or pipe to start')
+-  const [length, setLength] = useState('')
+-  const typed = useRef('')
+-  const latest = useRef<{ point: Point; connection: RunConnection } | null>(null)
+-  const source = useRef<{ point: Point; connection: RunConnection } | null>(null)
+-  const depth = typeof toolDefaults?.depth === 'number' ? toolDefaults.depth : .3
+-  useEffect(() => {
+-    if (!activeLevelId) return
+-    const seed = toolDefaults?.continuation as { nodeId: string; portId: string } | undefined
+-    const port = seed ? irrigationPorts(sceneApi.get(seed.nodeId as AnyNodeId)).find(p => p.id === seed.portId) : undefined
+-    source.current = port ? { point: port.position, connection: { port: { ...port, nodeId: port.nodeId as AnyNodeId }, body: null } } : null
+-    useInteractionScope.getState().begin({ kind: 'drafting', tool: 'landscape:irrigation-run' })
+-    function resolve(event: GridEvent) {
+-      const projection = getGridEventScreenProjection(event)
+-      let point = [...event.localPosition] as Point, connection: RunConnection = { port: null, body: null }
+-      const bypass = event.nativeEvent?.altKey === true
+-      if (!bypass && source.current && (isGridSnapActive() || isAngleSnapActive())) point = projectRunToAngleLock(source.current.point, point)
+-      if (!bypass && isGridSnapActive() && source.current) point = snapRunLength(source.current.point, point, useEditor.getState().gridSnapStep)
+-      if (!bypass && projection && (isGridSnapActive() || isAngleSnapActive() || isMagneticSnapActive())) {
+-        const [a, b, c, d, e, f] = projection.localToScreen
+-        const project = (p: readonly number[]) => ({ x: a * p[0]! + c * p[2]! + e, y: b * p[0]! + d * p[2]! + f, depth: 0 })
+-        const nodes = sceneApi.nodes()
+-        const ports = Object.values(nodes).flatMap(n => n.parentId === activeLevelId && n.visible !== false ? irrigationPorts(n).filter(p => !portIsOccupied(p, nodes)).map(p => ({ ...p, nodeId: p.nodeId as AnyNodeId })) : [])
+-        const hit = findScreenPort(ports, projection.pointer, project, source.current?.connection.port ?? null)
+-        if (hit) { point = [...hit.port.position]; connection = { port: hit.port, body: null } }
+-        else {
+-          let best = 12
+-          for (const raw of Object.values(nodes)) {
+-            const run = IrrigationRunNode.safeParse(raw)
+-            if (!run.success || raw.parentId !== activeLevelId || raw.visible === false) continue
+-            for (let i = 0; i < run.data.path.length - 1; i++) {
+-              const p = run.data.path[i]!, q = run.data.path[i + 1]!, dx = q[0] - p[0], dz = q[2] - p[2], l = dx * dx + dz * dz
+-              if (l < 1e-8) continue
+-              const t = Math.max(0, Math.min(1, ((point[0] - p[0]) * dx + (point[2] - p[2]) * dz) / l))
+-              const candidate: Point = [p[0] + t * dx, p[1] + t * (q[1] - p[1]), p[2] + t * dz]
+-              const screen = project(candidate), score = Math.hypot(screen.x - projection.pointer[0], screen.y - projection.pointer[1])
+-              if (score < best) { best = score; connection = { port: null, body: { nodeId: raw.id, segmentIndex: i, point: candidate } } }
+-            }
+-          }
+-          if (connection.body) point = connection.body.point
+-        }
+-      }
+-      if (source.current && typed.current) {
+-        const metres = Number(typed.current), delta = point.map((v, i) => v - source.current!.point[i]!), actual = Math.hypot(...delta)
+-        if (metres > 0 && actual > 1e-6) { point = source.current.point.map((v, i) => v + delta[i]! / actual * metres) as Point; connection = { port: null, body: null } }
+-      }
+-      return { point, connection }
+-    }
+-    function preview(event: GridEvent) {
+-      latest.current = resolve(event)
+-      if (!source.current) { setStatus(latest.current.connection.port ? `Start at ${latest.current.connection.port.id}` : latest.current.connection.body ? 'Start a branch here' : 'Click a socket or pipe to start'); return }
+-      try {
+-        const plan = planDrawing(source.current.point, latest.current.point, source.current.connection, latest.current.connection, depth, sceneApi.nodes())
+-        usePlacementPreview.getState().set(irrigationPlanPreview(plan, sceneApi.nodes(), activeLevelId!))
+-        setStatus(`${distance(source.current.point, latest.current.point).toFixed(2)} m · depth ${depth.toFixed(2)} m${latest.current.connection.port ? ` · ${latest.current.connection.port.id}` : ''}`)
+-      } catch (error) { usePlacementPreview.getState().clear(); setStatus((error as Error).message) }
+-    }
+-    function commit(next: NonNullable<typeof latest.current>) {
+-      if (useScene.getState().readOnly) return
+-      if (!source.current) {
+-        if (!next.connection.port && !next.connection.body) return
+-        source.current = next; return
+-      }
+-      try {
+-        const plan = planDrawing(source.current.point, next.point, source.current.connection, next.connection, depth, sceneApi.nodes())
+-        const result = commitDrawing(sceneApi, plan, activeLevelId!)
+-        usePlacementPreview.getState().clear(); typed.current = ''; setLength('')
+-        source.current = { point: result.nextStart, connection: result.nextConnection }
+-        if (next.connection.port || next.connection.body) finishTool()
+-      } catch (error) { setStatus((error as Error).message) }
+-    }
+-    function click(event: GridEvent) {
+-      if (event.nativeEvent?.button !== undefined && event.nativeEvent.button !== 0) return
+-      commit(resolve(event)); event.nativeEvent?.stopPropagation()
+-    }
+-    const cancel = () => { usePlacementPreview.getState().clear(); finishTool() }
+-    const key = (event: KeyboardEvent) => {
+-      if (event.key === 'Escape') { event.preventDefault(); cancel() }
+-      if (event.key === 'Enter' && latest.current && source.current) {
+-        event.preventDefault()
+-        let next = latest.current
+-        if (typed.current) {
+-          const metres = Number(typed.current), delta = next.point.map((v, i) => v - source.current!.point[i]!), actual = Math.hypot(...delta)
+-          if (!Number.isFinite(metres) || metres < .05 || actual < 1e-6) { setStatus('Enter a pipe length of at least 0.05 m.'); return }
+-          next = { point: source.current.point.map((v, i) => v + delta[i]! / actual * metres) as Point, connection: { port: null, body: null } }
+-        }
+-        commit(next)
+-      }
+-    }
+-    emitter.on('grid:move', preview); emitter.on('grid:click', click); emitter.on('tool:cancel', cancel)
+-    window.addEventListener('keydown', key)
+-    return () => { emitter.off('grid:move', preview); emitter.off('grid:click', click); emitter.off('tool:cancel', cancel); window.removeEventListener('keydown', key); usePlacementPreview.getState().clear(); useInteractionScope.getState().endIf(s => s.kind === 'drafting' && s.tool === 'landscape:irrigation-run') }
+-  }, [activeLevelId, sceneApi, finishTool, depth, toolDefaults?.continuation])
+-  function changeLength(value: string) {
+-    typed.current = value; setLength(value)
+-    const from = source.current, next = latest.current, metres = Number(value)
+-    if (!from || !next || !value) return
+-    const delta = next.point.map((v, i) => v - from.point[i]!), actual = Math.hypot(...delta)
+-    if (!Number.isFinite(metres) || metres < .05 || actual < 1e-6) { setStatus('Enter a pipe length of at least 0.05 m.'); return }
+-    latest.current = { point: from.point.map((v, i) => v + delta[i]! / actual * metres) as Point, connection: { port: null, body: null } }
+-    try { const plan = planDrawing(from.point, latest.current.point, from.connection, latest.current.connection, depth, sceneApi.nodes()); usePlacementPreview.getState().set(irrigationPlanPreview(plan, sceneApi.nodes(), activeLevelId!)); setStatus(`${metres.toFixed(2)} m · depth ${depth.toFixed(2)} m`) }
+-    catch (error) { usePlacementPreview.getState().clear(); setStatus((error as Error).message) }
+-  }
+-  const host = document.querySelector('[data-floorplan-scene]')?.parentElement?.parentElement
+-  return host ? createPortal(<div className="absolute left-4 top-28 z-50 space-y-2 rounded-md border border-border bg-background p-3 text-xs text-foreground" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+-    <p role="status">{status}</p><label className="flex items-center gap-2">Exact length (m)<input aria-label="Exact pipe length in metres" type="number" min="0.05" step="0.1" value={length} onChange={e => changeLength(e.target.value)} className="w-20 rounded border border-border bg-background px-2 py-1" /></label>
+-    <button type="button" onClick={finishTool}>Finish drawing</button>
+-  </div>, host) : null
+-}
+diff --git a/src/irrigation/pipe-tool.tsx b/src/irrigation/pipe-tool.tsx
+--- a/src/irrigation/pipe-tool.tsx
++++ b/src/irrigation/pipe-tool.tsx
+@@ -1,72 +1,41 @@
+ 'use client'
+-import { landscapeToolColors } from '../shared/tool-colors'
+-import { type AnyNodeId, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+-import { useEditor, useRegistryToolContext } from '@pascal-app/editor'
+-import { useDistributionRunTool, DistributionRunCursor, findNearestRunBody3D } from '@pascal-app/editor/distribution'
+-import { useEffect, useMemo, useState } from 'react'
+-import { Group, Vector3, CylinderGeometry, Mesh, MeshBasicMaterial, Quaternion } from 'three'
+-import { irrigationPorts, portIsOccupied, type IrrigationPort } from './ports'
+-import { commitDrawing, planDrawing } from './drawing'
+-import { IrrigationRunNode } from './run'
+-import { IrrigationFittingNode } from './fitting'
+-import type { IrrigationPlan } from './network'
++import { type AnyNodeId, useScene } from '@pascal-app/core'
++import { type DrawingLegExtension, useEditor, usePlacementPreview, visibleScene } from '@pascal-app/editor'
++import { RunCursor } from '@pascal-app/editor/distribution'
++import { Html } from '@react-three/drei'
+ import { useThree } from '@react-three/fiber'
++import { useEffect, useMemo } from 'react'
+ import { createPortal } from 'react-dom'
+-import { Html } from '@react-three/drei'
+-
+-function Preview({ plan }: { plan: IrrigationPlan | null }) {
+-  const group = useMemo(() => {
+-    const group = new Group(), material = new MeshBasicMaterial({ color: landscapeToolColors.draft, opacity: 0.55, transparent: true, depthTest: false })
+-    for (const raw of plan?.create ?? []) {
+-      const run = IrrigationRunNode.safeParse(raw)
+-      if (run.success) for (let i = 1; i < run.data.path.length; i++) {
+-        const a = new Vector3(...run.data.path[i - 1]!), b = new Vector3(...run.data.path[i]!), delta = b.clone().sub(a)
+-        const tube = new Mesh(new CylinderGeometry(run.data.diameter * .0254 / 2, run.data.diameter * .0254 / 2, delta.length(), 12), material)
+-        tube.position.copy(a).add(b).multiplyScalar(.5); tube.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), delta.normalize())); group.add(tube)
+-      }
+-      const fitting = IrrigationFittingNode.safeParse(raw)
+-      if (fitting.success) {
+-        const geometry = nodeRegistry.get(fitting.data.type)?.geometry?.(raw, {} as never)
+-        if (geometry instanceof Group) { geometry.position.set(...fitting.data.position); geometry.traverse(o => { if (o instanceof Mesh) { const old = o.material; (Array.isArray(old) ? old : [old]).forEach(m => m.dispose()); o.material = material } }); group.add(geometry) }
+-      }
++import { irrigationPorts } from './ports'
++import { irrigationPlanPreview } from './preview'
++import { IrrigationRoutePreview } from './route-preview'
++import { IRRIGATION_RUN_KIND } from './run'
++export const PipePicture: NonNullable<DrawingLegExtension['Preview']> = ({ preview }) => {
++  const { gl } = useThree()
++  const { guide, reason, parentId } = preview
++  const depth = useEditor(state => Number(state.toolDefaults[IRRIGATION_RUN_KIND]?.depth ?? 0.3))
++  const showPlan = useEditor(state => visibleScene(state) !== '3d')
++  const plan = useMemo(() => ({
++    create: [...preview.nodes, ...preview.drafts],
++    update: Object.entries(preview.overrides).map(([id, data]) => ({ id: id as AnyNodeId, data })),
++  }), [preview])
++  useEffect(() => {
++    if (!showPlan || !parentId || !plan.create.length) return
++    const ghost = irrigationPlanPreview(plan, useScene.getState().nodes, parentId)
++    usePlacementPreview.getState().set(ghost)
++    return () => {
++      const placement = usePlacementPreview.getState()
++      if (placement.node === ghost) placement.set(null)
+     }
+-    return group
+-  }, [plan])
+-  useEffect(() => () => { group.traverse(o => { if (o instanceof Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()) } }) }, [group])
+-  return <primitive object={group} raycast={() => null} />
++  }, [plan, parentId, showPlan])
++  const port = guide?.port
++  const target = port && irrigationPorts(useScene.getState().nodes[port.nodeId]).find(p => p.id === port.id)
++  const diameter = irrigationPorts(plan.create.at(-1))[0]?.diameter ?? target?.diameter ?? 0.5
++  const message = reason || (target ? `${target.name} · ${target.id} · ${target.zone || 'Supply main'} · ${target.diameter} in` : 'Click a socket or pipe to start · click to continue · Esc to finish')
++  const host = guide?.screen ? document.querySelector('[data-floorplan-scene]')?.parentElement?.parentElement : gl.domElement.parentElement
++  return <>
++    <IrrigationRoutePreview plan={plan} />
++    <RunCursor preview={preview} profile={{ diameter: diameter * 0.0254 }} />
++    {host && <Html>{createPortal(<div className="pointer-events-none absolute left-4 top-28 z-50 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground" role="status">{message} · Depth {depth.toFixed(2)} m</div>, host)}</Html>}
++  </>
+ }
+-export default function IrrigationPipeTool() {
+-  const view = useEditor(state => state.viewMode)
+-  return view === '2d' ? null : <PipeDrawing />
+-}
+-function PipeDrawing() {
+-  const { activeLevelId, sceneApi, unit } = useRegistryToolContext()
+-  const { gl } = useThree()
+-  const defaults = useEditor(state => state.toolDefaults['landscape:irrigation-run']) as { depth?: number; continuation?: { nodeId: string; portId: string } } | undefined
+-  const depth = defaults?.depth ?? .3
+-  const [status, setStatus] = useState<string | null>(null)
+-  const seed = useMemo(() => defaults?.continuation ? irrigationPorts(sceneApi.get(defaults.continuation.nodeId as AnyNodeId)).find(p => p.id === defaults.continuation!.portId) : undefined, [defaults?.continuation, sceneApi])
+-  const run = useDistributionRunTool({
+-    active: !!activeLevelId, levelId: activeLevelId, toolName: 'landscape:irrigation-run',
+-    initialStart: seed?.position, initialConnection: seed ? { port: { ...seed, nodeId: seed.nodeId as AnyNodeId }, body: null } : undefined,
+-    getPorts: () => Object.values(sceneApi.nodes()).flatMap(raw => raw.visible !== false && raw.parentId === activeLevelId ? irrigationPorts(raw).filter(p => !portIsOccupied(p, sceneApi.nodes())).map(p => ({ ...p, nodeId: p.nodeId as AnyNodeId })) : []),
+-    findBody: point => findNearestRunBody3D(point, .3, { kinds: ['landscape:irrigation-run'], levelId: activeLevelId ?? undefined }),
+-    minimumSegmentLength: .05,
+-    commit: ({ start, end, startConnection, endConnection }) => {
+-      if (useScene.getState().readOnly || !activeLevelId) return null
+-      try { const plan = planDrawing(start, end, startConnection, endConnection, depth, sceneApi.nodes()); setStatus(null); const result = commitDrawing(sceneApi, plan, activeLevelId); if (endConnection.port || endConnection.body) { useEditor.getState().setTool(null); useEditor.getState().setMode('select') }; return result }
+-      catch (error) { setStatus((error as Error).message); return null }
+-    },
+-  })
+-  let preview: IrrigationPlan | null = null, message = status
+-  if (run.start && run.cursor) try { preview = planDrawing(run.start, run.cursor, run.startConnection, run.endConnection, depth, sceneApi.nodes()); message = null } catch (error) { message = (error as Error).message }
+-  const target: IrrigationPort | undefined = run.endConnection.port ? irrigationPorts(sceneApi.get(run.endConnection.port.nodeId)).find(p => p.id === run.endConnection.port!.id) : undefined
+-  const levelMesh = activeLevelId ? sceneRegistry.nodes.get(activeLevelId) : null
+-  const y = levelMesh?.position.y ?? 0
+-  return <group position={[0, y, 0]}>
+-    <Preview plan={preview} />
+-    <DistributionRunCursor cursor={run.cursor} start={run.start} snapTarget={run.snapTarget} snapScreen={run.snapScreen} altActive={run.altActive} unit={unit}
+-      directionMode={run.directionMode} startDirection={run.startConnection.port?.direction} lengthInput={run.lengthInput} onLengthInputChange={run.onLengthInputChange} onDirectionSelect={run.onDirectionSelect} validationMessage={message} extraParts={[{ key: 'depth', prefix: 'Depth', value: depth }]} />
+-    {gl.domElement.parentElement && <Html>{createPortal(<div className="pointer-events-none absolute left-4 top-28 z-50 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground" role="status">{message || (target ? `${target.name} · ${target.id} · ${target.zone || 'Supply main'} · ${target.diameter} in` : 'Click a socket or pipe to start · click to continue · Esc to finish')}</div>, gl.domElement.parentElement)}</Html>}
+-  </group>
+-}
+diff --git a/src/irrigation/run.ts b/src/irrigation/run.ts
+--- a/src/irrigation/run.ts
++++ b/src/irrigation/run.ts
+@@ -4,5 +4,7 @@
+ import { zoneColor } from './zone-model'
+ import { createIrrigationHandleAffordance } from './editing'
+-import { useScene } from '@pascal-app/core'
++import { DRAWING_LEG_EXTENSION_KEY, type DrawingLegExtension } from '@pascal-app/editor'
++import { drawPipe } from './drawing'
++import { PipePicture } from './pipe-tool'
+ import { BaseNode, nodeType, objectId, type AnyNode, type AnyNodeId, type FloorplanGeometry, type GeometryContext, type NodeDefinition } from '@pascal-app/core'
+ import { SphereGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+@@ -173,9 +175,11 @@
+   kind: IRRIGATION_RUN_KIND, schemaVersion: 2, schema: IrrigationRunNode, category: 'utility', distributionRole: 'run',
+   snapProfile: 'structural', drafting: { cancelOnHistoryJump: true },
+-  tool: () => import('./pipe-tool'),
+   floorplanMoveTarget: irrigationEquipmentMove,
+   floorplanAffordances: { 'irrigation-handle': createIrrigationHandleAffordance() },
+   affordanceTools: { selection: () => import('./selection') },
+-  extensions: { 'pascal:editor/floorplan': { schedule: irrigationPlanSchedule, directDrag: true, tool: () => import('./pipe-floorplan-tool') } },
++  extensions: {
++    'pascal:editor/floorplan': { schedule: irrigationPlanSchedule, directDrag: true },
++    [DRAWING_LEG_EXTENSION_KEY]: { recipe: drawPipe, Preview: PipePicture } satisfies DrawingLegExtension,
++  },
+   toolHints: [{ key: 'Click', label: 'Start at a socket or pipe' }, { key: 'Click again', label: 'Connect and continue' }, { key: 'Esc', label: 'Finish drawing' }],
+   defaults: () => { const { id: _id, type: _type, ...defaults } = IrrigationRunNode.parse({}); return defaults },

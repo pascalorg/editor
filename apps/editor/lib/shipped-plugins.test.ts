@@ -1,9 +1,8 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   type AnyNode,
-  type AnyNodeId,
   carriedPlace,
   type DownspoutNode,
   discoverPlugins,
@@ -21,6 +20,19 @@ import {
 } from '@pascal-app/core'
 import { buildLevelDuplicateCreateOps } from '@pascal-app/core/building'
 import { ELEMENT_ACTIVATIONS, isGeneralElement } from '@pascal-app/core/schema'
+import {
+  DrawingFamilyTool,
+  useDrawingFamilyPreview,
+  useEditor,
+  usePlacementPreview,
+} from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { Html } from '@react-three/drei'
+import { act, create } from '@react-three/test-renderer'
+import { build } from 'esbuild'
+import { createElement } from 'react'
+import { OrthographicCamera } from 'three'
+import { dependencies } from '../package.json'
 import './bootstrap'
 
 /**
@@ -33,7 +45,7 @@ const source = (plugin: string, file: string) =>
     pathToFileURL(join(dirname(fileURLToPath(import.meta.resolve(plugin))), file)).href
   ) as Promise<Record<string, any>>
 
-const level = 'level_a' as AnyNodeId
+const level = 'level_a'
 const at = (x: number, z: number, size: number): [number, number][] => [
   [x, z],
   [x + size, z],
@@ -108,6 +120,41 @@ async function plugins() {
 }
 
 afterEach(() => useScene.getState().unloadScene?.())
+
+test('the runtime exports every name imported by the shipped plugins, including lazy tools', async () => {
+  const entryPoints = Object.entries(dependencies)
+    .filter(([, version]) => version.startsWith('github:'))
+    .map(([name]) => fileURLToPath(import.meta.resolve(name)))
+  expect(entryPoints).toHaveLength((await plugins()).length)
+  // Let the bundler follow lazy imports and discard types. Link against the names the app
+  // actually loaded, without bundling a second copy of the editor.
+  await build({
+    entryPoints,
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    external: ['*.jpg', '*.webp'],
+    format: 'esm',
+    packages: 'external',
+    plugins: [
+      {
+        name: 'runtime-exports',
+        setup(builder) {
+          builder.onResolve(
+            { filter: /^@pascal-app\/(core|viewer|editor|nodes)(\/|$)/ },
+            ({ path }) => ({ path, namespace: 'runtime' }),
+          )
+          builder.onLoad({ filter: /.*/, namespace: 'runtime' }, async ({ path }) => {
+            const names = Object.keys(await import(path))
+            return {
+              contents: `const value = 0; export { ${names.map((name) => `value as ${name}`).join(',')} }`,
+            }
+          })
+        },
+      },
+    ],
+  })
+})
 
 test('a class has nodes of two makes in the scene', () => {
   const nodes = open()
@@ -336,6 +383,254 @@ test('pool: opens the slab it lies in and finds its way between the pipes', asyn
   const added = Object.values(useScene.getState().nodes).filter((node) => !before.includes(node.id))
   expect(added.filter((node) => node.type === 'pipe-segment')).toHaveLength(laid)
   expect(added.every((node) => node.parentId === level)).toBe(true)
+})
+
+const pipeTool = 'landscape:irrigation-run'
+const preview = () => useDrawingFamilyPreview.getState().preview
+const runs = () => useScene.document.byKind(pipeTool)
+const head = (x: number, z = 0) =>
+  nodeRegistry.get('landscape:irrigation-head')!.schema.parse({
+    parentId: level,
+    position: [x, 0, z],
+  })
+const key = (key: string) =>
+  act(async () => {
+    window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }))
+  })
+const undo = () => act(async () => useScene.temporal.getState().undo())
+
+async function drawPipe(
+  view: '2d' | '3d',
+  options: Record<string, unknown>,
+  draw: (point: (x: number, z: number, click?: boolean) => Promise<void>) => Promise<void>,
+) {
+  const editor = useEditor.getState(),
+    viewer = useViewer.getState()
+  const globals = {
+    window: Object.assign(new EventTarget(), { closest: () => null }),
+    document: { body: { nodeType: 1 }, querySelector: () => null },
+    cancelAnimationFrame() {},
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  const saved = Object.keys(globals).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  )
+  const html = spyOn(Html as unknown as { render: () => null }, 'render').mockReturnValue(null)
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    Object.assign(globalThis, globals)
+    useViewer.getState().setSelection({ levelId: level })
+    useViewer.setState({ unit: 'metric', metricNotation: 'meters' })
+    useEditor.getState().showView(view)
+    useEditor.setState({ mode: 'build', tool: pipeTool, toolDefaults: { [pipeTool]: options } })
+    // The camera and the plan both look down on the storey at 100 pixels per metre.
+    const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
+    Object.assign(camera, { manual: true })
+    camera.position.y = 10
+    camera.rotation.x = -Math.PI / 2
+    camera.updateMatrixWorld()
+    renderer = await create(createElement(DrawingFamilyTool), {
+      camera,
+      width: 1000,
+      height: 1000,
+      beforeReturn(canvas) {
+        Object.assign(canvas, {
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }),
+        })
+      },
+    })
+    await draw(async (x, z, click = false) => {
+      const clientX = 500 + x * 100,
+        clientY = 500 + z * 100
+      await act(async () => {
+        if (click) window.dispatchEvent(new Event('pointerdown'))
+        emitter.emit(click ? 'grid:click' : 'grid:move', {
+          position: [x, 0, z],
+          localPosition: [x, 0, z],
+          nativeEvent: { clientX, clientY },
+          screenProjection:
+            view === '2d'
+              ? { pointer: [clientX, clientY], localToScreen: [100, 0, 0, 100, 500, 500] }
+              : undefined,
+        } as never)
+      })
+    })
+  } finally {
+    await renderer?.unmount()
+    html.mockRestore()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    useEditor.setState(editor, true)
+    useViewer.setState(viewer, true)
+  }
+}
+
+test.each(['3d', '2d'] as const)(
+  'landscape: draw from a socket, continue to another port and undo each leg in %s',
+  async (view) => {
+    await plugins()
+    const start = head(0),
+      end = head(4)
+    open([start, end], false)
+    await drawPipe(view, { depth: 0.45 }, async (point) => {
+      await point(0, 0, true)
+      expect(preview()?.points).toEqual([[0, 0, 0]])
+      expect(runs()).toHaveLength(0)
+      await point(2, 0)
+      const first = preview()!.nodes[0]!
+      expect(first).toMatchObject({
+        startConnection: { nodeId: start.id, portId: 'inlet' },
+        path: [
+          [0, 0, 0],
+          [0, -0.45, 0],
+          [2, -0.45, 0],
+        ],
+      })
+      if (view === '2d')
+        expect(usePlacementPreview.getState().node).toMatchObject({ parts: [first] })
+      await point(2, 0, true)
+      const linked = {
+        ...first,
+        links: [{ port: 'start', target: start.id, targetPort: 'inlet', mode: 'linked' as const }],
+      }
+      expect(runs()).toEqual([linked])
+      const afterFirst = runs()
+      await point(4, 0)
+      const second = preview()!.nodes[0]!
+      expect(second).toMatchObject({
+        startConnection: { nodeId: first.id, portId: 'end' },
+        endConnection: { nodeId: end.id, portId: 'inlet' },
+      })
+      await point(4, 0, true)
+      expect(runs()).toMatchObject([
+        { endConnection: { nodeId: second.id, portId: 'start' } },
+        second,
+      ])
+      expect(useEditor.getState()).toMatchObject({ mode: 'select', tool: null })
+      expect(usePlacementPreview.getState().node).toBeNull()
+      await undo()
+      expect(runs()).toEqual(afterFirst)
+      await undo()
+      expect(runs()).toHaveLength(0)
+    })
+  },
+)
+
+test('landscape: start a branch on a buried pipe in plan and undo the split with the new pipe', async () => {
+  await plugins()
+  const trunk = nodeRegistry.get(pipeTool)!.schema.parse({
+    parentId: level,
+    path: [
+      [-2, -0.45, 0],
+      [2, -0.45, 0],
+    ],
+  })
+  open([trunk, head(0, 2)], false)
+  const before = runs()
+  await drawPipe('2d', { depth: 0.45 }, async (point) => {
+    await point(0, 0, true)
+    expect(preview()?.points).toEqual([[0, -0.45, 0]])
+    await point(0, 2)
+    expect(preview()?.valid).toBe(true)
+    await point(0, 2, true)
+    expect(runs()).toHaveLength(3)
+    expect(useScene.document.byKind('landscape:irrigation-fitting')).toHaveLength(1)
+    expect(useEditor.getState().tool).toBeNull()
+    await undo()
+    expect(runs()).toEqual(before)
+    expect(useScene.document.byKind('landscape:irrigation-fitting')).toHaveLength(0)
+  })
+})
+
+test('landscape: ending on a buried pipe in plan puts the fitting at its depth', async () => {
+  await plugins()
+  const trunk = nodeRegistry.get(pipeTool)!.schema.parse({
+    parentId: level,
+    path: [
+      [-2, -0.6, 0],
+      [2, -0.6, 0],
+    ],
+  })
+  open([trunk, head(0, 2)], false)
+  const before = runs()
+  await drawPipe('2d', { depth: 0.45 }, async (point) => {
+    await point(0, 2, true)
+    await point(0, 0.05)
+    expect(preview()?.valid).toBe(true)
+    await point(0, 0.05, true)
+    expect(useScene.document.byKind('landscape:irrigation-fitting')).toMatchObject([
+      { position: [0, -0.6, 0] },
+    ])
+    expect(runs()).toHaveLength(3)
+    expect(useEditor.getState().tool).toBeNull()
+    await undo()
+    expect(runs()).toEqual(before)
+  })
+})
+
+test('landscape: inspector continuation takes a typed length once and refuses a used socket', async () => {
+  await plugins()
+  const run = nodeRegistry.get(pipeTool)!.schema.parse({
+    parentId: level,
+    path: [
+      [-2, -0.3, 0],
+      [0, -0.3, 0],
+    ],
+  })
+  open([run], false)
+  const continuation = { nodeId: run.id, portId: 'end' }
+  await drawPipe('3d', { continuation }, async (point) => {
+    await point(3, 0)
+    expect(preview()?.points).toEqual([[0, -0.3, 0]])
+    await key('2')
+    expect(preview()?.cursor).toEqual([2, -0.3, 0])
+    await key('Enter')
+    expect(runs()).toHaveLength(2)
+    expect(useEditor.getState().toolDefaults[pipeTool]?.continuation).toBeUndefined()
+  })
+  await drawPipe('3d', { continuation }, async (point) => {
+    await point(3, 0, true)
+    expect(preview()?.points).toEqual([])
+    await point(0, 0, true)
+    expect(preview()?.points).toEqual([])
+    expect(runs()).toHaveLength(2)
+  })
+})
+
+test('landscape: a rejected or read-only branch leaves the pipe intact for a retry', async () => {
+  await plugins()
+  const trunk = nodeRegistry.get(pipeTool)!.schema.parse({
+    parentId: level,
+    path: [
+      [-2, -0.3, 0],
+      [2, -0.3, 0],
+    ],
+  })
+  open([trunk, head(0, 2)], false)
+  const before = runs()
+  await drawPipe('3d', { depth: 0 }, async (point) => {
+    await point(0, 2, true)
+    await point(0, 0, true)
+    expect(preview()?.reason).toContain('depth')
+    expect(runs()).toEqual(before)
+    await act(async () => useEditor.getState().setToolDefaults(pipeTool, { depth: 0.3 }))
+    await point(0, 0)
+    expect(preview()?.guide?.body).toBe(true)
+    try {
+      useScene.getState().setReadOnly(true)
+      await point(0, 0, true)
+      expect(runs()).toEqual(before)
+    } finally {
+      useScene.getState().setReadOnly(false)
+    }
+    await point(0, 0, true)
+    expect(runs()).toHaveLength(3)
+    expect(useEditor.getState().tool).toBeNull()
+    await undo()
+    expect(runs()).toEqual(before)
+  })
 })
 
 test('landscape: grass stops at the slab laid on it', async () => {

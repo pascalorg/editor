@@ -918,6 +918,14 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
           })
       }
       if (layout === '2d') {
+        test('ending over a run at another height keeps both runs separate in plan', async () => {
+          const trunk = main([2, 1, 0], [2, 1, 4])
+          const v = await open([trunk], 'surface')
+          await v.click([0, 2])
+          await v.click([2, 2])
+          next([2, floor, 2])
+          v.graph([{ role: 'main', node: trunk }, ...straight([0, floor, 2], [2, floor, 2])], both)
+        })
         test('Tab and Shift Tab continue through a perpendicular direction', async () => {
           const v = await open()
           await v.click([0, 2])
