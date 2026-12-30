@@ -13,7 +13,6 @@ import {
 } from '@pascal-app/core'
 import type { ComponentType } from 'react'
 import useFloorplanMode from '../store/use-floorplan-mode'
-import { useMeasurementDraft } from '../store/use-measurement-draft'
 import { commitOrSay } from './commit-or-say'
 import type { DrawingRecipeReply } from './drawing-recipe'
 import type { FloorplanToolContext } from './floorplan/floorplan-extension'
@@ -23,7 +22,6 @@ import {
   type MeasurementAxisGuide,
   type MeasurementDraft,
   type MeasurementSurfacePoint,
-  measurementAnchors,
   measurementVertexSnapAnchors,
   projectPointToPlane,
 } from './measurement-draft'
@@ -125,10 +123,9 @@ export function createPickSequence<S>(
   let painted = frame
   let pointer: PickPointer | undefined
   let pending = false
-  let sceneChanged = false
+  let beforeRefresh: PickFrame<S> | undefined
   let writing = false
   let closed = false
-  let canFinishDoubleClick = false
   let id: string | undefined
   let held: HeldPress | undefined
   const gripTargets = new Map<AnyNodeId, AnyNode | undefined>()
@@ -141,42 +138,19 @@ export function createPickSequence<S>(
       nodes: useScene.getState().nodes,
       id: () => (id ??= generateId(kind)),
     })
-  const surface = () =>
-    frame.draft?.need === 'surface' || frame.draft?.need === 'pull' ? frame.draft : null
-  function gripState() {
-    const local = surface()!.state
-    const shared = useMeasurementDraft.getState()
-    return shared.levelId === parentId && shared.kind === local.kind ? shared : local
-  }
-  function publish() {
-    const draft = surface()
-    if (draft) {
-      const state = {
-        ...draft.state,
-        hover: frame.hover,
-        hoverOwner: frame.hover ? frame.view : null,
-        axisGuide: frame.guide,
-      }
-      frame = { ...frame, draft: { ...draft, state } }
-      published = state
-      useMeasurementDraft.setState(state)
-    }
-    show(frame)
-  }
   function replan() {
     pending = false
     const reply = ask('replan')
     if (reply.accepted) frame = { ...frame, draft: reply.next }
   }
   replan()
-  let published = surface()?.state
-  if (published) useMeasurementDraft.setState(published)
   function sample(at?: PickPointer, refresh = false) {
-    if (refresh) sceneChanged = true
+    if (refresh) beforeRefresh ??= frame
     const { draft } = frame
     const locked = at?.source === pointer?.source && !refresh ? frame.guide : null
     pointer = at
-    const drag = surface()?.state.vertexDrag
+    const drag = draft?.need === 'surface' && draft.state.vertexDrag
+    if (drag && at && !refresh) beforeRefresh = undefined
     const anchors =
       drag && draft?.need === 'surface'
         ? measurementVertexSnapAnchors(draft.state.points, drag.index, draft.grips === 'ring')
@@ -198,12 +172,12 @@ export function createPickSequence<S>(
         if (drag && reply.next?.need === 'surface') frame.hover = reply.next.state.hover
       }
     }
-    publish()
+    show(frame)
   }
   function refresh() {
     if (pending || closed) return
     pending = true
-    sceneChanged = true
+    beforeRefresh ??= frame
     const at = pointer
     if (at) afterPickPaint(() => !closed && pointer === at && sample(at, true))
     queueMicrotask(() => {
@@ -237,8 +211,6 @@ export function createPickSequence<S>(
     stop()
     unmount()
     held?.cancel('unmount')
-    const draft = useMeasurementDraft.getState()
-    if (draft.points === published?.points) draft.reset()
   }
   function leave() {
     dispose()
@@ -251,23 +223,22 @@ export function createPickSequence<S>(
       replan()
       sample(at ?? pointer, !at)
     } else if (at) sample(at)
-    canFinishDoubleClick = false
-    const changed = !same(materialDraft(painted.draft), materialDraft(frame.draft))
-    if (action === 'release' && changed) action = 'cancel'
-    if (action === 'click' || action === 'finish' || (action === 'escape' && surface())) {
-      if (sceneChanged && (changed || (still && !same(materialHit(painted), materialHit(frame)))))
-        return true
-      if (at && !frame.hover && frame.draft?.need !== 'pull') return true
+    if (beforeRefresh && (action === 'click' || action === 'finish' || action === 'release')) {
+      // A grip follows the last move, even if the view hasn't painted it yet.
+      const previous = action === 'release' ? beforeRefresh : painted
+      const changed = !same(materialDraft(previous.draft), materialDraft(frame.draft))
+      if (action === 'release') {
+        if (changed) action = 'cancel'
+      } else if (changed || (still && !same(materialHit(painted), materialHit(frame)))) return true
     }
+    if (at && !frame.hover) return true
     const reply = ask(action)
     const message = reply.accepted ? reply.notice : reply.refusal
     if (message) useFloorplanMode.getState().showNotice(message(i18n))
-    canFinishDoubleClick =
-      action === 'click' && !(reply.accepted && (reply.edit || reply.next?.need === 'pull'))
     if (!reply.accepted) return false
     const { edit, next, sounds } = reply
-    if (edit) {
-      if (useScene.getState().readOnly) return true
+    const readOnly = edit && useScene.getState().readOnly
+    if (edit && !readOnly) {
       writing = true
       try {
         const ok = commitOrSay(() =>
@@ -293,9 +264,9 @@ export function createPickSequence<S>(
       frame = { ...frame, hover: null, guide: null }
     }
     frame = { ...frame, draft: next }
-    for (const sound of sounds ?? []) triggerSFX(sound)
+    if (!readOnly) for (const sound of sounds ?? []) triggerSFX(sound)
     if (reply.leave) leave()
-    else publish()
+    else show(frame)
     return true
   }
   return {
@@ -321,20 +292,14 @@ export function createPickSequence<S>(
       held = undefined
       gripTargets.clear()
     },
-    gripState,
     grip(view: View, index: number, insert: boolean) {
       if (frame.draft?.need !== 'surface') return false
-      const state = gripState()
-      frame = {
-        ...frame,
-        view,
-        draft: { ...frame.draft, state, anchors: measurementAnchors(state) },
-      }
+      frame = { ...frame, view }
       return act({ index, insert })
     },
     painted(value: PickFrame<S>) {
       if (!pending && value.draft === frame.draft && value.hover === frame.hover)
-        sceneChanged = false
+        beforeRefresh = undefined
       painted = value
     },
     hover(at: PickPointer) {
@@ -348,11 +313,6 @@ export function createPickSequence<S>(
       return true
     },
     act,
-    doubleClick() {
-      if (!canFinishDoubleClick) return
-      canFinishDoubleClick = false
-      act('finish')
-    },
     dispose,
   }
 }

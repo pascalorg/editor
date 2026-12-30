@@ -870,7 +870,7 @@ export function resolveSmartMeasurementSurfaceHit(
   return roomId ? { ...hit, targetNodeId: roomId } : hit
 }
 
-export function closestMeasurementExtrusionHeight(
+function closestMeasurementExtrusionHeight(
   rayOrigin: MeasurementPoint,
   rayDirection: MeasurementPoint,
   axisOrigin: MeasurementPoint,
@@ -936,6 +936,9 @@ export function createCanvasPicker(
       return height !== null && isGridSnapActive() && step > 0
         ? Math.round(height / step) * step
         : height
+    },
+    dispose() {
+      inspection?.dispose()
     },
     inspect(event: MouseEvent, refresh: boolean) {
       if (refresh) inspection?.invalidate()

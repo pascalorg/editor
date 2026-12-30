@@ -16,7 +16,6 @@ import {
 import {
   clearQuickMeasurementHudSource,
   EDITOR_LAYER,
-  ExtrusionHeight,
   localNormalToPreviewFrame,
   localToPreviewFrame,
   type MeasurementAxis,
@@ -31,6 +30,7 @@ import {
   type PickFrame,
   publishQuickMeasurementHudSource,
   resolveQuickMeasurementReport,
+  standingMeasurementPlane,
   useFloorplanRender,
 } from '@pascal-app/editor'
 import {
@@ -51,13 +51,13 @@ import {
 } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useScreenSizedGroup } from '../shared/screen-size'
+import { ExtrusionHeight } from './height'
 
 const AXIS_GUIDE_HALF_LENGTH = 20
 const AXIS_INTERSECTION_MARKER_RADIUS_PX = 8
 const SURFACE_RETICLE_RADIUS_PX = 16
 const MAX_DRAFT_DASH_SEGMENTS = 512
 const DRAFT_COLOR = MEASUREMENT_ACTIVE_COLOR
-const RETICLE_COLOR = MEASUREMENT_ACTIVE_COLOR
 const GUIDE_COLORS: Record<MeasurementAxis, string> = {
   x: '#ef4444',
   y: '#22c55e',
@@ -66,8 +66,6 @@ const GUIDE_COLORS: Record<MeasurementAxis, string> = {
 const RETICLE_PLANE_NORMAL = new Vector3(0, 0, 1)
 const RETICLE_NORMAL_POINTS = [new Vector3(0, 0, 0), new Vector3(0, 0, 0.9)]
 
-const X_AXIS_COLOR = '#ef4444'
-const Z_AXIS_COLOR = '#3b82f6'
 const AXIS_GUIDE_HALF_LENGTH_PX = 1_200
 
 type Props = PickFrame<MeasurementDraft | null> & PickControls
@@ -368,7 +366,7 @@ function SurfaceReticle({
       ) as Record<MeasurementAxis, Vector3[]>,
     [axisDirections],
   )
-  const color = snappedAxis ? GUIDE_COLORS[snappedAxis] : RETICLE_COLOR
+  const color = snappedAxis ? GUIDE_COLORS[snappedAxis] : DRAFT_COLOR
   const materials = useMemo(
     () => ({
       center: new MeshBasicNodeMaterial({
@@ -494,10 +492,22 @@ function DraftLabel({
   )
 }
 
+export function measurementPreviewState({
+  draft,
+  hover,
+  view,
+  guide,
+}: PickFrame<MeasurementDraft | null>): MeasurementDraft | null {
+  const state = draft?.state
+  if (!state) return null
+  return { ...state, hover, hoverOwner: hover ? view : null, axisGuide: guide }
+}
+
 export function CanvasMeasurementPreview(props: Props & { query: MeasurementSurfaceQuerySession }) {
   if (props.inspect) return <CanvasInspection inspect={props.inspect} />
-  if (!props.draft?.state) return null
-  return <CanvasDraft state={props.draft.state} height={props.height} surfaceQuery={props.query} />
+  const state = measurementPreviewState(props)
+  if (!state) return null
+  return <CanvasDraft state={state} height={props.height} surfaceQuery={props.query} />
 }
 function CanvasDraft({
   state,
@@ -835,7 +845,7 @@ function CanvasDraft({
           style={{ pointerEvents: 'auto' }}
           zIndexRange={[100, 0]}
         >
-          <ExtrusionHeight data-measurement-extrusion-control state={state} height={height} />
+          <ExtrusionHeight state={state} height={height} />
         </Html>
       ) : null}
       {error && preview.errorPosition ? (
@@ -925,8 +935,9 @@ function FloorplanDraftLabel({
 
 export function MeasurementPreview(props: Props) {
   if (props.inspect) return <PlanInspection inspect={props.inspect} />
-  if (!props.draft?.state) return null
-  return <PlanDraft state={props.draft.state} height={props.height} />
+  const state = measurementPreviewState(props)
+  if (!state) return null
+  return <PlanDraft state={state} height={props.height} />
 }
 function PlanDraft({ state, height }: DraftProps) {
   const { points, hover, hoverOwner, kind, stage, axisGuide, vertexDrag, error } = state
@@ -977,7 +988,7 @@ function PlanDraft({ state, height }: DraftProps) {
       label,
       last,
       livePoints,
-      midpointHandles,
+      midpointHandles: standingMeasurementPlane(state) ? [] : midpointHandles,
       planPoints,
       polygonPoints,
       segmentLabel,
@@ -990,21 +1001,15 @@ function PlanDraft({ state, height }: DraftProps) {
   const reticleRadius = 16 * unitsPerPixel
   const reticleInnerRadius = 9 * unitsPerPixel
   const cornerSnap = hover?.semantic?.snapKind === 'endpoint'
+  const guideColor = axisGuide?.axis === 'x' ? GUIDE_COLORS.x : GUIDE_COLORS.z
   const reticleColor = axisGuide?.snapped
-    ? axisGuide.axis === 'x'
-      ? X_AXIS_COLOR
-      : axisGuide.axis === 'z'
-        ? Z_AXIS_COLOR
-        : RETICLE_COLOR
+    ? axisGuide.axis === 'y'
+      ? DRAFT_COLOR
+      : guideColor
     : hover?.semantic
       ? '#22c55e'
-      : RETICLE_COLOR
-  const distanceStrokeColor =
-    kind === 'distance' && axisGuide?.snapped
-      ? axisGuide.axis === 'x'
-        ? X_AXIS_COLOR
-        : Z_AXIS_COLOR
       : DRAFT_COLOR
+  const distanceStrokeColor = kind === 'distance' && axisGuide?.snapped ? guideColor : DRAFT_COLOR
   const guideAnchor = vertexDrag && axisGuide ? axisGuide.from : points.at(-1)
   const guideHalfLength = AXIS_GUIDE_HALF_LENGTH_PX * unitsPerPixel
   const labelBackground = renderContext?.palette.measurementLabelBackground ?? '#0f172a'
@@ -1015,7 +1020,7 @@ function PlanDraft({ state, height }: DraftProps) {
       {guideAnchor ? (
         <g pointerEvents="none">
           <line
-            stroke={X_AXIS_COLOR}
+            stroke={GUIDE_COLORS.x}
             strokeDasharray={axisGuide?.axis === 'x' && axisGuide.snapped ? undefined : '6 5'}
             strokeOpacity={axisGuide?.axis === 'x' ? (axisGuide.snapped ? 1 : 0.8) : 0.28}
             strokeWidth={axisGuide?.axis === 'x' ? (axisGuide.snapped ? 3.5 : 2) : 1}
@@ -1026,7 +1031,7 @@ function PlanDraft({ state, height }: DraftProps) {
             y2={guideAnchor[2]}
           />
           <line
-            stroke={Z_AXIS_COLOR}
+            stroke={GUIDE_COLORS.z}
             strokeDasharray={axisGuide?.axis === 'z' && axisGuide.snapped ? undefined : '6 5'}
             strokeOpacity={axisGuide?.axis === 'z' ? (axisGuide.snapped ? 1 : 0.8) : 0.28}
             strokeWidth={axisGuide?.axis === 'z' ? (axisGuide.snapped ? 3.5 : 2) : 1}
@@ -1131,7 +1136,7 @@ function PlanDraft({ state, height }: DraftProps) {
             y2={axisGuide.to[2]}
           />
           <line
-            stroke={axisGuide.axis === 'x' ? X_AXIS_COLOR : Z_AXIS_COLOR}
+            stroke={guideColor}
             strokeDasharray={axisGuide.snapped ? undefined : '5 4'}
             strokeOpacity={axisGuide.snapped ? 1 : 0.72}
             strokeWidth={axisGuide.snapped ? 2.5 : 1.75}
@@ -1143,7 +1148,7 @@ function PlanDraft({ state, height }: DraftProps) {
           />
           <text
             dominantBaseline="central"
-            fill={axisGuide.axis === 'x' ? X_AXIS_COLOR : Z_AXIS_COLOR}
+            fill={guideColor}
             fontSize={labelFontSize}
             fontWeight="700"
             textAnchor="middle"
@@ -1161,14 +1166,14 @@ function PlanDraft({ state, height }: DraftProps) {
                 cy={axisGuide.to[2]}
                 fill={labelBackground}
                 r={6 * unitsPerPixel}
-                stroke={axisGuide.axis === 'x' ? X_AXIS_COLOR : Z_AXIS_COLOR}
+                stroke={guideColor}
                 strokeWidth={3}
                 vectorEffect="non-scaling-stroke"
               />
               <circle
                 cx={axisGuide.to[0]}
                 cy={axisGuide.to[2]}
-                fill={axisGuide.axis === 'x' ? X_AXIS_COLOR : Z_AXIS_COLOR}
+                fill={guideColor}
                 r={2 * unitsPerPixel}
               />
             </>
@@ -1179,7 +1184,7 @@ function PlanDraft({ state, height }: DraftProps) {
               cy={axisGuide.from[2]}
               fill={labelBackground}
               r={5 * unitsPerPixel}
-              stroke={axisGuide.axis === 'x' ? X_AXIS_COLOR : Z_AXIS_COLOR}
+              stroke={guideColor}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
             />
@@ -1246,7 +1251,7 @@ function PlanDraft({ state, height }: DraftProps) {
             vectorEffect="non-scaling-stroke"
           />
           <line
-            stroke={X_AXIS_COLOR}
+            stroke={GUIDE_COLORS.x}
             strokeWidth={2}
             vectorEffect="non-scaling-stroke"
             x1={hover.point[0] - reticleInnerRadius}
@@ -1255,7 +1260,7 @@ function PlanDraft({ state, height }: DraftProps) {
             y2={hover.point[2]}
           />
           <line
-            stroke={Z_AXIS_COLOR}
+            stroke={GUIDE_COLORS.z}
             strokeWidth={2}
             vectorEffect="non-scaling-stroke"
             x1={hover.point[0]}
@@ -1347,14 +1352,19 @@ type Inspection = NonNullable<PickControls['inspect']>
 function useReport(inspect: Inspection, view: '2d' | '3d') {
   const nodes = useScene((s) => s.nodes)
   const pin = inspect.pinned?.targetNodeId
-  const id = inspect.live?.targetNodeId ?? pin ?? null
-  const report = useMemo(() => resolveQuickMeasurementReport(id, nodes), [id, nodes])
+  const id = inspect.live?.targetNodeId ?? null
+  const live = useMemo(() => resolveQuickMeasurementReport(id, nodes), [id, nodes])
+  const report = useMemo(
+    () => live ?? resolveQuickMeasurementReport(pin ?? null, nodes),
+    [live, pin, nodes],
+  )
+  const pinned = !live || id === pin
   useEffect(() => {
     publishQuickMeasurementHudSource(
       view,
-      report ? { report, lensState: id === pin ? 'pinned' : 'live' } : null,
+      report ? { report, lensState: pinned ? 'pinned' : 'live' } : null,
     )
-  }, [view, id, pin, report])
+  }, [view, pinned, report])
   useEffect(() => () => clearQuickMeasurementHudSource(view), [view])
 }
 function PlanInspection({ inspect }: { inspect: Inspection }) {

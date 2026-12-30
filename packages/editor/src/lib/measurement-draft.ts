@@ -2,7 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   areMeasurementPointsCoplanar,
-  formatNumber,
   MEASUREMENT_PLANAR_TOLERANCE,
   type MeasurementAnchor,
   type MeasurementFeatureAnchor,
@@ -96,6 +95,10 @@ function anchorWithFallback(
   fallback: MeasurementPoint,
 ): MeasurementFeatureAnchor | null {
   return anchor ? { ...anchor, fallback: clonePoint(fallback) } : null
+}
+
+export function standingMeasurementPlane({ collectionPlane }: MeasurementDraft) {
+  return !!collectionPlane && Math.abs(collectionPlane.normal[1]) <= 1e-6
 }
 
 export function measurementPolygonMidpoints(
@@ -245,6 +248,8 @@ export function changeMeasurement(
     }
   }
   if (action.type === 'add') {
+    if (draft.levelId && draft.levelId !== action.levelId)
+      return { ...draft, error: 'The active level changed. Start a new measurement.' }
     const point = projectPointToPlane(action.point, collectionPlane)
     if (kind === 'distance' && points[0] && measurementDistance(points[0], point) <= 1e-9)
       return draft
@@ -293,8 +298,4 @@ export function measurementVertexSnapAnchors(
         neighborIndex >= 0 && neighborIndex < points.length && neighborIndex !== index,
     )
     .map((neighborIndex) => [...points[neighborIndex]!] as MeasurementPoint)
-}
-
-export function formatMeasurementInputValue(value: number, locale: string) {
-  return formatNumber(value, { locale, max: 3 })
 }

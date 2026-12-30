@@ -373,3 +373,44 @@ for (const change of ['mode', 'tool'])
       await act(async () => other.unmount())
     }
   })
+
+for (const kind of [tool, 'measurement'])
+  test(`a popup receives Escape before ${kind}`, async () => {
+    await start()
+    if (kind !== tool)
+      await act(async () => useEditor.getState().armToolMode({ mode: 'build', tool: kind }))
+    const dom = view.plan!.dom
+    let dismissed = false
+    dom.document.addEventListener(
+      'keydown',
+      (event) => {
+        event.preventDefault()
+        dismissed = true
+      },
+      { once: true },
+    )
+    await act(async () => {
+      dom.document.body.dispatchEvent(
+        new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(dismissed).toBe(true)
+    expect(useEditor.getState().tool).toBe(kind)
+    await view.key('Escape')
+    expect(useEditor.getState().tool).toBeNull()
+  })
+
+test('leaves middle-button drag moves available for floor-plan panning', async () => {
+  await start()
+  const plan = view.plan!
+  const move = new plan.dom.PointerEvent('pointermove', {
+    bubbles: true,
+    cancelable: true,
+    button: -1,
+    buttons: 4,
+  })
+  await act(async () => {
+    plan.root().dispatchEvent(move)
+  })
+  expect(move.defaultPrevented).toBe(false)
+})

@@ -315,11 +315,6 @@ export type {
 export { StairEditSystem } from './components/systems/stair/stair-edit-system'
 export { DrawingFamilyMoveTool } from './components/tools/families/drawing-family-move-tool'
 export { DrawingFamilyTool } from './components/tools/families/drawing-family-tool'
-export {
-  consumesPickPointer,
-  ExtrusionHeight,
-  parseMeasurementExtrusionHeight,
-} from './components/tools/families/pick-tool'
 export { default as PlacementFamilyTool } from './components/tools/families/placement-family-tool'
 export { MoveTool } from './components/tools/item/move-tool'
 // Placement-math helpers — shared by kind-owned placement tools in
@@ -883,6 +878,7 @@ export {
   measurementPolygonMidpoints,
   measurementVertexSnapAnchors,
   projectPointToPlane,
+  standingMeasurementPlane,
 } from './lib/measurement-draft'
 export {
   CREATABLE_MEASUREMENT_KINDS,
@@ -1064,7 +1060,6 @@ export { surfaceAttachmentId, surfaceFramePose, updateSurfaceNode } from './lib/
 export {
   associateSurfaceHit,
   castVisibleMeasurementSurface,
-  closestMeasurementExtrusionHeight,
   collectMeasurementSurfaceRoots,
   createMeasurementSurfaceQuerySession,
   isMeasurementSurfaceMaterialVisible,
@@ -1251,7 +1246,6 @@ export {
   useMovingNode,
   useReshapingNode,
 } from './store/use-interaction-scope'
-export { useMeasurementDraft } from './store/use-measurement-draft'
 export {
   default as useOpeningGuides,
   type OpeningGuide3D,

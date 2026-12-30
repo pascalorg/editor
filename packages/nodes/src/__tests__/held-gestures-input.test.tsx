@@ -11,12 +11,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import {
-  SelectionManager,
-  useEditor,
-  useMeasurementDraft,
-  usePlacementPreview,
-} from '@pascal-app/editor'
+import { SelectionManager, useEditor, usePlacementPreview } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
@@ -27,6 +22,7 @@ import FloorplanSitePlanLayer from '../../../editor/src/lib/floorplan/site-plan/
 import { liveGestureKinds } from '../../../editor/src/lib/gesture-lifecycle'
 import { sceneLayout } from '../../../editor/src/store/view-layout'
 import { installEditorScene, level, seed, site } from './editor-scene'
+import { recordMeasurementFrame } from './measurement-frame'
 
 installEditorScene()
 
@@ -160,6 +156,7 @@ describe('on the plan', () => {
   const RIGHT = { button: 2, buttons: 3 }
   const plan = () => dom.document.querySelector('[data-pascal-floorplan-2d]')!
 
+  const draft = recordMeasurementFrame().read
   test('a point of a measure is dragged by one button, and Escape puts it back', async () => {
     await act(async () =>
       useEditor.setState({
@@ -168,20 +165,8 @@ describe('on the plan', () => {
         toolDefaults: { measurement: { kind: 'area' } },
       } as never),
     )
-    await act(async () =>
-      useMeasurementDraft.setState({
-        owner: '2d',
-        kind: 'area',
-        stage: 'collecting',
-        levelId: useViewer.getState().selection.levelId,
-        points: [
-          [0, 0, 0],
-          [4, 0, 0],
-          [4, 0, 4],
-        ],
-      } as never),
-    )
-    const point = () => useMeasurementDraft.getState().points[2]!
+    for (const at of square().slice(0, 3)) await send('click', at, { detail: 1 }, plan())
+    const point = () => draft().points[2]!
     const drag = async () => {
       await send('pointerdown', [4, 4], {}, plan())
       await send('pointermove', [6, 6], {}, plan())
@@ -190,19 +175,18 @@ describe('on the plan', () => {
     await drag()
     await send('pointermove', [6, 6], RIGHT, plan())
     await send('pointerup', [6, 6], { button: 2, buttons: 1 }, plan())
-    expect(useMeasurementDraft.getState().vertexDrag).toBeTruthy()
+    expect(draft().vertexDrag).toBeTruthy()
     await act(async () =>
       dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
     )
-    expect(useMeasurementDraft.getState().vertexDrag).toBeFalsy()
+    expect(draft().vertexDrag).toBeFalsy()
     expect(point()).toEqual([4, 0, 4])
     await send('pointerup', [6, 6], {}, plan())
     expect(point()).toEqual([4, 0, 4])
     await drag()
     await send('pointerup', [6, 6], {}, plan())
     expect(point()[0]).toBeCloseTo(6, 1)
-    expect(useMeasurementDraft.getState().points).toHaveLength(3)
-    act(() => useMeasurementDraft.getState().reset())
+    expect(draft().points).toHaveLength(3)
   })
 
   test('the building on the site plan is written once, where it is let go, or not at all', async () => {

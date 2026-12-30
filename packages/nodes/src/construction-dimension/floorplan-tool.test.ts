@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 import { type MeasurementPoint, WallNode } from '@pascal-app/core'
-import { consumesPickPointer as shouldConsumeConstructionDimensionPointerEvent } from '@pascal-app/editor'
 import {
   buildConstructionDimensionPreviewGeometries,
   buildCurvedWallConstructionDimensionDraft,
@@ -203,15 +202,5 @@ describe('continuous construction-dimension drafting', () => {
     expect(buildCurvedWallConstructionDimensionDraft(straight, 'radius')).toBeNull()
     expect(buildCurvedWallConstructionDimensionDraft(curved, 'diameter')).toBeNull()
     expect(buildCurvedWallConstructionDimensionDraft(curved, 'linear')).toBeNull()
-  })
-
-  test('leaves middle-button drag moves available for floor-plan panning', () => {
-    expect(
-      shouldConsumeConstructionDimensionPointerEvent({
-        type: 'pointermove',
-        button: -1,
-        buttons: 4,
-      }),
-    ).toBe(false)
   })
 })

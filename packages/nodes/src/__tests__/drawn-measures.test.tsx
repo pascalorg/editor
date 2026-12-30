@@ -22,7 +22,6 @@ import {
   ToolManager,
   useAlignmentGuides,
   useEditor,
-  useMeasurementDraft,
   useQuickMeasurementHud,
   useWallSnapIndicator,
 } from '@pascal-app/editor'
@@ -33,10 +32,12 @@ import { isValidElement, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 
+import { ExtrusionHeight } from '../measurement/height'
 import Selection from '../measurement/selection'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
 import { building, FloorplanRegisteredToolLayer, installEditorScene, level } from './editor-scene'
 import { boxAsset, paintFrame, stubHtml } from './harness'
+import { recordMeasurementFrame } from './measurement-frame'
 
 let canvas: HTMLCanvasElement
 function Capture() {
@@ -54,7 +55,6 @@ const originalPoint = Object.getOwnPropertyDescriptor(globalThis, 'DOMPoint')
 const errors: unknown[] = []
 afterEach(async () => {
   await view?.close()
-  useMeasurementDraft.getState().reset()
   if (originalSelect) Object.defineProperty(globalThis, 'HTMLSelectElement', originalSelect)
   else Reflect.deleteProperty(globalThis, 'HTMLSelectElement')
   if (originalPoint) Object.defineProperty(globalThis, 'DOMPoint', originalPoint)
@@ -62,7 +62,8 @@ afterEach(async () => {
   expect(errors.splice(0)).toEqual([])
 })
 installEditorScene()
-const draft = useMeasurementDraft.getState
+const measurementFrame = recordMeasurementFrame()
+const draft = measurementFrame.read
 const tool = 'measurement'
 const wall = WallNode.parse({
   parentId: level.id,
@@ -330,17 +331,12 @@ async function typeHeight() {
 test('split: entering a canvas height preserves the signed normal of the base', async () => {
   await open('split', 'volume')
   const dom = view.plan!.dom
-  const label = createRoot(
-    dom.document.body.appendChild(dom.document.createElement('div')) as never,
-  )
+  const container = dom.document.createElement('div')
+  dom.document.body.prepend(container)
+  const label = createRoot(container as never)
   let control: ReactNode
   stubHtml(({ children }) => {
-    if (
-      isValidElement(children) &&
-      children.props &&
-      'data-measurement-extrusion-control' in (children.props as object)
-    )
-      control = children
+    if (isValidElement(children) && children.type === ExtrusionHeight) control = children
     return null
   })
   try {
@@ -654,7 +650,7 @@ for (const side of ['2d', '3d'] as const)
         useEditor,
         useWallSnapIndicator,
         useAlignmentGuides,
-        useMeasurementDraft,
+        measurementFrame,
         useQuickMeasurementHud,
       ].map((s, i) =>
         s.subscribe(() => {
@@ -979,6 +975,11 @@ test('a wall ring has no plan hover or new plan point, but a grip retains its he
   ] as Point[])
     await pane('3d').click(onSurface(p), { altKey: true })
   const plan = pane('2d')
+  await plan.event('pointerdown', [2, 0.1])
+  await plan.event('pointermove', [2, 2], { buttons: 1, altKey: true })
+  await plan.event('pointerup', [2, 2])
+  expect(draft().points).toHaveLength(3)
+  expect(view.plan!.root().querySelectorAll('circle[fill="#a3e635"]')).toHaveLength(0)
   await plan.click([1, 2])
   await plan.click([0, 0.1])
   expect(saved()).toEqual([])
@@ -1182,4 +1183,187 @@ test('leaving before the first point clears the measurement hover', async () => 
   expect(draft().hover?.point).toEqual([1, 0, 2])
   await view.key('Escape')
   expect(draft().hover).toBeNull()
+})
+
+for (const side of ['2d', '3d'] as const)
+  for (const insert of [false, true])
+    test(`${side}: a ${insert ? 'midpoint' : 'vertex'} released before paint keeps the final move`, async () => {
+      await open('split', 'area')
+      await pane(side).triangle()
+      const plan = view.plan!
+      const from: At = insert ? [2, 0] : [4, 3]
+      const to: At = insert ? [2, 1.5] : [5, 5]
+      const screen = ([x, z]: At) =>
+        side === '2d' ? { clientX: x * 100, clientY: z * 100 } : view.canvas!.screen([x, z])
+      await act(async () => {
+        const down = { ...screen(from), pointerId: 1, button: 0, buttons: 1 }
+        if (side === '2d') plan.root().dispatchEvent(new plan.dom.PointerEvent('pointerdown', down))
+        else canvas.dispatchEvent(Object.assign(new Event('pointerdown'), down))
+        for (const type of ['pointermove', 'pointerup'])
+          plan.dom.dispatchEvent(
+            new plan.dom.PointerEvent(type, {
+              ...screen(to),
+              pointerId: 1,
+              altKey: true,
+              buttons: type === 'pointermove' ? 1 : 0,
+            }),
+          )
+      })
+      expect(draft().vertexDrag).toBeNull()
+      expect(clean(draft().points)).toEqual(
+        insert ? [base[0], [2, 0, 1.5], base[1], base[2]] : [base[0], base[1], [5, 0, 5]],
+      )
+    })
+
+for (const height of ['typed', 'pulled', 'zero'])
+  test(`a canvas click confirms the ${height} height without another pull`, async () => {
+    await open('split', 'volume', [], 'grid')
+    const plan = pane('2d')
+    await plan.triangle()
+    await plan.key('Enter')
+    if (height === 'typed') await typeHeight()
+    if (height === 'pulled') {
+      const p = new Vector3(8 / 3, 2.12, 1).project(view.canvas!.camera)
+      await pane('3d').event('pointermove', [0, 0], {
+        clientX: (p.x + 1) * 500,
+        clientY: (1 - p.y) * 500,
+      })
+      expect(draft().extrusionHeight).toBe(2)
+    }
+    await pane('3d').event('click', [1, 1])
+    if (height === 'zero') {
+      expect(saved()).toEqual([])
+      expect(draft().stage).toBe('extruding')
+    } else
+      placed({
+        kind: 'volume',
+        base: base.slice(0, 3),
+        extrusion: [0, height === 'typed' ? 2.5 : 2, 0],
+      })
+  })
+
+test('a corner projected onto a raised ring cannot bind to the floor below', async () => {
+  await open('split', 'area', [wall])
+  box([6, 1, 6], [2, 0.5, 2])
+  await pane('3d').click(onSurface([0, 1, 0]), { altKey: true })
+  const plan = pane('2d')
+  await plan.click([4, 0])
+  await plan.click([4, 3])
+  await plan.key('Enter')
+  placed({
+    kind: 'area',
+    base: [
+      [0, 1, 0],
+      [4, 1, 0],
+      [4, 1, 3],
+    ],
+  })
+})
+
+for (const after of ['Backspace', 'drag', 'miss'])
+  test(`double click closes a ring after a ${after}`, async () => {
+    await open('split', 'area')
+    const plan = pane('2d')
+    await plan.triangle()
+    if (after === 'Backspace') {
+      await plan.click([0, 3])
+      await plan.key('Backspace')
+    } else if (after === 'drag') {
+      await plan.event('pointerdown', [4, 3])
+      await plan.event('pointermove', [5, 5], { buttons: 1, altKey: true })
+      await plan.event('pointerup', [5, 5])
+    }
+    const target = after === 'miss' ? pane('3d') : plan
+    const at: At = after === 'miss' ? [15, 15] : [4, 0]
+    await target.event('click', at)
+    await target.event('click', at, { detail: 2 })
+    await target.event('dblclick', at, { detail: 2 })
+    placed({ kind: 'area', base: [base[0], base[1], after === 'drag' ? [5, 0, 5] : base[2]] })
+  })
+
+test('Escape clears a distance even before its moved wall paints', async () => {
+  await open('2d', 'distance', [wall])
+  await view.click([0, 0])
+  await act(async () => {
+    useScene.getState().updateNode(wall.id, { start: [1, 0] })
+    view.plan!.press(view.plan!.keyEvent('keydown', 'Escape', {}))
+  })
+  expect(draft().points).toEqual([])
+  expect(useEditor.getState().tool).toBe(tool)
+})
+
+test('a read-only save clears the measurement without writing', async () => {
+  await open('2d')
+  await view.click([0, 0])
+  await act(async () => useScene.getState().setReadOnly(true))
+  try {
+    await view.click([4, 0])
+    expect(saved()).toEqual([])
+    expect(draft().points).toEqual([])
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  } finally {
+    await act(async () => useScene.getState().setReadOnly(false))
+  }
+})
+
+test('Smart keeps the pinned card throughout deletion of a different hovered wall', async () => {
+  const other = WallNode.parse({ parentId: level.id, start: [0, 3], end: [6, 3] })
+  await open('2d', 'smart', [wall, other])
+  const plan = view.plan!
+  Object.assign(plan.dom.document, { elementsFromPoint: () => [] })
+  const hover = async (id: string, z: number) => {
+    const target = plan.root().querySelector(`[data-node-id="${id}"]`)!
+    await plan.event('pointermove', [2, z], {}, target)
+    await frame()
+  }
+  await hover(wall.id, 0)
+  await plan.event('click', [2, 0])
+  await plan.event('pointerleave', [2, 0])
+  await hover(other.id, 3)
+  expect(useQuickMeasurementHud.getState().sources['2d']?.report.metrics[0]?.value).toBe(6)
+  const cards: unknown[] = []
+  const stop = useQuickMeasurementHud.subscribe(({ sources }) => {
+    const card = sources['2d']
+    cards.push(card && [card.lensState, card.report.metrics[0]?.value])
+  })
+  try {
+    await peerEdit(({ nodes }) => {
+      delete nodes[other.id]
+      Object.assign(nodes[level.id]!, { children: [wall.id] })
+    })
+    expect(cards).toEqual([['pinned', 4]])
+  } finally {
+    stop()
+  }
+})
+
+test('the point under the pointer stays as the line drawn to it goes, and goes with the plan', async () => {
+  await open('2d')
+  await view.click([0, 0])
+  await view.move([2, 0])
+  const plan = view.plan!
+  await plan.event('pointerleave', [2, 0], {}, plan.root().querySelector('g')!)
+  expect(draft().hover?.point).toEqual([2, 0, 0])
+  await plan.event('pointerleave', [2, 0])
+  expect(draft().hover).toBeNull()
+})
+
+test('renaming a level between the last grip move and release keeps the move', async () => {
+  await open('2d', 'area')
+  const plan = pane('2d')
+  await plan.triangle()
+  await plan.event('pointerdown', [4, 3])
+  const { dom } = view.plan!
+  await act(async () => {
+    const to = { clientX: 500, clientY: 500, pointerId: 1, altKey: true }
+    dom.dispatchEvent(new dom.PointerEvent('pointermove', { ...to, buttons: 1 }))
+    useScene.getState().updateNode(level.id, { name: 'Renamed' })
+    dom.dispatchEvent(new dom.PointerEvent('pointerup', to))
+  })
+  expect(draft().vertexDrag).toBeNull()
+  expect(draft().points).toEqual([
+    [0, 0, 0],
+    [4, 0, 0],
+    [5, 0, 5],
+  ])
 })

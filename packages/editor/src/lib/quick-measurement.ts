@@ -1,7 +1,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type GeometryContext,
   measurementGeometryContext,
   nodeRegistry,
   type QuickMeasurementReport,
@@ -81,13 +80,6 @@ export function createQuickMeasurementPointerScheduler(
   }
 }
 
-export function quickMeasurementContext(
-  node: AnyNode,
-  nodes: Record<AnyNodeId, AnyNode>,
-): GeometryContext {
-  return measurementGeometryContext(node, (id) => nodes[id], nodes)
-}
-
 export function resolveQuickMeasurementReport(
   nodeId: string | null,
   nodes: Record<AnyNodeId, AnyNode>,
@@ -96,7 +88,12 @@ export function resolveQuickMeasurementReport(
   const node = nodes[nodeId as AnyNodeId]
   if (!node || node.visible === false) return null
   const quickMeasure = nodeRegistry.forNode(node)?.measurement?.quickMeasure
-  return quickMeasure ? quickMeasure(node, quickMeasurementContext(node, nodes)) : null
+  return quickMeasure
+    ? quickMeasure(
+        node,
+        measurementGeometryContext(node, (id) => nodes[id], nodes),
+      )
+    : null
 }
 
 // The document can arrive before the SVG or the mesh is drawn.

@@ -1,4 +1,4 @@
-import { type MeasurementPoint, measurementCentroid } from '@pascal-app/core'
+import { type MeasurementPoint, measurementCentroid, measurementDistance } from '@pascal-app/core'
 import {
   changeMeasurement,
   createMeasurementNode,
@@ -76,7 +76,8 @@ function resolveDraft(state: MeasurementDraft, { nodes, view }: Input) {
     }
     const fallback = projectPointToPlane(point, next.collectionPlane)
     next.points[index] = fallback
-    next.anchors[index] = { ...anchor, fallback }
+    next.anchors[index] =
+      measurementDistance(point, fallback) < 1e-9 ? { ...anchor, fallback } : null
   }
   if (state.stage !== 'extruding') return next
   const base = close({ ...next, stage: 'collecting', baseNormal: null }, view)
@@ -111,24 +112,28 @@ export const measurementRecipe: Recipe = (input) => {
       view,
       'height' in action ? { type: 'height', ...action } : { type: 'grip', ...action },
     )
-  else if (action === 'move' && hover) {
+  else if ((action === 'move' || action === 'click') && hover && current.stage === 'collecting') {
     const drag = current.vertexDrag
     let hit = hover
     if (view === '2d' && drag) {
       const [x, , z] = hover.point
       const y = drag.originalPoint[1]
       const point: MeasurementPoint = [x, y, z]
-      hit = {
-        ...hover,
-        point,
-        anchor: Math.abs(y - hover.point[1]) > 0.012 ? undefined : hover.anchor,
-      }
+      hit = { ...hover, point }
     }
-    next = changeMeasurement(current, view, { type: 'move', hit, guide })
+    if (hit.anchor && (current.collectionPlane || drag)) {
+      const { point, dangling } = resolveMeasurementAnchor(hit.anchor, (id) => nodes[id], nodes)
+      const projected = projectPointToPlane(hit.point, current.collectionPlane)
+      if (dangling || measurementDistance(point, projected) >= 1e-9)
+        hit = { ...hit, anchor: undefined }
+    }
+    next = changeMeasurement(
+      current,
+      view,
+      action === 'move' ? { type: 'move', hit, guide } : { type: 'add', ...hit, levelId: parentId },
+    )
   } else if (action === 'back' || action === 'release' || action === 'cancel')
     next = changeMeasurement(current, view, { type: action })
-  else if (action === 'click' && current.stage === 'collecting' && hover)
-    next = changeMeasurement(current, view, { type: 'add', ...hover, levelId: parentId })
   else if (action === 'finish' || action === 'escape' || action === 'click') {
     next =
       current.stage === 'extruding'
