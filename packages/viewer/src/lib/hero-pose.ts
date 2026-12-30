@@ -1,7 +1,11 @@
 import { type AnyNodeId, isNativeWall, sceneRegistry, useScene } from '@pascal-app/core'
 import { Box3, Vector3 } from 'three'
 import { syncCompiledFrames } from './compiled-frame-sync'
-import { expandHiddenHostIds, temporarilyHideFromScene } from './scene-visibility'
+import {
+  expandHiddenHostIds,
+  syncIsolationBatches,
+  temporarilyHideFromScene,
+} from './scene-visibility'
 import { worldBounds } from './world-bounds'
 
 export const DEFAULT_FRAMING_EXCLUDED_TYPES = ['site', 'scan', 'guide', 'spawn'] as const
@@ -350,9 +354,11 @@ export function temporarilyHideNodeTypes(types: readonly string[]): () => void {
     if (nodes[id as AnyNodeId]?.type === 'level') needsCompiledSync = true
     restores.push(temporarilyHideFromScene(object, 'capture-hidden'))
   }
+  syncIsolationBatches()
   if (needsCompiledSync) syncCompiledFrames()
   return () => {
     for (const restore of restores.reverse()) restore()
+    syncIsolationBatches()
     if (needsCompiledSync) syncCompiledFrames()
   }
 }

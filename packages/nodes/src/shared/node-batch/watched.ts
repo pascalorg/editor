@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  type AnyNodeDefinition,
   type BatchableConfig,
   itemClipRegistry,
   sceneRegistry,
@@ -21,35 +20,24 @@ import { materialKey } from './static-meshes'
 import type { BatchEntry } from './types'
 
 /**
- * Batching for a plugin kind that declares none. A street light is some thirty-five static meshes,
- * each with its own material instance: fourteen of them are five hundred draws that differ only
- * in where they stand. Such a kind promises nothing about how it changes, so its batch copy is
- * watched instead of trusted: any edit of the node, any move of its root and any change found
- * in its parts hands the node back to its own meshes, and a node that keeps changing with no
- * edit, as an animated one does, is left alone for the session.
+ * Batching for a kind that declares `batchable.watched`: it mounts React parts of its own and
+ * promises nothing about how they change. A street light is some thirty-five static meshes, each
+ * with its own material instance: fourteen of them are five hundred draws that differ only in where
+ * they stand. The batch copy of such a node is watched instead of trusted: any edit of the node, any
+ * move of its root and any change found in its parts hands the node back to its own meshes, and a
+ * node that keeps changing with no edit, as an animated one does, is left alone for the session.
  */
 
 /** Node ids the watch gave up on: they change with no edit, like an animation. */
 const denied = new Set<string>()
 
-export const impliedBatchable: BatchableConfig = {
-  scope: 'level',
-  excluded: (node) => itemClipRegistry.has(node.id) || denied.has(node.id),
-}
-
-/**
- * A plugin's kind (namespaced `plugin:kind`) that mounts its own React parts and nothing else:
- * no system moves them, no geometry builder or compiler replaces them.
- */
-export function impliesBatching(kind: string, definition: AnyNodeDefinition): boolean {
-  return (
-    kind.includes(':') &&
-    !definition.capabilities?.batchable &&
-    definition.renderer?.kind === 'parametric' &&
-    !definition.system &&
-    !definition.geometry &&
-    !definition.compiledAsset
-  )
+/** `config` for a watched kind: a node that moves on its own keeps drawing itself. */
+export function watchedBatchable(config: BatchableConfig): BatchableConfig {
+  return {
+    ...config,
+    excluded: (node) =>
+      itemClipRegistry.has(node.id) || denied.has(node.id) || (config.excluded?.(node) ?? false),
+  }
 }
 
 /** One material per look, owned by the batches: sources mount and unmount with their own. */
@@ -133,7 +121,7 @@ function sourceMaterial(mesh: Mesh): Material | undefined {
   return !material || Array.isArray(material) ? undefined : getUnhighlightedMaterial(material)
 }
 
-export function watchImplied(node: AnyNode, entries: readonly BatchEntry[], now: number): void {
+export function watchParts(node: AnyNode, entries: readonly BatchEntry[], now: number): void {
   const nodeId = node.id as string
   const root = sceneRegistry.nodes.get(nodeId)
   const levelRoot = entries[0] && sceneRegistry.nodes.get(entries[0].levelId)
@@ -170,7 +158,7 @@ export function watchImplied(node: AnyNode, entries: readonly BatchEntry[], now:
   })
 }
 
-export function unwatchImplied(nodeId: string): void {
+export function unwatchParts(nodeId: string): void {
   watches.delete(nodeId)
 }
 
@@ -220,7 +208,7 @@ function partsChanged(watch: Watch): boolean {
  * node, a root moved with no edit (a light following its road, a floor lift), or parts found
  * changed. Every node is read closely on its first frames in a batch, then one node a frame.
  */
-export function impliedChanges(
+export function watchedChanges(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
   now: number,
 ): string[] {
@@ -274,7 +262,7 @@ export function sweepMergedMaterials(): void {
   }
 }
 
-export function resetImplied(): void {
+export function resetWatches(): void {
   watches.clear()
   restless.clear()
   drifts.clear()

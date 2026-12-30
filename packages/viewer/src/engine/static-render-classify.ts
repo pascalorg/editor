@@ -8,7 +8,7 @@ import {
   type Object3D,
   Vector3,
 } from 'three'
-import { GRID_LAYER, OVERLAY_LAYER, ZONE_LAYER } from '../lib/layers'
+import { GRID_LAYER, OVERLAY_LAYER, SCENE_LAYER, ZONE_LAYER } from '../lib/layers'
 import { interiorSegments } from './static-render-collect'
 import {
   type AttrSpec,
@@ -411,7 +411,7 @@ export function bakeSlice(root: Object3D, opts: BakeSliceOptions): BakedSlice {
         const interiorHeld = layerInfo.interiorHeld || sources.follows(obj)
         if (
           (effMask & NON_SCENE_OVERLAY_MASK) !== 0 &&
-          (effMask & ((1 << 0) | (1 << GRID_LAYER))) === 0
+          (effMask & ((1 << SCENE_LAYER) | (1 << GRID_LAYER))) === 0
         ) {
           keptLiveSubtree = true
         } else if (

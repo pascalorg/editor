@@ -446,6 +446,7 @@ export {
   registerIsolationBatch,
   sceneMaskIgnoring,
   showInScene,
+  syncIsolationBatches,
   temporarilyHideFromScene,
   temporarilyShowHeld,
   temporarilyShowPresentation,
@@ -805,6 +806,7 @@ export {
   createRoomIsolationController,
   type RoomIsolationController,
   RoomIsolationSystem,
+  temporarilyLiftManualRoomIsolation,
 } from './systems/zone/room-isolation-system'
 export { ZoneSystem } from './systems/zone/zone-system'
 export * from './telemetry'

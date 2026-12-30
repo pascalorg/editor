@@ -5,13 +5,16 @@ import { isolatedZoneHiddenIds } from '@pascal-app/core/agent-operations'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type { Object3D } from 'three'
-import { syncCompiledFrames } from '../../lib/compiled-frame-sync'
+import { compiledRoots, syncCompiledFrames } from '../../lib/compiled-frame-sync'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import {
+  effectiveHeldReasons,
   expandHiddenHostIds,
   heldReasons,
   hideFromScene,
   showInScene,
+  syncIsolationBatches,
+  temporarilyShowHeld,
   traverseSceneVisibility,
 } from '../../lib/scene-visibility'
 import useViewer from '../../store/use-viewer'
@@ -76,12 +79,14 @@ export function createRoomIsolationController(
 
   const restoreAll = () => {
     const hadLevels = heldLevelIds.size > 0
+    const hadHidden = heldObjects.size > 0
     for (const obj of heldObjects) {
       showInScene(obj, 'room-isolated')
     }
     heldObjects.clear()
     heldLevelIds.clear()
     clearCache()
+    if (hadHidden) syncIsolationBatches()
     if (hadLevels) syncCompiledFrames()
   }
 
@@ -182,6 +187,8 @@ export function createRoomIsolationController(
       }
     }
 
+    // The copies a batch draws of these objects are not in their subtrees.
+    if (changed) syncIsolationBatches()
     if (changed && (levelsChanged || heldLevelIds.size > 0)) {
       syncCompiledFrames()
     }
@@ -192,9 +199,32 @@ export function createRoomIsolationController(
   return { reconcile, restoreAll }
 }
 
+/**
+ * Lifts manual `/` room isolation across ordinary meshes, compiled stand-ins, registered nodes and
+ * the batches that draw them, for one synchronous capture, without mutating
+ * `useViewer.isolatedZoneId` or moving the person's camera. The returned function puts it back.
+ */
+export function temporarilyLiftManualRoomIsolation(scene?: Object3D): () => void {
+  const restores: (() => void)[] = []
+  const lift = (root: Object3D) => restores.push(temporarilyShowHeld(root, ['room-isolated']))
+  if (scene) lift(scene)
+  for (const compiledRoot of compiledRoots()) lift(compiledRoot)
+  for (const object of sceneRegistry.nodes.values())
+    if (effectiveHeldReasons(object)?.has('room-isolated')) lift(object)
+  if (restores.length) syncIsolationBatches()
+  return () => {
+    for (const restore of restores.reverse()) restore()
+    syncIsolationBatches()
+    syncCompiledFrames()
+  }
+}
+
+const NO_NODES: Readonly<Record<string, AnyNode>> = {}
+
 export const RoomIsolationSystem = () => {
   const isolatedZoneId = useViewer((state) => state.isolatedZoneId)
-  const nodes = useScene((state) => state.nodes)
+  // With no room isolated, an edit of the scene is nothing to this system.
+  const nodes = useScene((state) => (isolatedZoneId ? state.nodes : NO_NODES))
   const invalidate = useThree((state) => state.invalidate)
   const controllerRef = useRef<RoomIsolationController | null>(null)
   if (!controllerRef.current) {

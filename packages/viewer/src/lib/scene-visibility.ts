@@ -72,8 +72,13 @@ export function syncIsolationBatches(): void {
   for (const sync of isolationBatches.values()) sync()
 }
 
+/** The reasons that take a node out of the picture itself, so its copy in a batch goes too. */
+const HIDES_BATCHED_COPY: readonly HiddenReason[] = ['isolated', 'room-isolated', 'capture-hidden']
+
+/** Whether `source` is isolated out now, captures included: its batch must not draw it either. */
 export function isIsolatedOut(source: Object3D): boolean {
-  return effectiveHoldOf(source)?.reasons.has('isolated') ?? false
+  const reasons = effectiveHoldOf(source)?.reasons
+  return !!reasons && HIDES_BATCHED_COPY.some((reason) => reasons.has(reason))
 }
 
 /**

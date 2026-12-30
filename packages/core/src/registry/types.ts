@@ -3101,6 +3101,14 @@ export type BatchableConfig = {
   batchKey?: (node: AnyNode, meshIndex: number) => string
   /** Joins wait until wall rebuilds and wall drags on the node's level have settled. */
   waitsForWalls?: boolean
+  /**
+   * The kind draws static React parts of its own but tells nobody when they change (a plugin's
+   * renderer, with a material and a geometry per mesh). Parts that look the same then share a batch
+   * whatever instance each mounted, and the node's root and parts are read back while it is
+   * batched: whatever changed with no edit draws itself again. Not for a kind that moves its parts
+   * each frame (a `system`), whose nodes would join only to leave.
+   */
+  watched?: boolean
 }
 
 /**

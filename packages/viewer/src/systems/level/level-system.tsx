@@ -1,4 +1,4 @@
-import { getLevelElevations, type LevelNode, sceneRegistry } from '@pascal-app/core'
+import { type LevelNode, sceneRegistry } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Object3D } from 'three'
@@ -7,6 +7,7 @@ import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
 import { easedLift, reducedMotion, stepExplosion } from '../../ui/lib/assembly-motion'
+import { readLevelElevations } from './level-elevations'
 import { heldLevelY } from './level-hold'
 import {
   EXPLODED_GAP,
@@ -20,16 +21,6 @@ import { shadowOnlyLevels } from './shadow-only-levels'
 const placed = new WeakSet<object>()
 /** Layout revision right after a level was last made shadow-only (see layer-pass.ts). */
 const shadowOnlyAt = new WeakMap<object, number>()
-let cachedNodesRef: unknown
-let cachedLevelElevations: ReturnType<typeof getLevelElevations> = new Map()
-
-function readLevelElevations(nodes: Parameters<typeof getLevelElevations>[0]) {
-  if (cachedNodesRef !== nodes) {
-    cachedNodesRef = nodes
-    cachedLevelElevations = getLevelElevations(nodes)
-  }
-  return cachedLevelElevations
-}
 
 function bumpChildManagedProxies(level: Object3D) {
   for (const child of level.children) {

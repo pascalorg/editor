@@ -1,5 +1,4 @@
 import {
-  getLevelElevations,
   type LevelNode,
   resolveLinkedLevelPrototype,
   sceneRegistry,
@@ -23,6 +22,7 @@ import useViewer from '../../store/use-viewer'
 import { hasFloorCut } from './interior-cull/cull-view'
 import { getItemPlaybackRevision } from './interior-cull/furnishings'
 import { interiorCullSuspended, linkedCullGates } from './interior-cull/suspension'
+import { readLevelElevations } from './level-elevations'
 import {
   createLinkedAuthoring,
   publishLinkedShadow,
@@ -60,17 +60,6 @@ import { addStoreySource, removeStoreySource } from './linked-shadow-casters'
 import { awaitsPrototype } from './prototype-wait'
 import { shadowOnlyLevels } from './shadow-only-levels'
 import { storeyPlannerFor } from './storey-plan-frame'
-
-let cachedElevationsNodes: unknown
-let cachedLevelElevations: ReturnType<typeof getLevelElevations> = new Map()
-
-function readLevelElevations(nodes: Parameters<typeof getLevelElevations>[0]) {
-  if (cachedElevationsNodes !== nodes) {
-    cachedElevationsNodes = nodes
-    cachedLevelElevations = getLevelElevations(nodes)
-  }
-  return cachedLevelElevations
-}
 
 let linkedProxyRevision = 0
 

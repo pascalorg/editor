@@ -2,8 +2,8 @@ import { getUnhighlightedMaterial } from '@pascal-app/viewer'
 import { RenderCompiler } from '@pascal-app/viewer/engine'
 import type { BufferGeometry, Material, Mesh } from 'three'
 import { splitGroupedGeometry } from './grouped'
-import { mergedMaterial } from './implied'
 import { canBatchItemMaterial } from './static-meshes'
+import { mergedMaterial } from './watched'
 
 type StaticPart = {
   geometry: BufferGeometry
@@ -15,15 +15,14 @@ type StaticPart = {
 export type StaticPartProvider = (
   mesh: Mesh,
   kind: string,
-  inferred: boolean,
+  watched?: boolean,
 ) => readonly StaticPart[]
 
-export const mountedStaticParts: StaticPartProvider = (mesh, kind, inferred) => {
+export const mountedStaticParts: StaticPartProvider = (mesh, kind, watched) => {
   const { geometry, material } = mesh
   if (!geometry || geometry.userData.placeholder || 'isBatchedMesh' in mesh || !material) return []
   const grouped = Array.isArray(material)
-  if (grouped && (inferred || !geometry.userData.plainGroups || 'isInstancedMesh' in mesh))
-    return []
+  if (grouped && (watched || !geometry.userData.plainGroups || 'isInstancedMesh' in mesh)) return []
   const palette = (grouped ? material : [material]).map((m) => m && getUnhighlightedMaterial(m))
   const admission = RenderCompiler.admitStaticMesh(mesh, palette)
   if (admission.owner === 'live') return []
@@ -40,5 +39,5 @@ export const mountedStaticParts: StaticPartProvider = (mesh, kind, inferred) => 
     }))
   }
   const source = palette[0]!
-  return [{ geometry, material: inferred ? mergedMaterial(source) : source }]
+  return [{ geometry, material: watched ? mergedMaterial(source) : source }]
 }
