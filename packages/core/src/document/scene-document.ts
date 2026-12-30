@@ -68,6 +68,7 @@ import {
   nodeFields,
   own,
   ownFields,
+  ownSaved,
   readonlySet,
   shareEqual,
   updateFields,
@@ -1709,7 +1710,7 @@ export class SceneDocument implements DocumentReader {
       if (tolerant && isDerivedSurface(node) && isDerivedSurface(get(node.id))) continue
       if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
       if (tolerant && top) tops.set(node.id, top)
-      this.writeNode(node.id, own(tolerant ? withSceneNodeBuildImages(node) : node))
+      this.writeNode(node.id, ownSaved(tolerant ? withSceneNodeBuildImages(node) : node))
     }
     for (const { id, data, removeFields, derived } of patch.nodeUpdates) {
       if (tolerant && !this.nodes.has(id)) continue
@@ -1809,11 +1810,11 @@ export class SceneDocument implements DocumentReader {
     }
     for (const { id, collection } of patch.collectionChanges ?? []) {
       if (collection && collection.id !== id) throw new Error('Collection id mismatch')
-      this.writeCollection(id, collection ? own(collection) : undefined)
+      this.writeCollection(id, collection ? ownSaved(collection) : undefined)
     }
     for (const { id, material } of patch.materialChanges) {
       if (material && material.id !== id) throw new Error('Material id mismatch')
-      this.writeMaterial(id, material ? own(material) : undefined)
+      this.writeMaterial(id, material ? ownSaved(material) : undefined)
     }
     if (patch.versions) this.writeVersions(patch.versions)
     if (patch.pluginInstallState) this.writePlugins(patch.pluginInstallState)
@@ -2046,10 +2047,10 @@ export class SceneDocument implements DocumentReader {
           (node as unknown as { collectionIds?: CollectionId[] }).collectionIds ?? []
         ).filter((value) => value !== id)
         if (newMembers.has(nodeId)) ids.push(id)
-        this.writeNode(nodeId, own({ ...node, collectionIds: ids } as AnyNode))
+        this.writeNode(nodeId, ownSaved({ ...node, collectionIds: ids } as AnyNode))
       }
     }
-    this.writeCollection(id, collection ? own(collection) : undefined)
+    this.writeCollection(id, collection ? ownSaved(collection) : undefined)
   }
   private makeTx(state: Transaction): DocumentTx {
     const guard =
@@ -2084,7 +2085,7 @@ export class SceneDocument implements DocumentReader {
         if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
         const parent = parentId ?? (node.parentId as AnyNodeId | null) ?? null
         if (parent) this.requireNode(parent)
-        this.writeNode(node.id, own({ ...node, parentId: parent } as AnyNode))
+        this.writeNode(node.id, ownSaved({ ...node, parentId: parent } as AnyNode))
         this.attach(node.id, parent, position)
       }),
       createNodes: guard((ops) => {
@@ -2093,7 +2094,7 @@ export class SceneDocument implements DocumentReader {
           if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
           this.writeNode(
             node.id,
-            own({ ...node, parentId: parentId ?? node.parentId ?? null } as AnyNode),
+            ownSaved({ ...node, parentId: parentId ?? node.parentId ?? null } as AnyNode),
           )
         }
         for (const { node, parentId, collectionIds } of ops) {
@@ -2208,12 +2209,12 @@ export class SceneDocument implements DocumentReader {
         })
       }),
       addSceneMaterial: guard((material) =>
-        this.writeMaterial(material.id as SceneMaterialId, own(material)),
+        this.writeMaterial(material.id as SceneMaterialId, ownSaved(material)),
       ),
       updateSceneMaterial: guard((id, data) => {
         const material = this.materials.get(id)
         if (!material) throw new Error(`Missing material: ${id}`)
-        this.writeMaterial(id, own({ ...material, ...data, id }))
+        this.writeMaterial(id, ownSaved({ ...material, ...data, id }))
       }),
       removeSceneMaterial: guard((id) => this.writeMaterial(id, undefined)),
       setVersionFields: guard((fields) => this.writeVersions(fields)),

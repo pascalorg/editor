@@ -27,3 +27,7 @@ export function areSemanticValuesEqual(
   }
   return true
 }
+
+/** The same once saved: minus zero is written as zero. */
+export const areSavedValuesEqual = (left: unknown, right: unknown) =>
+  areSemanticValuesEqual(left, right, (a, b) => a === b || Object.is(a, b))

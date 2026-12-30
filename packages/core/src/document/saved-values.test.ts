@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test'
-import { areSemanticValuesEqual } from '../utils/semantic-equal'
-import { own, ownFields } from './values'
-
-const equal = (left: unknown, right: unknown) =>
-  areSemanticValuesEqual(left, right, (a, b) => a === b)
+import { areSavedValuesEqual as equal } from '../utils/semantic-equal'
+import { copyLoadValue, own, ownFields, ownSaved } from './values'
 
 test('the document holds a value that equals what saving it gives back', () => {
   const written = {
@@ -12,9 +9,15 @@ test('the document holds a value that equals what saving it gives back', () => {
     metadata: { source: undefined, turn: -0, rows: [{ note: undefined, at: 2 }] },
   }
   const saved = JSON.parse(JSON.stringify(written))
-  expect(equal(own(written), saved)).toBe(true)
+  expect(equal(ownSaved(written), saved)).toBe(true)
+  const load = copyLoadValue(written)
+  let step = load.next()
+  while (!step.done) step = load.next()
+  expect(equal(step.value, saved)).toBe(true)
+  // A preview keeps them: there they clear what it shows.
+  expect(own(written)).toStrictEqual(written)
   // Values that cannot be cloned take another way in.
-  const { call: _, ...rest } = own({ ...written, call: () => {} })
+  const { call: _, ...rest } = ownSaved({ ...written, call: () => {} })
   expect(equal(rest, saved)).toBe(true)
   expect(written.metadata).toHaveProperty('source')
 })

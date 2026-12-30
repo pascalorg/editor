@@ -88,7 +88,7 @@ export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
     const points: Record<string, unknown> = {}
     for (const key of keys) {
       const point = record[key]
-      if (key === '__proto__') return own(value, true) as Record<string, unknown>
+      if (key === '__proto__') return ownSaved(value, true) as Record<string, unknown>
       if (
         point == null ||
         typeof point === 'number' ||
@@ -105,16 +105,23 @@ export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
         typeof point[1] !== 'number' ||
         Object.keys(point).length !== 2
       )
-        return own(value, true) as Record<string, unknown>
+        return ownSaved(value, true) as Record<string, unknown>
       points[key] = Object.freeze([point[0], point[1]])
     }
     return points
   }
-  return own(value, true) as Record<string, unknown>
+  return ownSaved(value, true) as Record<string, unknown>
 }
-export function own<T>(value: T, top = false): T {
+export function own<T>(value: T): T {
+  return freeze(clone(value))
+}
+/** What the document keeps: see `settle`. */
+export function ownSaved<T>(value: T, top = false): T {
+  return settle(clone(value), top)
+}
+function clone<T>(value: T): T {
   try {
-    return settle(structuredClone(value), top)
+    return structuredClone(value)
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error
     const seen = new WeakMap<object, unknown>()
@@ -129,7 +136,7 @@ export function own<T>(value: T, top = false): T {
         (result as Record<string, unknown>)[key] = copy(child)
       return result
     }
-    return settle(copy(value) as T, top)
+    return copy(value) as T
   }
 }
 export function childrenOf(node: AnyNode | undefined): readonly AnyNodeId[] {
@@ -262,6 +269,8 @@ export function* copyLoadValue<T>(
   const copy = (Array.isArray(value) ? new Array(value.length) : {}) as Record<string, unknown>
   seen.set(value, copy)
   for (const key of Object.keys(value)) {
+    // As saving does, and as every later write does.
+    if (!Array.isArray(value) && (value as Record<string, unknown>)[key] === undefined) continue
     const child = yield* copyLoadValue((value as Record<string, unknown>)[key], seen)
     Object.defineProperty(copy, key, {
       value: child,

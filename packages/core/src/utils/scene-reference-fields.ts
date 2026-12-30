@@ -51,7 +51,7 @@ export function isSceneLabelField(field: string, kind?: string) {
   return EXISTING_REFERENCES.some(
     (row) =>
       row.namespace === 'label' &&
-      (!kind || row.kind === kind) &&
+      (!kind || row.kind === '*' || row.kind === kind) &&
       row.path.split(/[.[]/)[0] === field,
   )
 }
