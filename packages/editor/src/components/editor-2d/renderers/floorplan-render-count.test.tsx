@@ -9,8 +9,12 @@ import {
   gridAxesOnLevel,
   LevelNode,
   nodeRegistry,
+  PlantingNode,
+  RockNode,
   registerNode,
+  SiteNode,
   StructuralGridNode,
+  TreeNode,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -503,6 +507,127 @@ test('plan entry commits retain indexed scene reads without full-scene hydration
     await act(async () => root.unmount())
     restoreRegistry()
     useScene.setState(scene)
+    Object.assign(globalThis, globals)
+    await dom.happyDOM.close()
+  }
+})
+
+test('garden entries rebuild only for what they declare, once for the three passes of the plan', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  const viewer = useViewer.getState()
+  const editor = useEditor.getState()
+  const dom = new Window()
+  const replaced = {
+    window: dom,
+    document: dom.document,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  const globals = Object.fromEntries(
+    Object.keys(replaced).map((key) => [key, Reflect.get(globalThis, key)]),
+  )
+  Object.assign(globalThis, replaced)
+  const root = createRoot(document.createElement('div'))
+  const built: string[] = []
+  const outline: [number, number][] = [
+    [0, 0],
+    [2, 0],
+    [2, 2],
+  ]
+  const site = SiteNode.parse({
+    id: 'site_garden',
+    children: ['building_garden', 'planting_a', 'planting_b', 'tree_garden', 'rock_garden'],
+  })
+  const building = BuildingNode.parse({
+    id: 'building_garden',
+    parentId: site.id,
+    children: ['level_garden'],
+  })
+  const level = LevelNode.parse({
+    id: 'level_garden',
+    parentId: building.id,
+    children: ['wall_garden'],
+  })
+  const wall = WallNode.parse({
+    id: 'wall_garden',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+  })
+  const beds = ['planting_a', 'planting_b'].map((id) =>
+    PlantingNode.parse({ id, parentId: site.id, outline }),
+  )
+  const tree = TreeNode.parse({ id: 'tree_garden', parentId: site.id, position: [6, 0, 6] })
+  const rock = RockNode.parse({ id: 'rock_garden', parentId: site.id, polygon: outline, height: 1 })
+  try {
+    nodeRegistry._reset()
+    const draw = (node: { id: string }): FloorplanGeometry => {
+      built.push(node.id)
+      return { kind: 'rect', x: 0, y: 0, width: 1, height: 1, fill: '#000' }
+    }
+    for (const [kind, schema, extra] of [
+      ['wall', WallNode, { elementBase: true }],
+      ['tree', TreeNode, { floorplanScope: 'site', floorplanDependencies: () => [site.id] }],
+      ['rock', RockNode, { floorplanScope: 'site' }],
+      [
+        'planting',
+        PlantingNode,
+        { floorplanScope: 'site', floorplanDependencies: () => [site.id, wall.id, rock.id] },
+      ],
+    ] as const)
+      registerNode({
+        kind,
+        schema,
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
+        category: 'site',
+        defaults: () => ({}),
+        capabilities: {},
+        floorplan: draw,
+        ...extra,
+      } as unknown as AnyNodeDefinition)
+    useScene.setState({
+      nodes: Object.fromEntries(
+        [site, building, level, wall, ...beds, tree, rock].map((node) => [node.id, node]),
+      ),
+      rootNodeIds: [site.id],
+      installedPlugins: [],
+    })
+    useViewer.setState({
+      selection: { buildingId: building.id, levelId: level.id, zoneId: null, selectedIds: [] },
+    })
+    useEditor.setState({ viewMode: '2d', mode: 'select', room: null })
+    await act(async () =>
+      root.render(
+        <svg>
+          <FloorplanRegistryLayer />
+        </svg>,
+      ),
+    )
+    const bedIds = beds.map((bed) => bed.id)
+    const bedBuilds = async (edit: () => void) => {
+      built.length = 0
+      await act(async () => edit())
+      return built.filter((id) => bedIds.includes(id as (typeof bedIds)[number])).sort()
+    }
+    expect(bedIds.every((id) => built.includes(id))).toBe(true)
+    expect(await bedBuilds(() => useEditor.getState().setMovingNode(tree))).toEqual([])
+    expect(await bedBuilds(() => useEditor.getState().setMovingNode(null))).toEqual([])
+    const { updateNode } = useScene.getState()
+    expect(await bedBuilds(() => updateNode(tree.id, { position: [7, 0, 6] }))).toEqual([])
+    expect(await bedBuilds(() => updateNode(wall.id, { end: [5, 0] }))).toEqual(bedIds)
+    expect(await bedBuilds(() => updateNode(rock.id, { height: 2 }))).toEqual(bedIds)
+    // A kind that declares nothing (the rock) still follows every saved change.
+    built.length = 0
+    await act(async () => updateNode(tree.id, { position: [8, 0, 6] }))
+    expect(built).toContain(rock.id)
+  } finally {
+    await act(async () => root.unmount())
+    restoreRegistry()
+    useScene.setState(scene)
+    useViewer.setState(viewer)
+    useEditor.setState(editor)
     Object.assign(globalThis, globals)
     await dom.happyDOM.close()
   }

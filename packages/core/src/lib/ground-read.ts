@@ -38,6 +38,9 @@ export const SITE_GROUND_DEPENDENCY_TYPES = [
   'zone',
   'item',
   'ceiling',
+  // Rocks and general elements cut slabs too (`object-cuts.ts`).
+  'rock',
+  'element',
 ] as const
 
 type Nodes = Readonly<Record<string, AnyNode>>
