@@ -2,13 +2,10 @@
 
 import type { SiteWater as SiteWaterConfig, TerrainField } from '@pascal-app/core'
 import {
-  horizonAerialFade,
-  paneTintNode,
   type SceneAtmosphereSource,
   useImmersiveXRPresentation,
   useSceneAtmosphere,
   useViewer,
-  windowGainNode,
 } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
 import {
@@ -21,22 +18,12 @@ import {
   ShapeGeometry,
   UnsignedByteType,
 } from 'three'
-import {
-  attribute,
-  cameraPosition,
-  color,
-  float,
-  mix,
-  output,
-  positionWorld,
-  texture,
-  vec2,
-  vec4,
-} from 'three/tsl'
+import { attribute, float, positionWorld, texture, vec2 } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshPhysicalNodeMaterial } from 'three/webgpu'
 import { buildOceanGeometry } from './coastal-depth'
 import { applyWaterOptics, waterUnderside } from './coastal-water'
 import { noopRaycast } from './ground-veil'
+import { paintSolidWater } from './solid-water'
 import { resolveWaterShore } from './terrain-surround'
 
 const FLAT_ON_THE_GROUND: [number, number, number] = [-Math.PI / 2, 0, 0]
@@ -163,19 +150,7 @@ export function SiteWater({
         fogRadiance: fogRadiance ?? atmosphere?.fogRadiance,
       })
     } else {
-      mat.colorNode = color(water.color ?? '#24667d')
-      if (isHorizon && daylight && fogRadiance) {
-        const ray = positionWorld.sub(cameraPosition)
-        mat.fog = false
-        mat.outputNode = vec4(
-          mix(
-            output.rgb,
-            fogRadiance(ray.normalize()).mul(paneTintNode()),
-            horizonAerialFade(ray, { from: 460, to: 2650 }),
-          ).mul(windowGainNode()),
-          output.a,
-        )
-      }
+      paintSolidWater(mat, water, isHorizon && daylight ? fogRadiance : undefined)
     }
 
     const { shown } = waterUnderside()

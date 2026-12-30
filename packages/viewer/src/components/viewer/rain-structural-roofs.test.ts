@@ -183,6 +183,28 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
     ])
   })
 
+  test('a kind that registers late is a roof from then on, over the very same document', () => {
+    const nodes = storey([{ id: 'a0', type: 'plugin:awning' }])
+    const before = useScene.getState()
+    const restore = nodeRegistry._snapshot()
+    useScene.setState({ nodes: nodes as never })
+    const [roofs, under] = [new RainRoofs(), new Vector3(0, 12, 0)]
+    roofs.place(under)
+    expect(isUnderRainRoof(under)).toBe(false)
+    nodeRegistry._register({
+      kind: 'plugin:awning',
+      schemaVersion: 1,
+      capabilities: {},
+      extensions: {
+        'pascal:viewer': { rainShelter: () => ({ outline: square, low: 3, high: 3.2 }) },
+      },
+    } as never)
+    roofs.place(under)
+    expect(isUnderRainRoof(under)).toBe(true)
+    restore()
+    useScene.setState(before, true)
+  })
+
   test('a sloped face that another kind gives a roof is one, along its slope', () => {
     const restore = nodeRegistry._snapshot()
     nodeRegistry._register({
