@@ -247,6 +247,24 @@ test('mixed valid and invalid/zero material groups compact so manifest matches d
   }
 })
 
+test('oversized material group ranges compact to normalized bounds so manifest matches GLB', async () => {
+  const result = await compile(`
+    export const build = ({ THREE: T }) => {
+      const geo = new T.PlaneGeometry(2, 2, 1, 1)
+      geo.clearGroups()
+      geo.addGroup(0, 3, 0)
+      geo.addGroup(3, 6, 0)
+      return new T.Mesh(geo, [new T.MeshStandardMaterial({ name: 'slot_a' })])
+    }`)
+  expect(result.manifest.triangles).toBe(2)
+  const scene = await tierScene(result, 'lod0')
+  const glbTris = meshesOf(scene).reduce(
+    (sum, m) => sum + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3,
+    0,
+  )
+  expect(glbTris).toBe(2)
+})
+
 test('floor-hosted instanced meshes preserve one-element material arrays and drop empty groups', async () => {
   for (const groupSetup of ['', 'geo.addGroup(0, 0, 0)', 'geo.addGroup(0, 6, 4)']) {
     await expect(

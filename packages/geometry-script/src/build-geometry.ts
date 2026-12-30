@@ -179,7 +179,15 @@ export function applyDrawRanges(root: THREE.Object3D): void {
       continue
     }
     const total = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0
-    if (valid.length === mesh.geometry.groups.length && coversBufferExactly(valid, total)) continue
+    const groupsMatchNormalized =
+      valid.length === mesh.geometry.groups.length &&
+      mesh.geometry.groups.every(
+        (raw, i) =>
+          raw.start === valid[i]!.start &&
+          raw.count === valid[i]!.count &&
+          raw.materialIndex === valid[i]!.materialIndex,
+      )
+    if (groupsMatchNormalized && coversBufferExactly(valid, total)) continue
     const grouped = compactMaterialGroups(mesh.geometry, valid)
     if (grouped) {
       replaced.add(mesh.geometry)
