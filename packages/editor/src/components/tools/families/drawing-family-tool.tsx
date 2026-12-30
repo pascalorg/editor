@@ -652,8 +652,9 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       const base = { ...typedLeg(), gridStep, angleSnap: isAngleSnapActive(), alt }
       if (recipe) {
         const hit = 'node' in event ? (event as NodeEvent) : undefined
+        // One pointer event names the nearest mesh first, then what holds it and what is behind.
+        if (!clicked && native && mesh === native) return null
         if (hit) mesh = native
-        else if (!clicked && native && mesh === native) return null
         legEvent = event
         const projection = getGridEventScreenProjection(event)
         const view = projection ? '2d' : '3d'

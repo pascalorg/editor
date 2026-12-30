@@ -19,6 +19,7 @@ import {
   resolveConnectivityUpdates,
   settleStructuralRelations,
   supportsPortLinks,
+  surfaceHostOf,
   useScene,
   withPortPlacementLinks,
 } from '@pascal-app/core'
@@ -576,7 +577,9 @@ export function createPlacementFamilyGesture(args: {
       if (!proposal) return false
       const { node } = proposal
       const from = origin
-      const host = lastInput?.host?.id
+      const under = lastInput?.host
+      // Open ground is no host, whichever of the two a pick calls it.
+      const host = under && !surfaceHostOf(under)?.ground ? under.id : undefined
       const nodes = useScene.getState().nodes
       // A free placement follows its requested point when a distant alignment guide goes away.
       const aligned = !stored && !host && proposal.guides?.length

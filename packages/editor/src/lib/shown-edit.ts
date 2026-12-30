@@ -33,13 +33,16 @@ const createdBy = ({ changes, rooms = [] }: Edit) => [
   ...rooms.flatMap((patch: NodePatch) => (patch.op === 'create' ? [patch.node] : [])),
 ]
 
-// Links, and the names of rooms and children, are stored in an order the ids decide.
+// Links, and the names of rooms and children, are stored in an order the ids decide, and a save
+// gives the fields of a record back in its own.
 function plain(value: unknown, key: string, named: ReadonlyMap<string, string>): unknown {
   if (typeof value === 'string') return named.get(value) ?? value
   if (!value || typeof value !== 'object') return value
   if (!Array.isArray(value))
     return Object.fromEntries(
-      Object.entries(value).map(([k, entry]) => [k, plain(entry, k, named)]),
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([k, entry]) => [k, plain(entry, k, named)]),
     )
   const entries = value.map((entry) => plain(entry, '', named))
   return key === 'links' || typeof entries[0] === 'string'
