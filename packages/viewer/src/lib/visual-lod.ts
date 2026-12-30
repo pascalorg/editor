@@ -1,32 +1,11 @@
-import { artifactUrl, type ItemNode, isFullDetailCaptureSessionOn } from '@pascal-app/core'
+import { isFullDetailCaptureSessionOn } from '@pascal-app/core'
+import type { AssetStandIns } from '@pascal-app/core/registry'
 import type { ManifestLodsV1 } from '@pascal-app/core/schema'
-import {
-  Box3,
-  type Camera,
-  Euler,
-  Frustum,
-  Matrix4,
-  type Mesh,
-  type Object3D,
-  Quaternion,
-  Vector3,
-} from 'three'
+import { Box3, type Camera, Frustum, Matrix4, type Mesh, type Object3D, Vector3 } from 'three'
 import { CameraLoadQueue } from './camera-load-priority'
 import { shadowReachesView } from './visual-lod-shadow'
 
 export type VisualLevel = 0 | 1 | 2
-export function itemVisualBounds(node: ItemNode) {
-  const bounds = node.source?.manifest.bounds ?? node.asset.visualLods?.bounds
-  if (!bounds) throw new Error('Missing item visual bounds')
-  const transform = new Matrix4()
-    .compose(
-      new Vector3(...(node.asset.offset ?? [0, 0, 0])),
-      new Quaternion().setFromEuler(new Euler(...(node.asset.rotation ?? [0, 0, 0]))),
-      new Vector3(...(node.asset.scale ?? [1, 1, 1])),
-    )
-    .premultiply(new Matrix4().makeScale(...node.scale))
-  return new Box3(new Vector3(...bounds.min), new Vector3(...bounds.max)).applyMatrix4(transform)
-}
 
 /** Below this height the far mesh is too small to tell from the full one. */
 const FAR_PIXELS = 16
@@ -57,32 +36,45 @@ export function isCoarseBoxFallback(lods?: ManifestLodsV1) {
 }
 
 /** So few triangles are left, or so many went, that the far mesh reads as blocks when large. */
-const isChunky = (full: number, far: number) => far <= 128 || (full >= 2000 && full > 40 * far)
+export const isChunkyMesh = (full: number, far: number) =>
+  far <= 128 || (full >= 2000 && full > 40 * far)
 const hasChunkyFar = (lods?: ManifestLodsV1) =>
-  lods?.lod2.kind === 'mesh' && isChunky(lods.lod0.drawnTriangles, lods.lod2.cost.drawnTriangles)
+  lods?.lod2.kind === 'mesh' &&
+  isChunkyMesh(lods.lod0.drawnTriangles, lods.lod2.cost.drawnTriangles)
 
 /** A model this small loads as fast as its sidecar. */
 const DIRECT_BYTES = 128 * 1024
 
+/** What may stand in for a model whose meshes were measured. */
+export function lodStandIns(lods: ManifestLodsV1): AssetStandIns {
+  const usable = lods.lod2.kind === 'mesh' && !isCoarseBoxFallback(lods)
+  return {
+    direct: lods.lod0.storedBytes <= DIRECT_BYTES,
+    mid: lods.lod1.kind === 'mesh',
+    far: usable ? (hasChunkyFar(lods) ? 'chunky' : 'clear') : null,
+  }
+}
+
 /**
- * The tier an item that needs `level` shows first: its middle mesh, since the far one reads as
- * blocks once it covers more than a few of the `pixels` the item stands tall.
+ * The tier a place that needs `level` shows first: its middle mesh, since the far one reads as
+ * blocks once it covers more than a few of the `pixels` the model stands tall.
  */
-export function bootstrapLevel(node: ItemNode, level: VisualLevel, pixels: number): VisualLevel {
-  const lods = node.source?.manifest.lods
-  const { base, mid, far } = node.asset.visualLods ?? {}
-  if (level === 2 || (!level && lods && lods.lod0.storedBytes <= DIRECT_BYTES)) return level
-  const chunky = lods ? hasChunkyFar(lods) : base && far && isChunky(base.triangles, far.triangles)
-  const usable = lods ? lods.lod2.kind === 'mesh' && !isCoarseBoxFallback(lods) : far && !far.proxy
-  if (usable && pixels < (level ? (chunky ? CHUNKY_PIXELS : FAR_HOLD_PIXELS) : FAR_PIXELS)) return 2
-  return (lods ? lods.lod1.kind === 'mesh' : mid) ? 1 : level
+export function bootstrapLevel(
+  level: VisualLevel,
+  pixels: number,
+  { direct, mid, far }: AssetStandIns,
+): VisualLevel {
+  if (level === 2 || (!level && direct)) return level
+  const limit = !level ? FAR_PIXELS : far === 'chunky' ? CHUNKY_PIXELS : FAR_HOLD_PIXELS
+  if (far && pixels < limit) return 2
+  return mid ? 1 : level
 }
 
 export const FOREGROUND_DISTANCE_SQ = 35 ** 2
 export const FOREGROUND_UPGRADES = 8
 /** On-screen height from which a visual counts as foreground at any distance. */
 export const LANDMARK_PIXELS = 80
-/** Diagonal in metres from which an item is a landmark: it keeps its tier off view, and its
+/** Diagonal in metres from which a visual is a landmark: it keeps its tier off view, and its
  * middle mesh as long as it can be made out. */
 const LANDMARK_SIZE = 12
 // Jump admissions stay bounded until a second, matching pose confirms rest.
@@ -268,78 +260,17 @@ function cameraLevel(
     return levelForPixels(Math.max(pixels, FAR_PIXELS), previous && 1)
   return levelForPixels(pixels, previous)
 }
-type ItemVisualUrls = readonly [base: string, mid: string | null, far: string | null]
-
-/** Item owners use loadable URLs. The script compiler still addresses artifacts by digest. */
-export function visualArtifact(node: ItemNode): ItemVisualUrls | undefined
+/** The digest of what is drawn at a level, or null where nothing is. */
 export function visualArtifact(
   lods: ManifestLodsV1,
   base: string,
   level: VisualLevel,
-): string | null
-export function visualArtifact(
-  ...args: [ItemNode] | [ManifestLodsV1, string, VisualLevel]
-): ItemVisualUrls | string | null | undefined {
-  if (args.length === 1) {
-    const { source, asset } = args[0]
-    if (asset.interactive) return
-    if (source) {
-      const { manifest, artifact } = source
-      const { lods: tiers, animations, lights, cutout, collider } = manifest
-      // Walk collides with the mesh on screen, so a base that carries a collider stays on screen.
-      // The generator makes no sidecars for one either.
-      if (!tiers || animations.length || lights.length || cutout || collider) return
-      const url = (level: VisualLevel) => {
-        const hash = visualArtifact(tiers, artifact, level)
-        return hash && artifactUrl(hash)
-      }
-      return [artifactUrl(artifact), url(1), url(2)]
-    }
-    const tiers = asset.visualLods
-    if (!tiers || tiers.base.url !== asset.src) return
-    const url = (tier: typeof tiers.mid, limit: number) => {
-      if (!tier || !(tier.triangles > 0 && tier.triangles < limit) || tier.hash === tiers.base.hash)
-        return
-      const src = tier.url ?? (tier.hash && artifactUrl(tier.hash))
-      if (src && src !== asset.src && src !== artifactUrl(tiers.base.hash)) return src
-    }
-    const mid = url(tiers.mid, tiers.base.triangles)
-    const far = url(tiers.far, mid ? tiers.mid!.triangles : tiers.base.triangles)
-    if (mid || far || tiers.cullFar)
-      return [asset.src, mid ?? asset.src, tiers.cullFar ? null : (far ?? mid ?? asset.src)]
-    return
-  }
-  const [lods, base, level] = args
+): string | null {
   if (!level) return base
   const tier = level === 1 ? lods.lod1 : lods.lod2
   if (tier.kind === 'mesh') return tier.artifact
   if (tier.kind === 'cull') return null
   return level === 2 && tier.level === 1 ? visualArtifact(lods, base, 1) : base
-}
-
-/** Whether an item node carries valid tiered LODs (script manifest or catalog `asset.visualLods`). */
-export function hasVisualLods(node: { type: string } | undefined): node is ItemNode {
-  return node?.type === 'item' && Boolean(visualArtifact(node as ItemNode))
-}
-
-/**
- * Resolves the cache key (`hash` or URL) and loadable `src` URL for a tiered item's LOD level, or
- * for what it shows first while nothing of it is on screen and it stands `firstPixels` tall.
- */
-export function resolveVisualTierSource(
-  node: ItemNode,
-  level: VisualLevel,
-  firstPixels?: number,
-): { key: string | null; src: string | null } {
-  if (firstPixels !== undefined)
-    return resolveVisualTierSource(node, bootstrapLevel(node, level, firstPixels))
-  if (node.source?.manifest.lods) {
-    const key = visualArtifact(node.source.manifest.lods, node.source.artifact, level)
-    return { key, src: key ? artifactUrl(key) : null }
-  }
-  const urls = visualArtifact(node)
-  const src = urls ? urls[level] : null
-  return { key: src, src }
 }
 
 const owners = new Set<() => Promise<void>>()

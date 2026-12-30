@@ -1316,6 +1316,7 @@ export {
   unregisterLibraryMaterials,
 } from './material-library'
 export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-pose'
+export { isOpenOrOutdoorZone, OUTDOOR_ZONE_RE } from './node-behaviors/enclosure'
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export * from './node-slots'
@@ -1337,6 +1338,13 @@ export type {
 export * from './registry'
 export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
 export { coreDefinition, coreDefinitions, isManagedColumn } from './registry/core-definitions'
+export {
+  type EnclosesCapability,
+  type EnclosureContribution,
+  enclosesOf,
+  enclosureOf,
+  furnishingKinds,
+} from './registry/enclosure'
 export { capabilityOf, declaredClass } from './registry/registry'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)

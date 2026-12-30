@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
+  furnishingKinds,
   type LevelNode,
   sceneRegistry,
   useDrawnOverrides,
@@ -22,7 +23,6 @@ import { heldReasons, traverseSceneVisibility } from '../../lib/scene-visibility
 import type { InteriorCullViewerState } from './interior-cull/cull-view'
 import {
   getItemPlaybackRevision,
-  INTERIOR_CULL_NODE_TYPES,
   isStaticFurnishing,
   STATIC_FURNISHINGS,
 } from './interior-cull/furnishings'
@@ -237,16 +237,13 @@ export function* buildInteriorStructure({
       draws.floor(level, levelId, false, meta.linkedPrototypeLevelIds.has(levelId))
     yield
   }
-  for (const type of INTERIOR_CULL_NODE_TYPES) {
+  const furnishing = furnishingKinds()
+  for (const type of furnishing) {
     const ids = sceneRegistry.byType[type]
     if (!ids) continue
     for (const id of ids) {
       const node = nodes[id as AnyNodeId]
-      if (
-        !node ||
-        !INTERIOR_CULL_NODE_TYPES.has(node.type) ||
-        (node as { transversal?: unknown }).transversal
-      )
+      if (!node || !furnishing.has(node.type) || (node as { transversal?: unknown }).transversal)
         continue
       const levelId = findLevelAncestorId(node.id as AnyNodeId, nodes as Record<AnyNodeId, AnyNode>)
       if (!levelId) continue

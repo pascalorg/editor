@@ -18,6 +18,15 @@ import { cabinetSurfaceHost } from '../node-behaviors/cabinet-surfaces'
 import { ceilingSurfaceHost } from '../node-behaviors/ceiling-surfaces'
 import { columnSurfaceHost } from '../node-behaviors/column-surfaces'
 import { dormerSurfaceHost } from '../node-behaviors/dormer-surfaces'
+import {
+  ceilingEncloses,
+  doorEncloses,
+  roofEncloses,
+  slabEncloses,
+  wallEncloses,
+  windowEncloses,
+  zoneEncloses,
+} from '../node-behaviors/enclosure'
 import { fenceSurfaceHost } from '../node-behaviors/fence-surfaces'
 import { gutterSurfaceHost } from '../node-behaviors/gutter-surfaces'
 import { itemSurfaceHost } from '../node-behaviors/item-surfaces'
@@ -157,6 +166,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   cabinet: {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: cabinetSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
@@ -168,6 +178,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'cabinet-module': {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: cabinetModuleSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
@@ -185,6 +196,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   ceiling: {
+    encloses: ceilingEncloses,
     surfaceHost: ceilingSurfaceHost,
     levelCopy: finish,
     grid: {
@@ -225,6 +237,7 @@ const contributions: Record<string, Capabilities> = {
   },
   cupola: { levelCopy: structure, slots: cupolaSlots },
   door: {
+    encloses: doorEncloses,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace'],
     levelCopy: finish,
     slots: (node) => doorSlots(node as DoorNode),
@@ -285,6 +298,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   item: {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: itemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -339,6 +353,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'procedural-item': {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: proceduralItemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -355,6 +370,7 @@ const contributions: Record<string, Capabilities> = {
     sceneBounds: (raw, y) => extent((raw as RockNode).polygon, y, (raw as RockNode).height),
   },
   roof: {
+    encloses: roofEncloses,
     surfaceHost: roofSurfaceHost,
     levelCopy: {
       ...structure,
@@ -378,6 +394,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   shelf: {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: shelfSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -396,6 +413,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   slab: {
+    encloses: slabEncloses,
     surfaceHost: slabSurfaceHost,
     levelCopy: finish,
     grid: { changes: { outline: floorOutline, placement: [...floorOutline, 'holes'] } },
@@ -450,6 +468,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   wall: {
+    encloses: wallEncloses,
     surfaceHost: wallSurfaceHost,
     levelCopy: { ...structure, materials: ['material', 'interiorMaterial', 'exteriorMaterial'] },
     boundsRooms: 'body',
@@ -471,11 +490,13 @@ const contributions: Record<string, Capabilities> = {
     slots: (node) => wallSlots(node as WallNode),
   },
   window: {
+    encloses: windowEncloses,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'],
     levelCopy: finish,
     slots: windowSlots,
   },
   zone: {
+    encloses: zoneEncloses,
     surfaceHost: { topFields: ['top'] },
     levelCopy: structure,
     duplicateWith: 'duplicate_zone',

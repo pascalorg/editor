@@ -38,7 +38,6 @@ import {
   getViewerConfig,
   getViewerVisualBudget,
   glassMaterial,
-  itemVisualBounds,
   linkedVisualSources,
   lod0Locked,
   materialCastsShadow,
@@ -50,7 +49,6 @@ import {
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   resolveTransversalPresentation,
-  resolveVisualTierSource,
   SCENE_LAYER,
   ScriptedClips,
   stampPascalTextureRef,
@@ -60,7 +58,6 @@ import {
   useViewer,
   useViewerEngine,
   type VisualLevel,
-  visualArtifact,
 } from '@pascal-app/viewer'
 import { RenderCompiler } from '@pascal-app/viewer/engine'
 import { useAnimations } from '@react-three/drei'
@@ -126,6 +123,7 @@ import {
   useScheduledTierModel,
 } from './tier-model-scheduler'
 import { UnusedModels } from './unused-models'
+import { itemLoadSphere, itemTierMesh, itemVisualBounds, itemVisualUrls } from './visual-tiers'
 
 type MutableMaterial = Material & {
   depthTest?: boolean
@@ -661,15 +659,15 @@ const captureHeld = () =>
 
 /** The item as the lighter mesh it shows until the one for `level` has loaded, if it has any. */
 function silhouetteOf(node: ItemNode, level: VisualLevel, pixels: number): ItemNode | null {
-  const { src } = resolveVisualTierSource(node, level, pixels)
-  return src && src !== node.asset.src ? { ...node, asset: { ...node.asset, src } } : null
+  const mesh = itemTierMesh(node, level, pixels)
+  return mesh && mesh.file !== node.asset.src ? mesh.load(node) : null
 }
 
 function screenPixels(node: ItemNode, { camera, gl, size }: RootState) {
   const parent = sceneRegistry.nodes.get(node.parentId ?? '')
   parent?.updateWorldMatrix(true, false)
   const { models } = getViewerVisualBudget(gl)
-  return models.pixelsOf(node, parent?.matrixWorld, camera, size.height)
+  return models.pixelsOf(itemLoadSphere(node, parent?.matrixWorld), camera, size.height)
 }
 
 /** Loads the lighter mesh of an item and holds it until the returned function is called, if usable. */
@@ -705,7 +703,8 @@ function awaitTurn(
   const parent = sceneRegistry.nodes.get(node.parentId ?? '')?.matrixWorld
   const queue = getViewerVisualBudget(gl)[lane]
   queue.camera ??= camera
-  const end = queue.requestItem(node, parent, turn.resolve, src)
+  const sphere = itemLoadSphere(node, parent)
+  const end = queue.request({ sphere, file: src, id: node.id }, turn.resolve)
   return { ready: turn.promise, end }
 }
 
@@ -728,7 +727,7 @@ function useStandIn(
   const get = useThree((state) => state.get)
   const [{ far, waiting }] = useState(() => {
     const waits =
-      enabled && !visualArtifact(node) && !itemModelConsumers.get(url)?.source && !captureHeld()
+      enabled && !itemVisualUrls(node) && !itemModelConsumers.get(url)?.source && !captureHeld()
     const far = waits ? silhouetteOf(node, 0, Infinity) : null
     return { far, waiting: far ?? (waits && opening ? node : null) }
   })
@@ -1203,7 +1202,7 @@ const ItemBody = ({ node }: { node: ItemNode }) => {
     if (roomClearPreview) setSettled(true)
   }, [roomClearPreview, setSettled])
 
-  const urls = useMemo(() => visualArtifact(node), [node])
+  const urls = useMemo(() => itemVisualUrls(node), [node])
   const body = roomClearPreview ? (
     <ClearPreviewModel node={node} />
   ) : (

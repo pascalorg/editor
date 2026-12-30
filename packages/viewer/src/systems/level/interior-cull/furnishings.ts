@@ -9,16 +9,6 @@ import {
   subscribeItemPlayback,
 } from '@pascal-app/core'
 
-export const INTERIOR_CULL_NODE_TYPES: ReadonlySet<string> = new Set([
-  'item',
-  'procedural-item',
-  'plant',
-  'shelf',
-  'cabinet',
-  'kitchen-cabinet',
-  'cabinet-module',
-])
-
 export const PROTECTED_EXTERIOR_ROLES: ReadonlySet<string> = new Set([
   'architecture',
   'structural',

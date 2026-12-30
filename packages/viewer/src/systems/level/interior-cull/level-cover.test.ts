@@ -1,11 +1,14 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   type AnyNodeId,
   BuildingNode,
+  type Capabilities,
   CeilingNode,
   type ItemNode,
   LevelNode,
+  nodeRegistry,
   RoofNode,
   SiteNode,
   SlabNode,
@@ -30,6 +33,15 @@ import { isEligibleInteriorCullNode } from './eligibility'
 import { createInteriorCullController } from './frame-controller'
 
 isolateCullTests()
+
+let restoreRegistry: () => void
+beforeEach(() => {
+  restoreRegistry = nodeRegistry._snapshot()
+})
+afterEach(() => restoreRegistry())
+
+const declare = (kind: string, capabilities: Capabilities) =>
+  nodeRegistry._register({ kind, schemaVersion: 1, capabilities } as unknown as AnyNodeDefinition)
 
 const building = (id: string, extra: object = {}) => BuildingNode.parse({ id, ...extra })
 const storey = (id: string, parentId: string, level: number, extra: object = {}) =>
@@ -135,6 +147,12 @@ test('a cut through one building opens the floors of its neighbour too', () => {
 })
 
 test('an upper slab with its hole and a turned roof plane cover only what lies below them', () => {
+  declare('lot:roof-plane', {
+    roofs: {
+      outline: (node) => (node as unknown as { polygon: Ring }).polygon,
+      heightAt: () => 0,
+    },
+  })
   const tower = building('building_podium')
   const [podium, middle, crown] = [0, 1, 2].map((i) => storey(`level_p${i}`, tower.id, i)) as [
     LevelNode,
@@ -148,7 +166,7 @@ test('an upper slab with its hole and a turned roof plane cover only what lies b
   ]
   const roof = (key: string, polygon: Ring, extra: object = {}): AnyNode[] => {
     const host = RoofNode.parse({ id: `roof_${key}`, parentId: crown.id, ...extra })
-    const plane = { id: `plane_${key}`, type: 'procedural:roof-plane', parentId: host.id, polygon }
+    const plane = { id: `plane_${key}`, type: 'lot:roof-plane', parentId: host.id, polygon }
     return [host, { ...plane, visible: true } as unknown as AnyNode]
   }
   const nodes = graph(
@@ -223,4 +241,43 @@ test('the ceilings of upper and linked storeys cover below only while ceiling to
   } finally {
     controller.restoreAll()
   }
+})
+
+test('a plugin kind closes a storey, stands in it or does neither, as its definition says', () => {
+  const tower = building('building_plugin')
+  const [ground, top] = [storey('level_0', tower.id, 0), storey('level_1', tower.id, 1)]
+  const node = (id: string, type: string, parentId: string, fields: object) =>
+    ({ id, type, parentId, visible: true, children: [], ...fields }) as unknown as AnyNode
+  const position = [5, 0, 5]
+  const size = { width: 1, height: 1, depth: 1 }
+  const lantern = node('lantern', 'lot:lantern', ground.id, { position, ...size })
+  const mast = node('mast', 'lot:mast', ground.id, { position, ...size })
+  const scene = graph(
+    tower,
+    ground,
+    top,
+    makeRoom('zone_0', ground.id, square(10)),
+    node('vault', 'lot:vault', ground.id, { outline: rect(0, 0, 10, 10) }),
+    lantern,
+    mast,
+  )
+  const eligible = () => {
+    const nodes = { ...scene }
+    const viewer = cutAbove(ground.id, true)
+    return [lantern, mast].map((prop) => isEligibleInteriorCullNode(prop, nodes, { viewer }))
+  }
+  // No kind that says nothing hides anything, nor is hidden.
+  expect(eligible()).toEqual([false, false])
+  declare('lot:lantern', { furnishes: true })
+  declare('lot:mast', {})
+  expect(eligible()).toEqual([false, false])
+  declare('lot:vault', {
+    encloses: (vault) => ({
+      part: 'ceiling',
+      polygon: (vault as unknown as { outline: Ring }).outline,
+      holes: [],
+      plate: null,
+    }),
+  })
+  expect(eligible()).toEqual([true, false])
 })

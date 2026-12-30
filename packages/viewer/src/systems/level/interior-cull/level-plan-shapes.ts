@@ -90,7 +90,7 @@ function transformRingXZ(
 export function transformPolygonXZ(
   outer: readonly [number, number][],
   holes: readonly (readonly [number, number][])[],
-  node: AnyNode,
+  node: AnyNode | undefined,
   nodes: Readonly<Record<string, AnyNode>>,
 ): { outer: [number, number][]; holes: [number, number][][] } {
   let nextOuter = outer as [number, number][]

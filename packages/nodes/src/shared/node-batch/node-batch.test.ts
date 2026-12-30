@@ -7,7 +7,6 @@ import {
   ColumnNode,
   DoorNode,
   elementBaseKind,
-  ItemNode,
   initSpatialGridSync,
   itemClipRegistry,
   LevelNode,
@@ -53,6 +52,7 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Raycaster,
+  Sphere,
   StaticDrawUsage,
   Vector3,
 } from 'three'
@@ -2299,19 +2299,8 @@ test.each([
   camera.updateMatrixWorld()
   const { models } = getViewerVisualBudget(engine.renderer)
   models.camera = camera
-  const node = ItemNode.parse({
-    id: 'item_0',
-    position: [0, 0, z],
-    asset: {
-      id: 'a',
-      category: 'x',
-      name: 'a',
-      thumbnail: '',
-      src: '/a.glb',
-      dimensions: [size, size, 1],
-    },
-  })
-  const end = models.requestItem(node, undefined, () => {})
+  const sphere = new Sphere(new Vector3(0, size / 2, z), Math.hypot(size, size, 1) / 2)
+  const end = models.request({ id: 'item_0', sphere }, () => {})
   const pending = () => scenePendingWork.sources().includes('initial-node-batches')
   const run = (frames: number) => {
     for (let i = 0; i < frames; i++) {

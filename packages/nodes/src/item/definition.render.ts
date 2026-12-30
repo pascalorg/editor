@@ -8,6 +8,7 @@ import { authoredItemFaceHost } from './authored-face-host'
 import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { ItemNode } from './schema'
+import { itemLoadSphere, itemTiers } from './visual-tiers'
 
 export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kind: 'item' } = {
   kind: 'item',
@@ -45,6 +46,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
           ]),
       ]),
     scale: (node) => node.scale,
+    tiers: itemTiers,
+    loadSphere: itemLoadSphere,
     load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
   },
   extensions: { 'pascal:viewer': { family: 'items' } },

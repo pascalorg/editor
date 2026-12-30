@@ -1,3 +1,10 @@
+export type {
+  AssetBounds,
+  AssetStandIns,
+  AssetTierLevel,
+  AssetTierMesh,
+  AssetTiers,
+} from './asset-tiers'
 export type { BatchReconciler } from './batch-reconciliation'
 export type { EditGesture, GestureContext, GesturePreview, SnapResult } from './edit-gesture'
 export {

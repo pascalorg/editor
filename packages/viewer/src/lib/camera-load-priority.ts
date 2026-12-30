@@ -1,5 +1,4 @@
-import type { AnyNode, ItemNode } from '@pascal-app/core/schema'
-import { type Camera, Euler, Frustum, Matrix4, Sphere, Vector3 } from 'three'
+import { type Camera, Frustum, Matrix4, type Sphere, Vector3 } from 'three'
 
 /**
  * What one waiting load is: the place itself or something in hand first, then by `sphere`. Loads
@@ -111,7 +110,10 @@ export class CameraLoadQueue {
     }
   }
 
-  /** `requestItem` for something already placed in the world. */
+  /**
+   * Calls `start` when its turn comes. The returned function ends the turn, or leaves the queue;
+   * `show` then runs with the other models that landed, since each change to the scene is costly.
+   */
   request(subject: LoadSubject, start: () => void): (show?: () => void) => void {
     const run = () => start()
     const turn = subject.file ?? run
@@ -142,14 +144,6 @@ export class CameraLoadQueue {
     }
   }
 
-  /**
-   * Calls `start` when its turn comes. The returned function ends the turn, or leaves the queue;
-   * `show` then runs with the other models that landed, since each change to the scene is costly.
-   */
-  requestItem(node: ItemNode, parent: Matrix4 | undefined, start: () => void, file?: string) {
-    return this.request({ sphere: itemLoadSphere(node, parent), file, id: node.id }, start)
-  }
-
   /** The items in view, at least `pixels` tall there, whose load is not shown yet. */
   unshownInView(pixels: number, height: number): string[] {
     const { camera } = this
@@ -162,9 +156,9 @@ export class CameraLoadQueue {
     )
   }
 
-  /** How tall an item stands on screen at most, whichever way the camera looks. */
-  pixelsOf(node: ItemNode, parent: Matrix4 | undefined, camera: Camera, height: number): number {
-    return spherePixels(itemLoadSphere(node, parent), camera, height)
+  /** How tall what fills `sphere` stands on screen at most, whichever way the camera looks. */
+  pixelsOf(sphere: Sphere, camera: Camera, height: number): number {
+    return spherePixels(sphere, camera, height)
   }
 
   private showLanded(): void {
@@ -206,30 +200,4 @@ function spherePixels({ center, radius }: Sphere, camera: Camera, height: number
   const size = radius * camera.projectionMatrix.elements[5]! * height
   if (!('isPerspectiveCamera' in camera)) return size
   return size / Math.max(center.distanceTo(eye.setFromMatrixPosition(camera.matrixWorld)), 0.1)
-}
-
-const extents = new WeakMap<AnyNode, Sphere>()
-
-/** An item's own sphere in its parent's frame, from its measured bounds or its stated size. */
-function itemExtent(node: ItemNode): Sphere {
-  const known = extents.get(node)
-  if (known) return known
-  const bounds = node.source?.manifest.bounds ?? node.asset.visualLods?.bounds
-  const [width, height, depth] = node.asset.dimensions ?? [1, 1, 1]
-  const min = new Vector3(...(bounds?.min ?? [-width / 2, 0, -depth / 2]))
-  const max = new Vector3(...(bounds?.max ?? [width / 2, height, depth / 2]))
-  const scale = new Vector3(...node.scale).multiply(eye.set(...(node.asset.scale ?? [1, 1, 1])))
-  const radius = max.clone().sub(min).multiply(scale).length() / 2
-  const center = min.add(max).multiplyScalar(0.5).multiply(scale)
-  center.add(new Vector3(...(node.asset.offset ?? [0, 0, 0])))
-  center.applyEuler(new Euler(...node.rotation)).add(eye.set(...node.position))
-  const sphere = new Sphere(center, radius)
-  extents.set(node, sphere)
-  return sphere
-}
-
-/** Where an item is, near enough to rank its load: `parent` is the frame it stands in. */
-export function itemLoadSphere(node: ItemNode, parent?: Matrix4): Sphere {
-  const sphere = itemExtent(node).clone()
-  return parent ? sphere.applyMatrix4(parent) : sphere
 }
