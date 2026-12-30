@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import useScene from '../store/use-scene'
 import { areSavedValuesEqual as equal } from '../utils/semantic-equal'
 import { copyLoadValue, own, ownFields, ownSaved } from './values'
 
@@ -33,4 +34,13 @@ test('a write keeps the empty field that removes one, on both ways in', () => {
       turn: 0,
     })
   }
+})
+
+test('what a newer version left aside is kept as saving gives it back', () => {
+  const { quarantine: before } = useScene.getState()
+  const quarantine = { nodes: { future_1: { id: 'future_1', note: undefined, at: -0 } } }
+  useScene.setState({ quarantine } as never)
+  const kept = useScene.getState().quarantine
+  useScene.setState({ quarantine: before })
+  expect(equal(kept, JSON.parse(JSON.stringify(quarantine)))).toBe(true)
 })

@@ -1495,7 +1495,7 @@ export class SceneDocument implements DocumentReader {
     const { familyVersions, quarantine } = this.retainedView()
     const current = { familyVersions, quarantine }
     if (equal(current, fields)) return
-    state.versions = { before: state.versions?.before ?? current, after: own(fields) }
+    state.versions = { before: state.versions?.before ?? current, after: ownSaved(fields) }
     state.writes++
   }
   private writePlugins(next: PluginState): void {
