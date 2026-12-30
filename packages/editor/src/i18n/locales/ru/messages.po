@@ -18153,6 +18153,14 @@ msgstr "В этом ряду нет места"
 msgid "node.cabinet.placement.opening"
 msgstr "Разместить нельзя: перекрывает проём в стене"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "Шкафы можно повернуть только внутрь помещения."
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

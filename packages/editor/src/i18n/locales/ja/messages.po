@@ -23084,6 +23084,14 @@ msgstr "この列にはスペースがありません"
 msgid "node.cabinet.placement.opening"
 msgstr "配置できません：壁の開口と重なっています"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "キャビネットは部屋の内側にのみ曲げられます。"
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

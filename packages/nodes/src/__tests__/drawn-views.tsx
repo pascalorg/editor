@@ -352,7 +352,7 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
         canvas.dispatchEvent(native)
         mesh?.(native)
         // A canvas event bubbles to the window; the fake canvas has no parent to do it.
-        if (type.startsWith('pointer')) {
+        if (type.startsWith('pointer') || type === 'lostpointercapture') {
           // Beside the plan, the window is the plan's and takes only its own events.
           const heard = make((window as unknown as { Event?: typeof Event }).Event)
           Object.defineProperty(heard, 'target', { value: canvas })

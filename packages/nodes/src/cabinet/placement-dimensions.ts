@@ -4,6 +4,7 @@ import {
   getWallCurveFrameAt,
   isCurvedWall,
   isNativeWall,
+  queryWalls,
 } from '@pascal-app/core'
 import type { CabinetStretchPreview } from './continuous-placement'
 import type { CabinetItem, CabinetPin } from './placement'
@@ -236,9 +237,10 @@ export function findPlacementWallHit({
   wallId?: AnyNodeId
 }) {
   const selectedWall = wallId ? nodes[wallId] : undefined
+  if (wallId && !isNativeWall(selectedWall)) return null
   const excludedWallIds = isNativeWall(selectedWall)
-    ? Object.values(nodes)
-        .filter((node) => isNativeWall(node) && node.id !== selectedWall.id)
+    ? queryWalls(nodes)
+        .filter((node) => node.id !== selectedWall.id)
         .map((node) => node.id as AnyNodeId)
     : []
   const hit = findClosestCabinetWallInPlan({

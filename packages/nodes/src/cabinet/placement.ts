@@ -61,7 +61,7 @@ const PARALLEL = 0.08
 
 type Nodes = Record<AnyNodeId, AnyNode>
 type Vec3 = [number, number, number]
-type Obstruction = 'corner' | 'floor' | 'opening'
+type Obstruction = 'outside' | 'corner' | 'floor' | 'opening'
 const i18n = defaultI18n
 
 /** What is in hand: the picked item and its size, as a cabinet or an island. */
@@ -398,6 +398,13 @@ export function cabinetPlacementRefusal(
           },
         )
   }
+  if (landing.refusal === 'outside')
+    return translate._(
+      /* i18n */ {
+        id: 'node.cabinet.placement.outside',
+        message: 'Cabinets can only turn toward the room.',
+      },
+    )
   if (landing.refusal === 'corner')
     return translate._(
       /* i18n */ {

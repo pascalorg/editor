@@ -13,6 +13,7 @@ import {
   cabinetFloorPlacedFootprints,
   coreDefinitions,
   findLevelAncestorId,
+  queryNodes,
   selectionProxyIdFromMetadata,
 } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
@@ -253,13 +254,12 @@ export function bumpCabinetRunsNear(
   const targets = new Set<AnyNodeId>()
   for (const footprint of footprints) {
     if (!footprint.parentId) continue
-    const parent = nodes[footprint.parentId]
-    const childIds = (parent as unknown as { children?: AnyNodeId[] } | undefined)?.children
-    if (!Array.isArray(childIds)) continue
-    for (const childId of childIds) {
+    for (const sibling of queryNodes<CabinetNodeType>(nodes, {
+      type: 'cabinet',
+      parentId: footprint.parentId,
+    })) {
+      const childId = sibling.id
       if (moverIds.has(childId) || targets.has(childId)) continue
-      const sibling = nodes[childId]
-      if (!isCabinetRun(sibling)) continue
       const siblingFootprint = cabinetRunFootprint(sibling, nodes)
       const distance = Math.hypot(
         siblingFootprint.x - footprint.x,

@@ -5,10 +5,18 @@ import type {
   FloorplanGeometry,
   GeometryContext,
 } from '@pascal-app/core'
-import { floorplanGeometryMetadata, readFloorplanContext } from '@pascal-app/core'
+import {
+  changedNodeKeys,
+  floorplanGeometryMetadata,
+  isCabinetDuplicableNode,
+  queryNodes,
+  readFloorplanContext,
+  recordBase,
+} from '@pascal-app/core'
 import { GAS_HOB_BURNER_RADIUS, gasHobBurners, inductionZones } from './geometry/cooktop'
 import { FAUCET_SETBACK, sinkBowls } from './geometry/sink'
 import { getRunSpanEnds, getRunSpans } from './run-layout'
+import { resolveCabinetWorldTransform } from './run-ops'
 import {
   type CabinetCompartment,
   compartmentCooktopLayout,
@@ -35,10 +43,54 @@ const DRAFT_LABEL_FILL = '#111827'
 const DRAFT_LABEL_SIZE = 0.11
 const DRAFT_LABEL_PT = 6.5
 
+// Live overrides move existing modules. Both views also need the new parts and the
+// re-cut worktops, whose spans depend on children that are not in the document yet.
+export function cabinetPreviewParts(scene: NonNullable<GeometryContext['sceneNodes']>) {
+  const base = recordBase(scene)
+  const parts: (CabinetNode | CabinetModuleNode)[] = []
+  if (base)
+    for (const id of changedNodeKeys(base, scene)) {
+      const part = scene[id as AnyNodeId]
+      if (
+        isCabinetDuplicableNode(part) &&
+        (!base[part.id] || ('runTier' in part && base[part.id] !== part))
+      )
+        parts.push(part)
+    }
+  return parts
+}
+
 export function buildCabinetFloorplan(
   node: CabinetNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
+  const scene = ctx.sceneNodes
+  if (scene && ctx.extensions?.['pascal:editor/drawing-outline'] && recordBase(scene)) {
+    const children: FloorplanGeometry[] = []
+    // The base outline is opaque. Draw it below the module symbols and wall units.
+    const height = (part: CabinetNode | CabinetModuleNode) =>
+      resolveCabinetWorldTransform(part, scene).position[1]
+    const parts = cabinetPreviewParts(scene).sort(
+      (a, b) => height(a) - height(b) || Number('runTier' in b) - Number('runTier' in a),
+    )
+    for (const part of parts) {
+      const shape =
+        'runTier' in part
+          ? runOutline(part, {
+              ...ctx,
+              parent: part.parentId ? (scene[part.parentId] ?? null) : null,
+              children: part.children.flatMap((id) => scene[id] ?? []),
+              siblings: queryNodes(scene, { type: part.type, parentId: part.parentId }),
+            })
+          : buildCabinetModuleFloorplan(part, ctx)
+      if (shape) children.push(shape)
+    }
+    if (children.length) return { kind: 'group', children }
+  }
+  return runOutline(node, ctx)
+}
+
+function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry | null {
   const modules = ctx.children.filter(
     (child): child is CabinetModuleNode => child.type === 'cabinet-module',
   )

@@ -23084,6 +23084,14 @@ msgstr "No hay espacio en este tramo"
 msgid "node.cabinet.placement.opening"
 msgstr "Colocación bloqueada: se superpone con un hueco del muro"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "Los armarios solo pueden girar hacia el interior de la habitación."
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

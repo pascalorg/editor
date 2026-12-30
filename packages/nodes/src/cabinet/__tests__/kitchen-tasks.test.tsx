@@ -26,7 +26,7 @@ import { PlacementReason3DLayer } from '../../../../editor/src/components/editor
 import { FloorplanPlacementPreviewLayer } from '../../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
 import { startFloorplanGesture } from '../../../../editor/src/lib/floorplan-gesture'
 import { renderCurrentMarkup } from '../../../../editor/src/test-utils/render-current-markup'
-import { installMountedScene, mount, settle } from '../../__tests__/harness'
+import { installMountedScene, mount, paintFrame, settle } from '../../__tests__/harness'
 import { wallDefinition } from '../../wall/definition'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
 import { cabinetModuleFloorplanMoveTarget } from '../floorplan-move'
@@ -52,8 +52,8 @@ installMountedScene({
 })
 
 const SITE_ID = 'site_kitchen-tasks' as AnyNodeId
-const BUILDING_ID = 'building_kitchen-tasks' as AnyNodeId
-const LEVEL_ID = 'level_kitchen-tasks' as AnyNodeId
+const BUILDING_ID = 'building_kitchen-tasks'
+const LEVEL_ID = 'level_kitchen-tasks'
 
 function dispatchKey(key: string) {
   window.dispatchEvent(
@@ -122,7 +122,7 @@ function makeWallEvent(wall: WallNode, localX: number, timeStamp = 20, altKey = 
   return {
     node: wall,
     position: [worldX, 0.5, worldZ] as [number, number, number],
-    localPosition: [localX, 0.5, wall.thickness / 2] as [number, number, number],
+    localPosition: [localX, 0.5, wall.thickness! / 2] as [number, number, number],
     normal: [0, 0, 1] as [number, number, number],
     nativeEvent: { altKey, timeStamp, detail: 1, button: 0, stopPropagation() {} },
     stopPropagation() {},
@@ -208,7 +208,10 @@ function makeStraightRunOnBackWall({
 }
 
 const hover = (x: number, z: number, alt = false) =>
-  act(async () => void emitter.emit('grid:move', makeGridEvent(x, z, alt, nextStamp++) as never))
+  act(async () => {
+    emitter.emit('grid:move', makeGridEvent(x, z, alt, nextStamp++) as never)
+    paintFrame()
+  })
 const click = (x: number, z: number, alt = false) =>
   act(async () => void emitter.emit('grid:click', makeGridEvent(x, z, alt, nextStamp++) as never))
 let nextStamp = 1000
@@ -501,7 +504,7 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       )
       await hover(2.8, 0.42, true)
       expect(useCabinetPlacementStatus.getState().target).toBeNull()
-      expect(usePlacementPreview.getState().node?.position).toEqual([2.8, 0, 0.42] as never)
+      expect((usePlacementPreview.getState().node as CabinetNode).position).toEqual([2.8, 0, 0.42])
       await hover(2.8, 0.42)
       await click(2.8, 0.42)
       const live = useScene.getState().nodes
@@ -527,6 +530,8 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       await act(async () =>
         useScene.getState().updateNode(modB.id, { width: 0.9, position: [0.45, 0.1, 0] }),
       )
+      await click(2, 0.4)
+      expect((useScene.getState().nodes[run.id] as CabinetNode).children).toHaveLength(2)
       await click(2, 0.4)
       const live = useScene.getState().nodes
       expect((live[modB.id] as CabinetModuleNode).width).toBeCloseTo(0.9, 5)
@@ -609,7 +614,10 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       await act(async () => void emitter.emit('wall:move', makeWallEvent(backWall, 2) as never))
       for (const key of '1.2') await act(async () => dispatchKey(key))
       expect(usePlacementTyping.getState().isActive).toBe(true)
-      expect(usePlacementPreview.getState().node?.position[0]).toBeCloseTo(1.2 + 0.25, 4)
+      expect((usePlacementPreview.getState().node as CabinetNode).position[0]).toBeCloseTo(
+        1.2 + 0.25,
+        4,
+      )
       await act(async () => dispatchKey('Tab'))
       for (const key of '0.3') await act(async () => dispatchKey(key))
       // The pointer does not take it back while it is typed.
@@ -697,12 +705,14 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       })
       await settle(renderer)
       expect(usePlacementPreview.getState().contextNodes.length).toBeGreaterThanOrEqual(2)
+      const { node, contextNodes } = usePlacementPreview.getState()
 
       await act(async () => {
         emitter.emit('grid:click', makeGridEvent(2.5, 1, false, 21) as never)
       })
       await settle(renderer)
 
+      for (const n of [node!, ...contextNodes]) expect(useScene.getState().nodes[n.id]).toEqual(n)
       const runs = Object.values(useScene.getState().nodes).filter((n) => n.type === 'cabinet')
       expect(runs).toHaveLength(1)
       expect((runs[0] as CabinetNode).children.length).toBeGreaterThanOrEqual(2)
@@ -736,7 +746,7 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     clearSceneHistory()
     const saved = new Set<string>()
     const unsubscribe = subscribeSceneCommits(({ changedNodeIds }) => {
-      for (const id of changedNodeIds) saved.add(id)
+      for (const id of changedNodeIds ?? []) saved.add(id)
     })
     const cabinets = () =>
       Object.values(useScene.getState().nodes).filter(({ type }) => type.startsWith('cabinet'))
@@ -745,10 +755,14 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     const click = async (x: number, z: number, time: number) => {
       await act(async () => emitter.emit('grid:move', makeGridEvent(x, z, false, time) as never))
       await settle(renderer)
+      const before = steps()
+      const { node, contextNodes } = usePlacementPreview.getState()
       await act(async () =>
         emitter.emit('grid:click', makeGridEvent(x, z, false, time + 1) as never),
       )
       await settle(renderer)
+      if (steps() > before)
+        for (const n of [node!, ...contextNodes]) expect(useScene.getState().nodes[n.id]).toEqual(n)
     }
     try {
       await click(1, 1, 10)
@@ -843,8 +857,8 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       planPoint: [1, 1.5],
       modifiers: { shiftKey: false, altKey: true, ctrlKey: false, metaKey: false },
     })
-    expect(session.canCommit()).toBe(true)
-    session.commit()
+    expect(session.canCommit!()).toBe(true)
+    session.commit!()
 
     const moved = useScene.getState().nodes[mod.id] as CabinetModuleNode
     expect(moved.position[0]).toBeCloseTo(0.5, 4)

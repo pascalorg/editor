@@ -23084,6 +23084,14 @@ msgstr "Pas de place dans ce linéaire"
 msgid "node.cabinet.placement.opening"
 msgstr "Placement bloqué : chevauche une ouverture du mur"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "Les meubles ne peuvent tourner que vers l’intérieur de la pièce."
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

@@ -4,9 +4,12 @@ import {
   type AnyNodeId,
   CabinetModuleNode,
   CabinetNode,
+  changedNodeKeys,
   DoorNode,
+  editRecord,
   ItemNode,
   nodeRegistry,
+  recordBase,
   SlabNode,
   useLiveNodeOverrides,
   useScene,
@@ -31,6 +34,8 @@ import { beginKitchenPlacement } from '../cabinet/kitchen-placement'
 import status from '../cabinet/placement-status'
 import placementType from '../cabinet/placement-type'
 import type { CabinetPresetId } from '../cabinet/presets'
+import { runLocalToPlan } from '../cabinet/run-layout'
+import { resolveCabinetWorldTransform } from '../cabinet/run-ops'
 import * as stage from '../cabinet/stage-edit'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
 import { installEditorScene, level } from './editor-scene'
@@ -77,10 +82,34 @@ async function open(
   const mounted = view
   return { ...mounted, ...pane(mounted, layout === '2d'), before: saved() }
 }
+// Compare the entire published edit, including the identities of the modules and any shifts,
+// on the event that actually writes. A mesh release may win the race with browser click.
+async function checkPlacement(send: () => Promise<unknown>) {
+  const before = useScene.getState().nodes
+  const { node, contextNodes } = preview()
+  await send()
+  const after = useScene.getState().nodes
+  if (!node || before === after) return
+  const shown = new Map([node, ...contextNodes].map((n) => [n.id, n]))
+  for (const id of changedNodeKeys(before, after)) {
+    const savedNode = after[id]
+    if (savedNode && !before[id]) expect(shown.get(savedNode.id)).toEqual(savedNode)
+  }
+  for (const draft of shown.values()) {
+    // A rename by a peer passes through a still click.
+    const previous = before[draft.id]
+    expect(clean(after[draft.id])).toEqual(
+      clean(previous ? { ...draft, name: previous.name } : draft),
+    )
+  }
+}
 function pane(mounted: DrawnView, plan: boolean) {
   const send = plan ? mounted.plan!.event : mounted.canvas!.event
   const event = async (type: string, at: At, extra = {}) => {
-    await send(type, at, { detail: 1, buttons: type === 'pointerdown' ? 1 : 0, ...extra })
+    const fire = () =>
+      send(type, at, { detail: 1, buttons: type === 'pointerdown' ? 1 : 0, ...extra })
+    if (type === 'pointerup' || type === 'click' || type === 'dblclick') await checkPlacement(fire)
+    else await fire()
     await act(async () => paintFrame())
   }
   const move = (at: At, extra = {}) => event('pointermove', at, extra)
@@ -91,22 +120,46 @@ function pane(mounted: DrawnView, plan: boolean) {
     await move(at, extra)
     await press(at, extra)
   }
+  const key: DrawnView['key'] = (value, options) =>
+    value === 'Enter'
+      ? checkPlacement(() => mounted.key(value, options))
+      : mounted.key(value, options)
   const keys = async (...input: string[]) => {
-    for (const key of input) await mounted.key(key)
+    for (const value of input) await key(value)
   }
   const tap = async (key: string) => {
     const target = mounted.plan ?? mounted.canvas!
     await mounted.key(key)
     await act(async () => target.press(target.keyEvent('keyup', key, {})))
   }
-  return { click, move, press, event, keys, tap }
+  return { click, move, press, event, key, keys, tap }
 }
 const start: At = [0.75, 0.4],
   end: At = [3, 0.4],
   turn: At = [3.3, 2.7]
 const clean = (v: unknown) =>
   JSON.parse(JSON.stringify(v, (_, x) => (typeof x === 'number' ? +x.toFixed(7) : x)))
-const ghost = () => preview().node as CabinetNode | null
+// Measure the visible span of new modules in the actual run, including a nested return.
+function ghost() {
+  const run = preview().node as CabinetNode | null
+  if (!run || useEditor.getState().getContinuation('cabinet') !== 'continuous') return run
+  const original = useScene.getState().nodes
+  const scene = editRecord(original)
+  for (const n of preview().contextNodes) scene[n.id] = n
+  const modules = run.children.flatMap((id) =>
+    !original[id] && scene[id] ? [scene[id] as CabinetModuleNode] : [],
+  )
+  if (!modules.length) return run
+  const left = Math.min(...modules.map((m) => m.position[0] - m.width / 2))
+  const right = Math.max(...modules.map((m) => m.position[0] + m.width / 2))
+  const pose = resolveCabinetWorldTransform(run, scene)
+  return {
+    ...run,
+    width: right - left,
+    rotation: pose.rotation,
+    position: runLocalToPlan(pose, [(left + right) / 2, 0, modules[0]!.position[2]]),
+  }
+}
 const dims = () => preview().dimensions.map((d) => d.id)
 // Name generated ids in tree order, including identities shared between compartment
 // stacks. Fingerprint every saved field and reference. Peer snapshots reorder the dictionary.
@@ -180,7 +233,7 @@ const recordings = {
   correct: '3dca153a106b660',
   counter: 'b94738dbaaeafd4f',
   curve: 'df1e237357f0288c',
-  deepCorner: 'e95fe3225f779641',
+  deepCorner: '2750eb74d4b2cf47',
   deepLine: '9090a60b717d5065',
   dishwasher: 'ee8263132d99ef9c',
   door: '397cb78099ea206',
@@ -191,9 +244,9 @@ const recordings = {
   gap: 'f22933ec3be27b9c',
   gapSaved: 'aa4939e2e9225538',
   high: '844b038022f3d17c',
-  insideLeft: 'fae919abc1b8ec71',
+  insideLeft: '5f892b2f437537fb',
   island: 'a28ffecd55d5fe74',
-  islandCorner: 'ad26306744bf5b9b',
+  islandCorner: '4f1734a1e9317bb0',
   islandLine: '779485677dafbf89',
   itemHit: 'f1ecf41ced4d3d32',
   left: 'c2ad47474116f000',
@@ -207,7 +260,6 @@ const recordings = {
   nextPlaced: '5a91010c7483eeb1',
   offset: '3054c9bc4b66682c',
   otherStorey: '7291227d975aae6a',
-  outside: '21acfa3981d320f1',
   'oven-tower': 'd787e37f004fd3a5',
   pantryRun: '1b0da41f59069522',
   remainder: '879bb2db406af198',
@@ -215,13 +267,13 @@ const recordings = {
   room: '5fc17d7fe54af42f',
   'run-delete': '818c264ca18c268d',
   'run-edit': '6625a58307607205',
-  'run-move': 'a32ce477936ad5de',
+  'run-move': '11151f2d25c1db27',
   shorter: '9764b4a2d25e2a28',
   'sink-base': '3a8667a35427cf2c',
   sized: 'a23692939a31df6',
   slabCanvas: 'cddef965d95c547b',
   slabPlan: 'c806c0b50877169',
-  straight: '8dfee666972ebd03',
+  straight: '4634dce0e51fafed',
   supportCanvas: 'd506d41e9abb1dc2',
   supportPlan: 'f753bb10d0ea44c3',
   'tall-pantry': 'dda3ff1523f39604',
@@ -237,9 +289,9 @@ const recordings = {
   upperRun: 'df0789182a09deb7',
   wall: '6a7247c5c057a634',
   'wall-cabinet': 'c3dba4b35930614d',
-  'wall-delete': '9bc2b104fd9e3b4e',
-  'wall-edit': '8a2978b32070d190',
-  'wall-move': '1fcb121d3dd9e7b7',
+  'wall-delete': '6c86a431a058af9a',
+  'wall-edit': '9e0f11e00ad175bd',
+  'wall-move': 'd5a8d254170cca1',
   wallHit: 'a222364237942633',
   wallIsland: 'bcace789609b849d',
   wallTop: '9ef09aa42703bbfd',
@@ -343,6 +395,7 @@ export async function measureHover(
   const spies = [picks, rays, plans, spans, scans]
   try {
     const count = async (at: At) => {
+      const scene = useScene.getState().nodes
       writes.fill(0)
       for (const spy of spies) spy.mockClear()
       await v.move(at)
@@ -351,7 +404,7 @@ export async function measureHover(
         rays.mock.calls.length,
         plans.mock.calls.length,
         spans.mock.calls.length,
-        scans.mock.calls.filter(([obj]) => obj === scene).length,
+        scans.mock.calls.filter(([obj]) => obj === scene || recordBase(obj) === scene).length,
         [...writes],
       ]
     }

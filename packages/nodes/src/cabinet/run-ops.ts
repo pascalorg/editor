@@ -7,12 +7,12 @@ import {
   calculateWallMiters,
   cloneNodesInto,
   getWallPlanFootprint,
-  isNativeWall,
   nodeRegistry,
+  queryNodes,
+  queryWalls,
   resolveLevelId,
   type SceneApi,
   selectionProxyIdFromMetadata,
-  type WallNode,
 } from '@pascal-app/core'
 import { MAX_CABINET_WIDTH, MIN_CABINET_WIDTH } from './resize-limits'
 import {
@@ -1295,7 +1295,7 @@ function composePose(
   }
 }
 
-function resolveCabinetWorldTransform(
+export function resolveCabinetWorldTransform(
   node: CabinetNode | CabinetModuleNode,
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
 ): { position: [number, number, number]; rotation: number } {
@@ -1476,6 +1476,7 @@ function overlappingPolygonXRangeWithinStrip(
 }
 
 function resolveWallLimitedWidth({
+  direction,
   backLeft,
   desiredWidth,
   depth,
@@ -1485,6 +1486,7 @@ function resolveWallLimitedWidth({
   sourceNode,
 }: {
   backLeft: readonly [number, number]
+  direction?: number
   desiredWidth: number
   depth: number
   leadingOffset: number
@@ -1495,9 +1497,8 @@ function resolveWallLimitedWidth({
   const hostLevelId = resolveCabinetHostLevelId(sourceNode, nodes)
   if (!hostLevelId) return desiredWidth
 
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+  const walls = queryWalls(nodes).filter(
+    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
@@ -1521,7 +1522,7 @@ function resolveWallLimitedWidth({
 
     const localFootprint = footprint.map((point) => {
       const local = planToRunLocal(candidateRun, point.x, 0, point.y)
-      return { x: local[0], z: local[2] }
+      return { x: local[0] * (direction ?? 1), z: local[2] }
     })
     const overlaps = [
       overlappingPolygonXRangeWithinStrip(localFootprint, 0, depth),
@@ -1530,7 +1531,10 @@ function resolveWallLimitedWidth({
     if (overlaps.length === 0) continue
 
     for (const overlap of overlaps) {
-      if (overlap.maxX <= WALL_CLEARANCE_EPSILON || overlap.minX <= WALL_CLEARANCE_EPSILON) {
+      if (
+        overlap.maxX <= WALL_CLEARANCE_EPSILON ||
+        (!direction && overlap.minX <= WALL_CLEARANCE_EPSILON)
+      ) {
         continue
       }
       blockingDistance = Math.min(blockingDistance, Math.max(0, overlap.minX))
@@ -1542,7 +1546,8 @@ function resolveWallLimitedWidth({
   return Math.max(0, cappedWidth)
 }
 
-function resolveSideAddedModuleWidth({
+export function resolveSideAddedModuleWidth({
+  clip = false,
   centerX,
   centerZ,
   depth,
@@ -1552,6 +1557,7 @@ function resolveSideAddedModuleWidth({
   side,
   sourceNode,
 }: {
+  clip?: boolean
   centerX: number
   centerZ: number
   depth: number
@@ -1566,9 +1572,8 @@ function resolveSideAddedModuleWidth({
     return desiredWidth
   }
 
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+  const walls = queryWalls(nodes).filter(
+    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
@@ -1588,10 +1593,20 @@ function resolveSideAddedModuleWidth({
         const local = planToRunLocal(runWorld, point.x, 0, point.y)
         return { x: local[0], z: local[2] }
       }),
-      minZ,
-      maxZ,
+      minZ + (clip ? 2 * WALL_CLEARANCE_EPSILON : 0),
+      maxZ - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0),
     )
     if (!overlap) continue
+    // A wall across the open edge leaves no room, even when its near face is behind us.
+    if (
+      clip &&
+      (side === 'right'
+        ? overlap.maxX > anchorEdge + WALL_CLEARANCE_EPSILON
+        : overlap.minX < anchorEdge - WALL_CLEARANCE_EPSILON) &&
+      overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON &&
+      overlap.maxX >= anchorEdge - WALL_CLEARANCE_EPSILON
+    )
+      return 0
 
     if (side === 'right') {
       if (overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON) continue
@@ -1622,9 +1637,8 @@ function resolveCornerSourceSideWallLimitedWidth({
   const hostLevelId = resolveCabinetHostLevelId(module, nodes)
   if (!hostLevelId) return desiredWidth
 
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+  const walls = queryWalls(nodes).filter(
+    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
@@ -1676,6 +1690,7 @@ function resolveCornerSourceSideWallLimitedWidth({
 }
 
 function computeCornerRunLayout({
+  clip,
   module,
   run,
   nodes,
@@ -1691,6 +1706,7 @@ function computeCornerRunLayout({
   side: CornerSide
   turnSide?: CornerSide
   sourceModuleOverride?: CabinetModuleNode
+  clip?: boolean
   baseLegDepthOverride?: number
   minConnectedWidth?: number
 }) {
@@ -1726,8 +1742,9 @@ function computeCornerRunLayout({
     turnSide === 'right' ? runWorld.rotation - Math.PI / 2 : runWorld.rotation + Math.PI / 2
   const legAxis: [number, number] = [Math.cos(legRotation), -Math.sin(legRotation)]
   const connectedWidth = resolveWallLimitedWidth({
+    direction: clip ? sign : undefined,
     backLeft:
-      side === 'right'
+      clip || side === 'right'
         ? shiftedCorner
         : [
             shiftedCorner[0] - legAxis[0] * (sourceDepth + sourceModule.width),
@@ -1819,11 +1836,13 @@ function computeCornerRunLayout({
 }
 
 function resolveCornerAdditionLayout({
+  depth,
   module,
   run,
   nodes,
   side,
 }: {
+  depth?: number
   module: CabinetModuleNode
   run: CabinetNode
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
@@ -1854,6 +1873,8 @@ function resolveCornerAdditionLayout({
     ? adjustedCornerSourceModule(module, endSide, Number(maxSourceWidth.toFixed(4)))
     : module
   const directLayout = computeCornerRunLayout({
+    baseLegDepthOverride: depth,
+    clip: depth != null,
     module,
     run,
     nodes,
@@ -1876,6 +1897,8 @@ function resolveCornerAdditionLayout({
       Number(sourceWidth.toFixed(4)),
     )
     const layout = computeCornerRunLayout({
+      baseLegDepthOverride: depth,
+      clip: depth != null,
       module,
       run,
       nodes,
@@ -2562,11 +2585,13 @@ export function previewCornerRunsFromRunSources({
  * flush neighbor, subject to wall and filler capacity.
  */
 export function planCabinetModuleSideAddition({
+  clip,
   anchorModule,
   nodes,
   run,
   side,
 }: {
+  clip?: boolean
   anchorModule: CabinetModuleNode | null
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
   run: CabinetNode
@@ -2595,6 +2620,7 @@ export function planCabinetModuleSideAddition({
   const z = depthSource ? backAnchoredModuleZ(depthSource.position[2], depthSource.depth, depth) : 0
   const structureSource = anchorModule ?? depthSource
   const width = resolveSideAddedModuleWidth({
+    clip,
     centerX: x,
     centerZ: z,
     depth,
@@ -2651,11 +2677,13 @@ export function planCabinetModuleSideAddition({
 }
 
 export function addCabinetModuleSide({
+  clip,
   anchorModule,
   run,
   sceneApi,
   side,
 }: {
+  clip?: boolean
   anchorModule: CabinetModuleNode | null
   run: CabinetNode
   sceneApi: SceneApi
@@ -2671,6 +2699,7 @@ export function addCabinetModuleSide({
     epsilon: CABINET_EDGE_EPSILON,
   })
   const module = planCabinetModuleSideAddition({
+    clip,
     anchorModule,
     nodes,
     run,
@@ -2719,11 +2748,15 @@ export function addCabinetModuleSide({
  * read empty.
  */
 export function addCornerRun({
+  depth,
+  includeUpper = true,
   module,
   run,
   sceneApi,
   side,
 }: {
+  depth?: number
+  includeUpper?: boolean
   module: CabinetModuleNode
   run: CabinetNode
   sceneApi: SceneApi
@@ -2736,6 +2769,7 @@ export function addCornerRun({
   }
 
   const resolved = resolveCornerAdditionLayout({
+    depth,
     module: liveModule,
     run: liveRun,
     nodes: sceneApi.nodes(),
@@ -2768,6 +2802,8 @@ export function addCornerRun({
     sourceRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
   }
   const resolvedLayout = computeCornerRunLayout({
+    baseLegDepthOverride: depth,
+    clip: depth != null,
     module: sourceModule,
     run: sourceRun,
     nodes: sceneApi.nodes(),
@@ -2793,13 +2829,15 @@ export function addCornerRun({
     wallCornerSpan,
   } = resolvedLayout
   const runWorld = resolveCabinetWorldTransform(sourceRun, sceneApi.nodes())
-  const sourceWallChildId = ensureWallCabinetAbove({
-    module: sourceModule,
-    run: sourceRun,
-    sceneApi,
-    shelfCount: connectedShelfCount,
-    openSide: endSide,
-  })
+  const sourceWallChildId =
+    includeUpper &&
+    ensureWallCabinetAbove({
+      module: sourceModule,
+      run: sourceRun,
+      sceneApi,
+      shelfCount: connectedShelfCount,
+      openSide: endSide,
+    })
   const existingWallTop = sourceWallChildId
     ? (sceneApi.get<CabinetModuleNode>(sourceWallChildId) ?? null)
     : wallChildOf(sourceModule, sceneApi.nodes())
@@ -2888,7 +2926,7 @@ export function addCornerRun({
       baseLeg.moduleIds[endSide === 'right' ? 1 : 0] ?? baseLeg.moduleIds[0]!,
     )
 
-  if (cornerFillerModule) {
+  if (includeUpper && cornerFillerModule) {
     if (bridgeWidth >= MIN_CORNER_BRIDGE_WIDTH) {
       const bridgeRunWorldPosition = anchoredBridgeRunWorldPosition({
         sourceWallTop: existingWallTop,
@@ -3002,7 +3040,7 @@ export function addCornerRun({
     }
   }
 
-  if (connectedBaseModule) {
+  if (includeUpper && connectedBaseModule) {
     const wallChildId = ensureWallCabinetAbove({
       module: connectedBaseModule,
       run: sceneApi.get<CabinetNode>(baseLeg.runId) ?? baseLegRunNode,
@@ -3117,8 +3155,8 @@ export function wallChildAdditionOverlaps(
     width: module.width,
   }
 
-  return Object.values(nodes).some((node) => {
-    if (node?.type !== 'cabinet-module' || !isWallTierModule(node, nodes)) return false
+  return queryNodes<CabinetModuleNode>(nodes, { type: 'cabinet-module' }).some((node) => {
+    if (!isWallTierModule(node, nodes)) return false
     if (hostLevelId && resolveCabinetHostLevelId(node, nodes) !== hostLevelId) return false
     const pose = resolveCabinetWorldTransform(node, nodes)
     return cabinetWorldBoxesOverlap(candidate, {

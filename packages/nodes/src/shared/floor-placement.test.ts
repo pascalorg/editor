@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test'
-import { emitter, type GridEvent, type NodeEvent, ShelfNode, sceneRegistry } from '@pascal-app/core'
+import { emitter, type GridEvent, type NodeEvent, ShelfNode } from '@pascal-app/core'
 import { Object3D } from 'three'
 import { isForcePlacementEvent } from '../cabinet/continuous-placement'
 import {
-  getLevelLocalSnappedPosition,
-  subscribeFloorPlacementClicks,
-  subscribeFloorPlacementDoubleClicks,
-} from './floor-placement'
+  resolveCabinetGridPositionInFrame,
+  resolveCabinetLevelPlanFrame,
+} from '../cabinet/placement-snap'
+import { cabinetClicks } from '../cabinet/tool'
 
 const nativeEvent = {} as GridEvent['nativeEvent']
 
 describe('floor placement helpers', () => {
-  test('getLevelLocalSnappedPosition falls back to node world position for node events', () => {
+  test('a missing level uses the node hit in world coordinates', () => {
     const node = ShelfNode.parse({ position: [0, 0, 0] })
     const event: NodeEvent = {
       node,
@@ -22,13 +22,20 @@ describe('floor placement helpers', () => {
       nativeEvent,
     }
 
-    expect(getLevelLocalSnappedPosition('missing-level', event, 0.25)).toEqual([0.25, 0, 0.25])
+    expect(
+      resolveCabinetGridPositionInFrame({
+        raw: event.position,
+        step: 0.25,
+        yaw: 0,
+        dimensions: [0, 0, 0],
+        frame: resolveCabinetLevelPlanFrame('missing-level', {}),
+      }),
+    ).toEqual([0.25, 0, 0.25])
   })
 
   test('snaps against the world grid before converting into a translated level frame', () => {
     const level = new Object3D()
     level.position.set(0.2, 0, 0.15)
-    sceneRegistry.nodes.set('translated-level', level)
 
     const event = {
       position: [0.32, 0, 0.32],
@@ -36,11 +43,15 @@ describe('floor placement helpers', () => {
       nativeEvent,
     } as unknown as GridEvent
 
-    try {
-      expect(getLevelLocalSnappedPosition('translated-level', event, 0.5)).toEqual([0.3, 0, 0.35])
-    } finally {
-      sceneRegistry.nodes.delete('translated-level')
-    }
+    expect(
+      resolveCabinetGridPositionInFrame({
+        raw: event.localPosition,
+        step: 0.5,
+        yaw: 0,
+        dimensions: [0, 0, 0],
+        frame: { position: [level.position.x, level.position.z], rotationY: 0 },
+      }),
+    ).toEqual([0.3, 0, 0.35])
   })
 
   test('recognizes Alt as force placement', () => {
@@ -69,17 +80,19 @@ describe('floor placement helpers', () => {
     }
     let clicks = 0
     let doubleClicks = 0
-    const unsubscribeClick = subscribeFloorPlacementClicks(() => {
-      clicks += 1
-    })
-    const unsubscribeDoubleClick = subscribeFloorPlacementDoubleClicks(() => {
-      doubleClicks += 1
-    })
+    const events = cabinetClicks(
+      () => {
+        clicks += 1
+      },
+      () => {
+        doubleClicks += 1
+      },
+    )
 
+    for (const [name, hear] of Object.entries(events)) emitter.on(name as never, hear as never)
     emitter.emit('node:click', event)
     emitter.emit('node:double-click', event)
-    unsubscribeClick()
-    unsubscribeDoubleClick()
+    for (const [name, hear] of Object.entries(events)) emitter.off(name as never, hear as never)
     emitter.emit('node:click', event)
     emitter.emit('node:double-click', event)
 

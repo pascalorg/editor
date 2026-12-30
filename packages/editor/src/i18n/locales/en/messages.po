@@ -9272,6 +9272,10 @@ msgid "node.cabinet.placement.opening"
 msgstr "Placement blocked: overlaps a wall opening"
 
 #: packages/nodes/src/cabinet/placement.ts
+msgid "node.cabinet.placement.outside"
+msgstr "Cabinets can only turn toward the room."
+
+#: packages/nodes/src/cabinet/placement.ts
 msgid "node.cabinet.placement.overlap"
 msgstr "Placement blocked: overlaps an item"
 

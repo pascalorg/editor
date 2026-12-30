@@ -1,5 +1,4 @@
 import type { AnyNodeId } from '@pascal-app/core'
-import type { FloorPlacementClickTriggerEvent } from '../shared/floor-placement'
 import { planToRunLocal, runLocalToPlan } from './run-layout'
 import { CABINET_BASE_WIDTH } from './run-ops'
 
@@ -16,7 +15,6 @@ export type StretchAnchor = {
   snappedToWall: boolean
   wallId?: AnyNodeId
   wallLocalX?: number
-  wallSurfaceNormal?: [number, number, number]
   forcedDirection?: 1 | -1
   leadingWidth?: number
 }
@@ -36,9 +34,8 @@ type PlacementCollisionResult = {
 
 const MIN_END_MODULE_WIDTH = 0.1
 
-export function isForcePlacementEvent(event: FloorPlacementClickTriggerEvent): boolean {
-  const native = (event as { nativeEvent?: { altKey?: boolean } }).nativeEvent
-  return native?.altKey === true
+export function isForcePlacementEvent(event: { nativeEvent?: { altKey?: boolean } }): boolean {
+  return event.nativeEvent?.altKey === true
 }
 
 // Fill a span with standard-width modules; the remainder becomes a narrower
@@ -55,10 +52,12 @@ export function planCabinetContinuousStretch({
   anchor,
   previewWidth,
   rawPlanPosition,
+  typedLength,
 }: {
   anchor: StretchAnchor
   previewWidth: number
   rawPlanPosition: [number, number, number]
+  typedLength?: number | null
 }): CabinetStretchPreview {
   const runLike = { position: anchor.position, rotation: anchor.yaw }
   const localX = planToRunLocal(runLike, rawPlanPosition[0], 0, rawPlanPosition[2])[0]
@@ -68,7 +67,7 @@ export function planCabinetContinuousStretch({
   const hasLeadingWidth = anchor.leadingWidth != null
   const projected = anchor.forcedDirection ? Math.max(0, localX * dir) : Math.abs(localX)
   const minTotalLength = hasLeadingWidth ? firstWidth + previewWidth : firstWidth
-  const length = Math.max(projected + halfFirst, minTotalLength)
+  const length = Math.max(typedLength ?? projected + halfFirst, minTotalLength)
   const trailingLength = Math.max(0, length - firstWidth)
   const trailingWidths = trailingLength <= 1e-6 ? [] : fillCabinetContinuousSpan(trailingLength)
   const widths = [firstWidth, ...trailingWidths]
@@ -92,7 +91,7 @@ export function cabinetStretchExitSide(stretch: CabinetStretchPreview): 'left' |
 }
 
 export function cabinetStretchEndLocalX(
-  stretch: CabinetStretchPreview,
+  stretch: Pick<CabinetStretchPreview, 'direction' | 'length'>,
   previewWidth: number,
 ): number {
   return stretch.direction * (stretch.length - previewWidth / 2)
@@ -107,64 +106,31 @@ export function createCabinetContinuousContinuation({
   anchor: StretchAnchor
   previewDepth: number
   previewWidth: number
-  stretch: CabinetStretchPreview
+  stretch: Pick<CabinetStretchPreview, 'direction' | 'length'>
 }): StretchContinuation {
-  const endLocalX = cabinetStretchEndLocalX(stretch, previewWidth)
-  const hingePosition = runLocalToPlan({ position: anchor.position, rotation: anchor.yaw }, [
-    endLocalX,
-    0,
-    0,
-  ])
-  const straightAnchor = {
-    position: runLocalToPlan({ position: anchor.position, rotation: anchor.yaw }, [
-      endLocalX + stretch.direction * (previewWidth / 2),
-      0,
-      0,
-    ]),
-    yaw: anchor.yaw,
-    snappedToWall: anchor.snappedToWall,
-    ...(anchor.wallId && anchor.wallLocalX != null
-      ? {
-          wallId: anchor.wallId,
-          wallLocalX: anchor.wallLocalX + endLocalX + stretch.direction * (previewWidth / 2),
-        }
-      : {}),
-    wallSurfaceNormal: anchor.wallSurfaceNormal,
-  } satisfies StretchAnchor
-
-  const exitSide = cabinetStretchExitSide(stretch)
-  const sourceAxis: [number, number] = [Math.cos(anchor.yaw), -Math.sin(anchor.yaw)]
-  const corner = runLocalToPlan({ position: anchor.position, rotation: anchor.yaw }, [
-    endLocalX,
-    0,
-    -previewDepth / 2,
-  ])
-  const sign = exitSide === 'right' ? 1 : -1
-  const shiftedCorner: [number, number] = [
-    corner[0] + sign * previewDepth * sourceAxis[0],
-    corner[2] + sign * previewDepth * sourceAxis[1],
-  ]
-  const yaw = exitSide === 'right' ? anchor.yaw - Math.PI / 2 : anchor.yaw + Math.PI / 2
-  const turnAnchor = {
-    position: runLocalToPlan(
-      {
-        position: [shiftedCorner[0], anchor.position[1], shiftedCorner[1]],
-        rotation: yaw,
-      },
-      [previewDepth / 2, 0, previewDepth / 2],
-    ),
-    yaw,
-    snappedToWall: false,
-    forcedDirection: 1,
-    leadingWidth: previewDepth,
-  } satisfies StretchAnchor
-
+  const sign = stretch.direction
+  const edge = cabinetStretchEndLocalX(stretch, anchor.leadingWidth ?? previewWidth)
+  const pose = { position: anchor.position, rotation: anchor.yaw }
+  const forward = edge + (sign * previewWidth) / 2
   return {
-    hingePosition,
+    hingePosition: runLocalToPlan(pose, [edge, 0, 0]),
     sourceYaw: anchor.yaw,
-    sourceDirection: stretch.direction,
-    straightAnchor,
-    turnAnchor,
+    sourceDirection: sign,
+    straightAnchor: {
+      position: runLocalToPlan(pose, [forward, 0, 0]),
+      yaw: anchor.yaw,
+      snappedToWall: anchor.snappedToWall,
+      wallId: anchor.wallId,
+      wallLocalX: anchor.wallLocalX == null ? undefined : anchor.wallLocalX + forward,
+      forcedDirection: sign,
+    },
+    turnAnchor: {
+      position: runLocalToPlan(pose, [edge + (sign * previewDepth) / 2, 0, 0]),
+      yaw: anchor.yaw - (sign * Math.PI) / 2,
+      snappedToWall: false,
+      forcedDirection: sign,
+      leadingWidth: previewDepth,
+    },
   }
 }
 

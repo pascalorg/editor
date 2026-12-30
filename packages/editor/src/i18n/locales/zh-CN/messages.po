@@ -23084,6 +23084,14 @@ msgstr "这组橱柜没有空间"
 msgid "node.cabinet.placement.opening"
 msgstr "无法放置：与墙体开口重叠"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "橱柜只能向房间内侧转弯。"
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

@@ -22870,6 +22870,14 @@ msgstr "Nessuno spazio in questa fila"
 msgid "node.cabinet.placement.opening"
 msgstr "Posizionamento bloccato: si sovrappone a un'apertura nel muro"
 
+# English: "Cabinets can only turn toward the room."
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "I mobili possono svoltare solo verso l’interno della stanza."
+
 # Source-Hash: 14c893db433ca73a
 # Review: required
 # AI-Provider: claude-code

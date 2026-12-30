@@ -759,7 +759,7 @@ export {
   editorFinishScriptHost,
   finishScriptCode,
 } from './lib/geometry-script/finish-scripts'
-export { rebasePatch } from './lib/gesture-changes'
+export { rebasePatch, same } from './lib/gesture-changes'
 export {
   beginGesture,
   type GestureCancelReason,
@@ -772,7 +772,7 @@ export {
   type GridEventScreenProjection,
   getGridEventScreenProjection,
 } from './lib/grid-event-presentation'
-export { type HeldPress, holdPress } from './lib/held-press'
+export { type HeldPress, holdPress, watchPressEvents } from './lib/held-press'
 export {
   getHistoryCommandState,
   type HistoryCommandDelegate,
@@ -908,6 +908,7 @@ export {
   turnActions,
   turnPatch,
 } from './lib/node-rotation'
+export { onePress } from './lib/one-press'
 export { openedFloorWords, sayWhenFloorOpens } from './lib/opened-floor-notice'
 export { eyedropperMaterial } from './lib/paint-eyedropper'
 export { usePaintRegionMode } from './lib/paint-region-mode'
