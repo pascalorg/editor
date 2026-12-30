@@ -1962,30 +1962,30 @@ msgstr "选择"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Resume following"
-#: packages/editor/src/components/ui/action-menu/follow-pascal-pill.tsx
+#: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 #, fuzzy
 msgid "editor.actionMenu.followPascalPill.resumeFollowing"
 msgstr "恢复跟随"
 
-# Source-Hash: 4f073f8051cca3ef
+# Source-Hash: b4a6bd9d11d89a85
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Follow Pascal: Off"
+# English: "Follow the build: Off"
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 #, fuzzy
 msgid "editor.actionMenu.followPascalToggle.off"
-msgstr "跟随 Pascal：关"
+msgstr "跟随构建：关"
 
-# Source-Hash: 328ea04bb8cd12f4
+# Source-Hash: 0572ffc531b01086
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Follow Pascal: On"
+# English: "Follow the build: On"
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 #, fuzzy
 msgid "editor.actionMenu.followPascalToggle.on"
-msgstr "跟随 Pascal：开"
+msgstr "跟随构建：开"
 
 # Source-Hash: 7f4dcb90defe1ac2
 # Review: required
