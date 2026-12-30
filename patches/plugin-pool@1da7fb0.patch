@@ -595,3 +595,106 @@ diff --git a/src/valve/editor/tool.tsx b/src/valve/editor/tool.tsx
 +        const scene = useScene.getState()
 +        scene.applyNodeChanges(insertionChanges(scene.nodes, { ...valve, parentId: levelId }, original, insertion.update.data, insertion.tail))
        } else createPoolPluginNode(valve, levelId)
+diff --git a/src/editor/renderer.tsx b/src/editor/renderer.tsx
+index 4ca37ec..b02fddb 100644
+--- a/src/editor/renderer.tsx
++++ b/src/editor/renderer.tsx
+@@ -253,11 +253,13 @@ export default function PoolRenderer({ node: storeNode }: { node: PoolNode }) {
+       if (action === 'storm') {
+         waterEffect.storm()
+       }
++      // A resting viewer draws the change, then settles again.
++      invalidate()
+     })
+     return () => {
+       unsubscribeActions()
+     }
+-  }, [node.id, waterEffect])
++  }, [invalidate, node.id, waterEffect])
+ 
+   // Shadow-map updates are especially costly for rock coping. During a handle
+   // drag the pool is already represented by a temporary transform, so keep
+@@ -280,7 +282,7 @@ export default function PoolRenderer({ node: storeNode }: { node: PoolNode }) {
+     }
+   }, [inputDragging, pool, coping])
+ 
+-  useFrame(({ camera, gl, invalidate }, delta) => {
++  useFrame(({ camera, frameloop, gl, invalidate }, delta) => {
+     const root = ref.current
+     if (!root || node.visible === false) return
+     const immersiveXR = Boolean(
+@@ -311,7 +313,7 @@ export default function PoolRenderer({ node: storeNode }: { node: PoolNode }) {
+     waterEffect.update(gl as unknown as WebGPURenderer, delta, poolWaterSimulationHz(diameterPixels))
+     // Keep demand-driven hosts rendering while animated uniforms and the
+     // height-field simulation advance.
+-    invalidate()
++    if (frameloop === 'demand') invalidate()
+   })
+ 
+   // Custom renderers do not pass through ParametricNodeRenderer, so they must
+diff --git a/src/shared-joint/editor/preview.tsx b/src/shared-joint/editor/preview.tsx
+index b3e1c8a..e224a88 100644
+--- a/src/shared-joint/editor/preview.tsx
++++ b/src/shared-joint/editor/preview.tsx
+@@ -53,7 +53,7 @@ export default function PoolSharedJointPreview({ node }: { node: PoolSharedJoint
+   useEffect(() => {
+     if (waterEffect && sourceWaterSettings) waterEffect.setSettings(sourceWaterSettings)
+   }, [sourceWaterSettings, waterEffect])
+-  useFrame(({ camera, gl, invalidate }, delta) => {
++  useFrame(({ camera, frameloop, gl, invalidate }, delta) => {
+     const root = rootRef.current
+     if (!root || !root.visible || node.visible === false || !waterEffect) return
+     if (!shouldAdvancePoolWater(
+@@ -70,7 +70,7 @@ export default function PoolSharedJointPreview({ node }: { node: PoolSharedJoint
+       / ('isOrthographicCamera' in camera ? 1 : Math.max(0.01, -cameraSpaceCenter.current.z))
+     const diameterPixels = projectedRadius * (gl.domElement.clientHeight || gl.domElement.height)
+     waterEffect.update(gl as unknown as WebGPURenderer, delta, poolWaterSimulationHz(diameterPixels))
+-    invalidate()
++    if (frameloop === 'demand') invalidate()
+   })
+   useEffect(() => () => {
+     waterEffect?.dispose()
+diff --git a/src/spillover/editor/preview.tsx b/src/spillover/editor/preview.tsx
+index c53776e..5831e02 100644
+--- a/src/spillover/editor/preview.tsx
++++ b/src/spillover/editor/preview.tsx
+@@ -54,7 +54,7 @@ export default function PoolSpilloverPreview({ node }: { node: PoolSpilloverNode
+   const projection = useRef(new Matrix4())
+   const cameraCenter = useRef(new Vector3())
+   const accumulator = useRef(0)
+-  useFrame(({ camera, gl, invalidate }, delta) => {
++  useFrame(({ camera, frameloop, gl, invalidate }, delta) => {
+     if (!animationActive || !liveNode || editInProgress || node.visible === false || !rootRef.current) return
+     rootRef.current.updateWorldMatrix(true, false)
+     worldBounds.current.copy(localBounds).applyMatrix4(rootRef.current.matrixWorld)
+@@ -70,7 +70,7 @@ export default function PoolSpilloverPreview({ node }: { node: PoolSpilloverNode
+       for (const effect of geometry.userData.waterEffects ?? []) effect.update(accumulator.current)
+       accumulator.current = 0
+     }
+-    invalidate()
++    if (frameloop === 'demand') invalidate()
+   })
+   useEffect(() => () => disposePoolSpilloverVisual(geometry), [geometry])
+   return (
+diff --git a/src/water-feature/waterfall/editor/preview.tsx b/src/water-feature/waterfall/editor/preview.tsx
+index a8d486b..db081f0 100644
+--- a/src/water-feature/waterfall/editor/preview.tsx
++++ b/src/water-feature/waterfall/editor/preview.tsx
+@@ -78,7 +78,7 @@ export default function PoolWaterfallPreview({ node }: { node: PoolWaterfallNode
+   const bubbleEffects = useMemo(() => effects.filter((effect): effect is WaterfallBubbleCloudEffect =>
+     'mesh' in effect && effect.mesh.name.startsWith('waterfall-bubble-cloud-'),
+   ), [effects])
+-  useFrame(({ camera, gl, invalidate }, delta) => {
++  useFrame(({ camera, frameloop, gl, invalidate }, delta) => {
+     if (!animationActive || node.visible === false || !mounted.showFlow || !rootRef.current) {
+       for (const effect of bubbleEffects) effect.mesh.visible = false
+       return
+@@ -121,7 +121,7 @@ export default function PoolWaterfallPreview({ node }: { node: PoolWaterfallNode
+         }
+       }
+     }
+-    invalidate()
++    if (frameloop === 'demand') invalidate()
+   })
+   useEffect(() => () => disposeWaterfallVisual(geometry), [geometry])
+   return (
