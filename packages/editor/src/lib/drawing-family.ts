@@ -796,7 +796,8 @@ export function createDrawingFamilyController(
       }
     }
     if (!reply.accepted) {
-      const theirs = pointer?.changes !== remoteSceneChanges()
+      const still = pointer && samePointer(pointer, pointed(next))
+      const theirs = still && pointer!.changes !== remoteSceneChanges()
       if (theirs && preview?.valid && !reply.refusal && action === 'click') sayChanged()
       if (action === 'click' || reply.refusal) move(next)
       return []
