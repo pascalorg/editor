@@ -5,6 +5,10 @@ export const TREE_FORMS = [
   'conifer',
   'weeping',
   'multistem',
+  'palm',
+  'cypress',
+  'umbrella',
+  'olive',
 ] as const
 
 /** Trunk and branch material. Pear is the original painted bark (the default); the rest are bark photos. */

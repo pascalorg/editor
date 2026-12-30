@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
-import { sceneRegistry, TreeNode } from '@pascal-app/core'
+import { sceneRegistry, type TreeForm, TreeNode } from '@pascal-app/core'
 import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
-import { type Mesh, PerspectiveCamera, Scene } from 'three'
+import { type Mesh, type MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
 import { TreeBatches } from './batch'
 import { treeDetailFor } from './detail'
 import { buildTreeGeometry, disposeTreeResources } from './geometry'
@@ -9,8 +9,8 @@ import { buildTreeGeometry, disposeTreeResources } from './geometry'
 const scene = new Scene()
 const batches = new TreeBatches(scene)
 
-function plant(id: string, x: number) {
-  const node = TreeNode.parse({ id, seed: 11, position: [x, 0, 0] })
+function plant(id: string, x: number, form: TreeForm = 'round') {
+  const node = TreeNode.parse({ id, form, seed: 11, position: [x, 0, 0] })
   const root = buildTreeGeometry(node)
   root.position.set(x, 0, 0)
   scene.add(root)
@@ -57,6 +57,20 @@ test('settled trees draw in one batch, a hovered tree draws itself and a capture
   batches.releaseAll(1003, 350)
   expect(batchesIn()).toHaveLength(0)
   expect(drawsItself(a) && drawsItself(b)).toBe(true)
+})
+
+test('palms batch apart from the trees they stand among, since their fronds have an atlas', () => {
+  const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 1000)
+  plant('tree_a', 0)
+  plant('tree_b', 6, 'palm')
+  plant('tree_c', 12, 'palm')
+  batches.update(camera, 0)
+  batches.update(camera, 1000)
+  const maps = batchesIn().map((batch) => (batch as Mesh<never, MeshStandardMaterial>).material.map)
+  expect(maps.map((map) => map?.name).sort()).toEqual([
+    'Palm fronds and bark',
+    'Tree sprigs and bark',
+  ])
 })
 
 test('deleting batched trees lets go of their meshes without a capture or an unmount', () => {
