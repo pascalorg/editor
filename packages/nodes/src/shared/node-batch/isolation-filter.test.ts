@@ -1,7 +1,22 @@
 /** Exact isolation against the slices of a batch: what a filter may show, hide and never bring back. */
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { type AnyNodeId, LevelNode, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
-import { applyIsolation, clearIsolation, refreshIsolation, SCENE_LAYER } from '@pascal-app/viewer'
+import {
+  type AnyNodeId,
+  LevelNode,
+  nodeRegistry,
+  sceneRegistry,
+  useScene,
+  ZoneNode,
+} from '@pascal-app/core'
+import {
+  applyIsolation,
+  clearIsolation,
+  createRoomIsolationController,
+  refreshIsolation,
+  SCENE_LAYER,
+  temporarilyHideNodeTypes,
+  temporarilyLiftManualRoomIsolation,
+} from '@pascal-app/viewer'
 import { BoxGeometry, Group, InstancedMesh, Mesh, MeshBasicMaterial } from 'three'
 import { itemBatchable } from './batchable'
 import { collectBatchCandidate } from './candidates'
@@ -122,4 +137,67 @@ test('instances that outgrow their draw are still filtered on the draw that repl
   expect(shown()).toEqual(['item_1'])
   clearIsolation()
   expect(shown()).toHaveLength(34)
+})
+
+const room = (id: string, x: number) =>
+  ZoneNode.parse({
+    id,
+    parentId: 'level_filter',
+    name: id,
+    polygon: [
+      [x, 0],
+      [x + 4, 0],
+      [x + 4, 4],
+      [x, 4],
+    ],
+  })
+
+test.each([false, true])(
+  'isolating a room hides the batched pieces of the others, and a capture lifts it (instanced: %s)',
+  (dense) => {
+    const { ids, root, candidates, shown } = floor(4, dense)
+    store.join(candidates, 2)
+    const rooms = { zone_a: room('zone_a', 0), zone_b: room('zone_b', 4) }
+    const nodes = { ...useScene.getState().nodes, ...rooms }
+    useScene.setState({ nodes } as never)
+    const inRoom: Record<string, AnyNodeId[]> = {
+      zone_a: [ids[0]!, ids[1]!],
+      zone_b: [ids[2]!, ids[3]!],
+    }
+    const controller = createRoomIsolationController({
+      computeHiddenIds: (_nodes, _level, zone) => inRoom[zone === 'zone_a' ? 'zone_b' : 'zone_a']!,
+    })
+    try {
+      controller.reconcile('zone_a', nodes)
+      expect(shown()).toEqual(['item_0', 'item_1'])
+      // A packed node checked again while its room is hidden stays whole in its batch.
+      expect(collectBatchCandidate(ids[2]!)?.entries).toHaveLength(1)
+
+      const restore = temporarilyLiftManualRoomIsolation(root)
+      expect(shown()).toEqual(['item_0', 'item_1', 'item_2', 'item_3'])
+      restore()
+      expect(shown()).toEqual(['item_0', 'item_1'])
+
+      controller.reconcile('zone_b', nodes)
+      expect(shown()).toEqual(['item_2', 'item_3'])
+      controller.reconcile(null, nodes)
+      expect(shown()).toEqual(['item_0', 'item_1', 'item_2', 'item_3'])
+
+      controller.reconcile('zone_a', nodes)
+      controller.restoreAll()
+      expect(shown()).toHaveLength(4)
+    } finally {
+      controller.restoreAll()
+    }
+  },
+)
+
+test('a capture that leaves a kind out leaves out its batched copies, then gives them back', () => {
+  const { ids, candidates, shown } = floor(3, true)
+  store.join(candidates, 2)
+  for (const id of ids.slice(1)) sceneRegistry.byType.item!.add(id)
+  const restore = temporarilyHideNodeTypes(['item'])
+  expect(shown()).toEqual(['item_0'])
+  restore()
+  expect(shown()).toEqual(['item_0', 'item_1', 'item_2'])
 })

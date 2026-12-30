@@ -6,17 +6,20 @@ import {
   ItemNode,
   LevelNode,
   sceneRegistry,
+  useScene,
   WallNode,
   ZoneNode,
 } from '@pascal-app/core'
 import { isolatedZoneHiddenIds } from '@pascal-app/core/agent-operations'
+import { act, create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { SCENE_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { heldReasons, hideFromScene, sceneMaskIgnoring } from '../../lib/scene-visibility'
 import useViewer from '../../store/use-viewer'
-import { createRoomIsolationController } from './room-isolation-system'
+import { createRoomIsolationController, RoomIsolationSystem } from './room-isolation-system'
 
 function twoRoomScene(): Record<AnyNodeId, AnyNode> {
   const bldg = BuildingNode.parse({ id: 'building_1', children: ['level_0', 'level_1'] })
@@ -305,5 +308,44 @@ describe('RoomIsolationSystem & useViewer.isolatedZoneId', () => {
     expect(useViewer.getState().isolatedZoneId).toBe('zone_a')
     useViewer.getState().toggleIsolateSelectedZone()
     expect(useViewer.getState().isolatedZoneId).toBeNull()
+  })
+
+  it('renders on a scene edit only while a room is isolated', async () => {
+    const scene = useScene.getState()
+    const viewer = useViewer.getState()
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    env.IS_REACT_ACT_ENVIRONMENT = true
+    let renders = 0
+    const nodes = twoRoomScene()
+    useScene.setState({ nodes })
+    useViewer.setState({ isolatedZoneId: null })
+    const renderer = await create(
+      // Its hooks run as this component's own, so a render of one is a render of the other.
+      createElement(function Counted() {
+        renders++
+        return RoomIsolationSystem()
+      }),
+    )
+    let edits = 0
+    const edit = () =>
+      act(async () => {
+        const { nodes: now } = useScene.getState()
+        const item = { ...now['item_in_a' as AnyNodeId]!, name: `Edit ${++edits}` } as AnyNode
+        useScene.setState({ nodes: { ...now, [item.id]: item } })
+      })
+    try {
+      renders = 0
+      await edit()
+      expect(renders).toBe(0)
+      await act(async () => useViewer.setState({ isolatedZoneId: 'zone_a' }))
+      renders = 0
+      await edit()
+      expect(renders).toBe(1)
+    } finally {
+      await renderer.unmount()
+      delete env.IS_REACT_ACT_ENVIRONMENT
+      useViewer.setState(viewer, true)
+      useScene.setState(scene, true)
+    }
   })
 })

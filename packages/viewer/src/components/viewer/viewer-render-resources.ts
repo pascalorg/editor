@@ -38,41 +38,50 @@ type Nodes = ReturnType<typeof useScene.getState>['nodes']
 const MAX_DIRTY_CHECKS = 512
 const EMPTY_LEVEL_IDS: ReadonlySet<string> = new Set()
 
-let levelsRevision = -1
-let levelsSize = -1
-let levelIdByObject = new Map<Object3D, string>()
+/** What each frame's guard reuses while neither the levels mounted nor the document changed. */
+class SceneGuardCache {
+  private revision = -1
+  private size = -1
+  private readonly levelIds = new Map<Object3D, string>()
+  private nodes: Nodes | undefined
+  private readonly dependents = new Map<string, string[]>()
 
-function readLevelIdByObject(): ReadonlyMap<Object3D, string> {
-  const { revision } = sceneRegistry
-  const levels = sceneRegistry.byType.level
-  const size = levels?.size ?? 0
-  if (revision === levelsRevision && size === levelsSize) return levelIdByObject
-  levelsRevision = revision
-  levelsSize = size
-  levelIdByObject = new Map()
-  for (const levelId of levels ?? []) {
-    const object = sceneRegistry.nodes.get(levelId)
-    if (object) levelIdByObject.set(object, levelId)
+  levelIdByObject(): ReadonlyMap<Object3D, string> {
+    const { revision } = sceneRegistry
+    const levels = sceneRegistry.byType.level
+    const size = levels?.size ?? 0
+    if (revision === this.revision && size === this.size) return this.levelIds
+    this.revision = revision
+    this.size = size
+    this.levelIds.clear()
+    for (const levelId of levels ?? []) {
+      const object = sceneRegistry.nodes.get(levelId)
+      if (object) this.levelIds.set(object, levelId)
+    }
+    return this.levelIds
   }
-  return levelIdByObject
-}
 
-let linkedNodes: Nodes | undefined
-let linkedDependents = new Map<string, string[]>()
-
-function readLinkedDependents(nodes: Nodes): ReadonlyMap<string, readonly string[]> {
-  if (nodes === linkedNodes) return linkedDependents
-  linkedNodes = nodes
-  linkedDependents = new Map()
-  for (const { id } of useScene.document.byKind('level')) {
-    const node = nodes[id]
-    const prototype = node?.type === 'level' ? node.instanceOf?.prototypeLevelId : undefined
-    if (!prototype) continue
-    const dependents = linkedDependents.get(prototype)
-    if (dependents) dependents.push(id)
-    else linkedDependents.set(prototype, [id])
+  linkedDependents(nodes: Nodes): ReadonlyMap<string, readonly string[]> {
+    if (nodes === this.nodes) return this.dependents
+    this.nodes = nodes
+    this.dependents.clear()
+    for (const { id } of useScene.document.byKind('level')) {
+      const node = nodes[id]
+      const prototype = node?.type === 'level' ? node.instanceOf?.prototypeLevelId : undefined
+      if (!prototype) continue
+      const dependents = this.dependents.get(prototype)
+      if (dependents) dependents.push(id)
+      else this.dependents.set(prototype, [id])
+    }
+    return this.dependents
   }
-  return linkedDependents
+
+  clear(): void {
+    this.revision = this.size = -1
+    this.levelIds.clear()
+    this.nodes = undefined
+    this.dependents.clear()
+  }
 }
 
 /** The dirty nodes something else than the compiler has to rebuild. Its own come with its pages. */
@@ -118,12 +127,12 @@ function readLiveEdits(
 
 const captureActive = () => isCaptureSessionOn() || lod0Locked()
 
-export function readSceneGuard(engine?: ViewerEngine): StaticSceneGuard {
+function readGuard(cache: SceneGuardCache, engine?: ViewerEngine): StaticSceneGuard {
   const viewer = useViewer.getState()
   const scene = useScene.getState()
   const section = sectionActive(viewer)
   const { hoveredId, selection } = viewer
-  const linkedDependentsByProto = readLinkedDependents(scene.nodes)
+  const linkedDependentsByProto = cache.linkedDependents(scene.nodes)
   const dirty = legacyDirtyNodes(engine)
   const interactive = new Set(
     [hoveredId, ...selection.selectedIds].flatMap(
@@ -144,7 +153,7 @@ export function readSceneGuard(engine?: ViewerEngine): StaticSceneGuard {
     walkthroughMode: viewer.walkthroughMode,
     ...readLiveEdits(scene.nodes, linkedDependentsByProto, dirty),
     shadowOnlyLevels,
-    levelIdByObject: readLevelIdByObject(),
+    levelIdByObject: cache.levelIdByObject(),
     linkedDependentsByProto,
     compilerDraws: (node) => canCompileNode(node as AnyNode, engine),
     hasNodes: scene.rootNodeIds.length > 0,
@@ -158,6 +167,19 @@ export function readSceneGuard(engine?: ViewerEngine): StaticSceneGuard {
           (section && hasSelection))),
   }
 }
+
+/**
+ * The guard one mounted viewer reads each frame. It holds the levels' objects and the document in
+ * between, so its owner calls `clear` when it unmounts: nothing of the scene outlives the viewer.
+ */
+export function createSceneGuard(engine?: ViewerEngine) {
+  const cache = new SceneGuardCache()
+  return { read: () => readGuard(cache, engine), clear: () => cache.clear() }
+}
+
+/** One read of the guard, for a caller that keeps none. */
+export const readSceneGuard = (engine?: ViewerEngine): StaticSceneGuard =>
+  readGuard(new SceneGuardCache(), engine)
 
 /** What the engine asks of the scene and the materials it draws. */
 export const viewerRenderResources = {

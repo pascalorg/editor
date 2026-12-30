@@ -1,5 +1,5 @@
 /**
- * Plugin kinds that batch without declaring it, on the two light kinds of a measured scene: 14
+ * Plugin kinds that opt in with `batchable.watched`, on the two light kinds of a measured scene: 14
  * roadway lights of 36 meshes and 10 post lights of 14, every mesh with a material and a geometry
  * of its own, one translucent lens each, lamps on (13 emissive parts on a roadway light, the lens
  * of a post light). The sources are plain meshes registered by hand, as their renderers mount them.
@@ -40,8 +40,8 @@ import {
 } from 'three'
 import { projectedBatchDraws } from './__tests__/projected-draws'
 import { collectBatchCandidate } from './candidates'
-import { mergedMaterial } from './implied'
 import { getNodeBatchStats, NodeBatchSystem, resetNodeBatchState } from './system'
+import { mergedMaterial } from './watched'
 
 const ROADWAY = 'streetscape:street-light'
 const POST = 'streetscape:pedestrian-post-light'
@@ -74,7 +74,7 @@ beforeEach(() => {
       kind,
       schemaVersion: 1,
       renderer: { kind: 'parametric', module: async () => ({ default: () => null }) },
-      capabilities: {},
+      capabilities: { batchable: { scope: 'level', watched: true } },
     } as never)
   sceneRegistry.clear()
   useViewer.setState({
@@ -550,22 +550,26 @@ test('an instanced part with copies at their own places joins and stays in; a co
   expect(hidden()).toEqual([true, false])
 })
 
-test('which kinds batch undeclared, and which parts of them', async () => {
+test('a kind that declares no batching keeps its own draws, and so do the parts a watched one cannot share', async () => {
   const kinds = (definition: object) => {
     nodeRegistry._register({ schemaVersion: 1, ...definition } as never)
   }
   const parametric = { kind: 'parametric', module: async () => ({ default: () => null }) }
-  kinds({ kind: 'lot:animated', renderer: parametric, system: { module: async () => ({}) } })
-  kinds({ kind: 'lot:built', renderer: parametric, geometry: () => new Group() })
-  kinds({ kind: 'lot:model', renderer: { kind: 'glb', getAsset: () => ({ id: 'a', src: 'a' }) } })
-  kinds({ kind: 'bench', renderer: parametric })
+  // React parts of its own and nothing else: what the batch once took without being asked.
+  kinds({ kind: 'lot:undeclared', renderer: parametric, capabilities: {} })
+  kinds({ kind: 'lot:bare', renderer: parametric })
+  kinds({
+    kind: 'lot:closed',
+    renderer: parametric,
+    capabilities: { batchable: { scope: 'level', watched: true, excluded: () => true } },
+  })
   const lights = [
     roadway('street-light_a', 0),
     roadway('street-light_b', 8),
-    light('system_a', 'lot:animated', 16, [[{ color: '#eff0ed' }, 4]], false),
-    light('built_a', 'lot:built', 24, [[{ color: '#eff0ed' }, 4]], false),
-    light('model_a', 'lot:model', 32, [[{ color: '#eff0ed' }, 4]], false),
-    light('bench_a', 'bench', 40, [[{ color: '#eff0ed' }, 4]], false),
+    light('undeclared_a', 'lot:undeclared', 16, [[{ color: '#eff0ed' }, 4]], false),
+    light('undeclared_b', 'lot:undeclared', 24, [[{ color: '#eff0ed' }, 4]], false),
+    light('bare_a', 'lot:bare', 32, [[{ color: '#eff0ed' }, 4]], false),
+    light('closed_a', 'lot:closed', 40, [[{ color: '#eff0ed' }, 4]], false),
   ]
   // A part the capture leaves out, a part that draws through its own hook, a part on two
   // materials: each keeps its own draw.

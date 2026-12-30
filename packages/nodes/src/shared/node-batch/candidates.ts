@@ -28,11 +28,11 @@ import {
 import { RenderCompiler } from '@pascal-app/viewer/engine'
 import { type InstancedMesh, Matrix4, type Mesh, type Object3D } from 'three'
 import { isSlotPaintPreviewActive } from '../slot-paint'
-import { impliedBatchable, impliesBatching } from './implied'
 import { mountedStaticParts } from './part-provider'
 import { isPrunedLeaf, packSource, pruneLeaf, unpackSource } from './released-registry'
 import { isStaticBulb } from './static-meshes'
 import type { BatchCandidate, BatchEntry } from './types'
+import { watchedBatchable } from './watched'
 
 /** Candidate collection + source hide/reveal for node batching: walks each node's mounted subtree. */
 
@@ -40,8 +40,8 @@ let batchKindsVersion = -1
 let batchKinds: ReadonlyMap<string, BatchableConfig> = new Map()
 
 /**
- * Kinds that declare `capabilities.batchable`, and the plugin kinds that batch without declaring
- * it (`impliesBatching`), re-read when a plugin registers. The compiler draws walls and openings.
+ * Kinds that declare `capabilities.batchable`, re-read when a plugin registers. A kind that does not
+ * draws itself, a plugin's too. The compiler draws walls and openings.
  */
 export function batchableKinds(): ReadonlyMap<string, BatchableConfig> {
   const version = getRegistryVersion()
@@ -49,8 +49,7 @@ export function batchableKinds(): ReadonlyMap<string, BatchableConfig> {
     const kinds = new Map<string, BatchableConfig>()
     for (const [kind, definition] of nodeRegistry.kindEntries()) {
       const batchable = definition.capabilities?.batchable
-      if (batchable) kinds.set(kind, batchable)
-      else if (impliesBatching(kind, definition)) kinds.set(kind, impliedBatchable)
+      if (batchable) kinds.set(kind, batchable.watched ? watchedBatchable(batchable) : batchable)
     }
     batchKinds = kinds
     batchKindsVersion = version
@@ -79,7 +78,7 @@ function holdSource({ nodeId, mesh, emitter }: BatchEntry) {
     emitter &&
     !managed?.placement &&
     !harvested.has(mesh) &&
-    batchableConfig(useScene.getState().nodes[nodeId as AnyNodeId]) === impliedBatchable
+    batchableConfig(useScene.getState().nodes[nodeId as AnyNodeId])?.watched
   ) {
     harvested.set(mesh, RenderCompiler.retainLamp(mesh))
     notifyRoomMaterialsChanged(mesh)
@@ -126,6 +125,8 @@ function isMeshOnSceneLayer(mesh: Mesh, ignoreBatchedHold: boolean): boolean {
   for (const reason of reasons) {
     if (reason === 'batched' && ignoreBatchedHold) continue
     if (reason === 'isolated' && canFilterIsolationBatches()) continue
+    // Room isolation has no ghosts: it always hides slice by slice.
+    if (reason === 'room-isolated') continue
     return false
   }
   return true
@@ -366,9 +367,9 @@ export function collectBatchCandidate(
 
   const levelId = resolveLevelId(node, batchable, nodes)
   if (!levelId) return null
-  const implied = batchable === impliedBatchable
+  const { watched } = batchable
   if (
-    (node.type === 'procedural-item' || implied) &&
+    (node.type === 'procedural-item' || watched) &&
     useScene.document
       .byKind('level')
       .some((level) => level.type === 'level' && level.instanceOf?.prototypeLevelId === levelId)
@@ -438,13 +439,13 @@ export function collectBatchCandidate(
         }
       }
     }
-    const parts = mountedStaticParts(mesh, node.type, implied)
+    const parts = mountedStaticParts(mesh, node.type, watched)
     if (!parts.length) continue
     mesh.updateWorldMatrix(true, false)
     const inLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
     if (!Number.isFinite(inLevel.determinant()) || inLevel.determinant() === 0) continue
     let emitter = !!RenderCompiler.managedEmitter(mesh)
-    if (!emitter && implied && isStaticBulb(mesh)) {
+    if (!emitter && watched && isStaticBulb(mesh)) {
       pooled ??= hasPooledLamp(group)
       emitter = pooled
     }

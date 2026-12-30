@@ -813,7 +813,7 @@ test('Walk temporarily shows watched plugin sources while real transform drift s
   nodeRegistry._register({
     kind,
     schemaVersion: 1,
-    capabilities: {},
+    capabilities: { batchable: { scope: 'level', watched: true } },
     renderer: { kind: 'parametric', module: async () => ({ default: () => null }) },
   } as never)
   sceneRegistry.byType[kind] ??= new Set()

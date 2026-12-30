@@ -31,6 +31,7 @@ import {
   SITE_GROUND,
   sceneMaskIgnoring,
   setGroundWindow,
+  temporarilyLiftManualRoomIsolation,
   useViewer,
 } from '@pascal-app/viewer'
 import { RenderCompiler } from '@pascal-app/viewer/engine'
@@ -74,7 +75,6 @@ import {
   presentWhileCapturing,
   pumpFrames,
   ThumbnailGenerator,
-  temporarilyLiftManualRoomIsolation,
   tileGrid,
   untilSceneBuilt,
 } from './thumbnail-generator'

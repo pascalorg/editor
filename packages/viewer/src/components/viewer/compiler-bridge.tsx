@@ -110,7 +110,7 @@ import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications
 import { RoomShapes } from './room-shapes'
 import { SectionGroup } from './section-group'
 import { noteStoreysMoved } from './shadow-bounds-fit'
-import { readSceneGuard, viewerRenderResources } from './viewer-render-resources'
+import { createSceneGuard, viewerRenderResources } from './viewer-render-resources'
 import { VisualTiers } from './visual-tiers'
 
 /** Predicted main-thread build time above which a compiled build goes to a worker. */
@@ -145,9 +145,10 @@ export function CompilerBridge({
   support?: DocumentSupport
 }) {
   useLayoutEffect(() => {
+    const sceneGuard = createSceneGuard(engine)
     const disconnectResources = engine.connectRenderResources?.({
       ...viewerRenderResources,
-      readSceneGuard: () => readSceneGuard(engine),
+      readSceneGuard: sceneGuard.read,
     })
     // Detached pick meshes have no scene ancestors for Fiber to bubble through.
     // Route their pointer events through the one island handler, retaining the hit mesh.
@@ -1480,6 +1481,7 @@ export function CompilerBridge({
       stopLegacyFollowerPreview()
       disconnectRegistry()
       disconnectResources?.()
+      sceneGuard.clear()
     }
   }, [engine, provided])
 

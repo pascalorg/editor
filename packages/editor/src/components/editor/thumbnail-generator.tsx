@@ -16,7 +16,6 @@ import {
   compiledStoreyGroups,
   computeHeroFraming,
   createSnapshotPipeline,
-  effectiveHeldReasons,
   expandHiddenHostIds,
   GRID_LAYER,
   heroCameraPose,
@@ -33,12 +32,13 @@ import {
   settleCompiledFrames,
   snapLevelsToTruePositions,
   syncCompiledFrames,
+  syncIsolationBatches,
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
   temporarilyGroundWindowForCapture,
   temporarilyHideFromScene,
   temporarilyHideNodeTypes,
-  temporarilyShowHeld,
+  temporarilyLiftManualRoomIsolation,
   temporarilyShowPresentation,
   temporarilyShowScanPoints,
   temporarilyShowShadowOnly,
@@ -600,28 +600,6 @@ function clipSceneFor(
 }
 
 /**
- * Temporarily lifts manual `/` room isolation holds (`'room-isolated'`) across ordinary meshes,
- * compiled stand-ins, and registered nodes for one synchronous capture transaction, without
- * mutating `useViewer.isolatedZoneId` or moving the user's camera.
- */
-export function temporarilyLiftManualRoomIsolation(scene?: THREE.Object3D): () => void {
-  const restores: Array<() => void> = []
-  if (scene) restores.push(temporarilyShowHeld(scene, ['room-isolated']))
-  for (const compiledRoot of compiledRoots()) {
-    restores.push(temporarilyShowHeld(compiledRoot, ['room-isolated']))
-  }
-  for (const obj of sceneRegistry.nodes.values()) {
-    if (effectiveHeldReasons(obj)?.has('room-isolated')) {
-      restores.push(temporarilyShowHeld(obj, ['room-isolated']))
-    }
-  }
-  return () => {
-    for (const restore of restores.reverse()) restore()
-    syncCompiledFrames()
-  }
-}
-
-/**
  * An interior view of one floor, for one render (view_scene): the other
  * floors and this floor's roofs and ceilings out of the picture, everything
  * on it cut where core says (sceneViewInterior, from the scene as this editor
@@ -653,9 +631,13 @@ export function interiorCutaway(
   const floor = sceneRegistry.nodes.get(levelId)
   if (!floor) throw new Error('The floor to look inside is not built yet. Try again.')
 
-  // Registered first so on reverse unwind compiled frames re-sync AFTER every visibility hold
-  // and clipping group has been restored.
-  restore(() => syncCompiledFrames())
+  // Registered first so on reverse unwind batches and compiled frames re-sync AFTER every
+  // visibility hold and clipping group has been restored.
+  const syncDrawn = () => {
+    syncIsolationBatches()
+    syncCompiledFrames()
+  }
+  restore(syncDrawn)
 
   // Lift manual room isolation, paint isolation, and solo shadow-only holds BEFORE applying
   // tile-specific `'capture-hidden'` holds so tile holds are never stripped.
@@ -688,7 +670,7 @@ export function interiorCutaway(
     restore(temporarilyGroundWindowForCapture(camera, nodes, levelId))
   }
 
-  syncCompiledFrames()
+  syncDrawn()
 }
 
 /**

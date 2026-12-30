@@ -9,7 +9,14 @@ import {
   useScene,
   useShownNode,
 } from '@pascal-app/core'
-import { type ComponentType, memo, useCallback, useMemo, useSyncExternalStore } from 'react'
+import {
+  type ComponentType,
+  memo,
+  Suspense,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+} from 'react'
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
 import { canCompileNode, rendersCompiled } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
@@ -110,7 +117,13 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   if (ownership === 'compiled')
     return 'children' in node && node.children?.length ? <NodeChildren ids={[node.id]} /> : null
   if (ownership === 'empty') return <EmptyCompiledNode node={node} />
-  if (source) return Renderer ? <Renderer node={node} /> : null
+  // A boundary per node: a renderer that suspends on its own model hides only itself.
+  if (source)
+    return Renderer ? (
+      <Suspense fallback={null}>
+        <Renderer node={node} />
+      </Suspense>
+    ) : null
   if (def.geometry) {
     return <ParametricNodeRenderer node={node} />
   }

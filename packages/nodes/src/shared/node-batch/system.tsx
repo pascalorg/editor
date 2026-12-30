@@ -64,14 +64,6 @@ import {
 } from './candidates'
 import { CoarseItems, type CoarseItemsView } from './coarse-items'
 import { type BatchUploads, batchUploads } from './gpu-uploads'
-import {
-  impliedBatchable,
-  impliedChanges,
-  resetImplied,
-  sweepMergedMaterials,
-  unwatchImplied,
-  watchImplied,
-} from './implied'
 import { leftoversToReoffer } from './leftovers'
 import { nodeBatchState } from './node-state'
 import { PacedJoin, RESTING_BYTES } from './paced-join'
@@ -84,6 +76,13 @@ import {
   MIN_BATCH_ENTRIES,
   NODE_BATCH_SETTLE_MS,
 } from './types'
+import {
+  resetWatches,
+  sweepMergedMaterials,
+  unwatchParts,
+  watchedChanges,
+  watchParts,
+} from './watched'
 import { orderedLevels, type BatchEngine as WavesBatchEngine, waveBytes } from './waves'
 
 const store = new NodeBatchStore(
@@ -246,7 +245,7 @@ function appearanceChanged(): boolean {
 }
 
 export function resetNodeBatchState() {
-  resetImplied()
+  resetWatches()
   settleWindow.drained()
   visibilityFamily = undefined
   visibilityNodes = undefined
@@ -305,7 +304,7 @@ const walkOutlines = new Set<string>()
 function releaseNode(nodeId: string) {
   paced.cancel(nodeId)
   walkOutlines.delete(nodeId)
-  unwatchImplied(nodeId)
+  unwatchParts(nodeId)
   partialNodes.delete(nodeId)
   leftoverNodes.delete(nodeId)
   nodeStateByNode.delete(nodeId)
@@ -695,8 +694,7 @@ function publishJoined(
     })
     nodeStateByNode.set(candidate.nodeId, nodeBatchState(nodes[candidate.nodeId as AnyNodeId]))
     const joinedNode = nodes[candidate.nodeId as AnyNodeId]
-    if (joinedNode && batchableConfig(joinedNode) === impliedBatchable)
-      watchImplied(joinedNode, packed, now)
+    if (joinedNode && batchableConfig(joinedNode)?.watched) watchParts(joinedNode, packed, now)
     if (joinedEntries.length < candidate.entries.length) {
       const meshes = new Set(joinedEntries.map(({ mesh }) => mesh))
       const loose = candidate.entries.filter(({ mesh }) => !meshes.has(mesh))
@@ -747,7 +745,7 @@ function processBatchFrame(
   const startup = hydration?.published ? null : hydration
   // Re-sew a remounted level or an unmarked change in a plugin-owned subtree.
   for (const id of store.pruneDetached()) forcedChangedNodes.add(id)
-  for (const id of impliedChanges(sceneNodes, performance.now())) forcedChangedNodes.add(id)
+  for (const id of watchedChanges(sceneNodes, performance.now())) forcedChangedNodes.add(id)
 
   const inputs = [
     sceneRegistry.revision,
