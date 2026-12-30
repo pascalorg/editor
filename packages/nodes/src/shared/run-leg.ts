@@ -40,7 +40,7 @@ export type RunPlan<R extends AnyNode, F extends AnyNode> = {
   fittings: F[]
   validationMessage: string | null
   edit?: Omit<PlacementEditPlan, 'node'>
-  preview?: Omit<PlacementEditPlan, 'node'>
+  preview?: PlacementEditPlan
   next: Anchor | null
   fixedStart?: boolean
 }
@@ -213,8 +213,10 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
   const outgoing = runs.at(-1)!
   const port = linkPorts(outgoing)?.find((p) => p.id === 'end')
   if (!port) return refusal()
+  const creates = ordered.map((node) => ({ node, parentId: input.parentId }))
   const preview = {
-    creates: ordered.map((node) => ({ node, parentId: input.parentId })),
+    node: { ...outgoing, parentId: input.parentId } as AnyNode,
+    creates: creates.filter(({ node }) => node !== outgoing),
     changes: [...changes, ...splits.map((s) => s.update)],
   }
   return {
@@ -237,7 +239,7 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
         fitting,
       )
       return {
-        creates: preview.creates,
+        creates,
         changes: [...preview.changes, ...caps.changes],
         removals: caps.removals,
         selection: [],

@@ -209,7 +209,7 @@ async function open(
       point: new Vector3(at[0], y, at[1]),
       object,
       face: { normal: new Vector3(...normal) },
-      nativeEvent: { ...extra, stopPropagation() {} },
+      nativeEvent: { ...(!plan && mounted.canvas!.screen(at)), ...extra, stopPropagation() {} },
       stopPropagation() {},
       timeStamp: serial,
     } as never
@@ -494,6 +494,22 @@ for (const layout of ['3d', '2d', 'split'] as const)
       expect(steps()).toBe(2)
     })
 
+    test('changing the canopy form off canvas keeps only the run anchor', async () => {
+      const v = await open(layout, [], true)
+      await v.click([1, 1])
+      await v.event('pointermove', [3, 1])
+      await act(async () => emitter.emit('grid:leave'))
+      await v.key('f')
+      await frame()
+      expect(useDrawingFamilyPreview.getState().preview).toMatchObject({
+        points: [[1, 0, 1]],
+        cursor: null,
+        nodes: [],
+      })
+      expect(usePlacementPreview.getState().reason).toBeNull()
+      await v.click([3, 1])
+      expect(canopies()).toHaveLength(1)
+    })
     test('continuous run rejects a short leg, joins four corners and starts afresh after closure', async () => {
       const v = await open(layout, [], true)
       await v.click([0, 0])
@@ -1198,6 +1214,78 @@ for (const gone of ['leave', 'mesh leave', 'delete', 'delete before paint', 'del
     expect(canopies()[0]).toMatchObject({ parentId: level.id, hostKind: 'freestanding' })
   })
 
+test('a wall deleted under the same pixel shows the ground proposal before placing it', async () => {
+  const wall = wallAt()
+  const v = await open('3d', [wall])
+  const floor: Point = [3, -1.5]
+  await v.hit(wall, [3, 0.05], 1.5, undefined, false, v.canvas!.screen(floor))
+  await frame()
+  expect(usePlacementPreview.getState().node?.parentId).toBe(wall.id)
+  await act(async () => useScene.getState().deleteNode(wall.id))
+  for (const type of ['pointerdown', 'pointerup', 'click']) await v.input(type, floor)
+  await frame()
+  expect(canopies()).toHaveLength(0)
+  const shown = usePlacementPreview.getState().node
+  expect(shown?.parentId).toBe(level.id)
+  await v.click(floor)
+  expect(canopies()).toMatchObject([{ position: shown!.position, parentId: level.id }])
+})
+
+for (const sameRay of [true, false])
+  test(`a wall disappears without screen coordinates, same ray: ${sameRay}`, async () => {
+    const wall = wallAt()
+    await open('3d', [wall])
+    const ray = sameRay
+      ? { origin: new Vector3(3, 3, 1.6), direction: new Vector3(0, -1.5, -1.55).normalize() }
+      : undefined
+    const position = [3, 1.5, 0.05]
+    const hit = {
+      node: wall,
+      position,
+      localPosition: position,
+      normal: [0, 0, 1],
+      nativeEvent: { ray },
+    }
+    await act(async () => emitter.emit('node:move', hit as never))
+    await frame()
+    expect(usePlacementPreview.getState().node?.parentId).toBe(wall.id)
+    await act(async () => useScene.getState().deleteNode(wall.id))
+    const floor = [3, 0, sameRay ? -1.5 : 0.05]
+    const click = { position: floor, localPosition: floor, nativeEvent: { ray } }
+    await act(async () => emitter.emit('grid:click', click as never))
+    expect(canopies()).toHaveLength(sameRay ? 0 : 1)
+  })
+
+test('a wall shortened below the held span shows the clamped position before dropping', async () => {
+  const wall = wallAt()
+  const node = LeanToExtensionNode.parse({
+    parentId: wall.id,
+    position: [2, 0, 0.05],
+    span: 4,
+    autoSpan: false,
+    connectionMode: 'manual',
+  })
+  const v = await open('3d', [wall, node], false, node)
+  await pickUp(node.id)
+  const at: Point = [3, 0.05]
+  const hit = (commit: boolean) => v.hit(wall, at, 1.5, undefined, commit, v.canvas!.screen(at))
+  await v.hit(wall, at, 1, undefined, false)
+  await hit(false)
+  await frame()
+  expect(usePlacementPreview.getState().node?.position?.[0]).toBeCloseTo(3)
+  await act(async () => useScene.getState().updateNode(wall.id, { end: [2.5, 0] }))
+  await hit(true)
+  await frame()
+  expect(getMovingNode()?.id).toBe(node.id)
+  expect(steps()).toBe(1)
+  const shown = usePlacementPreview.getState().node
+  expect(shown?.position?.[0]).toBeLessThan(2.5)
+  await hit(true)
+  expect(getMovingNode()).toBeNull()
+  expect(nodes()[node.id]?.position).toEqual(shown!.position)
+  expect(steps()).toBe(2)
+})
+
 test('a click at a new screen point after the wall changes places there immediately', async () => {
   const wall = wallAt()
   const v = await open('3d', [wall])
@@ -1251,6 +1339,18 @@ async function wallMove(withNeighbor = false) {
   await frame()
   return { v, wall, a }
 }
+for (const cm of [1, 2])
+  test(`a peer shifts the held canopy by ${cm} cm in plan`, async () => {
+    const { v, wall, a } = await wallMove()
+    await act(async () => useScene.getState().updateNode(wall.id, { end: [6.15 - cm / 100, 0] }))
+    await v.hit(wall, [5, 0.05], 1.25)
+    if (cm > 1) {
+      expect(getMovingNode()?.id).toBe(a.id)
+      await v.hit(wall, [5, 0.05], 1.25)
+    }
+    expect(getMovingNode()).toBeNull()
+    expect(nodes()[a.id]?.position?.[0]).toBeCloseTo(5 - cm / 100, 5)
+  })
 for (const edit of ['shorten', 'width', 'rename'])
   test(`a peer can ${edit} during a wall move`, async () => {
     const { v, wall, a } = await wallMove()

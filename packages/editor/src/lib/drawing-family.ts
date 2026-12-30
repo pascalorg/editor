@@ -34,11 +34,12 @@ import {
   type LegSample,
 } from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
-import { checkedProposal, same } from './gesture-changes'
+import { worldRayOf } from './family-surface-point'
+import { checkedProposal, same, samePointer } from './gesture-changes'
 import { nodeWith } from './node-with'
 import type { PlacePointer } from './placement-scene'
 import { quantize } from './placement-snap'
-import { pickLeg, type RunGuide, stepDirection } from './run/run-pick'
+import { pickLeg, type RunGuide, stepDirection, verticalRoute } from './run/run-pick'
 import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
 import { sayChanged } from './say-changed'
 import { triggerSFX } from './sfx-bus'
@@ -246,11 +247,10 @@ export function createDrawingFamilyController(
     if (leg) {
       changed = checkedProposal()
       draft.next = null
-      if (armed) clearDrawingContinuation(leg.kind)
-      armed = undefined
       forced = undefined
       draft.ids.clear()
       input = null
+      pointer = shown = undefined
     }
     closed = false
     drawn = null
@@ -266,6 +266,10 @@ export function createDrawingFamilyController(
     base = null
     preview = null
     args.onPreview(null)
+    if (leg && armed) {
+      armed = undefined
+      clearDrawingContinuation(leg.kind)
+    }
   }
   const nodesFor = (vertices: DrawingPoint[]): AnyNode[] => {
     const context = { nodes: useScene.getState().nodes, supportElevation, storeyElevation }
@@ -584,6 +588,11 @@ export function createDrawingFamilyController(
     }, !shown)
   }
   let shown: ReturnType<typeof ask> | undefined
+  const pointed = ({ screen, event }: DrawingInput) => ({
+    screen,
+    ray: event && worldRayOf(event, useScene.getState().nodes),
+  })
+  let pointer: ReturnType<typeof pointed> | undefined
   const showLeg = (next: DrawingInput) => {
     const asked = ask(next, 'hover')
     shown = asked
@@ -659,7 +668,10 @@ export function createDrawingFamilyController(
     const gesture = begin()
     const previous = cursor
     gesture.preview(next)
-    if (leg && shown) checkLeg(next, shown)
+    if (leg && shown) {
+      pointer = pointed(next)
+      checkLeg(next, shown)
+    }
     if (
       heard &&
       !picks &&
@@ -675,8 +687,32 @@ export function createDrawingFamilyController(
     const point = points[0]
     if (point) move({ point, sample: { point, raw: point }, gridStep: 0, angleSnap: false })
   }
+  const leave = () => {
+    if (!cursor && !input) return
+    // The clicked points stay; what the pointer was showing goes, on other nodes too.
+    running?.preview(null)
+    cursor = null
+    input = null
+    if (preview)
+      preview = {
+        ...preview,
+        cursor: null,
+        valid: true,
+        reason: undefined,
+        guide: undefined,
+        sample: undefined,
+        nodes: [],
+        drafts: [],
+        overrides: {},
+        outline: undefined,
+        targetIds: [],
+      }
+    args.onPreview(preview)
+  }
   const refresh = () => {
-    if (!input) return draft.next && aimFromStart()
+    if (leg && !input?.event)
+      return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
+    if (!input) return
     const target = shown?.reply.preview?.().node?.parentId
     if (!target || useScene.document.get(target)) return running?.preview(input)
     preview = null
@@ -686,7 +722,7 @@ export function createDrawingFamilyController(
     if (writing || useScene.getState().readOnly) return []
     const { placed } = leg!
     // A tap elsewhere can arrive without a preceding move.
-    if ((!input || same(plan(input.point), plan(next.point))) && checkLeg(next)) {
+    if (pointer && samePointer(pointer, pointed(next)) && checkLeg(next)) {
       sayChanged()
       move(next)
       return []
@@ -778,27 +814,7 @@ export function createDrawingFamilyController(
   }
   return {
     move,
-    leave() {
-      if (!cursor && !input) return
-      // The clicked points stay; what the pointer was showing goes, on other nodes too.
-      running?.preview(null)
-      cursor = null
-      input = null
-      preview = preview
-        ? {
-            ...preview,
-            cursor: null,
-            guide: undefined,
-            sample: undefined,
-            nodes: [],
-            drafts: [],
-            overrides: {},
-            outline: undefined,
-            targetIds: [],
-          }
-        : null
-      args.onPreview(preview)
-    },
+    leave,
     click(next: DrawingInput, double = false) {
       if (double && preview?.guide) {
         running?.cancel()
@@ -910,7 +926,8 @@ export function createDrawingFamilyController(
     toggleVertical() {
       if (!leg && (definition?.family !== 'draw-along-path' || !definition.options.vertical)) return
       verticalOrigin = verticalOrigin === undefined ? (input?.screenY ?? null) : undefined
-      if (input) move(input)
+      if (leg && !input?.event) refresh()
+      else if (input) move(input)
     },
     cancel() {
       const hadDraft = points.length > 0

@@ -85,6 +85,26 @@ for (const mode of ['2d', '3d'] as const) {
     return view
   }
 
+  for (const variant of ['walls', 'polygon'] as const)
+    test(`${mode} ${variant} accepts an emptied length only once`, async () => {
+      const v = await arm(variant)
+      await v.click([0, 2])
+      await v.move([2, 2])
+      for (const key of ['3', 'Backspace', 'Enter', 'Enter']) await v.key(key)
+      expect(ends()).toEqual([[0, 2, 2, 2]])
+      expect(draft()?.points ?? []).toEqual([])
+      expect(steps()).toBe(1)
+    })
+
+  test(`${mode} Escape discards an emptied length before Enter`, async () => {
+    const v = await arm('polygon')
+    await v.click([0, 2])
+    await v.move([2, 2])
+    for (const key of ['3', 'Backspace', 'Escape', 'Enter']) await v.key(key)
+    expect(draft()?.points ?? []).toEqual([])
+    expect(walls()).toEqual([])
+  })
+
   describe(`${mode} walls`, () => {
     test('one wall per two clicks, one undo step each, and the tool stays armed', async () => {
       const v = await arm('walls')

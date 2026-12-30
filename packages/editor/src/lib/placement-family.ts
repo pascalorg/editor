@@ -2,7 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
-  createSceneApi,
   editRecord,
   freedPortLinks,
   type GesturePreview,
@@ -24,7 +23,6 @@ import {
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import useInteractionScope from '../store/use-interaction-scope'
-import { resolveHandles } from './direct-manipulation'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import { changedFields, checkedProposal, same } from './gesture-changes'
 import { publishIntentPlanSnap } from './intent-plan-move'
@@ -579,18 +577,16 @@ export function createPlacementFamilyGesture(args: {
       const { node } = proposal
       const from = origin
       const host = lastInput?.host?.id
-      return changed(() => {
-        if (!stored) return [host, node.parentId]
-        // Measure the part in hand, not the values its landing would write. A shorter
-        // host can also stop taking the shown span where it was offered.
-        const scene = createSceneApi(useScene)
-        const size = resolveHandles(from).flatMap((h) => {
-          if (h.kind !== 'extent' || !h.anchor || h.max == null || h.target) return []
-          const limit = typeof h.max === 'function' ? h.max(node, scene) : h.max
-          return [h.currentValue(from), h.currentValue(node) > limit + 1e-9]
-        })
-        return [host, node.parentId, size, footprintSize(from, scene.nodes())]
-      }, click)
+      const nodes = useScene.getState().nodes
+      // A free placement follows its requested point when a distant alignment guide goes away.
+      const aligned = !stored && !host && proposal.guides?.length
+      const place = !aligned && 'position' in node ? node.position : lastInput?.point
+      const key = () => {
+        const [x, , z] = footprintSize(from, nodes)
+        const { width, depth, span, projection } = from as Record<string, unknown>
+        return [host, node.parentId, x, z, width, depth, span, projection]
+      }
+      return changed(key, click, place)
     },
     proposal: () => proposal,
     committedId: () => committedId,

@@ -132,6 +132,9 @@ function projection(event: GridEvent, levelId: AnyNodeId, three: DrawingInput['c
   }
 }
 
+export const verticalRoute = (options: Settings, rise: number | null | undefined, alt?: boolean) =>
+  options.routingMode === 'vertical' || (rise !== undefined && !alt)
+
 export function pickLeg(
   input: DrawingInput | null,
   { recipe, kind, parentId }: { recipe: LegRecipe<unknown>; kind: string; parentId: string },
@@ -150,13 +153,13 @@ export function pickLeg(
   const event = input.event
   const start = anchor?.point
   const source = anchor?.connection?.port ?? null
-  const route = options.routingMode
-  const explicit = route === 'horizontal' || route === 'vertical'
+  const vertical = verticalRoute(options, rise, alt)
+  const explicit = options.routingMode === 'horizontal' || vertical
   const elevation = start?.[1] ?? Number(options.elevation ?? 0)
   const pointer = input.screen
   const guide: RunGuide = {
     direction: forced,
-    select: route === 'vertical' ? undefined : select,
+    select: vertical ? undefined : select,
     mode: forced || angleSnap ? 'angle' : 'free',
     source: explicit ? null : (source?.direction ?? null),
     screen:
@@ -173,7 +176,7 @@ export function pickLeg(
       guide.mode = 'snap'
       guide.port = connection.port
       guide.body = !!connection.body
-    } else if (start && length != null && route !== 'vertical') {
+    } else if (start && length != null && !vertical) {
       const axis = new Vector3(...point).sub(new Vector3(...start))
       if (!axis.lengthSq()) axis.fromArray(forced ?? guide.source ?? [1, 0, 0])
       point = axis
@@ -190,7 +193,7 @@ export function pickLeg(
     }
     return { sample: { ...input.sample!, point, surface, connection }, guide }
   }
-  if (start && (route === 'vertical' || (rise !== undefined && !alt))) {
+  if (start && vertical) {
     guide.mode = 'vertical'
     const dy = rise == null ? 0 : rise - (input.screenY ?? rise)
     const y =

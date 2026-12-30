@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, authoredProjection, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  authoredProjection,
+  type GridEvent,
+  useScene,
+} from '@pascal-app/core'
 import { nodeWith } from './node-with'
 
 // Someone else can edit what a gesture holds. A gesture writes the fields it changed onto the node
@@ -9,14 +15,25 @@ type Fields = Record<string, unknown>
 /** Taking a point through a host's frame and back moves it by less than this. */
 const NOISE = 1e-9
 
+type Pointer = { screen?: readonly number[]; ray?: GridEvent['localRay'] | null }
+
+export const samePointer = (a: Pointer, b: Pointer) =>
+  (a.screen != null && same(a.screen, b.screen)) || (a.ray != null && same(a.ray, b.ray))
+
 /** Only a click after a scene change needs to compare what was shown with the live proposal. */
 export function checkedProposal() {
-  let last: { nodes: object; key: () => unknown } | undefined
-  return (key: () => unknown, click = false) => {
+  type Place = [number, number, number]
+  let last: { nodes: object; key: () => unknown; place?: Place } | undefined
+  return (key: () => unknown, click = false, place?: Place) => {
     const { nodes } = useScene.getState()
     const before = last
-    last = { nodes, key }
-    return click && !!before && before.nodes !== nodes && !same(before.key(), key())
+    last = { nodes, key, place }
+    if (!click || !before || before.nodes === nodes) return false
+    const was = before.place
+    return (
+      !same(before.key(), key()) ||
+      !!(was && place && Math.hypot(place[0] - was[0], place[2] - was[2]) > 0.01 + NOISE)
+    )
   }
 }
 

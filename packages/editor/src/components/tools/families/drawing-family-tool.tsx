@@ -364,7 +364,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     let last: DrawingInput | null = null
-    let erased: DrawingInput | null = null
+    let erased = false
     let lastView: '2d' | '3d' | undefined
     const below = !holeId && drawingOutlineReachesBelow(tool!)
     const joins = !holeId && drawingOutlineJoins(tool!)
@@ -418,6 +418,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     }
     if (holeId) publishHoleSurface()
     const show = (next: DrawingPreview | null) => {
+      erased = false
+      if (!next) legEvent = undefined
       useDrawingFamilyPreview.setState({ preview: next })
       highlight(next?.targetIds)
       if (section) {
@@ -673,7 +675,9 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           sample: { point, raw, view, host },
           screen:
             projection?.pointer ??
-            (native?.clientX == null ? undefined : [native.clientX, native.clientY]),
+            (native?.clientX == null || native.clientY == null
+              ? undefined
+              : [native.clientX, native.clientY]),
           modifiers: {
             altKey: !!native?.altKey,
             shiftKey: native?.shiftKey,
@@ -922,7 +926,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           !usePlacementTyping.getState().fields.some(Boolean)
         if (empty) typing.clear()
         refreshTyped()
-        erased = empty ? last : null
+        erased = empty && joins
       }
       if (typed) return
       if (event.key === 'Escape') {
@@ -950,7 +954,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         event.preventDefault()
         event.stopImmediatePropagation()
         if (event.key === 'Tab') controller.cycleRay(event.shiftKey)
-        else if (event.key === 'Enter' && last && last === erased && joins) place(last)
+        else if (event.key === 'Enter' && last && erased) place(last)
         else if (event.key === 'Enter') completed(controller.finish())
         else controller.backspace()
         return

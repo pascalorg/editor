@@ -51,7 +51,7 @@ import {
   familySurfacePoint,
   worldRayOf,
 } from '../../../lib/family-surface-point'
-import { changedFields, same } from '../../../lib/gesture-changes'
+import { changedFields, same, samePointer } from '../../../lib/gesture-changes'
 import { pressTravel, viewOf } from '../../../lib/held-press'
 import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import { nodeWith } from '../../../lib/node-with'
@@ -640,13 +640,23 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         controller = gestureOf()
       }
     }
-    const grid = (event: GridEvent) => {
+    const grid = (event: GridEvent, click = false) => {
       const native = nativeOf(event)
       if (heard?.floor && !heard.taken) heard = null
       const now = hear(native)
       if (now.taken || now.floor) return
       now.floor = 'picking'
+      const before = aimed
       applyGrid(event)
+      // Zoom can move the grid under a stationary pointer before the next click.
+      if (
+        !click &&
+        aimed &&
+        before &&
+        before.nodes !== aimed.nodes &&
+        !same(before.pointer.world, aimed.pointer.world)
+      )
+        controller.changed()
       now.floor = 'shown'
     }
     const around = (
@@ -681,11 +691,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     /** Where the pointer was when what it was shown on went from under it: from there, nothing. */
     let lost: Pointer | null = null
     // A different surface can meet the very same ray.
-    const pointed = (p: Pointer) => p.ray ?? p.world
+    const pointed = (p: Pointer, hand: Hand) => ({
+      ray: p.ray,
+      screen:
+        hand?.clientX != null && hand.clientY != null ? [hand.clientX, hand.clientY] : undefined,
+    })
     let asked: Nodes | null = null
     /** Proposes what the pointer means, `pick` saying what is pointed at; false: nothing does. */
     const aim = (pointer: Pointer, hand: Hand, pick: Pick, confirm?: boolean): boolean => {
-      if (lost && same(pointed(lost), pointed(pointer))) return false
+      if (lost && same(lost.ray ?? lost.world, pointer.ray ?? pointer.world)) return false
       lost = null
       const nodes = useScene.getState().nodes
       const on = stoodOn && findLevelAncestorId(node.id, nodes)
@@ -744,7 +758,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // An edge along the ray is not its landing. The face or floor still gets the event.
       if (!picked || (picked.refused === 'edge' && !heard?.floor)) return false
       if (picked.host?.id === node.parentId && !plan) contact ??= picked.point
-      confirm ??= !aimed || !same(pointed(aimed.pointer), pointed(pointer))
+      confirm ??= !aimed || !samePointer(pointed(aimed.pointer, aimed.hand), pointed(pointer, hand))
       aimed = { pointer, hand, pick, nodes, beyond: picked.beyond }
       const inFrameOf = ({
         refused: _,
@@ -795,7 +809,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         view: plan ? '2d' : '3d',
         contact,
       })
-      if (confirm || !same(origin, grip?.origin)) controller.changed()
+      // A direct drag carries the part from its current origin, including a peer's move.
+      if (confirm || (grabbed && !same(origin, grip?.origin))) controller.changed()
       return !picked.refused
     }
     /** A key or snap change confirms the new proposal. A scene refresh or release only repicks. */
@@ -1022,7 +1037,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const native = nativeOf(e)
       if (press.isAnswered() || (!lifts && (native?.ctrlKey || native?.metaKey)) || isOvertaken())
         return
-      grid(e)
+      grid(e, true)
       if (!navigates(native)) answer()
     }
     const hitClick = (e: NodeEvent) => {
