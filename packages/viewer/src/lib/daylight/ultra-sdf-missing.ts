@@ -4,7 +4,7 @@ import { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { type NodePart, visitNodeParts } from './node-parts'
 import { meshAlbedo } from './surface-albedo'
 import { BOX_CATEGORY_PROP } from './ultra-sdf-extract'
-import { isFoliageName, isSparseFoliage } from './ultra-sdf-foliage'
+import { isPublishedFoliage, isSparseFoliage } from './ultra-sdf-foliage'
 import type { SdfBox } from './ultra-sdf-scene'
 
 export function boxColor(albedo: Color | null, solid: boolean): Color {
@@ -14,12 +14,9 @@ export function boxColor(albedo: Color | null, solid: boolean): Color {
   )
 }
 
-/** What the export of a published scene writes on the object of each node. */
-type Published = { pascalId?: unknown; kind?: unknown; label?: unknown }
-
 /**
  * Tells of a mesh whether it belongs to a plant: to the closest node above it, since a plant can
- * stand on a shelf that holds it, and a lamp in a planter. A published scene has only labels.
+ * stand on a shelf that holds it, and a lamp in a planter. In a published scene the export says so.
  */
 function foliageMeshes(nodes: Record<string, AnyNode>): (mesh: Mesh) => boolean {
   let owners: Map<Object3D, boolean> | undefined
@@ -37,12 +34,9 @@ function foliageMeshes(nodes: Record<string, AnyNode>): (mesh: Mesh) => boolean 
     for (let object: Object3D | null = mesh; object; object = object.parent) {
       const known = owners.get(object)
       if (known !== undefined) return known
-      const { pascalId, kind, label } = object.userData as Published
+      const { pascalId, kind } = object.userData
       if (typeof pascalId !== 'string' || typeof kind !== 'string') continue
-      const plant =
-        (kind === 'item' || kind === 'procedural-item') &&
-        typeof label === 'string' &&
-        isFoliageName(label)
+      const plant = isPublishedFoliage(object.userData)
       owners.set(object, plant)
       return plant
     }

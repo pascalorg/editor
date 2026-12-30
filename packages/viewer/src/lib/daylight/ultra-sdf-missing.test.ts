@@ -10,6 +10,7 @@ import {
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three'
 import type { RawBoxBatch } from './ultra-sdf-extract'
+import { publishedKind } from './ultra-sdf-foliage'
 import { AsyncSdfProducer } from './ultra-sdf-producer'
 import {
   hydrateRawBoxes,
@@ -223,4 +224,21 @@ test('a published scene without a document tells its plants by their labels', ()
   registered.forEach((id) => void sceneRegistry.nodes.delete(id))
   scene.updateMatrixWorld(true)
   expect(hydrateRawBoxes(none, {}, scene).boxes).toHaveLength(4)
+})
+
+test('a published plant is one by any name, and what is no plant is none by the name of one', async () => {
+  const plant = await partsOf('indoor-plant')
+  const boxesOf = (node: AnyNode, label: string) => {
+    const scene = new Group()
+    draw(node.id, plant, scene).userData = { pascalId: node.id, ...publishedKind(node), label }
+    sceneRegistry.nodes.delete(node.id)
+    scene.updateMatrixWorld(true)
+    return hydrateRawBoxes(none, {}, scene).boxes.length
+  }
+  const renamed = { ...item('Indoor Plant', PLANT_TAGS), name: 'Corner 01' } as AnyNode
+  expect(boxesOf(renamed, 'Corner 01')).toBe(0)
+  expect(boxesOf(pottedRecipe(), 'Item')).toBe(0)
+  const sofa = { ...item('Sofa'), name: 'Olive' } as AnyNode
+  expect(boxesOf(sofa, 'Olive')).toBeGreaterThan(0)
+  expect(publishedKind(wall)).toEqual({ kind: 'wall' })
 })

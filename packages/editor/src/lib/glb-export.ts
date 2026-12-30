@@ -31,6 +31,7 @@ import {
   pendingCompiledFrameCount,
   poseDoorMovingParts,
   poseWindowMovingParts,
+  publishedKind,
   repairDeferredWallTJunctions,
   restoreWindowRollerShutter,
   SCENE_LAYER,
@@ -2047,10 +2048,10 @@ function stampIdentity(
     if (!node || !target) continue
 
     target.name = id
-    const extras: Record<string, unknown> = { pascalId: id, kind: node.type }
     // Stamp a human label for every node (catalog name for items, a type label
     // otherwise) so the viewer breadcrumb/hover read names, not raw pascalIds.
-    extras.label = nodeDisplayLabel(node)
+    const label = nodeDisplayLabel(node)
+    const extras: Record<string, unknown> = { pascalId: id, ...publishedKind(node), label }
     // Camera bookmarks ride on the identity node (any kind can carry one) so the
     // baked viewer flies to a saved pose on selection without a side file.
     if (node.camera) extras.camera = node.camera
