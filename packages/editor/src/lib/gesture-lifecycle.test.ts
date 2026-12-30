@@ -46,7 +46,7 @@ import {
 import { isPressHeld } from './held-press'
 import { runUndo } from './history'
 import { usePaintRegionMode } from './paint-region-mode'
-import { onPlacementDragEnd } from './placement-drag-release'
+import { holdPlacementDrag, onPlacementDragEnd } from './placement-drag-release'
 import { startRoomDivide } from './room-divide-session'
 import {
   getActiveRoomHandleDrag,
@@ -707,7 +707,7 @@ describe('field telemetry', () => {
   )
 })
 
-test('a 3D grip released before the mover mounts ends the move and takes its click', () => {
+function pressMoveGrip() {
   const node = nodes()[wallId as AnyNodeId]!
   const down = pointerDown()
   startHandleDrag(
@@ -716,15 +716,26 @@ test('a 3D grip released before the mover mounts ends the move and takes its cli
     three(),
     { current: null },
   )
+  return { node, down }
+}
+
+function sendGripEvent(type: string) {
+  const event = Object.assign(new Event(type, { cancelable: true }), {
+    pointerId: 7,
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  })
+  // Include the bubble listener installed during capture.
+  for (const listener of listeners.get(type) ?? []) listener(event)
+  return event.defaultPrevented
+}
+
+test('a 3D grip released before the mover mounts ends the move and takes its click', () => {
+  const { down } = pressMoveGrip()
   const held = isPressHeld(down)
-  const send = (type: string) => {
-    const event = Object.assign(new Event(type, { cancelable: true }), { pointerId: 7, button: 0 })
-    // Include the bubble listener installed during capture.
-    for (const listener of listeners.get(type) ?? []) listener(event)
-    return event.defaultPrevented
-  }
-  send('pointerup')
-  const swallowed = send('click')
+  sendGripEvent('pointerup')
+  const swallowed = sendGripEvent('click')
   const ended: string[] = []
   const leave = onPlacementDragEnd(
     () => ended.push('placed'),
@@ -741,14 +752,23 @@ test('a 3D grip released before the mover mounts ends the move and takes its cli
   }
 })
 
+test('a mover that listens for its own click keeps the node after a 3D grip tap', () => {
+  const { node, down } = pressMoveGrip()
+  const leave = holdPlacementDrag()
+  try {
+    sendGripEvent('pointerup')
+    expect(sendGripEvent('click')).toBe(true)
+    expect(isPressHeld(down)).toBe(false)
+    expect(useEditor.getState().placementDragMode).toBe(false)
+    expect(useInteractionScope.getState().scope).toMatchObject({ kind: 'moving', nodeId: node.id })
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
+})
+
 test('Escape reaches the mover started by a 3D grip before release', () => {
-  const node = nodes()[wallId as AnyNodeId]!
-  startHandleDrag(
-    { kind: 'tap', onTap: (event) => createEditorApi(event).engageMoveDrag(node) },
-    pointerDown(),
-    three(),
-    { current: null },
-  )
+  pressMoveGrip()
   const ended: string[] = []
   const leave = onPlacementDragEnd(
     () => ended.push('placed'),

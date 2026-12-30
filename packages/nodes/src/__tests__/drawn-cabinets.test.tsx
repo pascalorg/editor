@@ -1999,6 +1999,8 @@ for (const [name, obstacles, x, z] of [
   ['inside a wall', [back], 1, 0],
   ['inside a thick wall', [{ ...back, thickness: 0.8 }], 1, 0],
   ['straddling a wall', [back], 1, 0.15],
+  ['flush with an enclosed wall at the back', [back], 1, 0.2],
+  ['flush with an enclosed thin wall at the front', [{ ...back, thickness: 0.1 }], 1, -0.25],
   ['on the stem of a T', [wall([0, -2], [0, 2]), wall([0, 0], [4, 0])], 0.35, 0],
   ['against the end of a parallel wall', [wall([0.75, 0], [6, 0])], 1, 0.31],
   ['across a five-degree wall', [wall([0, 0], [6, 6 * Math.tan(Math.PI / 36)])], 1, 0.31],
@@ -2084,22 +2086,39 @@ test('a standing worktop follows finish and display changes at rest and on retur
   expect(top()).toBe(finish)
 })
 
-test('the plan shows one highlighted outline for a selected or hovered standing worktop', async () => {
+test('hovering another node leaves a stationary worktop preview alone', async () => {
+  const v = await open('split', [back])
+  await line(v)
+  await v.move([5, 0.4])
+  const draw = spyOn(nodeRegistry.get('cabinet')!, 'floorplan')
+  try {
+    await act(async () => useViewer.getState().setHoveredId(back.id))
+    expect(draw).not.toHaveBeenCalled()
+  } finally {
+    draw.mockRestore()
+  }
+})
+
+test('the plan keeps the extension separate from the standing row on selection and hover', async () => {
   const v = await open('split', [back])
   await line(v)
   const id = runs()[0]!.id
   const root = v.plan!.root()
   await v.move([5, 0.4])
+  const extension = '[data-floorplan-placement-preview] rect[fill="none"][stroke]'
+  const top = root.querySelector(extension)!
   for (const selected of [true, false]) {
     await act(async () => {
       useViewer.getState().setSelection({ selectedIds: selected ? [id] : [] })
       useViewer.getState().setHoveredId(selected ? null : id)
     })
-    const outlines = root.querySelectorAll(
-      `[data-node-id="${id}"] rect[stroke], [data-floorplan-placement-preview] rect[fill="none"][stroke]`,
-    )
+    const outlines = root.querySelectorAll(`[data-node-id="${id}"] rect[stroke]`)
     expect(outlines).toHaveLength(1)
-    expect(outlines[0]!.getAttribute('stroke')).toBe('#3b82f6')
-    expect(outlines[0]!.getAttribute('stroke-width')).toBe('0.03')
+    expect(outlines[0]!.getAttribute('stroke')).toBe(selected ? '#3b82f6' : '#7c7468')
+    expect(outlines[0]!.getAttribute('stroke-width')).toBe(selected ? '0.03' : '0.022')
+    expect(root.querySelectorAll(extension)).toHaveLength(1)
+    expect(root.querySelector(extension)).toBe(top)
+    expect(top.getAttribute('stroke')).toBe('#7c7468')
+    expect(top.getAttribute('stroke-width')).toBe('0.022')
   }
 })

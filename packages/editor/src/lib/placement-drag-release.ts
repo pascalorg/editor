@@ -23,21 +23,21 @@ const UNSAID: DragEnd = {
 /** The press the node in hand was picked up with. */
 let drag: {
   press: HeldPress
-  movers: DragEnd[]
+  movers: Map<symbol, DragEnd | undefined>
   /** The plan's movers, while they are there. */
   plan: Set<symbol>
-  /** Whoever holds a press that nothing but its movers holds. */
-  holders?: Set<symbol>
+  heldByMovers?: boolean
 } | null = null
 
 /** One press from picking a node up to putting it down, whichever mover comes to carry it. */
 export function holdMovePress(
   spec: Pick<PressSpec, 'press' | 'onStart' | 'onClick' | 'onMove'>,
-  unclaimed = UNSAID.place,
 ): HeldPress {
   let carries = !spec.onStart
+  const movers = new Map<symbol, DragEnd | undefined>()
+  const first = () => [...movers.values()].find(Boolean) ?? UNSAID
   const held = {
-    movers: [] as DragEnd[],
+    movers,
     plan: new Set<symbol>(),
     press: holdPress({
       ...spec,
@@ -46,14 +46,14 @@ export function holdMovePress(
       // Its mover has ended by itself.
       stale: () => carries && !getMovingNode(),
       onRelease: (event) => {
-        // Over the plan its own mover, where it has one, has heard the release.
-        if (!(held.plan.size && viewOf(event?.target) === VIEW_2D))
-          (held.movers[0]?.place ?? unclaimed)(event!)
+        // A grip can be released before any mover mounts. A mover listening by itself counts.
+        if (!spec.onStart && !movers.size) useEditor.getState().setMovingNode(null)
+        else if (!(held.plan.size && viewOf(event?.target) === VIEW_2D)) first().place(event!)
         // Not taken where it was let go, it stays in hand and a click puts it down.
         if (useEditor.getState().placementDragMode) useEditor.getState().setPlacementDragMode(false)
       },
       onCancel: (reason) => {
-        if (carries && reason !== 'stale') (held.movers[0] ?? UNSAID).cancel()
+        if (carries && reason !== 'stale') first().cancel()
       },
     }),
   }
@@ -72,17 +72,14 @@ export function holdPlacementDrag(ends?: DragEnd): () => void {
   if (!placementDragMode) return () => {}
   if (!drag?.press.active) {
     holdMovePress({ press: placementDragPointer ?? {} })
-    drag!.holders = new Set()
+    drag!.heldByMovers = true
   }
   const held = drag!
   const holder = Symbol('placement-drag')
-  held.holders?.add(holder)
-  // The first mover to say how it ends does so; another takes its place only once it has gone.
-  if (ends) held.movers.push(ends)
+  held.movers.set(holder, ends)
   return () => {
-    held.movers = held.movers.filter((mover) => mover !== ends)
     // Whichever leaves last gives it back.
-    if (held.holders?.delete(holder) && !held.holders.size) held.press.end()
+    if (held.movers.delete(holder) && held.heldByMovers && !held.movers.size) held.press.end()
   }
 }
 

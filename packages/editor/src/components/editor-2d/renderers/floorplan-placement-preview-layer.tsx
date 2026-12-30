@@ -19,7 +19,6 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionRenderer, FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { memo, useMemo } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { DRAWING_OUTLINE_EXTENSION_KEY } from '../../../lib/drawing-outline'
 import { same } from '../../../lib/gesture-changes'
 import useEditor from '../../../store/use-editor'
@@ -82,11 +81,6 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
   const unit = useViewer((state) => state.unit)
   const renderContext = useFloorplanRender()
   const transform = useDrawnFrom(node)
-  const highlightedIds = useViewer(
-    useShallow(({ hoveredId, selection, previewSelectedIds, pointedIds }) =>
-      selection.selectedIds.concat(previewSelectedIds, pointedIds, hoveredId ?? []),
-    ),
-  )
 
   const geometry = useMemo(() => {
     const definition = nodeRegistry.forNode(node)
@@ -116,7 +110,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       },
       parent: resolvedParent,
       sceneNodes: contextNodes,
-      extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused, highlightedIds } },
+      extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused } },
       viewState: renderContext
         ? {
             selected,
@@ -157,7 +151,6 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     return built
   }, [
     highlighted,
-    highlightedIds,
     hovered,
     moving,
     node,

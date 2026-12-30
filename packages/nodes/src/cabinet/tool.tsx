@@ -78,7 +78,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
 import { isCabinetContinuousFollowUpClick, isForcePlacementEvent } from './continuous-placement'
 import { isCabinetRun } from './definition.render'
-import { cabinetPreviewParts, outlineInPreview } from './floorplan'
+import { cabinetPreviewParts } from './floorplan'
 import { buildCabinetGeometry } from './geometry'
 import {
   type CabinetItem,
@@ -440,7 +440,6 @@ function CabinetPlacementTool() {
         const { children, metadata, ...patch } = picture.overrides[part.id] ?? {}
         picture.overrides[part.id] = {
           ...patch,
-          [outlineInPreview]: true,
           withCountertop: false,
           showPlinth: trimOnly && part.showPlinth,
           withWaterfall: false,

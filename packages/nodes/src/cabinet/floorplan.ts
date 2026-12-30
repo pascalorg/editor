@@ -114,13 +114,11 @@ export function cabinetPreviewParts(scene: Scene) {
 
 // Keep only the last drawing on this version of the scene.
 const outlines = new WeakMap<Scene, { style: object; shapes: Map<string, FloorplanGeometry> }>()
-export const outlineInPreview = Symbol('outlineInPreview')
 
 export function buildCabinetFloorplan(
   node: CabinetNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
-  if (outlineInPreview in node) return null
   const scene = ctx.sceneNodes
   const base = scene && recordBase(scene)
   if (!scene || !base || !ctx.extensions?.['pascal:editor/drawing-outline'])
@@ -163,9 +161,7 @@ function runOutline(
     (child): child is CabinetModuleNode => child.type === 'cabinet-module',
   )
 
-  const outline = ctx.extensions?.['pascal:editor/drawing-outline'] as { highlightedIds?: string[] }
-  const highlighted = standing && outline?.highlightedIds?.includes(node.id)
-  const showSelectedChrome = ctx.viewState?.selected || ctx.viewState?.highlighted || highlighted
+  const showSelectedChrome = (ctx.viewState?.selected || ctx.viewState?.highlighted) ?? false
   const stroke =
     showSelectedChrome && ctx.viewState?.palette
       ? ctx.viewState.palette.selectedStroke

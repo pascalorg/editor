@@ -153,9 +153,7 @@ export function startHandleDrag(
       { kind: 'handle-action' },
     ).commit()
     if (isPressHeld(event)) return
-    // A tap can end before the mover mounts to take this press.
-    if (!spatialPointerId && useEditor.getState().placementDragMode)
-      holdMovePress({ press: event }, () => useEditor.getState().setMovingNode(null))
+    if (!spatialPointerId && useEditor.getState().placementDragMode) holdMovePress({ press: event })
     else
       holdPress({
         press: event,

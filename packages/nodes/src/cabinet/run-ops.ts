@@ -1578,7 +1578,8 @@ export function resolveSideAddedModuleWidth({
   const runWorld = resolveCabinetWorldTransform(run, nodes)
   const sign = side === 'right' ? 1 : -1
   const edge = centerX - (sign * desiredWidth) / 2
-  const half = depth / 2 - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0)
+  const strip = depth / 2 - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0)
+  const face = depth / 2 + WALL_CLEARANCE_EPSILON
   let cappedWidth = desiredWidth
 
   for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
@@ -1587,7 +1588,7 @@ export function resolveSideAddedModuleWidth({
       const [x, , z] = planToRunLocal(runWorld, point.x, 0, point.y)
       return { x: sign * (x - edge), z: z - centerZ }
     })
-    const overlap = overlappingPolygonXRangeWithinStrip(local, -half, half)
+    const overlap = overlappingPolygonXRangeWithinStrip(local, -strip, strip)
     if (!overlap || overlap.maxX <= WALL_CLEARANCE_EPSILON) continue
     if (overlap.minX > WALL_CLEARANCE_EPSILON) {
       cappedWidth = Math.min(cappedWidth, overlap.minX)
@@ -1604,7 +1605,7 @@ export function resolveSideAddedModuleWidth({
     const zs = local.map(({ z }) => z)
     const low = Math.min(...zs)
     const high = Math.max(...zs)
-    if ((low < -half && high < 0) || (high > half && low > 0)) continue
+    if ((low < -face && high < 0) || (high > face && low > 0)) continue
     return 0
   }
 
