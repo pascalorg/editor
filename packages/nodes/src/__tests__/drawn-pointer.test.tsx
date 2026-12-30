@@ -748,3 +748,41 @@ test('small steps of a wall add up until a locked run lets go of it', async () =
   expect(preview()?.points).toHaveLength(1)
   expect(attached()).toBeFalsy()
 })
+
+/** The pointer on a wall's front face, as the canvas camera sees it. */
+function faceHit(v: DrawnView, x: number, y: number, z: number) {
+  const { camera } = v.canvas!
+  const point = new Vector3(x, y, z)
+  const seen = point.clone().project(camera)
+  const position = point.toArray()
+  const origin = camera.position.toArray()
+  const direction = point.clone().sub(camera.position).normalize().toArray()
+  return {
+    nativeEvent: { clientX: (seen.x + 1) * 500, clientY: (1 - seen.y) * 500 },
+    localRay: { origin, direction },
+    position,
+    localPosition: position,
+    surfaceLocalPosition: position,
+    surfaceNormal: [0, 0, 1],
+    surfaceHit: { kind: 'wall', hostId: near.id, levelId: level.id, face: 'side', side: 'front' },
+  }
+}
+const emit = (name: 'grid:move' | 'grid:click', event: object) =>
+  act(async () => {
+    if (name === 'grid:click') click(name, event)
+    else emitter.emit(name, event as never)
+    paintFrame()
+  })
+
+test('a wall sliding behind the end of a leg leaves the leg shown and taken', async () => {
+  const v = await open('pipe-segment', '3d', [near])
+  await v.click([0, 4])
+  const end = faceHit(v, 0, 1.2, 0.1)
+  await emit('grid:move', end)
+  const shown = preview()?.nodes[0]
+  expect(shown).toMatchObject({ type: 'pipe-segment' })
+  await changeWall({ start: [-2.5, 0], end: [3.5, 0] })
+  expect(preview()?.nodes[0]).toMatchObject({ path: (shown as { path: number[][] }).path })
+  await emit('grid:click', end)
+  expect(placed('pipe-segment')).toMatchObject([{ path: (shown as { path: number[][] }).path }])
+})
