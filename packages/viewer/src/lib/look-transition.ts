@@ -1,7 +1,7 @@
 import type { Object3D } from 'three'
 import { CanvasTarget, Vector2, type WebGPURenderer } from 'three/webgpu'
 import { warmRenderPipelines } from './background-pipelines'
-import { countSkippedDraw, drawsWhole } from './deferred-programs'
+import { countSkippedDraw, drawsForPrograms, drawsWhole } from './deferred-programs'
 import { requestShadowUpdate } from './shadow-cache'
 
 /**
@@ -12,6 +12,9 @@ import { requestShadowUpdate } from './shadow-cache'
  * Until the new tier has them, its frames compile them on the side and draw to a canvas nobody
  * sees: the last picture of the old tier stays up. A camera that moves meanwhile is shown what the
  * new tier can draw so far, as while a scene loads.
+ *
+ * The frames nobody sees draw only what still lacks a program, and one more draws everything: the
+ * images that passes keep, and the programs that only a whole picture asks for.
  */
 export class LookTransition {
   private active = false
@@ -19,6 +22,10 @@ export class LookTransition {
   private moved = false
   /** Whether the full-screen passes have their programs. A picture is black without them. */
   private composited = false
+  /** Whether a frame has asked for the programs of the shadow maps. */
+  private shadowed = false
+  /** Whether every draw of the last frame had its program: the next can be drawn whole. */
+  private built = false
   /** Tells the change under way from an earlier one. */
   private turn = 0
   private hidden: CanvasTarget | null = null
@@ -34,6 +41,8 @@ export class LookTransition {
     this.turn++
     this.moved = false
     this.composited = false
+    this.shadowed = false
+    this.built = false
   }
 
   /** The camera of the next frame is not that of the last one. */
@@ -51,11 +60,16 @@ export class LookTransition {
       return
     }
     const { turn } = this
+    const seen = this.moved && this.composited
+    const lean = !seen && !this.built
+    const putOffShadows = lean && this.shadowed
     let whole = false
+    let built = false
     let composited = true
     const frame = () => {
-      whole = drawsWhole(() => {
+      const draw = () => {
         const building = warmRenderPipelines(renderer, scene, render, {
+          putOffShadows,
           onLeftOut: (object) => {
             // Passes that keep their image have to draw it again.
             countSkippedDraw()
@@ -66,11 +80,16 @@ export class LookTransition {
         building?.catch(() => {
           if (turn === this.turn) this.end()
         })
+      }
+      whole = drawsWhole(() => {
+        built = (lean ? drawsForPrograms : drawsWhole)(draw)
       })
     }
-    if (this.moved && this.composited) frame()
+    if (seen) frame()
     else this.unseen(renderer, frame)
     this.composited = composited
+    this.built = built
+    this.shadowed = true
     // The next frame has every program, and is shown.
     if (whole) this.end()
   }
