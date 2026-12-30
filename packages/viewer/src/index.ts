@@ -203,6 +203,7 @@ export {
   type AttachedPlanarMirror,
   createPlanarMirrorMaterial,
 } from './lib/daylight/ultra-planar-mirror'
+export { publishedKind } from './lib/daylight/ultra-sdf-foliage'
 export { surfaceFromBelow, underwaterFactorNode } from './lib/daylight/underwater-volume'
 export { CAUSTIC_MEAN, causticLight, waterOverBed } from './lib/daylight/water-caustics'
 export {

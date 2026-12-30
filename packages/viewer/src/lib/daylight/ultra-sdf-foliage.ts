@@ -77,8 +77,20 @@ function growsLeaves(parts: readonly { id: string; label: string }[]) {
   )
 }
 
-/** The same for a published scene, which only has the names of its nodes. */
-export const isFoliageName = (name: string): boolean => readNames([name]) === true
+type Published = { kind?: unknown; label?: unknown; foliage?: unknown }
+
+const isThing = (kind: unknown) => kind === 'item' || kind === 'procedural-item'
+
+/** What a published scene says that a node is: no asset and no recipe is left there to tell. */
+export const publishedKind = (node: AnyNode): { kind: string; foliage?: boolean } =>
+  isThing(node.type) ? { kind: node.type, foliage: isSparseFoliage(node) } : { kind: node.type }
+
+/** `isSparseFoliage` for what is published. An older one only has the names of its nodes. */
+export function isPublishedFoliage({ kind, label, foliage }: Published): boolean {
+  if (!isThing(kind)) return false
+  if (typeof foliage === 'boolean') return foliage
+  return typeof label === 'string' && readNames([label]) === true
+}
 
 /**
  * Whether a node is a plant: a cloud of leaves over a pot. The box around it is almost all air, and
@@ -91,7 +103,8 @@ export function isSparseFoliage(node: AnyNode | undefined): boolean {
   let tags: readonly string[]
   let grown = false
   if (node?.type === 'item') {
-    const { asset } = node
+    // An export takes what the scene holds: it must not fail for a piece that lost its asset.
+    const asset: Partial<typeof node.asset> = node.asset ?? {}
     names = [node.name, asset.name]
     category = asset.category
     tags = [...(asset.tags ?? []), ...(asset.functionTags ?? [])]
