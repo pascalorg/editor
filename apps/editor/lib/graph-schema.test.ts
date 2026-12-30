@@ -244,6 +244,46 @@ test('an identifier position exempts only a plain id that is not a browser schem
   }
 })
 
+// Landscape stores the plant it drew as a catalogue key (`claude:kaki`), which reads as a URL
+// scheme; a scene with one could not be saved.
+const plant = (overrides: Record<string, unknown> = {}) =>
+  pluginTree({ type: 'landscape:plant', preset: 'fab:oak', ...overrides })
+
+test('accepts every plant the Landscape catalogue offers', async () => {
+  const catalog = new URL(
+    'plant/domain/catalog.ts',
+    import.meta.resolve('@pascal-app/plugin-landscape'),
+  )
+  const { PLANT_PRESET_BY_KEY } = await import(catalog.href)
+  const presets = Object.keys(PLANT_PRESET_BY_KEY)
+  expect(presets.length).toBeGreaterThan(0)
+  const rejected = presets.filter(
+    (preset) => !apiGraphSchema.safeParse(buildGraph({ [TREE_ID]: plant({ preset }) })).success,
+  )
+  expect(rejected).toEqual([])
+})
+
+test('exempts a plant catalogue key only where a plant stores it', () => {
+  const rejected = [
+    // Another scheme, or something other than a plain key, in the same field.
+    plant({ preset: 'javascript:alert' }),
+    plant({ preset: 'file:secret' }),
+    plant({ preset: 'http:169.254.169.254' }),
+    plant({ preset: 'claude://evil.example/x' }),
+    plant({ preset: 'fab:oak?next=1' }),
+    // The same key in another field, or in the same field of another kind.
+    plant({ thumbnail: 'claude:kaki' }),
+    plant({ config: { preset: 'claude:kaki' } }),
+    pluginTree({ preset: 'claude:kaki' }),
+  ]
+  for (const node of rejected) {
+    expect(
+      apiGraphSchema.safeParse(buildGraph({ [TREE_ID]: node })).success,
+      `expected ${JSON.stringify(node)} to be rejected`,
+    ).toBe(false)
+  }
+})
+
 // A recursive walk over untrusted JSON must not throw past `safeParse` — the
 // route would answer 500 where the contract is a 400 with issues.
 test('reports deeply nested plugin nodes as a validation issue, not a crash', () => {

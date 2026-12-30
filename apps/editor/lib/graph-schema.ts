@@ -103,20 +103,35 @@ function isNamespacedIdAt(value: string, path: readonly (string | number)[]): bo
   return IDENTIFIER_PATHS.some((pattern) => matchesPath(pattern, path))
 }
 
+/**
+ * Landscape stores the chosen catalogue plant as `<collection>:<plant>` (`claude:kaki`), a key it
+ * looks up and never loads. Exempt only as a plant's own `preset`, and only in Landscape's
+ * collections, so any other scheme there is still checked.
+ */
+const LANDSCAPE_PLANT_PRESET = /^(?:claude|fab|grass2|grassworks):[\w-]+$/
+function isPlantPresetAt(root: unknown, value: string, path: readonly (string | number)[]) {
+  return (
+    path.length === 1 &&
+    path[0] === 'preset' &&
+    (root as { type?: unknown }).type === 'landscape:plant' &&
+    LANDSCAPE_PLANT_PRESET.test(value)
+  )
+}
+
 type ScanResult = { path: (string | number)[]; reason: 'url' | 'too-complex' }
 
 /**
  * First URL-shaped string `AssetUrl` rejects, or a breach of the walk bounds.
  *
- * Namespaced kinds, attachment slot identifiers and plugin part ids (see
- * `isNamespacedIdAt`) are not asset URLs.
+ * Namespaced kinds, attachment slot identifiers, plugin part ids (see
+ * `isNamespacedIdAt`) and plant presets (see `isPlantPresetAt`) are not asset URLs.
  */
 function findRejectedUrl(root: unknown): ScanResult | null {
   let budget = MAX_SCAN_VALUES
   const walk = (value: unknown, path: (string | number)[], depth: number): ScanResult | null => {
     if (depth > MAX_SCAN_DEPTH || budget-- <= 0) return { path, reason: 'too-complex' }
     if (typeof value === 'string') {
-      if (isNamespacedIdAt(value, path)) return null
+      if (isNamespacedIdAt(value, path) || isPlantPresetAt(root, value, path)) return null
       if (isUrlShaped(value) && !AssetUrl.safeParse(value).success) return { path, reason: 'url' }
       return null
     }
