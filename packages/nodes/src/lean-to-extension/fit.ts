@@ -1,5 +1,5 @@
 import { getWallLocalFaceZ, isNativeWall, type LeanToExtensionNode } from '@pascal-app/core'
-import type { LegMove } from '@pascal-app/editor'
+import { isViewVisible, type LegMove, useEditor } from '@pascal-app/editor'
 import { resolveLeanToEdgeSnapTargets, resolveLeanToMoveProposal } from './layout'
 import { leanToManagedPreviewOverrides } from './managed-preview'
 import { moveLeanToAlongSlabEdge, resolveLeanToPlanPosition } from './placement'
@@ -14,7 +14,17 @@ export const leanToPlacement: LegMove<LeanToExtensionNode> = {
     _,
     { from, host, surface, nodes, point, contact, view, over, gridStep, free, turned, pointer },
   ) {
-    const refused = { node: from, selection: [], refused: { reason: '' } }
+    const preview = (node: LeanToExtensionNode) => () => {
+      const visible = isViewVisible(useEditor.getState(), '2d')
+      return {
+        draftNodes: [],
+        overrides: {
+          [node.id]: { ...node, visible },
+          ...(visible && Object.fromEntries(leanToManagedPreviewOverrides(from, node, nodes))),
+        },
+      }
+    }
+    const refused = { node: from, selection: [], refused: { reason: '' }, preview: preview(from) }
     const [x, , z] = point
     let node: LeanToExtensionNode
     let conflict = false
@@ -85,14 +95,7 @@ export const leanToPlacement: LegMove<LeanToExtensionNode> = {
       guides: [],
       refused: conflict ? { reason: '', alt: true } : undefined,
       selection: [],
-      preview: () => ({
-        draftNodes: [],
-        overrides: {
-          [node.id]: { ...node, ...(view === '3d' && { visible: false }) },
-          ...(view === '2d' &&
-            Object.fromEntries(leanToManagedPreviewOverrides(from, node, nodes))),
-        },
-      }),
+      preview: preview(node),
     }
   },
 }

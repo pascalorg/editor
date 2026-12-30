@@ -93,6 +93,48 @@ test('a peer removing the slab cannot drop the held item through to the floor', 
   expect(useScene.document.byKind('item')).toHaveLength(1)
 })
 
+test('a closer wall added under the pointer needs a second click', async () => {
+  const wall = (z: number) =>
+    WallNode.parse({ parentId: level.id, start: [0, z], end: [10, z], height: 3 })
+  const first = wall(0)
+  const closer = wall(0.14)
+  const at: Point = [4, 0.15]
+  await arm('window', '2d', [first])
+  await move(at)
+  expect(usePlacementPreview.getState().node?.parentId).toBe(first.id)
+  await act(async () => useScene.getState().createNode(closer, level.id))
+  await click(at)
+  expect(useScene.document.byKind('window')).toHaveLength(0)
+  expect(usePlacementPreview.getState().node?.parentId).toBe(closer.id)
+  await click(at)
+  expect(useScene.document.byKind('window')[0]?.parentId).toBe(closer.id)
+})
+
+for (const moved of [false, true])
+  test(`a slab added under an item needs confirmation only at the same point (moved ${moved})`, async () => {
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      elevation: 0.6,
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+    })
+    useEditor.getState().setSelectedItem(boxAsset)
+    await arm('item')
+    await move([3, 3])
+    await act(async () => useScene.getState().createNode(slab, level.id))
+    if (!moved) {
+      await click([3, 3])
+      expect(useScene.document.byKind('item')).toHaveLength(0)
+      expect(usePlacementPreview.getState().node?.position?.[1]).toBeCloseTo(0.6)
+    }
+    await click(moved ? [4, 4] : [3, 3])
+    expect(useScene.document.byKind('item')[0]?.position[1]).toBeCloseTo(0.6)
+  })
+
 test('a peer widening the moving opening needs a second click at the same point', async () => {
   const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [10, 0], height: 3 })
   const pane = WindowNode.parse({

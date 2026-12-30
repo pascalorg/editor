@@ -498,10 +498,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           landing,
           scope === 'building' ? levelId : next.node.parentId,
         )
-        const rigid =
-          stands &&
-          standsWhereProposed(moving) &&
-          drafts?.overrides[next.node.id]?.visible !== false
+        const visible = drafts?.overrides[next.node.id]?.visible
+        const rigid = typeof visible === 'boolean' ? visible : stands && standsWhereProposed(moving)
         const shape = next.preview && !rigid ? next.node : previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
           shown = { node: next.node, valid: next.valid, rigid, shape }
@@ -534,15 +532,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useEditor.getState().setTool(null)
       useEditor.getState().setMode('select')
     }
-    // A refresh under a stationary pointer cannot accept a peer's new geometry for the user.
-    let confirm = false
+    const pointerAt = () => {
+      const { clientX, clientY } = aimed?.hand ?? {}
+      const at = clientX == null || clientY == null ? aimed?.pointer.world : [clientX, clientY]
+      // A grip carries the same distance from wherever the node stands now.
+      return grip && at ? [...grip.origin, ...at] : at
+    }
     const update = (input: PlacementInput) => {
       if (disposed || committed) return
-      confirm =
-        (confirm || controller.changed()) &&
-        !!last &&
-        last.host?.id === input.host?.id &&
-        same(input.point, last.point)
       last = input
       if (!running?.active) running = controller.start()
       const source = input.host?.id ?? input.parentId
@@ -579,6 +576,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           : {}),
       } satisfies PlacementInput
       running.preview(at)
+      controller.changed(pointerAt())
     }
     let heard: Heard | null = null
     const hear = (native?: object): Heard => {
@@ -620,7 +618,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
       // What is shown must be true of the scene as it is now, before anything is written.
       if (aimed?.nodes !== useScene.getState().nodes) again()
-      if (lost) return
+      if (lost || controller.changed(pointerAt(), true)) return
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
       const written = commitOrSay(() => running?.commit())
       // Someone else's edit since the last preview refuses it: still in hand, with the reason.
@@ -1022,7 +1020,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const drop = () => {
       heard = null
-      confirm = false
       movement.cancel()
       running?.cancel()
       running = null
@@ -1036,21 +1033,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       sayChanged()
       return true
     }
-    const changed = () => {
-      if (!confirm && !controller.changed()) return false
-      press.answer()
-      again()
-      confirm = false
-      return true
-    }
     const gridClick = (e: GridEvent) => {
       const native = nativeOf(e)
-      if (
-        press.isAnswered() ||
-        (!lifts && (native?.ctrlKey || native?.metaKey)) ||
-        isOvertaken() ||
-        changed()
-      )
+      if (press.isAnswered() || (!lifts && (native?.ctrlKey || native?.metaKey)) || isOvertaken())
         return
       grid(e)
       if (!navigates(native)) answer()
@@ -1058,7 +1043,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const hitClick = (e: NodeEvent) => {
       const native = nativeOf(e)
       if (press.isAnswered() || (!lifts && (native?.ctrlKey || native?.metaKey))) return
-      if (isOvertaken() || changed()) return e.stopPropagation()
+      if (isOvertaken()) return e.stopPropagation()
       if ((e.node.id === node.id && last) || hit(e)) {
         answer()
         // This click came with the release: the browser's own must not land on what is behind.
@@ -1238,7 +1223,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       putDown(event)
     }
     const putDown = (event: PointerEvent) => {
-      if (isOvertaken() || changed()) return
+      if (isOvertaken()) return
       // Dragged in one movement, it can have heard of none before this.
       if (!last && !lost && grabbed && travelled(event))
         if (overPlan(event)) planMove(event)
@@ -1265,7 +1250,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       disposed = true
       for (const stop of stops.splice(0).reverse()) stop()
       heard = null
-      confirm = false
       movement.cancel()
       try {
         running?.cancel()

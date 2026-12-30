@@ -24,7 +24,7 @@ import {
 } from '@pascal-app/core'
 import useInteractionScope from '../store/use-interaction-scope'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
-import { changedFields, same } from './gesture-changes'
+import { changedFields, checkedProposal, same } from './gesture-changes'
 import { publishIntentPlanSnap } from './intent-plan-move'
 import { nodePatchesPreview } from './node-patch-preview'
 import { nodeWith, patchWith } from './node-with'
@@ -183,6 +183,7 @@ export function createPlacementFamilyGesture(args: {
   onPreview?: (proposal: PlacementProposal | null, drafts?: PlanPreview) => void
 }) {
   let proposal: PlacementProposal | null = null
+  const changed = checkedProposal()
   const stored = args.moving ? useScene.document.get(args.node.id) : undefined
   const chosen = stored ? changedFields(stored, args.node) : {}
   const current = (): AnyNode | undefined => {
@@ -571,25 +572,19 @@ export function createPlacementFamilyGesture(args: {
         },
       }
     },
-    /** Compare the last landing, before a click can pick a different host. */
-    changed() {
-      if (!proposal || !seen || !lastInput || seen === useScene.getState().nodes) return false
-      const previous = proposal
-      const before = origin
-      const at = lastInput
-      const nodes = useScene.getState().nodes
-      const from = current()
-      const host = at.host && nodes[at.host.id]
-      if (!from || (at.host && !host)) return true
-      const live = land(from, { ...at, host }, nodes, parts)
-      const key = (node: AnyNode, landing: PlacementProposal) => ({
-        valid: landing.valid,
-        writes: changedFields(node, landing.node),
-        shape: opensHost(placementNeeds(args.definition, landing.node))
-          ? ['width', 'height'].map((field) => Reflect.get(landing.node, field))
-          : landing.preview && nodeRegistry.forNode(landing.node)?.geometryKey?.(landing.node),
-      })
-      return !same(key(before, previous), key(from, live))
+    changed(at: number[] | undefined, click = false) {
+      if (!proposal) return false
+      const { node, valid, changes, preview } = proposal
+      const from = origin
+      const host = lastInput?.host?.id
+      const key = () => {
+        const writes = changedFields(from, node)
+        const shape = opensHost(placementNeeds(args.definition, node))
+          ? ['width', 'height'].map((field) => Reflect.get(node, field))
+          : preview && nodeRegistry.forNode(node)?.geometryKey?.(node)
+        return { host, valid, changes, writes, shape }
+      }
+      return changed(at, key, click)
     },
     proposal: () => proposal,
     committedId: () => committedId,

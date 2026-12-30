@@ -5,6 +5,7 @@ import {
   createSceneApi,
   DoorNode,
   emitter,
+  getEffectiveNode,
   LeanToExtensionNode,
   RoofNode,
   RoofSegmentNode,
@@ -28,6 +29,7 @@ import {
   NodeArrowHandles,
   sceneLayout,
   sfxEmitter,
+  useDrawingFamilyPreview,
   useEditor,
   useFloorplanMode,
   useInspectorExpanded,
@@ -621,6 +623,32 @@ test('a deleted wall cannot be painted by the first queued canopy preview', asyn
   expect(canopies()[0]?.parentId).toBe(level.id)
 })
 
+test('deleting a wall takes its painted drawing out of both previews', async () => {
+  const wall = wallAt()
+  const v = await open('2d', [wall])
+  await v.event('pointermove', [3, 0.05])
+  expect(usePlacementPreview.getState().node?.parentId).toBe(wall.id)
+  await act(async () => useScene.getState().deleteNode(wall.id))
+  await frame()
+  expect(usePlacementPreview.getState().node?.parentId).not.toBe(wall.id)
+  expect(useDrawingFamilyPreview.getState().preview?.nodes[0]?.parentId).not.toBe(wall.id)
+  expect(canopies()).toHaveLength(0)
+})
+
+test('a resize before the first move frame repaints the held canopy and confirms once', async () => {
+  const { v, node } = await place('2d', 'free')
+  await pickUp(node.id)
+  await v.input('pointermove', [5, 4])
+  await act(async () => useScene.getState().updateNode(node.id, { span: 7 }))
+  await frame()
+  expect(usePlacementPreview.getState().node).toMatchObject({ span: 7, position: [5, 0, 2.625] })
+  await v.click([5, 4])
+  expect(getMovingNode()?.id).toBe(node.id)
+  await v.click([5, 4])
+  expect(getMovingNode()).toBeNull()
+  expect(canopies()[0]).toMatchObject({ span: 7, position: [5, 0, 2.625] })
+})
+
 test('a refused write keeps the anchor and the proposed identity for a single retry', async () => {
   const v = await open('2d', [], true)
   await v.click([1, 1])
@@ -801,6 +829,41 @@ test('moving in plan after placing in 3D publishes the move alone', async () => 
   checkPosts(node)
   expect(useFloorplanMode.getState().notice).toBeNull()
 })
+
+for (const pane of ['plan', 'canvas'] as const)
+  test(`split move from the ${pane} shows one complete canopy in plan`, async () => {
+    const { v, node } = await place('split', 'free')
+    const svg = v.plan!.root()
+    const footprint = () =>
+      svg.querySelector(`[data-node-id="${node.id}"] polygon`)?.getAttribute('points')
+    const before = footprint()
+    expect(before).toBeTruthy()
+    if (pane === 'canvas') {
+      Object.assign(svg, {
+        getBoundingClientRect: () => ({ left: -5000, top: 0, right: -1, bottom: 1000 }),
+      })
+      await act(async () => useEditor.setState({ isFloorplanHovered: false }))
+    }
+    await pickUp(node.id)
+    await v[pane]!.event('pointermove', [5, 4])
+    await frame()
+    expect(footprint()).toBeTruthy()
+    expect(footprint()).not.toBe(before)
+    expect(svg.querySelector('[data-floorplan-placement-preview] polygon')).toBeNull()
+    expect(v.canvas!.scene().getObjectByName('placement-preview')).toBeUndefined()
+    const live = useLiveNodeOverrides.getState()
+    expect(live.get(node.id)?.position).toEqual([5, 0, 2.625])
+    for (const child of node.children) {
+      const part = nodes()[child]!
+      if (part.type === 'column') expect(live.get(child)?.position).toBeDefined()
+      if (part.type === 'roof') expect(live.get(part.children[0]!)).toBeDefined()
+    }
+    await v[pane]!.event('pointermove', [2, 2])
+    await frame()
+    expect(footprint()).toBe(before)
+    expect(svg.querySelector('[data-floorplan-placement-preview] polygon')).toBeNull()
+    expect(steps()).toBe(1)
+  })
 
 test('split move from the canvas', async () => {
   const { v, node } = await place('split', 'free')
@@ -1111,21 +1174,64 @@ for (const prior of ['no paint', 'ground'] as const)
       expect(steps()).toBe(2)
     })
 
-for (const gone of ['leave', 'mesh leave', 'delete'])
+for (const gone of ['leave', 'mesh leave', 'delete', 'delete before paint', 'delete after leave'])
   test(`3d releases a wall on ${gone}`, async () => {
     const wall = wallAt()
     const v = await open('3d', [wall])
     await v.hit(wall, [3, 0.05], 1.5, undefined, false)
-    await frame()
+    if (gone !== 'delete before paint') await frame()
     await act(async () => {
-      if (gone === 'leave') emitter.emit('grid:leave')
-      else if (gone === 'mesh leave') emitter.emit('node:leave', { node: wall } as never)
-      else useScene.getState().deleteNode(wall.id)
+      if (gone === 'leave' || gone === 'delete after leave') emitter.emit('grid:leave')
+      if (gone === 'mesh leave') emitter.emit('node:leave', { node: wall } as never)
+      if (gone.startsWith('delete')) useScene.getState().deleteNode(wall.id)
     })
     await frame()
-    for (const type of ['pointerdown', 'pointerup', 'click']) await v.input(type, [4, 5])
+    const deleted = gone.startsWith('delete')
+    const at: Point = deleted ? [3, 0.05] : [4, 5]
+    for (const type of ['pointerdown', 'pointerup', 'click']) await v.input(type, at)
+    if (deleted) {
+      expect(canopies()).toHaveLength(0)
+      await frame()
+      expect(usePlacementPreview.getState().node?.parentId).toBe(level.id)
+      await v.click(at)
+    }
     expect(canopies()[0]).toMatchObject({ parentId: level.id, hostKind: 'freestanding' })
   })
+
+test('a click at a new screen point after the wall changes places there immediately', async () => {
+  const wall = wallAt()
+  const v = await open('3d', [wall])
+  await v.hit(wall, [3, 0.05], 1.5, undefined, false, v.canvas!.screen([3, 0.05]))
+  await act(async () => useScene.getState().updateNode(wall.id, { end: [9, 0] }))
+  for (const type of ['pointerdown', 'pointerup', 'click']) await v.input(type, [4, 5])
+  expect(canopies()[0]).toMatchObject({ parentId: level.id, position: [4, 0, 3.625] })
+})
+
+for (const leave of ['grid:leave', 'node:leave'] as const)
+  test(`Escape still clears the 3D drawing selection after ${leave}`, async () => {
+    const wall = wallAt()
+    const v = await open('3d', [wall])
+    await act(async () => useViewer.getState().setSelection({ selectedIds: [wall.id] }))
+    await v.hit(wall, [3, 0.05], 1.5, undefined, false)
+    await act(async () => emitter.emit(leave, { node: wall } as never))
+    expect(selection()).toEqual([wall.id])
+    await v.key('Escape')
+    expect(selection()).toEqual([])
+    expect(useEditor.getState().tool).toBeNull()
+  })
+
+test('a refused canvas move keeps the whole canopy on its wall', async () => {
+  const { v, node, wall } = await place('3d', 'wall')
+  await pickUp(node.id)
+  await v.event('pointermove', [5, 4])
+  expect(usePlacementPreview.getState().valid).toBe(false)
+  expect(getEffectiveNode(node)).toMatchObject({ parentId: wall.id, position: node.position })
+  await v.click([5, 4])
+  expect(getMovingNode()?.id).toBe(node.id)
+  expect(graph()).toBe(placements.wall)
+  await v.hit(wall, [4, 0.05])
+  expect(graph()).toBe(moves.wall)
+})
 
 async function wallMove(withNeighbor = false) {
   const wall = wallAt(0, 0, 12)

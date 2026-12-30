@@ -25,6 +25,7 @@ import { portReach } from './dragged-port'
 import { type OutlineSource, pickDrawingOutline, rectangleRing } from './drawing-outline'
 import type { DrawingEdit, LegInput, LegNext, LegRecipe, LegSample } from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
+import { checkedProposal } from './gesture-changes'
 import { nodeWith } from './node-with'
 import type { PlacePointer } from './placement-scene'
 import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
@@ -41,6 +42,7 @@ export type DrawingInput = {
   point: DrawingPoint
   sample?: LegSample
   modifiers?: LegInput<unknown>['modifiers']
+  screen?: [number, number]
   screenY?: number
   gridStep: number
   angleSnap: boolean
@@ -162,8 +164,7 @@ export function createDrawingFamilyController(
   const meets = (point: DrawingPoint, corner: DrawingPoint, next = input) =>
     distance(point, corner) < (typed(next) || points.includes(point) ? SAME : least)
   const draft = legDraft()
-  let seen: ReturnType<typeof useScene.getState>['nodes'] | undefined
-  let checkedLeg: ReturnType<LegRecipe<unknown>['plan']> | undefined
+  let changed = checkedProposal()
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
@@ -173,7 +174,7 @@ export function createDrawingFamilyController(
   let supportElevation: number | null = null
   let storeyElevation: number | null = null
   let base: DrawnRunBase | null = null
-  let running: RunningGesture<DrawingInput> | null = null
+  let running: RunningGesture<DrawingInput | null> | null = null
   let preview: DrawingPreview | null = null
   let pending: PlacementEditPlan[] = []
   const identities: string[] = args.node ? [args.node.id] : []
@@ -190,7 +191,6 @@ export function createDrawingFamilyController(
   const most = curve ? Number.POSITIVE_INFINITY : 64
   const picks = !!outline && outline.source !== 'rectangle'
   let closed = false
-  let away = false
   let drawn: DrawnOutline | null = null
   /** The outline the cursor would commit: the rectangle to it, or the boundary under it. */
   const readOutline = (): { ring: DrawingPoint[]; targetIds?: string[]; reason?: string } => {
@@ -221,8 +221,7 @@ export function createDrawingFamilyController(
   let writing: DrawingEdit | undefined
   const reset = () => {
     if (leg) {
-      seen = undefined
-      checkedLeg = undefined
+      changed = checkedProposal()
       draft.next = null
       draft.ids.clear()
       input = null
@@ -498,10 +497,21 @@ export function createDrawingFamilyController(
       id: draft.id,
     })
   }
+  const checkLeg = (next: DrawingInput, reply?: ReturnType<typeof ask>) => {
+    const { nodes } = useScene.getState()
+    const key = () => {
+      const answer = reply ?? ask(next, 'replan', nodes)
+      if (!answer.accepted) return false
+      const { edit } = answer
+      return [answer.next, edit && editKey({ changes: placementEditChanges(edit) }, nodes)]
+    }
+    return changed(next.screen, key, !reply)
+  }
+  let target: string | null | undefined
   const showLeg = (next: DrawingInput) => {
-    seen = useScene.getState().nodes
-    const reply = ask(next, 'hover', seen)
-    checkedLeg = reply
+    const reply = ask(next, 'hover')
+    target = reply.accepted ? reply.edit?.node?.parentId : null
+    checkLeg(next, reply)
     cursor = (reply.accepted && reply.next?.start.point) || next.point
     const checked: DrawingPreview = {
       points: [...points],
@@ -526,10 +536,10 @@ export function createDrawingFamilyController(
     const picture = reply.preview
     return picture ? () => draw(picture()) : draw(reply.accepted ? reply.edit : undefined)
   }
-  const edit: PreviewGesture<DrawingInput> = {
+  const edit: PreviewGesture<DrawingInput | null> = {
     begin() {},
     preview(next) {
-      if (away) return {}
+      if (!next) return {}
       input = next
       if (leg) return showLeg(next)
       cursor = snap(next)
@@ -562,9 +572,7 @@ export function createDrawingFamilyController(
         kind: 'family-draw',
         keepSelection: true,
         hovering: () => !!leg || (points.length === 0 && committed.length === 0),
-        ...(leg && {
-          refresh: () => {},
-        }),
+        refresh: leg && refresh,
       })
     return running
   }
@@ -583,22 +591,18 @@ export function createDrawingFamilyController(
     )
       triggerSFX('sfx:grid-snap')
   }
+  const refresh = () => {
+    if (!input) return
+    if (!target || useScene.document.get(target)) return move(input)
+    preview = null
+    args.onPreview(null)
+  }
   const accept = (next: DrawingInput, action: 'click' | 'finish') => {
     if (writing || useScene.getState().readOnly) return []
     const { placed } = leg!
-    const { nodes } = useScene.getState()
-    // Compare the checked proposal before picking the click. Replanning never builds the picture.
-    if (input && seen && checkedLeg && seen !== nodes) {
-      const key = (answer: ReturnType<typeof ask>, scene: typeof nodes) =>
-        answer.accepted &&
-        JSON.stringify([
-          answer.next,
-          answer.edit && editKey({ changes: placementEditChanges(answer.edit) }, scene),
-        ])
-      if (key(checkedLeg, seen) !== key(ask(input, 'replan'), nodes)) {
-        move(next)
-        return []
-      }
+    if (checkLeg(next)) {
+      move(next)
+      return []
     }
     const reply = ask(next, action)
     if (!reply.accepted) {
@@ -621,6 +625,7 @@ export function createDrawingFamilyController(
     } else if (!draft.next && reply.next) triggerSFX('sfx:structure-build-start')
     draft.next = reply.next
     points = [...(reply.next?.points ?? [])]
+    changed = checkedProposal()
     if (!reply.leave) move(next)
     if (reply.edit || reply.leave) placed(reply.edit?.selection ?? [], !!reply.leave)
     return []
@@ -668,18 +673,9 @@ export function createDrawingFamilyController(
     leave() {
       if (!cursor && !input) return
       // The clicked points stay; what the pointer was showing goes, on other nodes too.
-      if (input && running?.active) {
-        away = true
-        try {
-          running.preview(input)
-        } finally {
-          away = false
-        }
-      }
+      running?.preview(null)
       cursor = null
       input = null
-      seen = undefined
-      checkedLeg = undefined
       preview = preview
         ? {
             ...preview,
@@ -757,9 +753,7 @@ export function createDrawingFamilyController(
     },
     finish,
     /** Plans the same point again after something besides the pointer changed. */
-    refresh() {
-      if (input) move(input)
-    },
+    refresh,
     /** Draws with other values from here on; the corners placed so far stay. */
     reseed(node: AnyNode) {
       seed = node as typeof seed

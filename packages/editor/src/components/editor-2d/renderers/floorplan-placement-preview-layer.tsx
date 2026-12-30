@@ -13,13 +13,16 @@ import {
   opensHost,
   placementNeeds,
   resolveBuildingForLevel,
+  useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionRenderer, FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { memo, useMemo } from 'react'
 import { DRAWING_OUTLINE_EXTENSION_KEY } from '../../../lib/drawing-outline'
+import { same } from '../../../lib/gesture-changes'
 import useEditor from '../../../store/use-editor'
+import { useMovingNode } from '../../../store/use-interaction-scope'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
 import { PlanSaidLabel } from '../../editor/said-label'
@@ -191,6 +194,10 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   const reason = usePlacementPreview((s) => s.reason)
   const reasonAt = usePlacementPreview((s) => s.reasonAt)
   const node = usePlacementPreview((s) => s.node)
+  const visible = useDrawnOverrides((s) => node && s.overrides.get(node.id)?.visible)
+  const moving = useMovingNode()
+  const carried =
+    node && (visible ?? (moving?.id === node.id && same(node, useScene.document.get(node.id))))
   const parentNode = usePlacementPreview((s) => s.parentNode)
   const contextNodes = usePlacementPreview((s) => s.contextNodes)
   const dimensions = usePlacementPreview((s) => s.dimensions)
@@ -214,7 +221,7 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
         data-invalid={!valid || undefined}
         style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
       >
-        {node && (
+        {node && !carried && (
           <FloorplanNodePreview
             contextNodes={contextNodes}
             node={node}

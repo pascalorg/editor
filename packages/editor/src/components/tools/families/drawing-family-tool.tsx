@@ -358,6 +358,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     let last: DrawingInput | null = null
+    let lastView: '2d' | '3d' | undefined
     const below = !holeId && drawingOutlineReachesBelow(tool!)
     const joins = !holeId && drawingOutlineJoins(tool!)
     /** A line of the storey: its points catch as its kind says, and it stands on what it starts on. */
@@ -626,6 +627,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (hit) mesh = native
         else if (!clicked && native && mesh === native) return null
         const view = getGridEventScreenProjection(event) ? '2d' : '3d'
+        lastView = view
         const over = hit?.node.id ?? event.surfaceHit?.hostId
         const world = hit
           ? authoredPlacementPoint(event.position, over, nodes)
@@ -641,6 +643,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           gridStep: step,
           angleSnap: false,
           sample: { point, raw, view, host },
+          screen: native?.clientX == null ? undefined : [native.clientX, native.clientY],
           ...typedLeg(),
           modifiers: {
             altKey: !!native?.altKey,
@@ -755,10 +758,10 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         !('node' in event) &&
         last?.sample?.host &&
         useScene.document.get(last.sample.host.id) &&
-        last.sample.view === clicked?.sample?.view
+        last.sample.view === clicked?.sample?.view &&
+        (!last.screen || (last.screen[0] === native?.clientX && last.screen[1] === native?.clientY))
           ? last
           : null
-      if (last?.sample?.host && !useScene.document.get(last.sample.host.id)) controller.leave()
       const input = drawingTarget(visible, clicked)
       if (!input) return
       last = input
@@ -813,7 +816,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       markToolCancelConsumed()
       if (!drop()) {
         finishTool()
-        if (last?.sample?.view === '3d') useViewer.getState().setSelection({ selectedIds: [] })
+        if (lastView === '3d') useViewer.getState().setSelection({ selectedIds: [] })
       }
     }
     const toolCancel = (event?: { history: true }) => {

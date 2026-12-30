@@ -74,7 +74,7 @@ export function runGesture<I>(
   let due = false
   let refreshing = false
 
-  const isWithdrawn = () => handle.active && published && !document.transient.read(owner)
+  const isWithdrawn = () => handle.active && (due || (published && !document.transient.read(owner)))
   /** Whether a hand that came later shows one of the same nodes. */
   const isOvertaken = () => {
     const ids = Object.keys({ ...shown.overrides, ...shown.transforms })
@@ -130,9 +130,8 @@ export function runGesture<I>(
     }
   }
   const refresh = () => {
-    const was = due
+    if (!due || !last || !handle.active) return
     due = false
-    if (!was || !last || !isWithdrawn()) return
     refreshing = true
     try {
       if (options.refresh) options.refresh()
@@ -166,8 +165,8 @@ export function runGesture<I>(
   stopListening = document.subscribe(() => {
     // A picture belongs to the revision it was checked on. Keep the controller's proposal
     // for the acceptance check, even if there was no published transient to withdraw.
-    if (picture) discard()
-    if (due || !isWithdrawn()) return
+    if (due || !(picture || isWithdrawn())) return
+    discard()
     // Many edits at once are planned from together.
     due = true
     queueMicrotask(refresh)
