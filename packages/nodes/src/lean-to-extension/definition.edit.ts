@@ -7,6 +7,7 @@ import {
   keyLabel,
   type RoofSegmentNode,
   type SceneApi,
+  type ToolHint,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
@@ -16,7 +17,9 @@ import {
   DRAWING_OUTLINE_EXTENSION_KEY,
   type DrawingLegExtension,
   type DrawingOutlineExtension,
+  getMovingNode,
   publishResolvedElevationGuide,
+  useInteractionScope,
 } from '@pascal-app/editor'
 import { drawLeanTo } from './draw-recipe'
 import { leanToPlacement } from './fit'
@@ -443,6 +446,16 @@ leanToExtensionHandles.push(spanHandle('right'), spanHandle('left'))
 leanToExtensionHandles.push(circularRadiusHandle('right'), circularRadiusHandle('left'))
 
 import type { NodeEditContribution } from '../definition-contributions'
+
+/** Shown while the canopy in hand hangs from one of these: elsewhere its key does nothing. */
+const whenHeldBy = (...kinds: LeanToExtensionNode['hostKind'][]): ToolHint['visible'] => ({
+  subscribe: (onChange) => useInteractionScope.subscribe(onChange),
+  value: () => {
+    const node = getMovingNode()
+    return node?.type === 'lean-to-extension' && kinds.includes(node.hostKind)
+  },
+})
+
 export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanToExtensionNode> = {
   snapProfile: 'structural',
   extensions: {
@@ -482,4 +495,16 @@ export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanTo
     { key: keyLabel('form'), label: 'Cycle mono / gable / butterfly' },
     { key: 'Esc', label: 'End run / cancel' },
   ],
+  // What `leanToPlacement` answers to: along a slab's edge there is no snap to let go of.
+  affordanceHints: {
+    move: [
+      { key: 'Alt', label: 'Free place', visible: whenHeldBy('freestanding', 'wall') },
+      {
+        key: keyLabel('turn', 'turnBack'),
+        label: 'Rotate',
+        visible: whenHeldBy('freestanding'),
+      },
+      { key: 'Esc', label: 'Cancel' },
+    ],
+  },
 }

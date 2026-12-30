@@ -8321,6 +8321,7 @@ msgid "editor.toolHint.forcePlace.1hq1nr"
 msgstr "Force place"
 
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "Free place"
 

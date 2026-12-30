@@ -645,6 +645,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.toolHint.fixed.pkncex", message: "Fixed" },
   /* i18n */ { id: "editor.toolHint.folding.eo4uty", message: "Folding" },
   /* i18n */ { id: "editor.toolHint.forcePlace.1hq1nr", message: "Force place" },
+  /* i18n */ { id: "editor.toolHint.freePlace.1s1uusw", message: "Free place" },
   /* i18n */ { id: "editor.toolHint.freePlacement.1nztdac", message: "Free placement" },
   /* i18n */ { id: "editor.toolHint.french.ylzq91", message: "French" },
   /* i18n */ { id: "editor.toolHint.glass.163tc5n", message: "Glass" },

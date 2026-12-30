@@ -20717,6 +20717,7 @@ msgstr "强制放置"
 # AI-Model: claude-opus-5-6
 # English: "Free place"
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "自由放置"
