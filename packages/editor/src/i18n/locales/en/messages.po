@@ -790,17 +790,17 @@ msgstr "Delete"
 msgid "editor.actionMenu.controlModes.select"
 msgstr "Select"
 
-#: packages/editor/src/components/ui/action-menu/follow-pascal-pill.tsx
+#: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 msgid "editor.actionMenu.followPascalPill.resumeFollowing"
 msgstr "Resume following"
 
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 msgid "editor.actionMenu.followPascalToggle.off"
-msgstr "Follow Pascal: Off"
+msgstr "Follow the build: Off"
 
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 msgid "editor.actionMenu.followPascalToggle.on"
-msgstr "Follow Pascal: On"
+msgstr "Follow the build: On"
 
 #: packages/editor/src/components/ui/action-menu/furnish-tools.tsx
 msgid "editor.actionMenu.furnishTools.appliance"
