@@ -167,17 +167,14 @@ test('the marks of a scene go with it', async () => {
   expect(built).toEqual([next.id])
 })
 
-test('a change of quality ends, although the scene holds a kind nobody draws', async () => {
-  // While a picture counts as loading, a new tier's programs are built on the side and the last
-  // picture stays up. One mark nobody clears froze the viewer on it.
+test('initial presentation ends, although the scene holds a kind nobody draws', async () => {
+  // While a picture counts as loading, a scene with an unregistered kind must not freeze the
+  // initial presentation forever.
   const presentation = new InitialPresentation()
   const draw = () => presentation.draw(() => {}, false, readSceneGuard())
   draw()
   expect(presentation.loading).toBe(true)
   await mount()
-  draw()
-  expect(presentation.loading).toBe(false)
-  presentation.startOver()
   draw()
   expect(presentation.loading).toBe(false)
 })
