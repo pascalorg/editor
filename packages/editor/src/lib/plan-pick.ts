@@ -11,6 +11,7 @@ import {
 import { queryPlanWallSnap } from './surface-plan-snap'
 
 type Nodes = Record<AnyNodeId, AnyNode>
+type PlanPointer = Pick<MouseEvent, 'clientX' | 'clientY' | 'target' | 'altKey'>
 type PlanPoint = { x: number; z: number }
 type ProjectedSnapPoint = PlanPoint & { nodeId: string }
 type ProjectedSnapSegment = {
@@ -267,11 +268,11 @@ function screenDistanceToPlanPoint(
   return screen ? Math.hypot(clientX - screen.x, clientY - screen.y) : Number.POSITIVE_INFINITY
 }
 
-function registryTargetNodeId(target: EventTarget | null): string | null {
+function registryTargetNodeId(target: EventTarget | null, nodes: Nodes): string | null {
   if (!(target instanceof Element)) return null
-  return (
-    target.closest<SVGGElement>('.floorplan-registry-entry[data-node-id]')?.dataset.nodeId ?? null
-  )
+  const id = target.closest<SVGGElement>('.floorplan-registry-entry[data-node-id]')?.dataset.nodeId
+  const node = id && nodes[id as AnyNodeId]
+  return node && node.visible !== false ? node.id : null
 }
 
 export function closestPlanVertexIndex(
@@ -288,7 +289,7 @@ export function closestPlanVertexIndex(
 
 function snapPlanPoint(
   group: SVGGElement,
-  event: MouseEvent,
+  event: PlanPointer,
   raw: MeasurementPoint,
   anchors: readonly MeasurementPoint[],
   proximityAnchors: readonly MeasurementPoint[],
@@ -365,7 +366,7 @@ export function createPlanPicker(
   let geometry: ReturnType<typeof projectedGeometry> | undefined
   let sampledAt = Number.NEGATIVE_INFINITY
   return (
-    event: MouseEvent,
+    event: PlanPointer,
     nodes: Nodes,
     anchors: readonly MeasurementPoint[] = [],
     locked: MeasurementAxisGuide | null = null,
@@ -395,7 +396,7 @@ export function createPlanPicker(
     const surface = queryPlanWallSnap({ rawPoint: raw, fallbackPoint, levelId, magnetic, nodes })
     const targetNodeId =
       surface.wallIds[0] ??
-      (geometry ? (projected?.nodeId ?? null) : registryTargetNodeId(event.target))
+      (geometry ? (projected?.nodeId ?? null) : registryTargetNodeId(event.target, nodes))
     const point: MeasurementPoint = [surface.point[0], 0, surface.point[1]]
     let resolved: { point: MeasurementPoint; guide: MeasurementAxisGuide | null } = {
       point,

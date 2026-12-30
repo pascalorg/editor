@@ -17,6 +17,7 @@ import {
 import { useSitePlanAvailable } from '../../lib/floorplan/site-plan/drawing-type-switch'
 import { movesAsDrawing } from '../../lib/gizmo-handles'
 import { selectPlacedNode } from '../../lib/level-selection'
+import { pickExtension } from '../../lib/pick-sequence'
 import useDrawingView from '../../store/use-drawing-view'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
@@ -31,6 +32,7 @@ import {
   DrawingFamilyTool,
   useDrawingFamilyReady,
 } from '../tools/families/drawing-family-tool'
+import { PlanPick } from '../tools/families/pick-tool'
 import { PlanStroke } from '../tools/families/stroke-tool'
 
 type Loader = () => Promise<{ default: ComponentType<FloorplanToolContext> }>
@@ -52,7 +54,7 @@ function registeredFloorplanTool(
   if (!tool) return null
   const extension = getFloorplanNodeExtension(nodeRegistry.get(tool))
   if (!isFloorplanToolAvailableInMode(extension?.availableModes, mode)) return null
-  return lazyTool(extension?.tool)
+  return pickExtension(tool) ? PlanPick : lazyTool(extension?.tool)
 }
 
 /** The plan sibling of `def.affordanceTools[reshape]`: a kind's layer for its own reshape. */

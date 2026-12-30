@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type MeasurementPoint, WallNode } from '@pascal-app/core'
+import { consumesPickPointer as shouldConsumeConstructionDimensionPointerEvent } from '@pascal-app/editor'
 import {
   buildConstructionDimensionPreviewGeometries,
   buildCurvedWallConstructionDimensionDraft,
@@ -7,8 +8,7 @@ import {
   normalizeConstructionDimensionChainMode,
   normalizeConstructionDimensionMode,
   resolveConstructionDimensionDraftDirection,
-  shouldConsumeConstructionDimensionPointerEvent,
-} from './floorplan-tool'
+} from './recipe'
 
 describe('continuous construction-dimension drafting', () => {
   test('derives a stable baseline direction from the first witness pair', () => {

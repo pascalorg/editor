@@ -1,6 +1,10 @@
 import { measurementAnchorReferenceNodeIds } from '@pascal-app/core'
 
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
+import {
+  DRAWING_PICK_EXTENSION_KEY,
+  type DrawingPickExtension,
+  type FloorplanNodeExtension,
+} from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { resolveConstructionDimensionForDrawing } from './drawing-coordination'
 import {
@@ -8,14 +12,19 @@ import {
   moveConstructionDimensionWitnessAffordance,
 } from './floorplan-affordances'
 import { constructionDimensionParametrics } from './parametrics'
+import { DimensionPreview } from './preview'
+import { dimensionRecipe, type Stage } from './recipe'
 import type { ConstructionDimensionNode } from './schema'
 
 export const constructionDimensionEditContribution: NodeEditContribution<
   typeof ConstructionDimensionNode
 > = {
   extensions: {
+    [DRAWING_PICK_EXTENSION_KEY]: {
+      recipe: dimensionRecipe,
+      Preview: DimensionPreview,
+    } satisfies DrawingPickExtension<Stage>,
     'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
       availableModes: ['expert'],
       resolveForDrawing: resolveConstructionDimensionForDrawing,
     } satisfies FloorplanNodeExtension<ConstructionDimensionNode>,

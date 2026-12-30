@@ -315,6 +315,7 @@ export type {
 export { StairEditSystem } from './components/systems/stair/stair-edit-system'
 export { DrawingFamilyMoveTool } from './components/tools/families/drawing-family-move-tool'
 export { DrawingFamilyTool } from './components/tools/families/drawing-family-tool'
+export { consumesPickPointer } from './components/tools/families/pick-tool'
 export { default as PlacementFamilyTool } from './components/tools/families/placement-family-tool'
 export { MoveTool } from './components/tools/item/move-tool'
 // Placement-math helpers — shared by kind-owned placement tools in
@@ -917,6 +918,12 @@ export {
   type PathPointHandlesOptions,
   pathPointHandles,
 } from './lib/path-point-handles'
+export {
+  DRAWING_PICK_EXTENSION_KEY,
+  type DrawingPickExtension,
+  type PickFrame,
+  type PickRecipe,
+} from './lib/pick-sequence'
 export { consumePlacementDragRelease, onPlacementDragEnd } from './lib/placement-drag-release'
 export { createPlacementFamilyGesture } from './lib/placement-family'
 export { type PlacementInput, placeNode } from './lib/placement-land'

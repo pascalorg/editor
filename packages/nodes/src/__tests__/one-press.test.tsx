@@ -695,6 +695,7 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/lib/swallow-click.ts': [1, 0, 'the click after a release'],
   'editor/src/components/tools/families/drawing-family-tool.tsx': [1, 0, 'a corner a click'],
   'editor/src/components/tools/families/drawing-family-move-tool.tsx': [2, 0, 'click by click'],
+  'editor/src/components/tools/families/pick-tool.tsx': [1, 0, 'a point a click'],
   'editor/src/components/tools/families/placement-family-tool.tsx': [4, 0, 'click by click'],
   'editor/src/components/editor-2d/floorplan-registry-move-overlay.tsx': [5, 0, 'click by click'],
   'editor/src/components/editor-2d/renderers/floorplan-registry-layer.tsx': [2, 0, 'a click'],
@@ -704,7 +705,6 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'nodes/src/block/selection.tsx': [1, 0, 'where a cut would go'],
   'nodes/src/measurement/smart-tool.tsx': [1, 0, 'what it is over'],
   'nodes/src/measurement/tool.tsx': [1, 0, 'a point a click'],
-  'nodes/src/construction-dimension/floorplan-tool.tsx': [1, 0, 'a point a click'],
   // Marquees and brushes: they mark and paint, and carry nothing.
   'editor/src/components/tools/select/box-select-tool.tsx': [3, 1, 'a marquee'],
   'editor/src/components/tools/select/box-select-state.ts': [2, 0, 'a marquee'],

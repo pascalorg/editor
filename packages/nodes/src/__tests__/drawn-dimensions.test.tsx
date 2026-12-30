@@ -402,7 +402,7 @@ for (const change of ['delete', 'resize', 'undo'])
   test(
     change === 'undo'
       ? 'undo between picks keeps the first witness'
-      : `fault: peer ${change} leaves the green reticle on the old point until click`,
+      : `peer ${change} refreshes the reticle before the next click`,
     async () => {
       await open({ entries: [wall] })
       if (change === 'undo')
@@ -420,12 +420,19 @@ for (const change of ['delete', 'resize', 'undo'])
             Object.assign(s.nodes[level.id]!, { children: [] })
           }
         })
-      expect(cursor()).toBe('4')
+      if (change === 'delete') {
+        expect(cursor()).toBeUndefined()
+        expect(svg().querySelector('circle[stroke="#06b6d4"]')?.getAttribute('cx')).toBe('4')
+      } else {
+        expect(cursor()).toBe('4')
+        if (change === 'resize')
+          expect(svg().querySelector('circle[stroke="#22c55e"]')?.getAttribute('cy')).toBe('0.1')
+      }
       await view.pressHere([4, 0])
       await click([1, 2])
       placed(
         [
-          start,
+          change === 'delete' ? [0, 0, 0] : start,
           change === 'delete'
             ? [4, 0, 0]
             : change === 'resize'
@@ -525,7 +532,7 @@ for (const scale of [50, 100, 200])
     await view.click([0, 0], { clientX: scale, clientY: 2 * scale })
     placed([start, end], [1, 2])
   })
-test('fault: after Escape at the baseline, a replacement click adds a third witness and Enter cannot finish', async () => {
+test('after Escape at the baseline, the next click replaces the last witness', async () => {
   await open()
   await click([0, 0])
   await click([4, 0])
@@ -533,12 +540,7 @@ test('fault: after Escape at the baseline, a replacement click adds a third witn
   await click([3, 0])
   await view.key('Enter')
   await click([1, 2])
-  expect(saved()).toEqual([])
-  expect(svg().querySelectorAll('circle[fill="#06b6d4"]')).toHaveLength(4)
-  for (let i = 0; i < 3; i++) await view.key('Backspace')
-  await click([4, 0])
-  await click([1, 2])
-  placed(pair, [1, 2])
+  placed([pair[0], [3, 0, 0]], [1, 2])
 })
 test('a diagonal and a free baseline retain their direction and signed displacement', async () => {
   await open()

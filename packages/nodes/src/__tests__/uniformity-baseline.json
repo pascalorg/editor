@@ -1,16 +1,9 @@
 {
-  "placementTool": ["cabinet", "construction-dimension", "measurement"],
+  "placementTool": ["cabinet", "measurement"],
   "customInspector": ["procedural-item", "robot", "site"],
   "trailingSection": ["block", "dormer", "duct-segment", "pipe-segment", "zone"],
   "handleKinds": ["action", "angle", "extent", "point"],
-  "ownInputHandling": [
-    "block",
-    "cabinet",
-    "cabinet-module",
-    "construction-dimension",
-    "measurement",
-    "wall"
-  ],
+  "ownInputHandling": ["block", "cabinet", "cabinet-module", "measurement", "wall"],
   "inputSitesByFile": {
     "editor/src/components/editor-2d/floorplan-group-action-menu.tsx": 2,
     "editor/src/components/editor-2d/floorplan-group-move.tsx": 4,
@@ -62,6 +55,7 @@
     "editor/src/components/point-ask/pins.tsx": 19,
     "editor/src/components/tools/families/drawing-family-move-tool.tsx": 6,
     "editor/src/components/tools/families/drawing-family-tool.tsx": 11,
+    "editor/src/components/tools/families/pick-tool.tsx": 6,
     "editor/src/components/tools/families/placement-family-tool.tsx": 7,
     "editor/src/components/tools/paint-region/wall-paint-region-tool.tsx": 6,
     "editor/src/components/tools/registry/move-registry-node-tool.tsx": 5,
@@ -128,7 +122,6 @@
     "nodes/src/block/selection.tsx": 40,
     "nodes/src/block/slots-section.tsx": 1,
     "nodes/src/cabinet/tool.tsx": 4,
-    "nodes/src/construction-dimension/floorplan-tool.tsx": 6,
     "nodes/src/measurement/selection.tsx": 4,
     "nodes/src/measurement/smart-tool.tsx": 3,
     "nodes/src/measurement/tool.tsx": 8,
