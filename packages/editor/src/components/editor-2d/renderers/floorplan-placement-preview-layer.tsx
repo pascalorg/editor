@@ -18,7 +18,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionRenderer, FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { memo, useMemo } from 'react'
-import { DRAWING_OUTLINE_EXTENSION_KEY, outlineExtension } from '../../../lib/drawing-outline'
+import { DRAWING_OUTLINE_EXTENSION_KEY } from '../../../lib/drawing-outline'
 import useEditor from '../../../store/use-editor'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
@@ -114,9 +114,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       parent: resolvedParent,
       levelData,
       sceneNodes: contextNodes,
-      extensions: outlineExtension(node.type)?.recipe
-        ? { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused } }
-        : undefined,
+      extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused } },
       viewState: renderContext
         ? {
             selected,
@@ -205,10 +203,6 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   const unitsPerPixel = useFloorplanRender()?.unitsPerPixel ?? 1
   const tool = useEditor((s) => s.tool)
   const drawnFrom = useDrawnFrom(node, tool)
-  const drawing = !!tool && !!outlineExtension(tool)?.recipe
-  // Moving a stored assembly already previews its parts through the scene overrides.
-  const carried =
-    node && !drawing && outlineExtension(node.type)?.recipe && useScene.document.get(node.id)
   const turned = ((drawnFrom?.rotate ?? 0) * 180) / Math.PI
   // A drawing whose sides the drawing layer draws itself has no ghost, only what is read off it.
   if (!node && !dimensions.length && !typingProjectedPosition && !reason) return null
@@ -218,13 +212,10 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
       <g
         data-floorplan-placement-preview
         data-invalid={!valid || undefined}
-        style={
-          valid || drawing ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }
-        }
+        style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
       >
-        {node && !carried && (
+        {node && (
           <FloorplanNodePreview
-            opacity={drawing ? 1 : undefined}
             contextNodes={contextNodes}
             node={node}
             parentNode={parentNode}

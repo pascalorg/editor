@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { DRAWING_OUTLINE_EXTENSION_KEY, type DrawingOutlineExtension } from '@pascal-app/editor'
+import {
+  DRAWING_LEG_EXTENSION_KEY,
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingLegExtension,
+  type DrawingOutlineExtension,
+} from '@pascal-app/editor'
 import { builtinPlugin } from '../index'
 import { placementContractCounts } from './placement-contract-counts'
 import { computeUniformity } from './uniformity-counts'
@@ -25,16 +30,30 @@ test('drawing outlines are plain data over six outlines and six fields', () => {
     const outlines = definition.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY]
     return outlines ? [[definition.kind, outlines as DrawingOutlineExtension] as const] : []
   })
-  const recipes = declared.filter(([, extension]) => extension.recipe)
+  const recipes = builtinPlugin.nodes.flatMap(({ kind, extensions }) => {
+    const leg = extensions?.[DRAWING_LEG_EXTENSION_KEY] as DrawingLegExtension | undefined
+    return leg ? [[kind, leg] as const] : []
+  })
   expect(recipes.map(([kind]) => kind)).toEqual(['lean-to-extension'])
-  for (const [, extension] of recipes) {
-    expect(typeof extension.recipe).toBe('function')
-    expect(Object.keys(extension).sort()).toEqual(['continues', 'outlines', 'recipe'])
-    expect(extension.outlines).toEqual([])
-    expect(extension.continues).toBe('canopy')
+  for (const [, leg] of recipes) {
+    expect(Object.keys(leg).sort()).toEqual(['move', 'recipe'])
+    expect(typeof leg.recipe.plan).toBe('function')
+    expect(leg.recipe.takesLength).toBe(false)
+    expect(typeof leg.move.fit).toBe('function')
   }
-  const outlines = declared.filter(([, extension]) => !extension.recipe)
-  expect(outlines.map(([kind]) => kind).sort()).toEqual(['fence', 'roof', 'slab', 'wall'])
+  const outlines = declared
+  expect(outlines.map(([kind]) => kind).sort()).toEqual([
+    'fence',
+    'lean-to-extension',
+    'roof',
+    'slab',
+    'wall',
+  ])
+  expect(outlines.find(([kind]) => kind === 'lean-to-extension')?.[1]).toEqual({
+    outlines: [],
+    turns: true,
+    continues: 'canopy',
+  })
   for (const [, extension] of outlines) {
     expect(JSON.parse(JSON.stringify(extension))).toEqual(extension)
     expect(['below', 'continues', 'joins', 'outlines', 'tab', 'turns']).toEqual(

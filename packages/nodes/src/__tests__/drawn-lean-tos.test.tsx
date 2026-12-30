@@ -4,8 +4,8 @@ import {
   type AnyNodeId,
   createSceneApi,
   DoorNode,
+  emitter,
   LeanToExtensionNode,
-  nodeRegistry,
   RoofNode,
   RoofSegmentNode,
   type SceneCommit,
@@ -27,7 +27,7 @@ import {
   Inspector,
   NodeArrowHandles,
   sceneLayout,
-  ToolManager,
+  sfxEmitter,
   useEditor,
   useFloorplanMode,
   useInspectorExpanded,
@@ -37,6 +37,9 @@ import { useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { createRoot } from 'react-dom/client'
 import { Group, Vector3 } from 'three'
+import * as parts from '../lean-to-extension/assembly'
+import { createLeanToAssembly } from '../lean-to-extension/assembly'
+import * as managed from '../lean-to-extension/managed-preview'
 import { initializeLeanToExtensionSync } from '../lean-to-extension/system'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { installEditorScene, level, menuAction } from './editor-scene'
@@ -152,11 +155,9 @@ async function open(
     sceneRegistry.nodes.set(selected.id, object)
     useViewer.getState().setSelection({ selectedIds: [selected.id] })
   } else useEditor.getState().armToolMode({ mode: 'build', tool: kind })
-  // CanvasTools already mounts the family. Supply the registry dispatcher only for a standalone tool.
   const mounted = await openView(layout, {
     also: (
       <>
-        {!nodeRegistry.get(kind)?.placement && <ToolManager />}
         {layout !== '2d' && <FloatingMenu />}
         {selected && !plan && <NodeArrowHandles />}
       </>
@@ -175,7 +176,14 @@ async function open(
     for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click'])
       await event(type, at, extra)
   }
-  async function hit(node: AnyNode, at: Point, y = 1.5, normal = [0, 0, 1], commit = true) {
+  async function hit(
+    node: AnyNode,
+    at: Point,
+    y = 1.5,
+    normal = [0, 0, 1],
+    commit = true,
+    extra = {},
+  ) {
     if (plan && useEditor.getState().isFloorplanHovered)
       return commit ? click(at) : event('pointermove', at)
     // Supply the intersection that the viewer would get from a raycast. Its node
@@ -199,7 +207,7 @@ async function open(
       point: new Vector3(at[0], y, at[1]),
       object,
       face: { normal: new Vector3(...normal) },
-      nativeEvent: { stopPropagation() {} },
+      nativeEvent: { ...extra, stopPropagation() {} },
       stopPropagation() {},
       timeStamp: serial,
     } as never
@@ -418,6 +426,19 @@ for (const layout of ['3d', '2d', 'split'] as const)
 
       return { v, wall, second, a }
     }
+    if (plan)
+      for (const altKey of [false, true])
+        test(`neighbor snap with plan grid off, Alt ${altKey}`, async () => {
+          const { v, a } = await neighbours()
+          await act(async () => useEditor.getState().setSnappingMode('polygon', 'off'))
+          await v.event('pointermove', [5.68, 0.05], { altKey })
+          const moved = useLiveNodeOverrides.getState().get(a.id) as Partial<LeanToExtensionNode>
+          expect(moved.position?.[0]).toBeCloseTo(altKey ? 5.68 : 5.7, 8)
+          expect(steps()).toBe(0)
+          await v.click([5.68, 0.05], { altKey })
+          expect(canopies()[0]?.position[0]).toBeCloseTo(altKey ? 5.68 : 5.7, 8)
+          expect(steps()).toBe(1)
+        })
     test('an overlapping wall drop stays in hand', async () => {
       const { v, wall, a } = await neighbours()
       await v.hit(wall, [8, 0.05], 1.5, undefined, false)
@@ -556,9 +577,10 @@ test('the split canvas places once, including the click behind a mesh hit', asyn
   const wall = wallAt()
   const v = await open('split', [wall])
   await act(async () => useEditor.setState({ isFloorplanHovered: false }))
-  await v.hit(wall, [3, 0.05])
-  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click'])
-    await v.canvas!.event(type, [2, 2])
+  await v.hit(wall, [3, 0.05], 1.5, undefined, false)
+  await frame()
+  expect(steps()).toBe(0)
+  for (const type of ['pointerdown', 'pointerup', 'click']) await v.canvas!.event(type, [2, 2])
   expect(graph()).toBe(placements.wall)
   expect(steps()).toBe(1)
   expect(selection()).toEqual([canopies()[0]!.id])
@@ -581,6 +603,22 @@ test('several moves publish just the last preview on the next frame', async () =
   } finally {
     unsubscribe()
   }
+})
+
+test('a deleted wall cannot be painted by the first queued canopy preview', async () => {
+  const wall = wallAt()
+  const v = await open('2d', [wall])
+  await v.input('pointermove', [3, 0.05])
+  await act(async () => {
+    useScene.getState().deleteNode(wall.id)
+  })
+  await frame()
+  expect(usePlacementPreview.getState().node).toBeNull()
+  for (const type of ['pointerdown', 'pointerup', 'click'])
+    await v.input(type, [3, 0.05], { detail: 1 })
+  expect(canopies()).toHaveLength(0)
+  await v.click([3, 0.05])
+  expect(canopies()[0]?.parentId).toBe(level.id)
 })
 
 test('a refused write keeps the anchor and the proposed identity for a single retry', async () => {
@@ -914,9 +952,19 @@ for (const change of ['rename', 'resize', 'delete'] as const)
     expect(steps()).toBe(2)
   })
 
+test('Escape immediately after a canopy menu pickup leaves the selection clear', async () => {
+  const { v, node } = await place('3d', 'free')
+  await pickUp(node.id)
+  await v.key('Escape')
+  expect(getMovingNode()).toBeNull()
+  expect(selection()).toEqual([])
+  expect(steps()).toBe(1)
+})
+
 test('a move publishes one preview per paint and accepts the latest point before paint', async () => {
   const { v, node } = await place('2d', 'free')
   await pickUp(node.id)
+  const patches = spyOn(managed, 'leanToManagedPreviewOverrides')
   const previews: AnyNode[] = []
   const unsubscribe = usePlacementPreview.subscribe(({ node }, before) => {
     if (node && before.node !== node) previews.push(node)
@@ -924,7 +972,9 @@ test('a move publishes one preview per paint and accepts the latest point before
   try {
     for (const x of [3, 4, 5]) await v.input('pointermove', [x, 4])
     expect(previews).toHaveLength(0)
+    expect(patches).not.toHaveBeenCalled()
     await frame()
+    expect(patches).toHaveBeenCalledTimes(1)
     expect(previews).toHaveLength(1)
     expect(previews[0]).toMatchObject({ position: [5, 0, 2.625] })
     for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click'])
@@ -934,7 +984,9 @@ test('a move publishes one preview per paint and accepts the latest point before
     await frame()
     expect(previews).toHaveLength(1)
     expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    expect(patches).toHaveBeenCalledTimes(1)
   } finally {
+    patches.mockRestore()
     unsubscribe()
   }
 })
@@ -956,3 +1008,234 @@ test('switching views hands off an accepted anchor and leaves no hidden preview'
   expect(usePlacementPreview.getState().node).toBeNull()
   expect(useEditor.getState().tool).toBe(kind)
 })
+
+for (const layout of ['2d', '3d'] as const)
+  for (const command of ['menu', 'Ctrl+D'] as const)
+    test(`${layout} ${command} carries a visible wall copy with its own parts`, async () => {
+      const wall = wallAt(0, 0, 12)
+      const { extension, children, posts } = createLeanToAssembly(
+        LeanToExtensionNode.parse({
+          parentId: wall.id,
+          position: [2, 0, 0.05],
+          autoSpan: false,
+          span: 2,
+        }),
+      )
+      const v = await open(layout, [wall, extension, ...children], false, extension)
+      await frame()
+      if (command === 'menu') await act(async () => menuAction()!({ stopPropagation() {} }))
+      else await v.key('d', { ctrlKey: true })
+      await frame()
+      const draft = getMovingNode()!
+      expect(draft?.type).toBe(kind)
+      await v.hit(wall, [7, 0.05], 1.5, undefined, false)
+      await frame()
+      if (v.plan) {
+        const visible = v.plan.root().querySelector('[data-floorplan-placement-preview] polygon')
+        const live = useLiveNodeOverrides.getState().get(draft.id)
+        expect(!!visible || (live?.visible !== false && live?.position?.[0] === 7)).toBe(true)
+      }
+      await v.hit(wall, [7, 0.05])
+      expect(getMovingNode()).toBeNull()
+      const copy = canopies().find((n) => n.id !== extension.id)!
+      expect(copy).toMatchObject({ parentId: wall.id, position: [7, 0, 0.05] })
+      assembly(copy, posts.length)
+      checkPosts(extension)
+      expect(steps()).toBe(1)
+      await history('undo')
+      expect(saved()).toEqual(v.before)
+    })
+
+for (const layout of ['2d', '3d'] as const) {
+  test(`${layout} F leaves a move alone`, async () => {
+    const { v, node } = await place(layout, 'free')
+    await pickUp(node.id)
+    await v.key('f')
+    expect(getMovingNode()?.id).toBe(node.id)
+    expect(useEditor.getState().tool).toBeNull()
+    await v.click([5, 4])
+    expect(graph()).toBe(moves.free)
+  })
+  test(`${layout} C ends the run before the next turn`, async () => {
+    const v = await open(layout, [], true)
+    await v.click([0, 0])
+    await v.key('c')
+    await frame()
+    expect(useEditor.getState().draftVertexCount).toBe(0)
+    await v.key('r')
+    await v.click([2, 2])
+    expect(canopies()[0]?.rotation[1]).toBeCloseTo(Math.PI / 4)
+  })
+  test(`${layout} Ctrl and Cmd leave R to the browser`, async () => {
+    const v = await open(layout)
+    for (const key of ['ctrlKey', 'metaKey']) await v.key('r', { [key]: true })
+    await v.click([2, 2])
+    expect(graph()).toBe(placements.free)
+  })
+  test(`${layout} losing the supporting slab ends the move`, async () => {
+    const { v, node } = await place(layout, 'slab')
+    await pickUp(node.id)
+    await v.event('pointermove', [5, 4])
+    await act(async () => useScene.getState().deleteNode(slab.id))
+    await frame()
+    expect(getMovingNode()).toBeNull()
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+  })
+}
+for (const prior of ['no paint', 'ground'] as const)
+  for (const change of ['resize', 'delete', 'rename'] as const)
+    test(`${prior} before a peer ${change} of the pending wall`, async () => {
+      const wall = wallAt()
+      const v = await open('2d', [wall])
+      if (prior === 'ground') await v.event('pointermove', [2, 4])
+      const at: Point = [3, 0.05]
+      await v.input('pointermove', at)
+      await act(async () => {
+        if (change === 'delete') useScene.getState().deleteNode(wall.id)
+        else
+          useScene
+            .getState()
+            .updateNode(wall.id, change === 'resize' ? { end: [9, 0] } : { name: 'Renamed' })
+      })
+      for (const type of ['pointerdown', 'pointerup', 'click'])
+        await v.input(type, at, { detail: 1 })
+      if (change !== 'rename') {
+        expect(canopies()).toHaveLength(0)
+        await frame()
+        expect(usePlacementPreview.getState().node?.parentId).toBe(
+          change === 'delete' ? level.id : wall.id,
+        )
+        await v.click(at)
+      }
+      expect(canopies()).toHaveLength(1)
+      expect(steps()).toBe(2)
+    })
+
+for (const gone of ['leave', 'mesh leave', 'delete'])
+  test(`3d releases a wall on ${gone}`, async () => {
+    const wall = wallAt()
+    const v = await open('3d', [wall])
+    await v.hit(wall, [3, 0.05], 1.5, undefined, false)
+    await frame()
+    await act(async () => {
+      if (gone === 'leave') emitter.emit('grid:leave')
+      else if (gone === 'mesh leave') emitter.emit('node:leave', { node: wall } as never)
+      else useScene.getState().deleteNode(wall.id)
+    })
+    await frame()
+    for (const type of ['pointerdown', 'pointerup', 'click']) await v.input(type, [4, 5])
+    expect(canopies()[0]).toMatchObject({ parentId: level.id, hostKind: 'freestanding' })
+  })
+
+async function wallMove(withNeighbor = false) {
+  const wall = wallAt(0, 0, 12)
+  const make = (x: number, height: number) =>
+    LeanToExtensionNode.parse({
+      parentId: wall.id,
+      position: [x, 0, 0.05],
+      span: 2,
+      autoSpan: false,
+      connectionMode: 'manual',
+      highEdgeHeight: height,
+    })
+  const a = make(2, 2.5)
+  const v = await open('3d', [wall, a, ...(withNeighbor ? [make(8, 3.2)] : [])], false, a)
+  await pickUp(a.id)
+  await v.hit(wall, [5, 0.05], 1.25, undefined, false)
+  await frame()
+  return { v, wall, a }
+}
+for (const edit of ['shorten', 'width', 'rename'])
+  test(`a peer can ${edit} during a wall move`, async () => {
+    const { v, wall, a } = await wallMove()
+    await act(async () => {
+      if (edit === 'shorten') useScene.getState().updateNode(wall.id, { end: [5.5, 0] })
+      else
+        useScene.getState().updateNode(a.id, edit === 'width' ? { span: 4 } : { name: 'Renamed' })
+    })
+    await v.hit(wall, [5, 0.05], 1.25)
+    if (edit !== 'rename') {
+      expect(getMovingNode()?.id).toBe(a.id)
+      expect(steps()).toBe(1)
+      await frame()
+      expect(usePlacementPreview.getState().node).toMatchObject(
+        edit === 'width' ? { span: 4 } : { position: [4.35, 0, 0.05] },
+      )
+      await v.hit(wall, [5, 0.05], 1.25)
+    }
+    expect(getMovingNode()).toBeNull()
+    expect(steps()).toBe(2)
+    if (edit === 'rename') expect(nodes()[a.id]?.name).toBe('Renamed')
+  })
+for (const [y, expected] of [
+  [4, 5.25],
+  [20, 10],
+  [-4, 0.8],
+] as const)
+  test(`wall move follows height to ${expected}`, async () => {
+    const { v, wall } = await wallMove()
+    await v.hit(wall, [6, 0.05], y)
+    expect(canopies()[0]?.highEdgeHeight).toBeCloseTo(expected)
+  })
+test('R is silent on a wall move', async () => {
+  const { v } = await wallMove()
+  const sounds: string[] = []
+  const onRotate = () => sounds.push('rotate')
+  sfxEmitter.on('sfx:item-rotate', onRotate)
+  try {
+    await v.key('r')
+    expect(sounds).toEqual([])
+  } finally {
+    sfxEmitter.off('sfx:item-rotate', onRotate)
+  }
+})
+for (const alt of [false, true])
+  test(`neighbor snap without a grid, Alt ${alt}`, async () => {
+    const { v, wall } = await wallMove(true)
+    await act(async () => useEditor.getState().setSnappingMode('polygon', 'off'))
+    await v.hit(wall, [5.68, 0.05], 1.75, undefined, false, { altKey: alt })
+    await frame()
+    const held = usePlacementPreview.getState().node as LeanToExtensionNode
+    expect(held.position[0]).toBeCloseTo(alt ? 5.68 : 5.7, 8)
+    expect(useLiveNodeOverrides.getState().get(held.id)?.position).toEqual(held.position)
+  })
+test('hover draws the root without building parts and a 3D move only draws the ghost', async () => {
+  const v = await open('3d')
+  const build = spyOn(parts, 'createLeanToAssembly')
+  const patches = spyOn(managed, 'leanToManagedPreviewOverrides')
+  try {
+    await v.event('pointermove', [2, 2])
+    expect(usePlacementPreview.getState().node?.type).toBe(kind)
+    expect(build).not.toHaveBeenCalled()
+    await v.click([2, 2])
+    expect(build).toHaveBeenCalledTimes(1)
+    await pickUp(canopies()[0]!.id)
+    await v.event('pointermove', [4, 4])
+    expect(patches).not.toHaveBeenCalled()
+  } finally {
+    build.mockRestore()
+    patches.mockRestore()
+  }
+})
+
+for (const layout of ['2d', '3d'] as const)
+  for (const what of ['free', 'wall'] as const)
+    test(`${layout} paste ${what} with children`, async () => {
+      const { v, node } = await place(layout, what)
+      const before = saved()
+      await v.key('c', { ctrlKey: true })
+      await v.key('v', { ctrlKey: true })
+      await frame()
+      await v.click([8, 6])
+      await frame()
+      expect(canopies()).toHaveLength(2)
+      const pasted = canopies().find((n) => n.id !== node.id)!
+      expect(pasted.hostKind).toBe('freestanding')
+      expect(pasted.position[0]).toBeCloseTo(8)
+      expect(pasted.position[2]).toBeCloseTo(6)
+      expect(pasted.children.some((id) => node.children.includes(id))).toBe(false)
+      checkPosts(pasted)
+      checkPosts(node)
+      await history('undo')
+      expect(saved()).toEqual(before)
+    })

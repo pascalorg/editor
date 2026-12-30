@@ -274,7 +274,7 @@ describe('lean-to canopy placement', () => {
     })
 
     expect(target.valid).toBe(true)
-    expect(target.wall?.id).toBe(wall.id)
+    expect(nodes[target.node.parentId!]).toBe(wall)
     expect(target.node).toMatchObject({
       parentId: wall.id,
       hostKind: 'wall',
@@ -359,7 +359,7 @@ describe('lean-to canopy placement', () => {
       point: [1, -0.2],
     })
 
-    expect(target.wall?.id).toBe(walls[0]!.id)
+    expect(nodes[target.node.parentId!]).toBe(walls[0]!)
     expect(target.node.hostRoofSegmentId).toBe(segment.id)
     expect(target.valid).toBe(true)
   })
@@ -396,7 +396,7 @@ describe('lean-to canopy placement', () => {
     })
 
     expect(target.valid).toBe(true)
-    expect(target.wall?.id).toBe(wall.id)
+    expect(nodes[target.node.parentId!]).toBe(wall)
     expect(target.node).toMatchObject({
       parentId: wall.id,
       hostKind: 'wall',

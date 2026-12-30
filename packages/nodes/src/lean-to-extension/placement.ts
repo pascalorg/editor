@@ -4,11 +4,13 @@ import {
   getLevelElevations,
   isNativeSlab,
   LeanToExtensionNode,
+  queryNodes,
+  queryWalls,
   type SlabNode,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
-import { findClosestWallAttachmentInPlan } from '../shared/wall-attach-target'
+import { resolveWallAttachmentAtPlanPoint, type WallHit } from '../shared/wall-attach-target'
 import {
   canopyCornerJointMetadata,
   FREESTANDING_CANOPY_JOINTS_KEY,
@@ -38,7 +40,6 @@ import {
 export type LeanToPlanPlacementTarget = {
   node: LeanToExtensionNode
   valid: boolean
-  wall?: WallNode
 }
 
 /** Apply transient corner data so the placement ghost matches the committed assembly. */
@@ -87,7 +88,6 @@ export function resolveLeanToWallPlanTarget(
   return {
     node: previewNode,
     valid: leanToPlacementConflicts(node, wall, nodes).length === 0,
-    wall,
   }
 }
 
@@ -203,10 +203,11 @@ export function resolveLeanToFreestandingRunEndpointSnap({
   start: readonly [number, number]
 }): LeanToFreestandingRunEndpointSnap | null {
   let best: (LeanToFreestandingRunEndpointSnap & { distance: number }) | null = null
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes<LeanToExtensionNode>(nodes, {
+    type: 'lean-to-extension',
+    parentId: activeLevelId,
+  })) {
     if (
-      candidate.type !== 'lean-to-extension' ||
-      candidate.parentId !== activeLevelId ||
       candidate.hostKind !== 'freestanding' ||
       candidate.canopyForm !== canopyForm ||
       !candidate.autoMiterCorners
@@ -299,7 +300,11 @@ export function resolveLeanToPlanPlacement({
   nodes: Record<AnyNodeId, AnyNode>
   point: readonly [number, number]
 }): LeanToPlanPlacementTarget {
-  const hit = findClosestWallAttachmentInPlan(point, nodes, activeLevelId)
+  let hit: (WallHit & { distance: number }) | undefined
+  for (const wall of queryWalls(nodes, activeLevelId)) {
+    const attachment = resolveWallAttachmentAtPlanPoint(wall, point)
+    if (attachment && (!hit || attachment.distance < hit.distance)) hit = { wall, ...attachment }
+  }
   if (hit) {
     const target = resolveLeanToWallPlanTarget(hit.wall, hit.localX, hit.side, nodes, id)
     if (target) return target
@@ -388,7 +393,7 @@ export function findLeanToSlabEdgePlacement(
   maxDistance = TUNING.host.leanToFloorEdge,
 ): LeanToExtensionNode | null {
   let best: { distance: number; node: LeanToExtensionNode } | null = null
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes, { type: 'slab' })) {
     if (!isNativeSlab(candidate) || candidate.recessed || candidate.polygon.length < 2) continue
     for (let edgeIndex = 0; edgeIndex < candidate.polygon.length; edgeIndex++) {
       const start = candidate.polygon[edgeIndex]!

@@ -59,18 +59,23 @@ export type LegInput<S> = Pick<DrawingRecipeInput<S>, 'parentId' | 'nodes' | 'st
   start: Anchor | null
   points: readonly DrawingPoint[]
   sample: LegSample | null
+  length?: number | null
   options: Readonly<Record<string, unknown>>
   modifiers: DrawingRecipeInput<S>['modifiers'] & { altKey: boolean }
   /** Stable for this proposal, even when a change adds or removes another part. */
   id: (kind: string, role: string) => string
 }
 export type LegNext<S> = { state: S; start: Anchor; points: readonly DrawingPoint[] }
-export type LegRecipe<S> = DrawingRecipe<S, LegInput<S>, LegNext<S>>
+export type LegRecipe<S> = {
+  takesLength: boolean
+  plan: (input: LegInput<S>) => DrawingRecipeReply<S, LegNext<S>> & {
+    /** Only the current proposal can paint. It can be accepted even before its first frame. */
+    preview?: () => DrawingEdit
+  }
+}
 
-export type DrawingRecipeReply<S, Next = StrokeNext<S>> = {
-  /** What the views draw when the edit itself would be too much, or is refused. */
-  preview?: DrawingEdit
-} /** Nothing changes. `full`: no later sample can add to this stroke. */ & (
+export type DrawingRecipeReply<S, Next = StrokeNext<S>> =
+  /** Nothing changes. A full stroke keeps what it has. */
   | { accepted: false; refusal?: Message; full?: boolean }
   | {
       accepted: true
@@ -83,12 +88,9 @@ export type DrawingRecipeReply<S, Next = StrokeNext<S>> = {
       /** Written, it ends the tool. */
       leave?: boolean
     }
-)
 
 /** A pure answer to each input. The drawing family owns the gesture. */
-export type DrawingRecipe<S = unknown, Input = DrawingRecipeInput<S>, Next = StrokeNext<S>> = (
-  input: Input,
-) => DrawingRecipeReply<S, Next>
+export type DrawingRecipe<S = unknown> = (input: DrawingRecipeInput<S>) => DrawingRecipeReply<S>
 
 /** Drawn by one held stroke, while the kind's `toolReady` says no to an outline. */
 export type DrawingStrokeExtension = {

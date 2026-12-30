@@ -321,7 +321,7 @@ export type Picked = {
   /** What is under that, for what has no room on it. */
   under?: Picked
   /** Not a place for it: something else under the pointer may be. */
-  refused?: boolean
+  refused?: 'edge' | 'host'
   /** What it is pointed at can take it in: a run of its own system. */
   joins?: boolean
   /** The height it goes back to where nothing takes it. */
@@ -393,7 +393,7 @@ export function pickFace(args: {
       return {
         point: less(hit.world, offset),
         unopenable: hasNoOpeningChart(host),
-        refused: true,
+        refused: surface ? 'edge' : 'host',
       }
     return {
       host,
@@ -496,8 +496,6 @@ export function pickAround(args: {
   }
   // On a shelf or a wall a node stays on the one it is on: the plan tells no other height.
   const own = held?.carries ? heldBy(node, nodes) : undefined
-  // A side fixed by its parent (without a separate binding) slides on that parent in plan.
-  if (plan && own && held?.facing === 'side' && !binding && !opens) return at(own, undefined)
   if (
     own &&
     (held?.facing === 'up' || (binding && held?.facing !== 'slope')) &&

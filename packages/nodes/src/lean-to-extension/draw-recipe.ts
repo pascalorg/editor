@@ -93,86 +93,79 @@ function pick(
   })
 }
 
-export const drawLeanTo: LegRecipe<null> = ({
-  sample,
-  start,
-  options,
-  parentId,
-  nodes,
-  modifiers,
-  id,
-  action,
-}) => {
-  if (!sample || !parentId || action === 'finish') return { accepted: false }
-  const activeLevelId = parentId as AnyNodeId
-  const root = id('lean-to-extension', 'root') as LeanToExtensionNode['id']
-  const continuous = options.continuation === 'continuous'
-  const canopyForm =
-    options.canopyForm === 'gable' || options.canopyForm === 'butterfly'
-      ? options.canopyForm
-      : 'mono'
-  const anchor = ([x, z]: [number, number]) => {
-    const point: [number, number, number] = [x, 0, z]
-    return { state: null, start: { point }, points: [point] }
-  }
-  let target: LeanToPlanPlacementTarget | null
-  let next = null
-  let complete = false
-  if (continuous && start) {
-    const run = {
-      activeLevelId,
-      nodes,
+export const drawLeanTo: LegRecipe<number> = {
+  takesLength: false,
+  plan: ({ sample, start, state, options, parentId, nodes, modifiers, id, action }) => {
+    if (!sample || !parentId || action === 'finish') return { accepted: false }
+    const activeLevelId = parentId as AnyNodeId
+    const root = id('lean-to-extension', 'root') as LeanToExtensionNode['id']
+    const continuous = options.continuation === 'continuous'
+    const canopyForm =
+      options.canopyForm === 'gable' || options.canopyForm === 'butterfly'
+        ? options.canopyForm
+        : 'mono'
+    const anchor = ([x, z]: [number, number]) => {
+      const point: [number, number, number] = [x, 0, z]
+      return { state: state ?? Number(options.turns), start: { point }, points: [point] }
+    }
+    let target: LeanToPlanPlacementTarget | null
+    let next = null
+    if (continuous && start) {
+      const run = {
+        activeLevelId,
+        nodes,
+        id: root,
+        start: plan(start.point),
+        canopyForm,
+        flipProjection: !!((Number(options.turns) - (state ?? 0)) % 2),
+      } as const
+      const proposedEnd = plan(sample.point)
+      const snap =
+        !modifiers.altKey && resolveLeanToFreestandingRunEndpointSnap({ ...run, proposedEnd })
+      const end = snap ? snap.point : proposedEnd
+      target = resolveLeanToFreestandingRunTarget({ ...run, end })
+      // Hover locates the snapped endpoint. Only its acceptance ends the chain.
+      if (!snap || action !== 'click') next = anchor(end)
+    } else {
+      target = pick(
+        sample,
+        activeLevelId,
+        nodes,
+        canopyForm,
+        leanToPlacementRotation(Number(options.turns ?? 0)),
+        root,
+      )
+    }
+    if (!target) return { accepted: false }
+    // The schema supplies ids even for unbound optional hosts. Keep them stable on replan.
+    const node: LeanToExtensionNode = {
+      ...target.node,
       id: root,
-      start: plan(start.point),
-      canopyForm,
-      flipProjection: !!(Number(options.legTurns) % 2),
-    } as const
-    const proposedEnd = plan(sample.point)
-    const snap =
-      !modifiers.altKey && resolveLeanToFreestandingRunEndpointSnap({ ...run, proposedEnd })
-    const end = snap ? snap.point : proposedEnd
-    target = resolveLeanToFreestandingRunTarget({ ...run, end })
-    complete = !!snap
-    // Hover locates the snapped endpoint. Only its acceptance ends the chain.
-    if (!complete || action !== 'click') next = anchor(end)
-  } else {
-    target = pick(
-      sample,
-      activeLevelId,
-      nodes,
-      canopyForm,
-      leanToPlacementRotation(Number(options.turns ?? 0)),
-      root,
-    )
-  }
-  if (!target) return { accepted: false }
-  // The schema supplies ids even for unbound optional hosts. Keep them stable on replan.
-  const node: LeanToExtensionNode = {
-    ...target.node,
-    id: root,
-    hostSlabId:
-      target.node.hostKind === 'slab-edge'
-        ? target.node.hostSlabId
-        : (id('slab', 'host') as LeanToExtensionNode['hostSlabId']),
-    hostRoofId:
-      target.node.hostRoofId && nodes[target.node.hostRoofId]
-        ? target.node.hostRoofId
-        : (id('roof', 'host') as LeanToExtensionNode['hostRoofId']),
-  }
-  const preview = { node, complete }
-  if (continuous && !start && node.hostKind === 'freestanding')
-    return { accepted: true, next: anchor(plan(sample.point)), preview }
-  if (!target.valid) return { accepted: false, preview }
-  const assembly = createLeanToAssembly(node, resolveLeanToHostRoof(node, nodes), nodes, id)
-  return {
-    accepted: true,
-    preview,
-    next,
-    leave: !continuous,
-    edit: {
-      node: assembly.extension,
-      creates: assembly.children.map((child) => ({ node: child, parentId: child.parentId })),
-      selection: [node.id],
-    },
-  }
+      hostSlabId:
+        target.node.hostKind === 'slab-edge'
+          ? target.node.hostSlabId
+          : (id('slab', 'host') as LeanToExtensionNode['hostSlabId']),
+      hostRoofId:
+        target.node.hostRoofId && nodes[target.node.hostRoofId]
+          ? target.node.hostRoofId
+          : (id('roof', 'host') as LeanToExtensionNode['hostRoofId']),
+    }
+    const preview = () => ({ node })
+    if (continuous && !start && node.hostKind === 'freestanding')
+      return { accepted: true, next: anchor(plan(sample.point)), preview }
+    if (!target.valid) return { accepted: false, preview }
+    if (action !== 'click') return { accepted: true, edit: { node }, preview, next }
+    const assembly = createLeanToAssembly(node, resolveLeanToHostRoof(node, nodes), nodes, id)
+    return {
+      accepted: true,
+      preview,
+      next,
+      leave: !continuous,
+      edit: {
+        node: assembly.extension,
+        creates: assembly.children.map((child) => ({ node: child, parentId: child.parentId })),
+        selection: [node.id],
+      },
+    }
+  },
 }

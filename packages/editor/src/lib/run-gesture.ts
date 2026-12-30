@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   beginSceneHistoryPauseSession,
   type EditGesture,
+  type GesturePreview,
   type SnapResult,
   useScene,
 } from '@pascal-app/core'
@@ -45,7 +46,14 @@ function chainOf(id?: string | null, below = ''): string {
 }
 
 /** One owner for cancellation, transient previews and an atomic authored commit. */
-export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions): RunningGesture<I> {
+export type PreviewGesture<I> = Omit<EditGesture<I>, 'preview'> & {
+  preview(input: I, snap: SnapResult | null): GesturePreview | (() => GesturePreview)
+}
+
+export function runGesture<I>(
+  edit: PreviewGesture<I>,
+  options: RunGestureOptions,
+): RunningGesture<I> {
   const document = useScene.document
   const number = ++nextOwner
   const owner = `${OWNER}${number}`
@@ -53,7 +61,14 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
   let chain = chainOf(holds)
   const { epoch } = document.revision()
   let own = false
-  let shown: ReturnType<typeof edit.preview> = {}
+  let shown: GesturePreview = {}
+  let frame: number | undefined
+  let picture: (() => GesturePreview) | undefined
+  const discard = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    picture = undefined
+  }
   let published = false
   let last: { input: I; snap: SnapResult | null } | null = null
   let due = false
@@ -69,6 +84,14 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
         ids.some((id) => overrides?.[id] || transforms?.[id]),
     )
   }
+  const publish = (preview: GesturePreview) => {
+    const added = addedDrafts()
+    shown = added ? { ...preview, added } : preview
+    // What it told on the way may have ended it, loaded another scene or begun another hand.
+    if (!handle.active || (refreshing && isOvertaken())) return
+    published = Object.keys(shown).length > 0
+    document.transient.publish(owner, shown, { transfer: true })
+  }
   const show = (input: I, snap: SnapResult | null = null) => {
     if (!handle.active) return
     const again = isWithdrawn()
@@ -77,12 +100,24 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     own = true
     try {
       const preview = edit.preview(input, snap)
-      const added = addedDrafts()
-      shown = added ? { ...preview, added } : preview
-      // What it told on the way may have ended it, loaded another scene or begun another hand.
-      if (!handle.active || (refreshing && isOvertaken())) return
-      published = Object.keys(shown).length > 0
-      document.transient.publish(owner, shown, { transfer: true })
+      if (typeof preview === 'function') {
+        picture = preview
+        frame ??= requestAnimationFrame(() => {
+          frame = undefined
+          const paint = picture
+          picture = undefined
+          if (!handle.active || !paint) return
+          try {
+            publish(paint())
+          } catch (error) {
+            handle.cancel()
+            throw error
+          }
+        })
+      } else {
+        discard()
+        publish(preview)
+      }
     } catch (error) {
       handle.cancel()
       if (!again) throw error
@@ -110,6 +145,7 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
   const isGone = () => document.revision().epoch !== epoch || (!own && chainOf(holds) !== chain)
   let stopListening = () => {}
   const release = (cancelled?: GestureCancelReason) => {
+    discard()
     stopListening()
     due = false
     document.transient.clear(owner)
@@ -128,6 +164,9 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     },
   })
   stopListening = document.subscribe(() => {
+    // A picture belongs to the revision it was checked on. Keep the controller's proposal
+    // for the acceptance check, even if there was no published transient to withdraw.
+    if (picture) discard()
     if (due || !isWithdrawn()) return
     // Many edits at once are planned from together.
     due = true

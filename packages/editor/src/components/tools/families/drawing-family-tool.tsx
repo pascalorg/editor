@@ -45,7 +45,6 @@ import {
   type DrawingInput,
   type DrawingPoint,
   type DrawingPreview,
-  legDraft,
 } from '../../../lib/drawing-family'
 import { useDrawingFamilyPreview } from '../../../lib/drawing-family-preview'
 import { drawingHost, drawingTarget } from '../../../lib/drawing-hit'
@@ -62,6 +61,7 @@ import {
   subscribeToDrawingOutline,
   useDrawingOutline,
 } from '../../../lib/drawing-outline'
+import { legExtension, placementOf } from '../../../lib/drawing-outline-extension'
 import { outlineSnapTargets } from '../../../lib/drawing-outline-targets'
 import { pulledLeg, useDrawingPull } from '../../../lib/drawing-pull'
 import { strokeExtension } from '../../../lib/drawing-recipe'
@@ -316,9 +316,6 @@ export function draftFrame(
   )
 }
 
-// Switching the visible input owner hands the same unfinished leg to the other view.
-let carried: { tool: string; parentId: string; draft: ReturnType<typeof legDraft> } | null = null
-
 function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   const tool = useEditor((s) => s.tool)
   const levelId = useViewer((s) => s.selection.levelId)
@@ -339,28 +336,25 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   const source =
     outline === 'line' && tool && !drawingOutlineJoins(tool) ? ('polygon' as const) : outline
   const preview = useDrawingFamilyPreview((s) => s.preview)
-  const recipe = !holeId && tool ? outlineExtension(tool)?.recipe : undefined
+  const recipe = !holeId && tool ? legExtension(tool)?.recipe : undefined
+  // The canvas stays mounted behind the plan. A recipe keeps its anchor there across layouts.
+  const ownsInput = recipe ? !headless : headless === (scene === '2d')
   useEffect(() => {
-    const family = definition?.placement
+    const family = placementOf(definition)
     if (
       !definition ||
       !family ||
       (!recipe && family.family !== 'draw-area' && family.family !== 'draw-along-path')
     )
       return
-    if (headless !== (scene === '2d')) return
+    if (!ownsInput) return
     if (holeId && (family.family !== 'draw-area' || !family.options.holes || !node)) return
     const parentKind = definition.floorplanScope ?? 'level'
     const groundScoped = parentKind === 'site'
     const parentId = drawingParentId(definition, { of: node?.parentId, levelId, buildingId })
     if (!parentId) return
-    const draft =
-      recipe && carried?.tool === tool && carried.parentId === parentId ? carried.draft : legDraft()
-    if (recipe) carried = null
-    let lastView: '2d' | '3d' | undefined
+    let turns = 0
     let mesh: object | undefined
-    let held: number | undefined
-    let lost = false
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     let last: DrawingInput | null = null
@@ -449,9 +443,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         // Its sides are drawn as they are: the kind's own plan symbol would join them to the whole
         // level at every pointer move.
         usePlacementPreview.getState().set(null, null, drawnLengths(next))
-      } else if (next && recipe)
-        usePlacementPreview.getState().set(next.nodes[0] ?? null, null, [], next.nodes.slice(1))
-      else if (next && drawn)
+      } else if (next && drawn)
         usePlacementPreview.getState().set(drawn, null, drawnLengths(next), next.drafts)
       // Nothing to build yet still has a reason to give.
       else if (next) usePlacementPreview.getState().set(null)
@@ -501,18 +493,14 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (recipe) {
         const context = continuationContextOf(definition.kind)
         return createDrawingFamilyController({
-          definition: family,
           onPreview: show,
           leg: {
-            kind: definition.kind,
             parentId,
             recipe,
-            draft,
             options: () => ({
               ...useEditor.getState().toolDefaults[definition.kind],
               continuation: context && useEditor.getState().getContinuation(context),
-              turns: draft.turns,
-              legTurns: draft.legTurns,
+              turns,
             }),
             placed(ids, leave) {
               if (leave) finishTool()
@@ -588,6 +576,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
      */
     const pointerGone = () => {
       if (usePlacementTyping.getState().isActive) return false
+      last = null
+      mesh = undefined
       controller.leave()
       return true
     }
@@ -625,7 +615,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const inputFor = (event: GridEvent, clicked = false): DrawingInput | null => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (navigating(native)) {
-        if (recipe && held !== undefined) lost = true
+        press.interrupt()
         native?.preventDefault?.()
         pointerGone()
         return null
@@ -636,7 +626,6 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (hit) mesh = native
         else if (!clicked && native && mesh === native) return null
         const view = getGridEventScreenProjection(event) ? '2d' : '3d'
-        lastView = view
         const over = hit?.node.id ?? event.surfaceHit?.hostId
         const world = hit
           ? authoredPlacementPoint(event.position, over, nodes)
@@ -652,6 +641,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           gridStep: step,
           angleSnap: false,
           sample: { point, raw, view, host },
+          ...typedLeg(),
           modifiers: {
             altKey: !!native?.altKey,
             shiftKey: native?.shiftKey,
@@ -762,12 +752,13 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       // The canvas also reports the grid behind a mesh. Only a new move or a change
       // of view replaces the visible hit.
       const visible =
-        recipe &&
         !('node' in event) &&
         last?.sample?.host &&
+        useScene.document.get(last.sample.host.id) &&
         last.sample.view === clicked?.sample?.view
           ? last
           : null
+      if (last?.sample?.host && !useScene.document.get(last.sample.host.id)) controller.leave()
       const input = drawingTarget(visible, clicked)
       if (!input) return
       last = input
@@ -777,20 +768,20 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     // Taken twice, a press lands on its own point, which finishes the drawing.
     const press = onePress()
     const gridClick = (event: GridEvent) => {
-      if (heldPull() || press.isAnswered() || lost) return
+      if (heldPull() || press.isAnswered()) return
       press.answer()
       click(event)
     }
     const doubleClick = (event: GridEvent) => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (native?.ctrlKey || native?.metaKey || navigating(native)) return
-      if (!recipe) completed(controller.finish())
+      if (!press.lost) completed(controller.finish())
     }
     const hit = (event: NodeEvent, commit: boolean) => {
       if (navigating(event.nativeEvent?.nativeEvent ?? event.nativeEvent)) return
       const grid = recipe ? event : ({ ...event, localPosition: event.position } as GridEvent)
       if (commit) {
-        if (lost || press.isAnswered()) return
+        if (press.isAnswered()) return
         press.answer()
         click(grid)
         // Done on the release, the tool is gone when the press's own click comes, which would
@@ -801,6 +792,9 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     }
     const hitMove = (event: NodeEvent) => hit(event, false)
     const hitClick = (event: NodeEvent) => hit(event, true)
+    const hitLeave = (event: NodeEvent) => {
+      if (event.node.id === last?.sample?.host?.id) pointerGone()
+    }
     const refreshTyped = () => {
       if (!last) return
       last = { ...last, ...typedLeg() }
@@ -819,7 +813,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       markToolCancelConsumed()
       if (!drop()) {
         finishTool()
-        if (recipe && lastView === '3d') useViewer.getState().setSelection({ selectedIds: [] })
+        if (last?.sample?.view === '3d') useViewer.getState().setSelection({ selectedIds: [] })
       }
     }
     const toolCancel = (event?: { history: true }) => {
@@ -830,7 +824,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     }
     /** A leg of a line or an outline has a length and a direction to type; one going up, a length. */
     const beginTyping = (activeField: PlacementTypingField) => {
-      if (!drawsByPoints(source) || !controller.preview()?.points.length) return false
+      if (!(recipe?.takesLength ?? drawsByPoints(source)) || !controller.preview()?.points.length)
+        return false
       const labels = PLACEMENT_TYPING_LENGTH_ANGLE
       usePlacementTyping
         .getState()
@@ -846,36 +841,41 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     }
     const key = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
-      if (recipe) {
-        if (event.ctrlKey || event.metaKey) return
-        if (event.code === 'Space') {
-          space = true
-          if (held !== undefined) lost = true
-          return
-        }
-        const turn = keyTurn(event.key)
-        const choice = definition.toolChoices?.find(
-          (c) => c.key.toLowerCase() === event.key.toLowerCase(),
-        )
-        if (!choice && !turn && event.key !== 'Enter') return
+      if (event.key === 'Enter') event.preventDefault()
+      if (!usePlacementTyping.getState().isActive && (event.ctrlKey || event.metaKey)) return
+      if (event.code === 'Space' && !usePlacementTyping.getState().isActive) {
+        space = true
+        press.interrupt()
+        return
+      }
+      if (recipe?.takesLength === false && /^(?:[0-9.,]|Backspace|Enter)$/.test(event.key)) {
+        // Keep a digit from switching phase, or Backspace from deleting the selection.
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      const choice = definition.toolChoices?.find(
+        (c) => c.key.toLowerCase() === event.key.toLowerCase(),
+      )
+      const turn =
+        !holeId && outlineExtension(definition.kind)?.turns && recipe && keyTurn(event.key)
+      if ((choice || turn) && !usePlacementTyping.getState().isActive) {
         event.preventDefault()
         event.stopImmediatePropagation()
         if (event.repeat) return
-        if (event.key === 'Enter') completed(controller.finish())
-        else {
-          if (choice) {
-            const editor = useEditor.getState()
-            const defaults = editor.toolDefaults[definition.kind] ?? {}
-            const index = placementChoiceIndex(choice, defaults)
-            editor.setToolDefaults(definition.kind, {
-              ...defaults,
-              ...choice.patches[(index + 1) % choice.patches.length],
-            })
-          } else if (draft.next) draft.legTurns += turn
-          else draft.turns += turn
-          playRotationKeySFX()
+        if (choice) {
+          const editor = useEditor.getState()
+          const defaults = editor.toolDefaults[definition.kind] ?? {}
+          const index = placementChoiceIndex(choice, defaults)
+          editor.setToolDefaults(definition.kind, {
+            ...defaults,
+            ...choice.patches[(index + 1) % choice.patches.length],
+          })
+        } else if (turn) {
+          turns += turn
           controller.refresh()
         }
+        playRotationKeySFX()
         return
       }
       const typed = routePlacementTypingKey(event, {
@@ -885,11 +885,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (typed === 'commit') placeTyped()
       // The first Esc takes back what was typed; the drawing goes on under the pointer.
       else if (typed && typed !== 'held') refreshTyped()
-      if (typed || event.metaKey || event.ctrlKey) return
-      if (event.code === 'Space') {
-        space = true
-        return
-      }
+      if (typed || event.ctrlKey || event.metaKey) return
       if (event.key === 'Escape') return // The mounted global keyboard owns cancellation.
       if (isToolKey(event.key, 'turn') && !event.repeat && !event.altKey) {
         if (holeId || !drawingOutlineTurns(tool!)) return
@@ -939,33 +935,15 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         useDrawingPull.getState().pull?.end()
       } else if (!typedPlacementValues().includes(undefined)) place({ ...last, ...typedLeg() })
     }
-    const interrupt = () => {
-      if (recipe && held !== undefined) lost = true
-      held = undefined
-    }
     const blur = () => {
-      interrupt()
       space = false
       leave()
     }
     const pressed = (event: PointerEvent) => {
-      if (recipe) {
-        lost =
-          (held !== undefined && event.pointerId !== held) ||
-          (event.isPrimary === false && event.pointerType === 'touch') ||
-          event.button > 0 ||
-          !!navigating(event)
-        held = lost ? undefined : event.pointerId
-      }
-      press.down(event)
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
     }
     const release = (event: PointerEvent) => {
-      if (recipe && event.pointerId === held) {
-        if (navigating(event)) lost = true
-        held = undefined
-      }
       if (
         event.button === 2 &&
         rightPress &&
@@ -987,11 +965,17 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const stopPicked = useEditor.subscribe((state, before) => {
       if (holeId || state.tool !== tool) return
       if (recipe) {
+        if (visibleScene(state) !== visibleScene(before)) pointerGone()
+        const context = continuationContextOf(definition.kind)
         if (
-          state.toolDefaults[tool!] !== before.toolDefaults[tool!] ||
-          state.continuationByContext !== before.continuationByContext
-        )
-          controller.refresh()
+          context &&
+          state.continuationByContext[context] !== before.continuationByContext[context]
+        ) {
+          controller.cancel()
+          if (last) controller.move(last)
+          return
+        }
+        if (state.toolDefaults[tool!] !== before.toolDefaults[tool!]) controller.refresh()
         return
       }
       if (state.toolDefaults[tool!] === before.toolDefaults[tool!]) return
@@ -1005,21 +989,15 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     window.addEventListener('keydown', key, true)
     window.addEventListener('keyup', keyUp)
     window.addEventListener('blur', blur)
-    window.addEventListener('pointerdown', pressed, true)
-    const endings = recipe
-      ? (['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const)
-      : (['pointerup'] as const)
-    const end = (event: PointerEvent) => {
-      if (event.type === 'pointerup') release(event)
-      else if (event.type !== 'pointermove' || navigating(event)) interrupt()
-    }
-    for (const type of endings) window.addEventListener(type, end, !!recipe)
+    const unwatch = press.watch(navigating, pressed)
+    window.addEventListener('pointerup', release, true)
     emitter.on('grid:leave', leave)
     emitter.on('grid:move', move)
     emitter.on('grid:click', gridClick)
     emitter.on('grid:double-click', doubleClick)
     if (!rides) {
       emitter.on('node:move', hitMove)
+      emitter.on('node:leave', hitLeave)
       emitter.on('node:click', hitClick)
       emitter.on('node:pointerdown', press.down)
     }
@@ -1031,38 +1009,26 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (pulledLeg.place === placePulledLeg) pulledLeg.place = null
       // A run just pulled out of a handle is the next mount's to draw: nothing has moved yet.
       const { pull } = useDrawingPull.getState()
-      if (
-        recipe &&
-        tool &&
-        'detach' in controller &&
-        useEditor.getState().tool === tool &&
-        visibleScene(useEditor.getState()) !== scene
-      ) {
-        const handoff = { tool, parentId, draft }
-        carried = handoff
-        controller.detach()
-        queueMicrotask(() => {
-          if (carried === handoff) carried = null
-        })
-      } else if (!pull?.dragging || controller.preview()?.cursor) controller.cancel()
+      if (!pull?.dragging || controller.preview()?.cursor) controller.cancel()
       show(null)
       clearPlacementSurface()
       usePlacementTyping.getState().clear()
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
-      window.removeEventListener('pointerdown', pressed, true)
-      for (const type of endings) window.removeEventListener(type, end, !!recipe)
+      unwatch()
+      window.removeEventListener('pointerup', release, true)
       emitter.off('grid:leave', leave)
       emitter.off('grid:move', move)
       emitter.off('grid:click', gridClick)
       emitter.off('grid:double-click', doubleClick)
       emitter.off('node:move', hitMove)
+      emitter.off('node:leave', hitLeave)
       emitter.off('node:click', hitClick)
       emitter.off('node:pointerdown', press.down)
       emitter.off('tool:cancel', toolCancel)
     }
-  }, [definition, levelId, tool, holeId, node, headless, scene, buildingId, source, recipe])
+  }, [definition, levelId, tool, holeId, node, headless, ownsInput, buildingId, source, recipe])
   // What was chosen for this drawing lasts while its tool is armed: a view or an outline change
   // mounts the input again without starting over.
   useEffect(
@@ -1112,13 +1078,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       </Suspense>
       <group matrix={frameOf(parentId)} matrixAutoUpdate={false}>
         {corner && <DraftAxisGuides end={cursor} start={corner} />}
-        {recipe && cursor && preview.points.length > 0 && !preview.nodes.length && (
-          <CursorSphere color="#0ea5e9" position={cursor} showTooltip={false} />
-        )}
-        {!recipe && cursor && (
-          <CursorSphere position={[cursor[0], pointed ?? cursor[1], cursor[2]]} />
-        )}
-        {!recipe && !joins && vertices.length > 1 && (
+        {cursor && <CursorSphere position={[cursor[0], pointed ?? cursor[1], cursor[2]]} />}
+        {!joins && vertices.length > 1 && (
           <ToolPreviewLine
             points={closed ? [...vertices, vertices[0]!] : vertices}
             color={preview.valid ? '#818cf8' : '#ef4444'}
@@ -1165,38 +1126,7 @@ export function PlanBands({
 export function DrawingFamilyPlanPreview() {
   const levelId = useViewer((s) => s.selection.levelId)
   const preview = useDrawingFamilyPreview((s) => s.preview)
-  const tool = useEditor((s) => s.tool)
   if (!preview) return null
-  if (tool && outlineExtension(tool)?.recipe) {
-    const anchor = preview.points.at(-1)
-    const snap = preview.complete && preview.cursor
-    return (
-      <g data-drawing-plan-preview pointerEvents="none">
-        {anchor && (
-          <circle
-            cx={anchor[0]}
-            cy={anchor[2]}
-            r={0.12}
-            fill="#0ea5e9"
-            stroke="white"
-            strokeWidth={1.5}
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-        {snap && (
-          <circle
-            cx={snap[0]}
-            cy={snap[2]}
-            r={0.2}
-            fill="rgba(34, 197, 94, 0.2)"
-            stroke="#22c55e"
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-      </g>
-    )
-  }
   const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
   const frame = relativeSurfaceFrame(
     poses.pose(drawingParent(preview) ?? levelId!) ?? identity,

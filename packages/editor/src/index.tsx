@@ -595,6 +595,11 @@ export {
   subscribeToDrawingOutline,
   useDrawingOutline,
 } from './lib/drawing-outline'
+export {
+  DRAWING_LEG_EXTENSION_KEY,
+  type DrawingLegExtension,
+  type LegMove,
+} from './lib/drawing-outline-extension'
 export { useDrawingPull } from './lib/drawing-pull'
 export {
   DRAWING_STROKE_EXTENSION_KEY,

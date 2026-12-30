@@ -12,7 +12,9 @@ import {
 } from '@pascal-app/core'
 import {
   clearStructuralElevationGuide,
+  DRAWING_LEG_EXTENSION_KEY,
   DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingLegExtension,
   type DrawingOutlineExtension,
   publishResolvedElevationGuide,
 } from '@pascal-app/editor'
@@ -444,9 +446,14 @@ import type { NodeEditContribution } from '../definition-contributions'
 export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanToExtensionNode> = {
   snapProfile: 'structural',
   extensions: {
+    [DRAWING_LEG_EXTENSION_KEY]: {
+      recipe: drawLeanTo,
+      move: leanToPlacement,
+    } satisfies DrawingLegExtension,
     [DRAWING_OUTLINE_EXTENSION_KEY]: {
       outlines: [],
-      recipe: drawLeanTo,
+
+      turns: true,
       continues: 'canopy',
     } satisfies DrawingOutlineExtension,
   },
@@ -455,7 +462,6 @@ export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanTo
   },
   parametrics: leanToExtensionParametrics,
   handles: leanToExtensionHandles,
-  placement: leanToPlacement,
   toolChoices: [
     {
       key: keyLabel('form'),

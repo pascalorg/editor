@@ -8,10 +8,9 @@ import {
   nodeRegistry,
   registerNode,
   SlabNode,
-  surfaceOf,
   WallNode,
 } from '@pascal-app/core'
-import { useEditor, useInteractionScope } from '@pascal-app/editor'
+import { placeNode, useEditor, useInteractionScope } from '@pascal-app/editor'
 import { leanToExtensionDefinition } from './definition'
 import { leanToPlacement } from './fit'
 import { resolveLeanToSlabEdgePlacement } from './placement'
@@ -26,18 +25,25 @@ function fit(
   [x, z]: [number, number],
   alt = true,
 ) {
-  const host = nodes[moving.parentId as AnyNodeId] ?? LevelNode.parse({ id: moving.parentId })
-  return leanToPlacement.fit!(moving, {
-    from: moving,
+  if (!nodeRegistry.has(leanToExtensionDefinition.kind)) registerNode(leanToExtensionDefinition)
+  const host = nodes[moving.parentId as AnyNodeId]!
+  const result = placeNode(
+    moving,
+    leanToPlacement,
+    {
+      parentId: host.id,
+      point: [x, 0, z],
+      pointer: { at: [x, 0, z] },
+      gridStep: useEditor.getState().gridSnapStep,
+      view: '2d',
+      moving: true,
+      alt,
+    },
     nodes,
-    host,
-    surface: surfaceOf(host, 'a', (id) => nodes[id]),
-    point: [x, 0, z],
-    pointer: { at: [x, 0, z] },
-    gridStep: alt ? 0 : useEditor.getState().gridSnapStep,
-    free: alt,
-    turned: (yaw) => yaw,
-  })
+  )
+  expect(result.valid).toBe(true)
+  expect(result.reason).toBeUndefined()
+  return result.node as LeanToExtensionNode
 }
 
 describe('lean-to floorplan move snapping', () => {
@@ -49,12 +55,12 @@ describe('lean-to floorplan move snapping', () => {
       highSideMode: 'independent-high-beam',
       position: [1, 0, 1],
     })
-    const nodes = { [moving.id]: moving } as Record<AnyNodeId, AnyNode>
+    const level = LevelNode.parse({ id: moving.parentId })
+    const nodes = { [moving.id]: moving, [level.id]: level } as Record<AnyNodeId, AnyNode>
 
     const fitted = fit(moving, nodes, [3.8, 2.2], true)
 
-    expect(fitted.node?.position).toEqual([3.8, 0, 0.8250000000000002])
-    expect(fitted.refused).toBeUndefined()
+    expect(fitted.position).toEqual([3.8, 0, 0.8250000000000002])
   })
 
   test('moves a slab-attached canopy along its host edge', () => {
@@ -100,14 +106,12 @@ describe('lean-to floorplan move snapping', () => {
 
     const fitted = fit(moving, nodes, [5, 1], true)
 
-    const preview = fitted.node
+    const preview = fitted
     expect(preview?.position).toEqual([5, 0, 0])
     expect(preview?.hostSlabEdgeT).toBeCloseTo(5 / 6, 6)
-    expect(fitted.refused).toBeUndefined()
   })
 
   test('connects a side edge while grid mode is active', () => {
-    if (!nodeRegistry.has(leanToExtensionDefinition.kind)) registerNode(leanToExtensionDefinition)
     const wall = WallNode.parse({
       id: 'wall_move_snap',
       parentId: 'level_move_snap',
@@ -157,7 +161,7 @@ describe('lean-to floorplan move snapping', () => {
 
     const fitted = fit(moving, nodes, [3.8, 0], false)
 
-    const preview = fitted.node
+    const preview = fitted
     expect(preview?.position?.[0]).toBeCloseTo(3.87)
   })
 
@@ -180,7 +184,7 @@ describe('lean-to floorplan move snapping', () => {
 
     const fitted = fit(moving, nodes, [3.8, 0], true)
 
-    const preview = fitted.node
+    const preview = fitted
     expect(preview?.position?.[0]).toBeCloseTo(3.8)
   })
 })

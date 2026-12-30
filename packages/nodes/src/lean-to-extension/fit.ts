@@ -1,16 +1,20 @@
-import { isNativeWall, type LeanToExtensionNode, type PlacedDefinition } from '@pascal-app/core'
+import { getWallLocalFaceZ, isNativeWall, type LeanToExtensionNode } from '@pascal-app/core'
+import type { LegMove } from '@pascal-app/editor'
 import { resolveLeanToEdgeSnapTargets, resolveLeanToMoveProposal } from './layout'
 import { leanToManagedPreviewOverrides } from './managed-preview'
 import { moveLeanToAlongSlabEdge, resolveLeanToPlanPosition } from './placement'
 import { leanToPlacementConflicts, resolveLeanToEndAbutments } from './placement-validation'
 
-export const leanToPlacement: PlacedDefinition<LeanToExtensionNode> = {
+export const leanToPlacement: LegMove<LeanToExtensionNode> = {
   goesOn: (node) =>
     node.hostKind === 'wall'
       ? [{ facing: 'side', takes: 'fixing' }]
       : [{ facing: 'up', takes: 'load' }],
-  fit(_, { from, host, surface, nodes, point, height, gridStep, free, turned, pointer }) {
-    const refused = { node: from, refused: { reason: '' } }
+  fit(
+    _,
+    { from, host, surface, nodes, point, contact, view, over, gridStep, free, turned, pointer },
+  ) {
+    const refused = { node: from, selection: [], refused: { reason: '' } }
     const [x, , z] = point
     let node: LeanToExtensionNode
     let conflict = false
@@ -31,22 +35,29 @@ export const leanToPlacement: PlacedDefinition<LeanToExtensionNode> = {
       const { hostSlabEdgeT, position, rotation, span, highEdgeHeight, lowEdgeHeight } = moved
       node = { ...from, hostSlabEdgeT, position, rotation, span, highEdgeHeight, lowEdgeHeight }
     } else {
+      if (view === '3d' && over !== from.parentId) return refused
       if (from.hostKind !== 'wall' || !isNativeWall(host) || host.id !== from.parentId || !surface)
         return refused
       const { centerX, highEdgeHeight, lowEdgeHeight } = resolveLeanToMoveProposal({
         node: from,
         wall: host,
         rawLocalX: surface.at(point).u,
-        rawHighEdgeHeight: Math.max(0.8, Math.min(10, from.highEdgeHeight + (height ?? 0))),
+        rawHighEdgeHeight: Math.max(
+          0.8,
+          Math.min(
+            10,
+            from.highEdgeHeight + (view === '3d' && contact ? point[1] - contact[1] : 0),
+          ),
+        ),
         snapStep: gridStep,
-        edgeSnapTargets: free && !gridStep ? [] : resolveLeanToEdgeSnapTargets(from, host, nodes),
+        edgeSnapTargets: free ? [] : resolveLeanToEdgeSnapTargets(from, host, nodes),
       })
       if (
         !pointer &&
         Math.abs(centerX - from.position[0]) < 1e-6 &&
         Math.abs(highEdgeHeight - from.highEdgeHeight) < 1e-6
       )
-        return { node: from }
+        return { node: from, selection: [] }
       const connectionOffset =
         from.connectionMode === 'auto'
           ? Math.max(-1, Math.min(1, from.connectionOffset + highEdgeHeight - from.highEdgeHeight))
@@ -55,7 +66,11 @@ export const leanToPlacement: PlacedDefinition<LeanToExtensionNode> = {
         {
           ...from,
           autoSpan: false,
-          position: [centerX, from.position[1], from.position[2]],
+          position: [
+            centerX,
+            from.position[1],
+            getWallLocalFaceZ(host, Math.cos(from.rotation[1]) < 0 ? 'b' : 'a'),
+          ],
           highEdgeHeight,
           lowEdgeHeight,
           connectionOffset,
@@ -69,7 +84,15 @@ export const leanToPlacement: PlacedDefinition<LeanToExtensionNode> = {
       node,
       guides: [],
       refused: conflict ? { reason: '', alt: true } : undefined,
-      changes: leanToManagedPreviewOverrides(from, node, nodes).map(([id, data]) => ({ id, data })),
+      selection: [],
+      preview: () => ({
+        draftNodes: [],
+        overrides: {
+          [node.id]: { ...node, ...(view === '3d' && { visible: false }) },
+          ...(view === '2d' &&
+            Object.fromEntries(leanToManagedPreviewOverrides(from, node, nodes))),
+        },
+      }),
     }
   },
 }

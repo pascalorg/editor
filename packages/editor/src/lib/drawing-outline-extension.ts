@@ -1,4 +1,13 @@
-import { type DrawnOutline, type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type DrawnOutline,
+  type FitContext,
+  type Fitted,
+  type MessageDescriptor,
+  nodeRegistry,
+  type PlacedDefinition,
+  type placementEditPreview,
+} from '@pascal-app/core'
 import type { ContinuationContext } from './continuation'
 import type { LegRecipe } from './drawing-recipe'
 
@@ -9,8 +18,6 @@ export type OutlineSource = DrawnOutline['source']
  * family owns every pick and snap. The first one that applies is the default.
  */
 export type DrawingOutlineExtension = {
-  /** A click can place an assembly or start the next leg, even without an outline. */
-  recipe?: LegRecipe<any>
   outlines: readonly {
     source: OutlineSource
     /** Tool defaults that force this outline (a cone always follows a curved wall). */
@@ -38,4 +45,32 @@ export function outlineExtension(kind: string): DrawingOutlineExtension | undefi
   return nodeRegistry.get(kind)?.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY] as
     | DrawingOutlineExtension
     | undefined
+}
+
+/** A leg is drawn by its recipe. Only a pickup uses its surface fit. */
+export const DRAWING_LEG_EXTENSION_KEY = 'pascal:editor/drawing-leg'
+export type LegPicture = {
+  preview?: () => ReturnType<typeof placementEditPreview>
+  selection?: string[]
+}
+export type LegMove<N = AnyNode> = Omit<PlacedDefinition<N>, 'fit'> & {
+  fit: (
+    node: N,
+    input: FitContext<N> & {
+      view?: '2d' | '3d'
+      /** First contact on the original host, in that host's frame. */
+      contact?: [number, number, number]
+    },
+  ) => Fitted<N> & LegPicture
+}
+export type DrawingLegExtension = { recipe: LegRecipe<any>; move: LegMove<any> }
+
+export function legExtension(kind: string): DrawingLegExtension | undefined {
+  return nodeRegistry.get(kind)?.extensions?.[DRAWING_LEG_EXTENSION_KEY] as
+    | DrawingLegExtension
+    | undefined
+}
+
+export function placementOf(definition: ReturnType<typeof nodeRegistry.get>) {
+  return definition?.placement ?? (definition && legExtension(definition.kind)?.move)
 }

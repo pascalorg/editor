@@ -2,7 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
-  type EditGesture,
   editRecord,
   freedPortLinks,
   type GesturePreview,
@@ -24,7 +23,6 @@ import {
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import useInteractionScope from '../store/use-interaction-scope'
-import { outlineExtension } from './drawing-outline-extension'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import { changedFields, same } from './gesture-changes'
 import { publishIntentPlanSnap } from './intent-plan-move'
@@ -41,16 +39,13 @@ import { groundRelativePlacementPosition } from './placement-presentation'
 import { isOccupied } from './placement-room'
 import { hostFields, hungFrom } from './placement-scene'
 import { jointsCannotFollow } from './refusal'
-import { runGesture } from './run-gesture'
+import { type PreviewGesture, runGesture } from './run-gesture'
 import { surfaceAttachmentUpdates } from './surface-attachment'
 
 type PlanPreview = ReturnType<typeof placementEditPreview>
 
-/** In plan a drawn assembly moves its parts. In the canvas its preview renders the whole assembly. */
-export const standsWhereProposed = (node: AnyNode, view?: PlacementInput['view']) =>
-  !node.metadata?.isNew &&
-  'position' in node &&
-  !(view === '3d' && outlineExtension(node.type)?.recipe)
+/** A stored thing is drawn where it is proposed; a new one still has its own preview. */
+export const standsWhereProposed = (node: AnyNode) => !node.metadata?.isNew && 'position' in node
 
 /** What a landing says of the surface it is on, without where on it. */
 function onSurface({ surfaceBinding, wallT, ...landing }: Record<string, unknown>) {
@@ -224,21 +219,53 @@ export function createPlacementFamilyGesture(args: {
   const refuse = (reason: string, node = proposal!.node) => {
     proposal = { ...proposal, node, valid: false, reason }
   }
-  const stays = (paint: boolean, node: AnyNode, at?: PlacementProposal): GesturePreview => {
+  const stays = (node: AnyNode, at?: PlacementProposal): GesturePreview => {
     proposal = { ...at, node, valid: true }
     unmoved = true
-    if (paint) args.onPreview?.(proposal)
+    args.onPreview?.(proposal)
     return {}
   }
-  const edit = {
+  const land = (
+    origin: AnyNode,
+    input: PlacementInput,
+    nodes: Readonly<Record<string, AnyNode>>,
+    own: readonly AnyNode[],
+  ) => {
+    let node = origin
+    let scene: Readonly<Record<string, AnyNode>> = nodes
+    if (own.length) {
+      const overlay = editRecord(nodes)
+      for (const part of own) overlay[part.id] = part
+      node = nodeWith(node, { children: own.map(({ id }) => id) })
+      scene = overlay
+    }
+    const next = placeNode(
+      node,
+      args.definition,
+      { ...input, moving: as === 'moved' && !!stored, faces: args.moving },
+      scene,
+    )
+    // What someone else changed since the pickup, and this move does not, stays theirs.
+    const now = stored && useScene.document.get(origin.id)
+    if (now && now.parentId === stored.parentId && next.node.parentId === stored.parentId) {
+      const { position: _, ...theirs } = changedFields(stored, now) as Record<string, unknown>
+      for (const key of Object.keys(changedFields(stored, next.node))) delete theirs[key]
+      next.node = nodeWith(next.node, theirs)
+    }
+    // Alt lets an opening overlap another, never run past its wall.
+    return next.valid && !openingFitsWall(next.node, scene)
+      ? { ...next, valid: false, reason: placementMessages.fit() }
+      : next
+  }
+  const edit: PreviewGesture<PlacementInput> = {
     begin() {},
-    preview(input: PlacementInput, _snap: unknown, paint = true): GesturePreview {
+    preview(input) {
       lastInput = input
       const nodes = useScene.getState().nodes
       const from = current()
       if (!from) {
         proposal = null
-        if (paint) args.onPreview?.(null)
+        args.onPreview?.(null)
         return {}
       }
       const host = input.host && nodes[input.host.id]
@@ -246,7 +273,7 @@ export function createPlacementFamilyGesture(args: {
         // What it was shown on is gone: it is in hand, and on nothing.
         proposal = null
         refuse(placementMessages.generic(), from)
-        if (paint) args.onPreview?.(proposal)
+        args.onPreview?.(proposal)
         return {}
       }
       input = { ...input, host }
@@ -262,37 +289,11 @@ export function createPlacementFamilyGesture(args: {
         !input.flipped &&
         !Object.keys(chosen).length
       ) {
-        return stays(paint, from)
+        return stays(from)
       }
       unmoved = false
-      const proposeWith = (own: readonly AnyNode[]) => {
-        let node = origin
-        let scene: Readonly<Record<string, AnyNode>> = nodes
-        if (own.length) {
-          const overlay = editRecord(nodes)
-          for (const part of own) overlay[part.id] = part
-          node = nodeWith(node, { children: own.map(({ id }) => id) })
-          scene = overlay
-        }
-        const next = placeNode(
-          node,
-          args.definition,
-          { ...input, moving: as === 'moved' && !!stored, faces: args.moving },
-          scene,
-        )
-        // What someone else changed since the pickup, and this move does not, stays theirs.
-        const now = stored && useScene.document.get(origin.id)
-        if (now && now.parentId === stored.parentId && next.node.parentId === stored.parentId) {
-          const { position: _, ...theirs } = changedFields(stored, now) as Record<string, unknown>
-          for (const key of Object.keys(changedFields(stored, next.node))) delete theirs[key]
-          next.node = nodeWith(next.node, theirs)
-        }
-        // Alt lets an opening overlap another, never run past its wall.
-        return next.valid && !openingFitsWall(next.node, scene)
-          ? { ...next, valid: false, reason: placementMessages.fit() }
-          : next
-      }
-      proposal = proposeWith(parts)
+      proposal = land(origin, input, nodes, parts)
+      selection = proposal.selection ?? null
       plan = null
       const stood = as === 'moved' && useScene.document.get(from.id)
       if (
@@ -300,7 +301,7 @@ export function createPlacementFamilyGesture(args: {
         proposal.valid &&
         isUnmoved(stood, proposal.node, patchWith(chosen, proposal.fitted))
       ) {
-        return stays(paint, from, proposal)
+        return stays(from, proposal)
       }
       let refused: Refusal | undefined
       if (proposal.valid) {
@@ -310,7 +311,7 @@ export function createPlacementFamilyGesture(args: {
         parts = plan ? ownParts(plan) : []
         // The first proposal had no parts to go by yet.
         if (!had && parts.length) {
-          proposal = proposeWith(parts)
+          proposal = land(origin, input, nodes, parts)
           if (proposal.valid) ({ plan, refused } = planned())
         }
       }
@@ -321,7 +322,7 @@ export function createPlacementFamilyGesture(args: {
       if (proposal.valid && refused && !(refused.alt && input.alt)) refuse(refused.reason)
       const { node: put } = proposal
       const movable = nodeRegistry.forNode(put)?.capabilities?.movable
-      if (!input.alt && 'position' in put && movable && movable.isValidPosition) {
+      if (!input.alt && 'position' in put && movable?.isValidPosition) {
         const rotation = 'rotation' in put ? put.rotation : 0
         proposal.valid &&= movable.isValidPosition({
           node: put,
@@ -339,19 +340,17 @@ export function createPlacementFamilyGesture(args: {
         if (updates) connected = updates
         else refuse(jointsCannotFollow())
       }
-      // A parent with a reconciler writes its dependent parts itself. Its fit only
-      // needs to show where they go until that edit lands.
-      const reconciles = !!nodeRegistry.forNode(put)?.reconcileUpdate
-      const derived: typeof connected = []
-      if (as === 'moved' && changes) {
-        for (const change of changes as typeof connected) {
-          if (reconciles && hostsOf(nodes[change.id]?.parentId, nodes).includes(put.id))
-            derived.push(change)
-          else connected.push(change)
+      if (as === 'moved' && changes) connected = [...connected, ...(changes as typeof connected)]
+      if (!proposal.valid && proposal.reason === undefined) refuse(placementMessages.generic())
+      const picture = proposal.preview
+      if (picture) {
+        const checked = proposal
+        return () => {
+          const drawn = picture()
+          args.onPreview?.(checked, drawn)
+          return drawn
         }
       }
-      if (!proposal.valid && proposal.reason == null) refuse(placementMessages.generic())
-      if (!paint) return {}
       publishIntentPlanSnap(proposal.bindingSnap ?? null)
       const drafts =
         plan && proposal.valid ? placementEditPreview({ ...plan, node: proposal.node }) : undefined
@@ -360,7 +359,7 @@ export function createPlacementFamilyGesture(args: {
         const at = proposal.node as AnyNode & { position: [number, number, number] }
         // Refused, it is shown where it is pointed, and opens nothing there.
         const next = written(
-          proposal.valid || reconciles
+          proposal.valid
             ? at
             : hungFrom(input.parentId, at, nodes, proposal.placementPoint !== undefined),
         ) as typeof at
@@ -393,15 +392,9 @@ export function createPlacementFamilyGesture(args: {
         const moved = nodePatchesPreview([
           { id: next.id, data: pose as Partial<AnyNode> },
           ...connected,
-          ...derived,
           ...surfaceAttachmentUpdates(next.id, next.parentId, null),
         ])
-        const own = {
-          ...landed,
-          ...moved.overrides?.[next.id],
-          ...(reconciles && { position: pose.position }),
-          ...(!standsWhereProposed(origin, input.view) && { visible: false }),
-        }
+        const own = { ...landed, ...moved.overrides?.[next.id] }
         return {
           ...moved,
           inputIds: hosts,
@@ -527,7 +520,7 @@ export function createPlacementFamilyGesture(args: {
         ],
         delete: planned.delete.filter((id) => tx.get(id)),
       })
-      selection = placementEditSelection(whole)
+      selection = proposal.selection ?? placementEditSelection(whole)
     },
     cancel() {
       proposal = null
@@ -535,11 +528,9 @@ export function createPlacementFamilyGesture(args: {
       publishIntentPlanSnap(null)
       args.onPreview?.(null)
     },
-  } satisfies EditGesture<PlacementInput>
+  }
   return {
     edit,
-    // Acceptance may come between paints. Validate the latest point without publishing it.
-    check: (input: PlacementInput) => edit.preview(input, null, false),
     start: () => {
       const running = runGesture(edit, {
         kind: args.moving ? 'family-move' : 'family-place',
@@ -579,6 +570,26 @@ export function createPlacementFamilyGesture(args: {
             useInteractionScope.getState().finishSubtree(args.node.id)
         },
       }
+    },
+    /** Compare the last landing, before a click can pick a different host. */
+    changed() {
+      if (!proposal || !seen || !lastInput || seen === useScene.getState().nodes) return false
+      const previous = proposal
+      const before = origin
+      const at = lastInput
+      const nodes = useScene.getState().nodes
+      const from = current()
+      const host = at.host && nodes[at.host.id]
+      if (!from || (at.host && !host)) return true
+      const live = land(from, { ...at, host }, nodes, parts)
+      const key = (node: AnyNode, landing: PlacementProposal) => ({
+        valid: landing.valid,
+        writes: changedFields(node, landing.node),
+        shape: opensHost(placementNeeds(args.definition, landing.node))
+          ? ['width', 'height'].map((field) => Reflect.get(landing.node, field))
+          : landing.preview && nodeRegistry.forNode(landing.node)?.geometryKey?.(landing.node),
+      })
+      return !same(key(before, previous), key(from, live))
     },
     proposal: () => proposal,
     committedId: () => committedId,

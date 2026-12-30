@@ -213,15 +213,6 @@ function leaves(
 export const keepsHeight = (node: AnyNode) =>
   !!nodeRegistry.forNode(node)?.capabilities?.movable?.preserveLevelAndElevation
 
-/** Height on an upright face is measured from the first contact, even on a menu pickup. */
-export function gripHeight() {
-  let first: number | undefined
-  return (height: number) => {
-    first ??= height
-    return height - first
-  }
-}
-
 export type Grip = ReturnType<typeof gripOn>
 
 /**

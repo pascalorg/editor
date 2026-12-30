@@ -1,11 +1,8 @@
 import {
-  type AnyNode,
-  type AnyNodeId,
   getWallArcData,
   getWallCurveFrameAt,
   getWallCurveLength,
   isCurvedWall,
-  isNativeWall,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
@@ -134,28 +131,6 @@ export function resolveWallAttachmentAtPlanPoint(
     wallLength: curvedHit.wallLength,
     itemRotation: side === 'front' ? 0 : Math.PI,
   }
-}
-
-/** Closest attachment in plan, including curved walls. */
-export function findClosestWallAttachmentInPlan(
-  planPoint: readonly [number, number],
-  nodes: Record<AnyNodeId, AnyNode>,
-  parentLevelId: AnyNodeId | null,
-): WallHit | null {
-  if (!parentLevelId) return null
-  const level = nodes[parentLevelId]
-  const childIds = (level as unknown as { children?: AnyNodeId[] })?.children
-  if (!Array.isArray(childIds)) return null
-
-  let best: { hit: WallHit; distance: number } | null = null
-  for (const childId of childIds) {
-    const node = nodes[childId]
-    if (!isNativeWall(node)) continue
-    const attachment = resolveWallAttachmentAtPlanPoint(node, planPoint)
-    if (!attachment || (best && attachment.distance >= best.distance)) continue
-    best = { hit: { wall: node, ...attachment }, distance: attachment.distance }
-  }
-  return best?.hit ?? null
 }
 
 /**

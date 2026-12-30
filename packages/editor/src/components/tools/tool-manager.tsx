@@ -13,6 +13,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
+import { placementOf } from '../../lib/drawing-outline-extension'
 import type { ReshapeKind } from '../../lib/interaction/scope'
 import { selectPlacedNode } from '../../lib/level-selection'
 import { paintRegionTargets, usePaintRegionMode } from '../../lib/paint-region-mode'
@@ -78,7 +79,7 @@ export function preloadRegistryToolModules(tool: string | null): Promise<void> {
 function getRegistryTool(tool: Tool | null): ComponentType | null {
   if (!tool) return null
   const def = nodeRegistry.get(tool)
-  if (def?.placement) return PlacementFamilyTool
+  if (placementOf(def)) return PlacementFamilyTool
   if (!def?.tool) return null
   const cached = lazyToolCache.get(def.tool)
   if (cached) return cached
@@ -230,9 +231,9 @@ export const ToolManager: React.FC = () => {
           })()}
         {showMover &&
           movingNode.type !== 'building' &&
-          !nodeRegistry.forNode(movingNode)?.placement && <MoveTool />}
+          !placementOf(nodeRegistry.forNode(movingNode)) && <MoveTool />}
         {movingNode &&
-          nodeRegistry.forNode(movingNode)?.placement &&
+          placementOf(nodeRegistry.forNode(movingNode)) &&
           (!registryToolOwnsPlacement || !useRegistryTool) && <PlacementFamilyTool />}
         {/* Registry-first: when the active tool's kind has a registered
             NodeDefinition with a tool contribution, mount it here. */}

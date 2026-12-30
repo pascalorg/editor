@@ -4,6 +4,7 @@ import {
   findLevelAncestorId,
   isNativeRoof,
   LeanToExtensionNode,
+  queryNodes,
   type RoofSegmentNode,
 } from '@pascal-app/core'
 
@@ -132,8 +133,8 @@ export function findConicalLeanToHostInPlan(
   options?: { includeOccupied?: boolean },
 ): ConicalLeanToPlanHost | null {
   let closest: (ConicalLeanToPlanHost & { distance: number }) | null = null
-  for (const candidate of Object.values(nodes)) {
-    if (candidate.type !== 'roof-segment' || candidate.roofType !== 'conical') continue
+  for (const candidate of queryNodes<RoofSegmentNode>(nodes, { type: 'roof-segment' })) {
+    if (candidate.roofType !== 'conical') continue
     if (!options?.includeOccupied && isConicalLeanToHostOccupied(candidate.id, nodes)) continue
     const pose = resolveSegmentPlanPose(candidate, nodes, activeLevelId)
     if (!pose) continue

@@ -92,6 +92,7 @@ import {
   roomPickingEnabled,
 } from '../../hooks/use-selected-room'
 import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
+import { placementOf } from '../../lib/drawing-outline-extension'
 import {
   buildFloorplanItemEntry,
   collectLevelDescendants,
@@ -3731,7 +3732,9 @@ export function FloorplanPanel({
   // The armed build tool, a registered kind's or one the host app brings (a saved
   // room), reads the plan's `grid:click` / `grid:move` as it does the 3D grid's.
   const isGridToolBuildActive =
-    mode === 'build' && tool != null && !(movingNode && nodeRegistry.forNode(movingNode)?.placement)
+    mode === 'build' &&
+    tool != null &&
+    !(movingNode && placementOf(nodeRegistry.forNode(movingNode)))
   const isDrawingFamilyHole = !!useDrawnHole()
   const isFloorplanGridInteractionActive =
     isDrawingFamilyHole || isFenceMoveActive || isWallMoveActive || isGridToolBuildActive
@@ -8048,7 +8051,9 @@ export function FloorplanPanel({
                   active kind is registry-driven. Renders via a portal
                   into the floor-plan scene <g> (the data-floorplan-scene
                   attribute below); see floorplan-registry-move-overlay.tsx. */}
-              <FloorplanRegistryMoveOverlay />
+              {(!movingNode || !placementOf(nodeRegistry.forNode(movingNode))) && (
+                <FloorplanRegistryMoveOverlay />
+              )}
 
               {/* Figma-style alignment guides published by the move
                   overlay during a free-translate drag. Sits above the

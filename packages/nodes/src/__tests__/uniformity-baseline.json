@@ -69,7 +69,7 @@
     "editor/src/components/tools/distribution/distribution-run-tool.tsx": 5,
     "editor/src/components/tools/distribution/run-direction-feedback.tsx": 2,
     "editor/src/components/tools/families/drawing-family-move-tool.tsx": 6,
-    "editor/src/components/tools/families/drawing-family-tool.tsx": 10,
+    "editor/src/components/tools/families/drawing-family-tool.tsx": 11,
     "editor/src/components/tools/families/placement-family-tool.tsx": 7,
     "editor/src/components/tools/paint-region/wall-paint-region-tool.tsx": 6,
     "editor/src/components/tools/registry/move-registry-node-tool.tsx": 5,

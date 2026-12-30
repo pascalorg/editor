@@ -311,7 +311,9 @@ export async function openView(
   const Mode = strict ? StrictMode : Fragment
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   const plan = view === '3d' ? null : await openPlan(Mode, i18n)
-  const canvas = view === '2d' ? null : await openCanvas(Mode, also, !plan)
+  // Plan-only projects keep the canvas mounted. It owns the placed families in either view.
+  const host = await openCanvas(Mode, view === '2d' ? undefined : also, !plan)
+  const canvas = view === '2d' ? null : host
   const unwatch = watchQuestion()
   const shown = (canvas ?? plan)!
   const keyed = (plan ?? canvas)!
@@ -389,7 +391,7 @@ export async function openView(
       for (const type of LOSES) window.removeEventListener(type, lose)
       unwatch()
       unsubscribe()
-      await canvas?.close()
+      await host.close()
       await plan?.close()
     },
   }

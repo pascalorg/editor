@@ -24,6 +24,7 @@ import { createRoot } from 'react-dom/client'
 import { createTestRenderer, testEngineOptions } from '../../../../fixtures/test-renderer'
 import { sceneLayout } from '../../../editor/src/store/view-layout'
 import { builtinPlugin } from '../index'
+import { FloorplanRegisteredToolLayer } from './editor-scene'
 import { advance, boxAsset, installMountedScene } from './harness'
 
 // The editor's real canvas host with its pane hidden (`display: none` measures as nothing), as
@@ -166,20 +167,25 @@ for (const [kind, at] of cases)
     try {
       await act(async () =>
         root.render(
-          <ViewerCanvas
-            backend="auto"
-            events={() => ({ enabled: false, priority: 0, compute() {} }) as never}
-            externalLoop={false}
-            maxDpr={1}
-            maxFps={50}
-            mountHidden
-            paused
-            pendingWork={() => 0}
-            renderMode="on-demand"
-            shadows={{ enabled: false, type: 0 as never }}
-          >
-            <ToolManager />
-          </ViewerCanvas>,
+          <>
+            <svg>
+              <FloorplanRegisteredToolLayer />
+            </svg>
+            <ViewerCanvas
+              backend="auto"
+              events={() => ({ enabled: false, priority: 0, compute() {} }) as never}
+              externalLoop={false}
+              maxDpr={1}
+              maxFps={50}
+              mountHidden
+              paused
+              pendingWork={() => 0}
+              renderMode="on-demand"
+              shadows={{ enabled: false, type: 0 as never }}
+            >
+              <ToolManager />
+            </ViewerCanvas>
+          </>,
         ),
       )
       for (let i = 0; i < 4; i++) await advance()

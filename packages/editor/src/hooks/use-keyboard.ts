@@ -24,6 +24,7 @@ import { steppedRotation } from '../components/tools/item/placement-math'
 import { GROUP_ROTATE_DRAG_LABEL } from '../lib/contextual-help'
 import { keyCyclableContinuationContext, nextShape } from '../lib/continuation'
 import { resolveDirectManipulationNode } from '../lib/direct-manipulation'
+import { placementOf } from '../lib/drawing-outline-extension'
 import { DATA_VIEW, isSceneView } from '../lib/editor-views'
 import { movesAsDrawing } from '../lib/gizmo-handles'
 import { guideEmitter } from '../lib/guide-events'
@@ -271,9 +272,9 @@ export const isToolOwnedRotation = () => {
   const moving = getMovingNode()
   const movingDef = moving ? nodeRegistry.forNode(moving) : undefined
   if (
-    movingDef?.placement ||
+    placementOf(movingDef) ||
     (moving && movesAsDrawing(moving)) ||
-    (editor.mode === 'build' && editor.tool && nodeRegistry.get(editor.tool)?.placement)
+    (editor.mode === 'build' && editor.tool && placementOf(nodeRegistry.get(editor.tool)))
   )
     return true
   return false
@@ -281,11 +282,11 @@ export const isToolOwnedRotation = () => {
 
 export function isToolChoice(key: string) {
   const { mode, tool } = useEditor.getState()
+  const kind = getMovingNode()?.type ?? (mode === 'build' ? tool : null)
   return (
-    mode === 'build' &&
-    !!tool &&
+    !!kind &&
     !!nodeRegistry
-      .get(tool)
+      .get(kind)
       ?.toolChoices?.some((choice) => choice.key.toLowerCase() === key.toLowerCase())
   )
 }

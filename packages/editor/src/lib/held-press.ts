@@ -110,6 +110,14 @@ const HEARD = [
   'gesturechange',
 ] as const
 
+export function watchPressEvents(types: readonly (typeof HEARD)[number][], hear: EventListener) {
+  for (const type of types)
+    window.addEventListener(type, hear, { capture: type !== 'blur', passive: false })
+  return () => {
+    for (const type of types) window.removeEventListener(type, hear, type !== 'blur')
+  }
+}
+
 export type PressSpec = Partial<Omit<GestureSpec, 'onCancel' | 'drives'>> & {
   /** The event that started it; null for what a button or a key put in hand. */
   press: PressEvent | null
@@ -255,6 +263,7 @@ export function holdPress({
   let press = from && pressOf(from)
   let carried = !press
   let started = !onStart
+  let stopHearing = () => {}
   let over = false
   let releasing = false
   /** The button is still down. */
@@ -309,7 +318,7 @@ export function holdPress({
     over = true
     dropFrame()
     emitter.off('tool:cancel', calledOff)
-    for (const type of HEARD) window.removeEventListener(type, hear, type !== 'blur')
+    stopHearing()
     const target = press?.target as Partial<Element> | null | undefined
     if (press?.pointerId !== undefined && target?.hasPointerCapture?.(press.pointerId))
       target.releasePointerCapture?.(press.pointerId)
@@ -579,8 +588,7 @@ export function holdPress({
   idle = watchIdle(() => handle.cancel())
   emitter.on('tool:cancel', calledOff)
   if (started && !carried) dragging(true)
-  for (const type of HEARD)
-    window.addEventListener(type, hear, { capture: type !== 'blur', passive: false })
+  stopHearing = watchPressEvents(HEARD, hear)
   if (spatial)
     releaseSpatial = spatialPointerInput.capture(spatial.pointerId, {
       onMove: (ray) => {
