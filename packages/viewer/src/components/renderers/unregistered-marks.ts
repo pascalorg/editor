@@ -11,7 +11,8 @@ import {
  * any mark waits. A kind no loaded plugin registers has no such system: its marks would hold the
  * first presentation, and every pipeline compiled behind it, for the whole session.
  *
- * Those marks are let go here, and given back if the kind registers later. Returns the undo.
+ * Those marks are let go here, and given back if the kind registers later. The undo gives back the
+ * ones still waiting: the scene outlives this renderer, and the next one has to know of them.
  */
 export function releaseUnregisteredMarks(): () => void {
   const released = new Set<AnyNodeId>()
@@ -37,5 +38,7 @@ export function releaseUnregisteredMarks(): () => void {
   return () => {
     stopMarks()
     stopRegistry()
+    const { nodes, markDirty } = useScene.getState()
+    for (const id of released) if (nodes[id]) markDirty(id)
   }
 }
