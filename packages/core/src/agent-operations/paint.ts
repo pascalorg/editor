@@ -11,6 +11,7 @@ import {
 } from '../material-library'
 import { GLAZED_ROOF_SLOTS, nodeSlotDeclarations } from '../node-slots'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
+import { draftOf } from '../runtime/reader'
 import {
   type AnyNode,
   getEffectiveSegmentSurfaceMaterial,
@@ -255,7 +256,7 @@ function paintWallFace(
   const plan = planWallPaint(nodes, wall, { kind: 'slot', slotId: face }, ref)
   const rooms = buildWallFinishLayout(wall, getWallLevelZones(wall, nodes)).spans[face]
   for (const zoneId of new Set(rooms.map((span) => span.zoneId))) {
-    const scene = { ...nodes, ...plan }
+    const scene = Object.assign(draftOf(nodes as Record<string, AnyNode>), plan)
     Object.assign(
       plan,
       planWallPaint(scene, scene[wall.id] as WallNode, { kind: 'room-face', zoneId, face }, ref),
@@ -297,7 +298,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
   const { ref } = finish
   const written: Record<string, AnyNode> = {}
   const current = (id: string) => (written[id] ?? nodes[id]) as AnyNode | undefined
-  const scene = () => ({ ...nodes, ...written }) as SceneNodes
+  const scene = () => Object.assign(draftOf(nodes as Record<string, AnyNode>), written)
   const painted: { id: string; roles: string[] }[] = []
   const keptParts: string[] = []
   const throughRoof: string[] = []

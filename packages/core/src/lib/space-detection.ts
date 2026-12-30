@@ -334,6 +334,9 @@ function levelChildren(nodes: SceneNodes, levelId: string) {
   return levelBoundaries(nodes, levelId)
 }
 
+/** Mouldings are drawn on a wall and bound no room: trimming one asks for no structure. */
+const UNTRIMMED = { skirting: undefined, crown: undefined, chairRail: undefined }
+
 function changedWallIdsByLevel(
   before: SceneNodes,
   current: SceneNodes,
@@ -381,12 +384,11 @@ function changedWallIdsByLevel(
     )
     // Height/top changes affect room membership, not the wall's plan on levels it still bounds.
     const bound = previous?.top || next?.top
-    const planChanged = nodeGeometryChanged(
-      next && bound ? { ...next, top: undefined, height: undefined } : (next ?? undefined),
-      previous && bound
-        ? { ...previous, top: undefined, height: undefined }
-        : (previous ?? undefined),
-    )
+    const plan = (wall: typeof next) =>
+      wall
+        ? { ...wall, ...UNTRIMMED, ...(bound ? { top: undefined, height: undefined } : {}) }
+        : undefined
+    const planChanged = nodeGeometryChanged(plan(next), plan(previous))
     for (const id of new Set([...beforeLevels, ...afterLevels]))
       if (
         planChanged ||

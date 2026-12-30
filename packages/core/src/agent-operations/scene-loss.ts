@@ -55,10 +55,26 @@ export function sceneLoss(before: SceneNodes, after: SceneNodes): SceneLoss | nu
 }
 
 /**
+ * Reads, through `nodes`, what an accepted edit's loss was judged on, so an edit that lands
+ * meanwhile and could turn it into a refused one invalidates it: how many storeys show each level
+ * and, once the loss is no small one, every light its share was measured against. An edit that
+ * takes no light depends on none.
+ */
+function readJudgedLights(nodes: SceneNodes, lost: number): void {
+  linkedCopies(nodes)
+  if (lost < FEW_LIGHTS) return
+  for (const id of Object.keys(untracked(nodes)))
+    if (lightsOf(untracked(nodes)[id]!)) {
+      lightsOf(nodes[id]!)
+      levelIdOf(nodes, id)
+    }
+}
+
+/**
  * Refuses an edit that takes much of the scene's light, saying what goes, until its
  * caller acknowledges it. Read on the scene as `edit` leaves it, so what goes with a deleted
- * storey counts; the edit is tried on untracked nodes, since only the real one depends on what it
- * reads.
+ * storey counts; the edit is tried on untracked nodes, and only what decides is then read from
+ * `nodes`.
  */
 export function guardSceneLoss(
   nodes: SceneNodes,
@@ -80,6 +96,8 @@ export function guardSceneLoss(
       'lights_switched_off',
       `switches off ${switchedOff.length} ${switchedOff.length === 1 ? 'light' : 'lights'} that were on (${switchedOff.slice(0, 5).join(', ')}${switchedOff.length > 5 ? ', …' : ''})`,
     ])
+  if (lights && !acknowledge.includes('light_sources_cut'))
+    readJudgedLights(nodes, lights.before - lights.after)
   const unsaid = losses.filter(([code]) => !acknowledge.includes(code))
   if (!unsaid.length) return
   refuse(

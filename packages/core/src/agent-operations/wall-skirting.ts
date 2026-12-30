@@ -1,6 +1,5 @@
 import { refuse } from '../agent-tools/refusal'
 import {
-  type AnyNode,
   getWallTrimFaces,
   getWallTrimSlotId,
   WALL_SURFACE_SLOT_DEFAULTS,
@@ -15,7 +14,8 @@ import { roomFaceCover } from '../systems/wall/wall-room-sides'
 import { subtractTrimSpans, wallTrimPatch } from '../systems/wall/wall-trim'
 import { paint } from './paint'
 import { roomWallFaces } from './room-faces'
-import type { AgentContext, AgentOperation, SceneChanges, SceneNodes } from './types'
+import { type SceneDraft, sceneDraft } from './scene-draft'
+import type { AgentContext, AgentOperation, SceneNodes } from './types'
 
 export type SetWallTrimInput = {
   kind: WallTrimKind
@@ -67,26 +67,9 @@ const wallTarget = (nodes: SceneNodes, id: string): WallNode => {
   return wall
 }
 
-/** One field-level update per changed node on a scratch scene. */
-export function sceneUpdates(
-  nodes: SceneNodes,
-  scratch: Readonly<Record<string, AnyNode>>,
-): NonNullable<SceneChanges['update']> {
-  return Object.keys(scratch).flatMap((id) => {
-    const [before, after] = [nodes[id], scratch[id]] as Record<string, unknown>[]
-    if (before === after) return []
-    const data = Object.fromEntries(
-      [...new Set([...Object.keys(before!), ...Object.keys(after!)])]
-        .filter((key) => JSON.stringify(before![key]) !== JSON.stringify(after![key]))
-        .map((key) => [key, after![key]]),
-    )
-    return Object.keys(data).length ? [{ id, data: data as Partial<AnyNode> }] : []
-  })
-}
-
 /** Paint only the selected trim slots, with paint's existing colour/ref semantics. */
 export function paintTrim(
-  scratch: Record<string, AnyNode>,
+  draft: SceneDraft,
   kind: WallTrimKind,
   walls: readonly { id: string; faces: readonly WallFace[] }[],
   finish: string | undefined,
@@ -98,9 +81,12 @@ export function paintTrim(
   for (const face of ['a', 'b'] as const) {
     const targets = walls.filter((wall) => wall.faces.includes(face)).map((wall) => wall.id)
     if (!targets.length) continue
-    const painted = paint(scratch, { targets, role: getWallTrimSlotId(face, kind), ...as }, context)
-    for (const { id, data } of painted.changes?.update ?? [])
-      scratch[id] = { ...scratch[id], ...data } as AnyNode
+    const painted = paint(
+      draft.nodes,
+      { targets, role: getWallTrimSlotId(face, kind), ...as },
+      context,
+    )
+    for (const { id, data } of painted.changes?.update ?? []) draft.revise(id, data)
     note ??= painted.result.note as string | undefined
   }
   return note
@@ -171,7 +157,8 @@ export const setWallTrim: AgentOperation<SetWallTrimInput> = (nodes, input, cont
     }
   }
 
-  const scratch: Record<string, AnyNode> = { ...nodes }
+  const draft = sceneDraft(nodes)
+  const scratch = draft.nodes
   const walls: { id: string; faces: WallFace[] }[] = []
   const retained = new Map<string, WallTrimSpan[]>()
   for (const [id, requested] of targets) {
@@ -219,10 +206,10 @@ export const setWallTrim: AgentOperation<SetWallTrimInput> = (nodes, input, cont
         ? undefined
         : [...new Map(spans.map((span) => [JSON.stringify(span), span])).values()]
     }
-    scratch[id] = { ...wall, [kind]: next }
+    draft.revise(id, { [kind]: next })
     walls.push({ id, faces: list })
   }
-  const note = paintTrim(scratch, kind, walls, input.finish, context)
+  const note = paintTrim(draft, kind, walls, input.finish, context)
   for (const [id, outside] of retained) {
     for (const face of new Set(outside.map((span) => span.face))) {
       const slot = getWallTrimSlotId(face, kind)
@@ -264,7 +251,7 @@ export const setWallTrim: AgentOperation<SetWallTrimInput> = (nodes, input, cont
       }),
       ...(note ? { note } : {}),
     },
-    changes: { update: sceneUpdates(nodes, scratch) },
+    changes: { update: draft.updates() },
   }
 }
 

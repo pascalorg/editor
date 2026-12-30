@@ -7,7 +7,6 @@ import type { MaterialSurface } from '../material-kinds'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
 import { queryNodes } from '../runtime/node-queries'
 import {
-  type AnyNode,
   CeilingFrameConfig,
   type CeilingFrameStyle,
   CeilingMedallionConfig,
@@ -24,6 +23,7 @@ import { isNativeWall } from '../schema/element-base-kinds'
 import { dressLevel, fixtureTarget, runTargets, standsAgainst } from './dress-targets'
 import { requireMaterialRef } from './material-refs'
 import { type RoomWallFace, roomBoundaryWalls, roomWallFaces } from './room-faces'
+import { sceneDraft } from './scene-draft'
 import type { AgentContext, AgentOperation, SceneNodes } from './types'
 import {
   dressRegionOwner,
@@ -31,7 +31,7 @@ import {
   type FaceRegionSpec,
   setWallFaceRegions,
 } from './wall-face-regions'
-import { sceneUpdates, setWallTrim } from './wall-skirting'
+import { setWallTrim } from './wall-skirting'
 
 export type DressLayerKind = WallTrimKind | 'wainscot' | 'tiles' | 'splashback' | 'accent'
 export type DressLayer = {
@@ -261,6 +261,24 @@ function stretchesFor(
   })
 }
 
+/** A room's ceiling settings once its script or ornaments change; none when nothing is left. */
+function ceilingSettings(
+  current: ZoneNode['ceiling'],
+  change: {
+    scripted: boolean
+    medallion: CeilingMedallionConfig | null | undefined
+    frame: CeilingFrameConfig | null | undefined
+  },
+): ZoneNode['ceiling'] {
+  const next = { ...(current ?? {}) }
+  if (change.scripted) delete next.script
+  for (const field of ['medallion', 'frame'] as const) {
+    if (change[field] === null) delete next[field]
+    else if (change[field] !== undefined) Object.assign(next, { [field]: change[field] })
+  }
+  return next.regions?.length || next.medallion || next.frame || next.script ? next : undefined
+}
+
 /** One scratch plan for all rooms; only the final outcome may be applied by a host. */
 export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context) => {
   if (!input.zoneIds?.length) refuse('target_required', 'Name the rooms (zoneIds) to dress.')
@@ -361,7 +379,8 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
       ? resolveSlotFinish(input.floorFinish, 'floorFinish', 'floor', context)
       : undefined
 
-  const scratch: Record<string, AnyNode> = { ...nodes }
+  const draft = sceneDraft(nodes)
+  const scratch = draft.nodes
   const skipped: DressSkipped[] = []
   const plans = zones.map((zone) => ({
     zone,
@@ -449,10 +468,9 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
     }
     const nextScripts = { ...wall.finishScripts }
     delete nextScripts[face]
-    const nextWall = { ...wall }
-    if (Object.keys(nextScripts).length) nextWall.finishScripts = nextScripts
-    else delete nextWall.finishScripts
-    scratch[wallId] = nextWall as WallNode
+    draft.revise(wallId, {
+      finishScripts: Object.keys(nextScripts).length ? nextScripts : undefined,
+    })
     plan.clearedScripts += 1
   }
 
@@ -461,10 +479,12 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
     // Remove all requested owners before counting replacements: stale regions of a later room
     // must not make an otherwise valid multi-room plan exceed the cap transiently.
     const owners = zones.map((zone) => dressRegionOwner(zone.id))
-    const levelIds = new Set(zones.map((zone) => zone.parentId).filter(Boolean))
-    for (const wall of queryNodes(nodes, { type: 'wall' })) {
+    const levelIds = [...new Set(zones.flatMap((zone) => zone.parentId ?? []))]
+    const walls = levelIds.length
+      ? [...levelIds, null].flatMap((parentId) => queryNodes(nodes, { type: 'wall', parentId }))
+      : queryNodes(nodes, { type: 'wall' })
+    for (const wall of walls) {
       if (!isNativeWall(wall)) continue
-      if (levelIds.size && wall.parentId && !levelIds.has(wall.parentId)) continue
       const kept = wall.faceRegions?.filter(
         (region) => !owners.some((owner) => region.id.startsWith(owner)),
       )
@@ -474,7 +494,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
             wall.faceRegions?.some((region) => region.id.startsWith(dressRegionOwner(plan.zone.id)))
           )
             plan.clearWallIds.add(wall.id)
-        scratch[wall.id] = { ...wall, faceRegions: kept }
+        draft.revise(wall.id, { faceRegions: kept })
       }
     }
   }
@@ -499,10 +519,10 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
       for (const { wallId, face, ranges } of byFace.values()) {
         handleFullHeightWallScript(wallId, face, ranges, plan)
       }
-      const currentZone = scratch[plan.zone.id] as ZoneNode
-      const nextZone: ZoneNode = { ...currentZone, wallMaterial: wallFinishResolved.ref }
-      delete nextZone.wallOverrides
-      scratch[plan.zone.id] = nextZone
+      draft.revise(plan.zone.id, {
+        wallMaterial: wallFinishResolved.ref,
+        wallOverrides: undefined,
+      })
       plan.wallFinish = wallFinishResolved.ref
     }
 
@@ -519,10 +539,9 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
             { target: plan.zone.id },
           )
         if (floorScript) plan.clearedScripts += 1
-        scratch[plan.zone.id] = {
-          ...currentZone,
+        draft.revise(plan.zone.id, {
           floor: { ...floorRest, finish: floorFinishResolved.ref },
-        }
+        })
         plan.floorFinish = floorFinishResolved.ref
       }
     }
@@ -536,130 +555,58 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
       const currentZone = scratch[plan.zone.id] as ZoneNode
       const ceiling =
         currentZone.hasCeiling === false ? undefined : findRoomCeiling(scratch, currentZone)
-      if (!ceiling) {
-        if (
-          currentZone.hasCeiling === false ||
+      if (
+        !ceiling &&
+        (currentZone.hasCeiling === false ||
           !currentZone.parentId ||
-          currentZone.polygon.length < 3
-        ) {
-          skipped.push({
-            zoneId: plan.zone.id,
-            why: `${plan.zone.name} has no ceiling node to update`,
-          })
-        } else {
-          let nextZone = currentZone
-          if (ceilingFinishResolved !== undefined && currentZone.ceiling?.script) {
-            if (!input.replaceScripts)
-              refuse(
-                'script_owns_ceiling',
-                `${plan.zone.name?.trim() || plan.zone.id}'s ceiling is built by a script, which owns its colours: pass replaceScripts: true or remove the script to replace it.`,
-                { target: plan.zone.id },
-              )
-            const zc = { ...(nextZone.ceiling ?? {}) }
-            delete zc.script
-            const updatedZone: ZoneNode = { ...nextZone }
-            if (zc.regions?.length || zc.medallion || zc.frame) updatedZone.ceiling = zc
-            else delete updatedZone.ceiling
-            nextZone = updatedZone
-            plan.clearedScripts += 1
-          }
-          if (input.ceilingHeight !== undefined) {
-            nextZone = { ...nextZone, ceilingHeight: input.ceilingHeight }
-            plan.ceilingHeight = input.ceilingHeight
-          }
-          if (medallionSpec !== undefined || frameSpec !== undefined) {
-            const zc = { ...(nextZone.ceiling ?? {}) }
-            if (medallionSpec === null) delete zc.medallion
-            else if (medallionSpec !== undefined) zc.medallion = medallionSpec
-            if (frameSpec === null) delete zc.frame
-            else if (frameSpec !== undefined) zc.frame = frameSpec
-            const updatedZone: ZoneNode = { ...nextZone }
-            if (zc.regions?.length || zc.medallion || zc.frame || zc.script)
-              updatedZone.ceiling = zc
-            else delete updatedZone.ceiling
-            nextZone = updatedZone
-            if (medallionSpec !== undefined) plan.ceilingMedallion = medallionSpec
-            if (frameSpec !== undefined) plan.ceilingFrame = frameSpec
-          }
-          if (nextZone !== currentZone) scratch[plan.zone.id] = nextZone
-          pendingCeilings.push(plan)
-        }
-      } else {
-        const owner = ceilingRegionsOwner(ceiling)
-        let nextZone = currentZone
-        let nextCeiling: CeilingNode = {
-          ...ceiling,
+          currentZone.polygon.length < 3)
+      ) {
+        skipped.push({
+          zoneId: plan.zone.id,
+          why: `${plan.zone.name} has no ceiling node to update`,
+        })
+        continue
+      }
+      const byRoom = !ceiling || ceilingRegionsOwner(ceiling).kind === 'zone'
+      const ornaments = { medallion: medallionSpec, frame: frameSpec }
+      const dressed = medallionSpec !== undefined || frameSpec !== undefined
+      const scripted =
+        ceilingFinishResolved !== undefined &&
+        !!(ceiling ? ceilingSurfaceScript(ceiling, scratch) : currentZone.ceiling?.script)
+      if (scripted && !input.replaceScripts)
+        refuse(
+          'script_owns_ceiling',
+          `${plan.zone.name?.trim() || plan.zone.id}'s ceiling is built by a script, which owns its colours: pass replaceScripts: true or remove the script to replace it.`,
+          { target: plan.zone.id },
+        )
+      if (scripted) plan.clearedScripts += 1
+      draft.revise(plan.zone.id, {
+        ...(byRoom && (scripted || dressed)
+          ? { ceiling: ceilingSettings(currentZone.ceiling, { scripted, ...ornaments }) }
+          : {}),
+        ...(input.ceilingHeight !== undefined ? { ceilingHeight: input.ceilingHeight } : {}),
+      })
+      if (ceiling)
+        draft.revise(ceiling.id, {
           ...(ceilingFinishResolved !== undefined
             ? { slots: { ...(ceiling.slots ?? {}), surface: ceilingFinishResolved.ref } }
             : {}),
           ...(input.ceilingHeight !== undefined ? { height: input.ceilingHeight } : {}),
-        }
-        if (ceilingFinishResolved !== undefined) {
-          const existingScript = ceilingSurfaceScript(ceiling, scratch)
-          if (existingScript) {
-            if (!input.replaceScripts)
-              refuse(
-                'script_owns_ceiling',
-                `${plan.zone.name?.trim() || plan.zone.id}'s ceiling is built by a script, which owns its colours: pass replaceScripts: true or remove the script to replace it.`,
-                { target: plan.zone.id },
-              )
-            if (owner.kind === 'zone') {
-              const zc = { ...(nextZone.ceiling ?? {}) }
-              delete zc.script
-              const updatedZone: ZoneNode = { ...nextZone }
-              if (zc.regions?.length || zc.medallion || zc.frame) updatedZone.ceiling = zc
-              else delete updatedZone.ceiling
-              nextZone = updatedZone
-            } else {
-              const cleaned = { ...nextCeiling }
-              delete cleaned.surfaceScript
-              nextCeiling = cleaned
-            }
-            plan.clearedScripts += 1
-          }
-          plan.ceilingFinish = ceilingFinishResolved.ref
-        }
-        if (input.ceilingHeight !== undefined) {
-          nextZone = { ...nextZone, ceilingHeight: input.ceilingHeight }
-          plan.ceilingHeight = input.ceilingHeight
-        }
-        if (medallionSpec !== undefined || frameSpec !== undefined) {
-          if (owner.kind === 'zone') {
-            const zc = { ...(nextZone.ceiling ?? {}) }
-            if (medallionSpec === null) delete zc.medallion
-            else if (medallionSpec !== undefined) zc.medallion = medallionSpec
-            if (frameSpec === null) delete zc.frame
-            else if (frameSpec !== undefined) zc.frame = frameSpec
-            const updatedZone: ZoneNode = { ...nextZone }
-            if (zc.regions?.length || zc.medallion || zc.frame || zc.script)
-              updatedZone.ceiling = zc
-            else delete updatedZone.ceiling
-            nextZone = updatedZone
-            // Clear stale ceiling-level overrides when room owns the ornaments.
-            if (medallionSpec !== undefined && nextCeiling.medallion !== undefined) {
-              const cleaned = { ...nextCeiling }
-              delete cleaned.medallion
-              nextCeiling = cleaned
-            }
-            if (frameSpec !== undefined && nextCeiling.frame !== undefined) {
-              const cleaned = { ...nextCeiling }
-              delete cleaned.frame
-              nextCeiling = cleaned
-            }
-          } else {
-            const updatedCeiling = { ...nextCeiling }
-            if (medallionSpec === null) delete updatedCeiling.medallion
-            else if (medallionSpec !== undefined) updatedCeiling.medallion = medallionSpec
-            if (frameSpec === null) delete updatedCeiling.frame
-            else if (frameSpec !== undefined) updatedCeiling.frame = frameSpec
-            nextCeiling = updatedCeiling
-          }
-          if (medallionSpec !== undefined) plan.ceilingMedallion = medallionSpec
-          if (frameSpec !== undefined) plan.ceilingFrame = frameSpec
-        }
-        scratch[ceiling.id] = nextCeiling
-        if (nextZone !== currentZone) scratch[plan.zone.id] = nextZone
-      }
+          ...(scripted && !byRoom ? { surfaceScript: undefined } : {}),
+          // The room owns its ornaments: a ceiling's own would override them.
+          ...(medallionSpec !== undefined
+            ? { medallion: byRoom ? undefined : (medallionSpec ?? undefined) }
+            : {}),
+          ...(frameSpec !== undefined
+            ? { frame: byRoom ? undefined : (frameSpec ?? undefined) }
+            : {}),
+        })
+      else pendingCeilings.push(plan)
+      if (ceiling && ceilingFinishResolved !== undefined)
+        plan.ceilingFinish = ceilingFinishResolved.ref
+      if (input.ceilingHeight !== undefined) plan.ceilingHeight = input.ceilingHeight
+      if (medallionSpec !== undefined) plan.ceilingMedallion = medallionSpec
+      if (frameSpec !== undefined) plan.ceilingFrame = frameSpec
     }
   }
 
@@ -683,8 +630,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
         },
         context,
       )
-      for (const { id, data } of outcome.changes?.update ?? [])
-        scratch[id] = { ...scratch[id], ...data } as AnyNode
+      for (const { id, data } of outcome.changes?.update ?? []) draft.revise(id, data)
       // Always execute the operation before retaining the first colour-matching note.
       note ??= outcome.result.note as string | undefined
       plans.forEach((plan, at) => {
@@ -764,8 +710,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
         },
         context,
       )
-      for (const { id, data } of outcome.changes?.update ?? [])
-        scratch[id] = { ...scratch[id], ...data } as AnyNode
+      for (const { id, data } of outcome.changes?.update ?? []) draft.revise(id, data)
       for (const skip of (outcome.result.skipped ?? []) as {
         wallId: string
         face: WallFace
@@ -863,7 +808,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
 
   return {
     result: buildResult(),
-    changes: { update: sceneUpdates(nodes, scratch) },
+    changes: { update: draft.updates() },
     ...(pendingCeilings.length > 0
       ? {
           afterReconcile: (derived: SceneNodes) => {
