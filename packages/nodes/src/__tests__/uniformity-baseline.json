@@ -1,5 +1,5 @@
 {
-  "placementTool": ["cabinet", "measurement"],
+  "placementTool": ["cabinet"],
   "customInspector": ["procedural-item", "robot", "site"],
   "trailingSection": ["block", "dormer", "duct-segment", "pipe-segment", "zone"],
   "handleKinds": ["action", "angle", "extent", "point"],
@@ -8,9 +8,7 @@
     "editor/src/components/editor-2d/floorplan-group-action-menu.tsx": 2,
     "editor/src/components/editor-2d/floorplan-group-move.tsx": 4,
     "editor/src/components/editor-2d/floorplan-hotkey-handlers.tsx": 1,
-    "editor/src/components/editor-2d/floorplan-measurement-tool-layer.tsx": 7,
     "editor/src/components/editor-2d/floorplan-open-wall-ends-layer.tsx": 4,
-    "editor/src/components/editor-2d/floorplan-quick-measure-layer.tsx": 3,
     "editor/src/components/editor-2d/floorplan-registry-action-menu.tsx": 2,
     "editor/src/components/editor-2d/floorplan-registry-move-overlay.tsx": 7,
     "editor/src/components/editor-2d/renderers/floorplan-dimension-edit-overlay.tsx": 3,
@@ -55,7 +53,7 @@
     "editor/src/components/point-ask/pins.tsx": 19,
     "editor/src/components/tools/families/drawing-family-move-tool.tsx": 6,
     "editor/src/components/tools/families/drawing-family-tool.tsx": 11,
-    "editor/src/components/tools/families/pick-tool.tsx": 6,
+    "editor/src/components/tools/families/pick-tool.tsx": 11,
     "editor/src/components/tools/families/placement-family-tool.tsx": 7,
     "editor/src/components/tools/paint-region/wall-paint-region-tool.tsx": 6,
     "editor/src/components/tools/registry/move-registry-node-tool.tsx": 5,
@@ -123,8 +121,6 @@
     "nodes/src/block/slots-section.tsx": 1,
     "nodes/src/cabinet/tool.tsx": 4,
     "nodes/src/measurement/selection.tsx": 4,
-    "nodes/src/measurement/smart-tool.tsx": 3,
-    "nodes/src/measurement/tool.tsx": 8,
     "nodes/src/shared/floor-placement.ts": 5,
     "nodes/src/wall/split-pointer.ts": 5,
     "nodes/src/wall/split-session.ts": 1,
@@ -865,7 +861,6 @@
     "editor/src/store/use-editor.tsx": 24,
     "editor/src/store/use-elevation-guides.ts": 2,
     "editor/src/store/use-interaction-scope.ts": 1,
-    "editor/src/store/use-measurement-draft.ts": 1,
     "editor/src/store/use-wall-region-handles-selection.ts": 2
   },
   "inspectorCards": {

@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import useEditor from '../../store/use-editor'
 import { useMeasurementDraft } from '../../store/use-measurement-draft'
-import { FloorplanMeasurementToolLayer } from './floorplan-measurement-tool-layer'
+import { PlanPickBoundary as FloorplanMeasurementToolLayer } from '../tools/families/pick-tool'
 import { FloorplanRenderProvider } from './floorplan-render-context'
 
 test('the point under the pointer stays as the line drawn to it goes, and goes with the plan', async () => {

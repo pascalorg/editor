@@ -1,8 +1,14 @@
-import { type AnyNode, type AnyNodeId, collectAlignmentAnchors, TUNING } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  collectAlignmentAnchors,
+  TUNING,
+  useScene,
+} from '@pascal-app/core'
 import { snapPointToGrid } from '../components/tools/wall/wall-drafting'
 import { isGridSnapActive, isMagneticSnapActive } from '../store/use-editor'
-import type { MeasurementAxisGuide, MeasurementPoint } from '../store/use-measurement-draft'
 import { clientToPlan } from './floorplan/plan-coords'
+import type { MeasurementAxisGuide, MeasurementPoint } from './measurement-draft'
 import {
   associateSurfaceHit,
   isMeasurementOverlay,
@@ -365,6 +371,8 @@ export function createPlanPicker(
 ) {
   let geometry: ReturnType<typeof projectedGeometry> | undefined
   let sampledAt = Number.NEGATIVE_INFINITY
+  let sampledNodes: Nodes | undefined
+  let transform = ''
   return (
     event: PlanPointer,
     nodes: Nodes,
@@ -378,7 +386,11 @@ export function createPlanPicker(
     let projected: ProjectedFloorplanSnap | null = null
     if (policy.fallback === 'projected') {
       const now = performance.now()
-      if (!geometry || now - sampledAt > 120) {
+      const m = group.getScreenCTM()
+      const key = m ? [m.a, m.b, m.c, m.d, m.e, m.f].join(',') : ''
+      if (!geometry || nodes !== sampledNodes || transform !== key || now - sampledAt > 120) {
+        sampledNodes = nodes
+        transform = key
         geometry = projectedGeometry(group, levelId, nodes)
         sampledAt = now
       }
@@ -431,4 +443,25 @@ export function createPlanPicker(
     )
     return { hit, guide: resolved.guide, surface }
   }
+}
+
+export function inspectPlan(group: SVGGElement, event: PointerEvent, refresh: boolean) {
+  const svg = group.ownerSVGElement!
+  const { clientX, clientY } = event
+  const nodes = useScene.getState().nodes
+  let targetNodeId = refresh ? null : registryTargetNodeId(event.target, nodes)
+  if (!targetNodeId) {
+    for (const element of document.elementsFromPoint(clientX, clientY)) {
+      if (svg.contains(element)) targetNodeId = registryTargetNodeId(element, nodes)
+      if (targetNodeId) break
+    }
+  }
+  const point = targetNodeId && clientToPlan(clientX, clientY, group)
+  return point
+    ? {
+        targetNodeId,
+        point: [point[0], 0, point[1]] as MeasurementPoint,
+        normal: [0, 1, 0] as MeasurementPoint,
+      }
+    : null
 }

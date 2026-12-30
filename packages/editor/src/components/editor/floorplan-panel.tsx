@@ -181,7 +181,6 @@ import { FloorplanCursorIndicatorOverlay as Editor2dFloorplanCursorIndicatorOver
 import { FloorplanGroupActionMenu } from '../editor-2d/floorplan-group-action-menu'
 import { FloorplanHandleLayer } from '../editor-2d/floorplan-handle-layer'
 import { FloorplanSiteKeyHandler } from '../editor-2d/floorplan-hotkey-handlers'
-import { FloorplanMeasurementToolLayer } from '../editor-2d/floorplan-measurement-tool-layer'
 import { FloorplanOpenWallEndsLayer } from '../editor-2d/floorplan-open-wall-ends-layer'
 import { FloorplanRegisteredToolLayer } from '../editor-2d/floorplan-registered-tool-layer'
 import { FloorplanRegistryActionMenu } from '../editor-2d/floorplan-registry-action-menu'
@@ -8042,7 +8041,6 @@ export function FloorplanPanel({
                   <FloorplanAdjacentWallsLayer levelId={levelNode?.id} />
                 )}
                 {activeDrawingType !== 'site-plan' && <FloorplanOpenWallEndsLayer />}
-                <FloorplanMeasurementToolLayer />
                 <FloorplanRegisteredToolLayer />
                 {activeDrawingType !== 'site-plan' && <FloorplanHandleLayer />}
                 {floorplanSceneSlot}

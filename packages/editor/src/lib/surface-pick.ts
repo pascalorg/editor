@@ -2,6 +2,7 @@ import {
   type AlignmentAnchor,
   type AnyNode,
   type AnyNodeId,
+  collectAlignmentAnchors,
   matchMeasurementFeatureForNode,
   measurementDistance,
   measurementFeatureLength,
@@ -25,12 +26,13 @@ import {
   Vector2,
   Vector3,
 } from 'three'
+import useEditor, { isAlignmentGuideActive, isGridSnapActive } from '../store/use-editor'
 import type {
   MeasurementAxis,
   MeasurementAxisGuide,
   MeasurementPoint,
   MeasurementSurfacePoint,
-} from '../store/use-measurement-draft'
+} from './measurement-draft'
 
 const SURFACE_VERIFY_HALF_SPAN = 0.08
 export const SURFACE_VERIFY_TOLERANCE = 0.012
@@ -84,7 +86,8 @@ export type LocalSurfaceHit = {
 }
 
 export type MeasurementSurfacePreference =
-  { kind: 'horizontal' } | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
+  | { kind: 'horizontal' }
+  | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
 
 export type MeasurementAxisProjection = {
   axis: MeasurementAxis
@@ -865,4 +868,128 @@ export function resolveSmartMeasurementSurfaceHit(
     }
   }
   return roomId ? { ...hit, targetNodeId: roomId } : hit
+}
+
+export function closestMeasurementExtrusionHeight(
+  rayOrigin: MeasurementPoint,
+  rayDirection: MeasurementPoint,
+  axisOrigin: MeasurementPoint,
+  axisDirection: MeasurementPoint,
+): number | null {
+  const originDelta = new Vector3(...rayOrigin).sub(new Vector3(...axisOrigin))
+  const ray = new Vector3(...rayDirection).normalize()
+  const axis = new Vector3(...axisDirection).normalize()
+  const b = ray.dot(axis)
+  const denominator = 1 - b * b
+  if (Math.abs(denominator) < 1e-6) return null
+  const d = ray.dot(originDelta)
+  const e = axis.dot(originDelta)
+  const height = (e - b * d) / denominator
+  return Number.isFinite(height) ? height : null
+}
+
+export function createCanvasPicker(
+  camera: Camera,
+  canvas: HTMLCanvasElement,
+  levelId: AnyNodeId,
+  query: MeasurementSurfaceQuerySession,
+  scene: Object3D,
+) {
+  let inspection: MeasurementSurfaceQuerySession | undefined
+  let nodes: ReturnType<typeof useScene.getState>['nodes'] | undefined
+  let proximity: AlignmentAnchor[] = []
+  let sampledAt = -Infinity
+  const raycaster = new Raycaster()
+  const pointer = new Vector2()
+  return {
+    closest(event: MouseEvent, points: MeasurementPoint[], threshold: number) {
+      const level = sceneRegistry.nodes.get(levelId)
+      if (!level) return null
+      return selectClosestMeasurementVertexIndex(
+        points.map((point) =>
+          worldPointScreenDistance(
+            level.localToWorld(new Vector3(...point)),
+            event,
+            camera,
+            canvas,
+          ),
+        ),
+        threshold,
+      )
+    },
+    pull(
+      event: MouseEvent,
+      { point, normal }: { point: MeasurementPoint; normal: MeasurementPoint },
+    ) {
+      const level = sceneRegistry.nodes.get(levelId)
+      if (!level) return null
+      setRayFromPointer(raycaster, pointer, event, camera, canvas)
+      const height = closestMeasurementExtrusionHeight(
+        raycaster.ray.origin.toArray(),
+        raycaster.ray.direction.toArray(),
+        level.localToWorld(new Vector3(...point)).toArray(),
+        new Vector3(...normal)
+          .applyQuaternion(level.getWorldQuaternion(new Quaternion()))
+          .toArray(),
+      )
+      const step = useEditor.getState().gridSnapStep
+      return height !== null && isGridSnapActive() && step > 0
+        ? Math.round(height / step) * step
+        : height
+    },
+    inspect(event: MouseEvent) {
+      const levelObject = sceneRegistry.nodes.get(levelId)
+      if (!levelObject) return null
+      inspection ??= createMeasurementSurfaceQuerySession(scene, { includeZoneLayer: true })
+      const hit = inspection.resolvePointer({
+        event,
+        camera,
+        canvas,
+        levelObject,
+        anchorOrAnchors: null,
+        applyMagneticSnap: false,
+        showAlignmentGuides: false,
+      })?.hit
+      return hit && resolveSmartMeasurementSurfaceHit(hit, useScene.getState().nodes, levelId)
+    },
+    surface(
+      event: MouseEvent,
+      anchorOrAnchors: MeasurementPoint[],
+      lockedGuide: MeasurementAxisGuide | null,
+      surfacePreference: MeasurementSurfacePreference | null,
+    ) {
+      const levelObject = sceneRegistry.nodes.get(levelId)
+      if (!levelObject) return null
+      const now = performance.now()
+      const scene = useScene.getState().nodes
+      if (scene !== nodes || now - sampledAt > 120) {
+        if (nodes && scene !== nodes) query.invalidate()
+        nodes = scene
+        sampledAt = now
+        proximity = collectAlignmentAnchors(scene, '', levelId)
+      }
+      const result = query.resolvePointer({
+        event,
+        camera,
+        canvas,
+        levelObject,
+        anchorOrAnchors,
+        lockedGuide: lockedGuide?.snapped ? lockedGuide : null,
+        planarProximityAnchors: proximity,
+        surfacePreference,
+        applyMagneticSnap: !event.altKey,
+        showAlignmentGuides: isAlignmentGuideActive(),
+      })
+      return (
+        result && {
+          guide: result.guide,
+          hit: associateSurfaceHit(
+            result.hit,
+            event.altKey ? SURFACE_VERIFY_TOLERANCE : TUNING.measure.feature,
+            scene,
+          ),
+        }
+      )
+    },
+  }
 }

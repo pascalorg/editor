@@ -18,6 +18,7 @@ import {
 import {
   getSavedSceneDocument,
   type SnappingMode,
+  sceneLayout,
   ToolManager,
   useAlignmentGuides,
   useEditor,
@@ -34,7 +35,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 
 
 import Selection from '../measurement/selection'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
-import { building, installEditorScene, level } from './editor-scene'
+import { building, FloorplanRegisteredToolLayer, installEditorScene, level } from './editor-scene'
 import { boxAsset, paintFrame, stubHtml } from './harness'
 
 let canvas: HTMLCanvasElement
@@ -245,18 +246,20 @@ for (const [layout, side] of cases) {
   })
 }
 for (const side of ['2d', '3d'] as const) {
-  test(`split: a ${side} draft ignores the other view and Enter finishes in its owner`, async () => {
+  test(`split: a ${side} draft continues across views, including Backspace and Enter`, async () => {
     await open('split', 'perimeter')
     const { click, key } = pane(side)
     await click([0, 0])
-    await pane(side === '2d' ? '3d' : '2d').click([1, 2])
-    expect(clean(draft().points)).toEqual([base[0]])
+    const other = pane(side === '2d' ? '3d' : '2d')
+    await other.click([1, 2])
+    expect(clean(draft().points)).toEqual([base[0], [1, 0, 2]])
     await click([2, 2])
-    await key('Backspace')
-    await click([4, 0])
+    await other.key('Backspace')
+    expect(clean(draft().points)).toEqual([base[0], [1, 0, 2]])
+    await other.click([4, 0])
     await click([4, 3])
     await key('Enter')
-    placed({ kind: 'perimeter', base: base.slice(0, 3) })
+    placed({ kind: 'perimeter', base: [base[0], [1, 0, 2], base[1], base[2]] })
   })
   test(`${side}: Escape saves a valid area, stays armed and exits on a second Escape`, async () => {
     await open(side === '3d' ? '3d' : 'split', 'area')
@@ -512,7 +515,7 @@ test('the measured length follows moved ends and falls back after deletion', asy
   expect(label()).toBe('Unlinked · 4m')
 })
 for (const change of ['delete', 'resize', 'undo'])
-  test(`fault: ${change} under a still pointer leaves the old measurement snap until click`, async () => {
+  test(`2d: ${change} under a still pointer refreshes the measurement snap`, async () => {
     await open('2d', 'distance', [wall])
     if (change === 'undo')
       await act(async () => useScene.getState().updateNode(wall.id, { end: [6, 0] }))
@@ -529,12 +532,19 @@ for (const change of ['delete', 'resize', 'undo'])
           Object.assign(s.nodes[level.id]!, { children: [] })
         }
       })
-    expect(draft().hover?.anchor).toEqual(before)
+    expect(draft().hover?.anchor).toEqual(
+      change === 'delete'
+        ? undefined
+        : change === 'resize'
+          ? feature(wall, 'wall:face:left', [4, 0, 0.1], { t: 0.5, height: 0 })
+          : end,
+    )
+    expect(draft().anchors[0]).toEqual(change === 'delete' ? null : start)
     await view.pressHere([4, 0])
     placed({
       kind: 'distance',
       points: [
-        start,
+        change === 'delete' ? base[0] : start,
         change === 'delete'
           ? [4, 0, 0]
           : change === 'resize'
@@ -769,27 +779,30 @@ test('a rotated building on an upper storey saves local X, Y and Z', async () =>
   )
 })
 for (const side of ['2d', '3d'] as const)
-  test(`fault: ${side} two separate clicks on the same point save a zero distance`, async () => {
+  test(`${side} coincident clicks keep the first point and wait for a distinct second point`, async () => {
     await open(side)
     await view.click([2, 2])
     await view.click([2, 2])
+    expect(saved()).toEqual([])
+    expect(clean(draft().points)).toEqual([[2, 0, 2]])
+    await view.click([4, 2])
     placed({
       kind: 'distance',
       points: [
         [2, 0, 2],
-        [2, 0, 2],
+        [4, 0, 2],
       ],
     })
   })
 for (const side of ['2d', '3d'] as const) {
-  test(`${side}: fault: collinear points report a plane error, then Backspace allows correction`, async () => {
+  test(`${side}: collinear points report an area error, then Backspace allows correction`, async () => {
     await open(side === '2d' ? 'split' : '3d', 'area')
     const { click, key } = pane(side)
     await click([0, 0])
     await click([4, 0])
     await click([6, 0])
     await key('Enter')
-    expect(draft().error).toBe('Measurement points must be on one plane.')
+    expect(draft().error).toBe('Measurement points must enclose an area.')
     await key('Escape')
     expect(draft().points).toHaveLength(3)
     await key('Backspace')
@@ -857,7 +870,7 @@ test('Smart picks the smallest room on the slab', async () => {
   expect(saved()).toEqual([])
 })
 for (const change of ['resize', 'delete'])
-  test(`fault: 3d ${change} under a still pointer keeps the old surface anchor`, async () => {
+  test(`3d: ${change} under a still pointer refreshes both surface anchors`, async () => {
     await open('3d', 'distance', [wall])
     const mesh = wallBox()
     await view.click(onSurface([1, 3, 0.05]), { altKey: true })
@@ -879,12 +892,20 @@ for (const change of ['resize', 'delete'])
       mesh.position.x = 4
       mesh.updateMatrixWorld()
     }
-    expect(clean(draft().hover?.anchor)).toEqual(face(3, 3))
+    await frame()
+    expect(clean(draft().hover?.anchor ?? null)).toEqual(
+      change === 'delete'
+        ? null
+        : feature(wall, 'wall:face:left', [3, 3, 0.1], { t: 0.375, height: 3 }),
+    )
+    expect(clean(draft().points[0])).toEqual([change === 'delete' ? 1 : 2, 3, 0.1])
     await view.pressHere(at, { altKey: true })
     placed({
       kind: 'distance',
       points: [
-        face(1, 3),
+        change === 'delete'
+          ? [1, 3, 0.1]
+          : feature(wall, 'wall:face:left', [2, 3, 0.1], { t: 0.25, height: 3 }),
         change === 'delete'
           ? [3.176471, 0, -0.294118]
           : feature(wall, 'wall:face:left', [3, 3, 0.1], { t: 0.375, height: 3 }),
@@ -909,4 +930,185 @@ test('changing levels while collecting drops the old draft', async () => {
   expect(draft().owner).toBeNull()
   expect(draft().points).toEqual([])
   expect(saved()).toEqual([])
+})
+
+for (const side of ['2d', '3d'] as const)
+  test(`a volume started in ${side} keeps its winding across views and shares the pull`, async () => {
+    await open('split', 'volume', [], 'grid')
+    const other = pane(side === '2d' ? '3d' : '2d')
+    await pane(side).click([0, 0])
+    await other.click([4, 0])
+    await pane(side).click([4, 3])
+    await other.click([0, 0])
+    const p = new Vector3(8 / 3, 2.12, 1).project(view.canvas!.camera)
+    await pane('3d').event('pointermove', [0, 0], {
+      clientX: (p.x + 1) * 500,
+      clientY: (1 - p.y) * 500,
+    })
+    const field = view.plan!.root().querySelector('input[aria-label="Extrusion height"]')
+    expect((field as HTMLInputElement | null)?.value).toBe(side === '2d' ? '2' : '-2')
+    await pane('2d').key('Enter')
+    placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, 2, 0] })
+  })
+test('editing a wall cancels the drag and restores its newly resolved vertex', async () => {
+  await open('split', 'area', [wall])
+  const plan = pane('2d')
+  await plan.triangle()
+  await plan.event('pointerdown', [4, 0])
+  await plan.event('pointermove', [5, 2], { buttons: 1, altKey: true })
+  expect(draft().vertexDrag?.index).toBe(1)
+  await act(async () => useScene.getState().updateNode(wall.id, { end: [6, 0] }))
+  expect(draft().vertexDrag).toBeNull()
+  await plan.event('pointerup', [5, 2])
+  expect(draft().anchors[1]).toEqual({ ...end, fallback: [6, 0, 0] })
+  expect(saved()).toEqual([])
+  await pane('3d').key('Enter')
+  placed({ kind: 'area', base: [start, { ...end, fallback: [6, 0, 0] }, base[2]] })
+})
+test('a wall ring has no plan hover or new plan point, but a grip retains its height', async () => {
+  await open('split', 'area')
+  box([6, 4, 0.2], [2, 2, 0])
+  const camera = view.canvas!.camera
+  camera.position.set(2, 6, 9)
+  camera.lookAt(2, 1, 0)
+  camera.updateMatrixWorld()
+  for (const p of [
+    [0, 1, 0.1],
+    [4, 1, 0.1],
+    [3, 3, 0.1],
+  ] as Point[])
+    await pane('3d').click(onSurface(p), { altKey: true })
+  const plan = pane('2d')
+  await plan.click([1, 2])
+  await plan.click([0, 0.1])
+  expect(saved()).toEqual([])
+  expect(draft().hover).toBeNull()
+  expect(clean(draft().points)).toEqual([
+    [0, 1, 0.1],
+    [4, 1, 0.1],
+    [3, 3, 0.1],
+  ])
+  await plan.event('pointerdown', [4, 0.1])
+  await plan.event('pointermove', [5, 1], { buttons: 1, altKey: true })
+  await plan.event('pointerup', [5, 1])
+  expect(clean(draft().points[1])).toEqual([5, 1, 0.1])
+  await plan.key('Enter')
+  placed({
+    kind: 'area',
+    base: [
+      [0, 1, 0.1],
+      [5, 1, 0.1],
+      [3, 3, 0.1],
+    ],
+  })
+})
+test('two mounted plans accept a click once and detaching one retains the points', async () => {
+  await open('2d', 'area')
+  const other = createRoot(document.body.appendChild(document.createElement('div')))
+  try {
+    await act(async () =>
+      other.render(
+        <svg id="second">
+          <FloorplanRegisteredToolLayer />
+          <FloorplanRegisteredToolLayer />
+        </svg>,
+      ),
+    )
+    await view.click([0, 0])
+    await view.plan!.event('click', [4, 0], { detail: 1 }, document.querySelector('#second')!)
+    expect(draft().points).toEqual(base.slice(0, 2) as Point[])
+  } finally {
+    await act(async () => other.unmount())
+  }
+  await view.click([4, 3])
+  await view.key('Enter')
+  placed({ kind: 'area', base: base.slice(0, 3) })
+})
+test('Smart cannot repin a deleted live hit when its node reappears', async () => {
+  await open('2d', 'smart', [wall])
+  const plan = view.plan!
+  Object.assign(plan.dom.document, { elementsFromPoint: () => [] })
+  const target = plan.root().querySelector(`[data-node-id="${wall.id}"]`)!
+  await plan.event('pointermove', [2, 0], {}, target)
+  await frame()
+  const hud = () => useQuickMeasurementHud.getState().sources['2d']
+  expect(hud()?.lensState).toBe('live')
+  await peerEdit(({ nodes }) => {
+    delete nodes[wall.id]
+    Object.assign(nodes[level.id]!, { children: [] })
+  })
+  expect(hud()).toBeNull()
+  await plan.event('click', [2, 0])
+  await plan.event('pointerleave', [2, 0])
+  await peerEdit(({ nodes }) => {
+    nodes[wall.id] = wall
+    Object.assign(nodes[level.id]!, { children: [wall.id] })
+  })
+  expect(hud()).toBeNull()
+  expect(saved()).toEqual([])
+  expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('a second touch cancels a midpoint drag without accepting its new point', async () => {
+  await open('split', 'area')
+  const plan = pane('2d')
+  await plan.triangle()
+  const touch = { pointerType: 'touch', buttons: 1 }
+  await plan.event('pointerdown', [2, 0], touch)
+  await plan.event('pointermove', [2, 1], touch)
+  expect(draft().points).toHaveLength(4)
+  await plan.event('pointerdown', [3, 1], { ...touch, pointerId: 2 })
+  expect(draft().vertexDrag).toBeNull()
+  expect(draft().points).toEqual(base.slice(0, 3) as Point[])
+  expect(saved()).toEqual([])
+})
+
+test('a rejected cross-view save keeps the first point and retry writes once', async () => {
+  await open('split')
+  await pane('3d').click([0, 0])
+  const write = spyOn(useScene, 'transaction').mockImplementationOnce(() => {
+    throw new Error('Write refused')
+  })
+  try {
+    await pane('2d').click([4, 0])
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(saved()).toEqual([])
+    expect(clean(draft().points)).toEqual([base[0]])
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    await pane('2d').click([4, 0])
+    expect(write).toHaveBeenCalledTimes(2)
+    placed({ kind: 'distance', points: base.slice(0, 2) })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+  } finally {
+    write.mockRestore()
+  }
+})
+
+test('switching the only visible view carries the first pick but no stale hover', async () => {
+  await open('split')
+  await act(async () => useEditor.getState().setViewLayout(sceneLayout('2d')))
+  await pane('2d').click([0, 0])
+  await pane('2d').event('pointermove', [2, 2])
+  await act(async () => useEditor.getState().setViewLayout(sceneLayout('3d')))
+  expect(draft().hover).toBeNull()
+  expect(draft().points).toEqual([[0, 0, 0]])
+  await pane('3d').click([4, 0])
+  placed({ kind: 'distance', points: base.slice(0, 2) })
+})
+
+test('switching kind cancels a held grip and remembers the new mode on exit', async () => {
+  await open('split', 'area')
+  const plan = pane('2d')
+  await plan.triangle()
+  await plan.event('pointerdown', [4, 0])
+  await plan.event('pointermove', [5, 2], { buttons: 1 })
+  expect(draft().vertexDrag).toBeTruthy()
+  await act(async () => useEditor.getState().setToolDefaults(tool, { kind: 'angle' }))
+  expect(draft().vertexDrag).toBeNull()
+  expect(draft().points).toEqual([])
+  await plan.event('pointerup', [5, 2])
+  expect(saved()).toEqual([])
+  await plan.key('Escape')
+  expect(useEditor.getState().tool).toBeNull()
+  expect(useEditor.getState().toolDefaults[tool]).toEqual({ kind: 'angle' })
 })

@@ -2,12 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   castVisibleMeasurementSurface,
+  closestMeasurementExtrusionHeight,
   collectMeasurementSurfaceRoots,
   createMeasurementSurfaceQuerySession,
   isMeasurementSurfaceMaterialVisible,
   localNormalToPreviewFrame,
   measurementIntersectionWorldNormal,
   measurementVertexSnapAnchors,
+  parseMeasurementExtrusionHeight,
   projectMeasurementPointToAxes,
   projectMeasurementPointToPlanarAxes,
   selectAxisCandidateForSurfaceVerification,
@@ -28,12 +30,8 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import {
-  buildMeasurementDraftLinePositions,
-  closestMeasurementExtrusionHeight,
-  measurementPolygonSurfacePreference,
-  parseMeasurementExtrusionHeight,
-} from './tool'
+import { buildMeasurementDraftLinePositions } from './preview'
+import { measurementPolygonSurfacePreference } from './recipe'
 
 afterEach(() => {
   sceneRegistry.clear()

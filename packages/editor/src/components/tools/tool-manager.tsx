@@ -17,6 +17,7 @@ import { legExtension, placementOf } from '../../lib/drawing-outline-extension'
 import type { ReshapeKind } from '../../lib/interaction/scope'
 import { selectPlacedNode } from '../../lib/level-selection'
 import { paintRegionTargets, usePaintRegionMode } from '../../lib/paint-region-mode'
+import { pickExtension } from '../../lib/pick-sequence'
 import { siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import useEditor, { type Tool } from '../../store/use-editor'
 import useInteractionScope, {
@@ -35,6 +36,7 @@ import { OpeningGuides3DLayer } from '../editor/opening-guides-3d-layer'
 import { PlacementReason3DLayer } from '../editor/placement-reason-3d-layer'
 import { WallSnapBeaconLayer } from '../editor/wall-snap-beacon-layer'
 import { DrawingFamilyDimensions, DrawingFamilyTool } from './families/drawing-family-tool'
+import { CanvasPick } from './families/pick-tool'
 import PlacementFamilyTool from './families/placement-family-tool'
 import { MoveTool } from './item/move-tool'
 import { WallPaintRegionTool } from './paint-region/wall-paint-region-tool'
@@ -80,6 +82,7 @@ function getRegistryTool(tool: Tool | null): ComponentType | null {
   if (!tool) return null
   const def = nodeRegistry.get(tool)
   if (placementOf(def) || legExtension(tool)?.recipe) return PlacementFamilyTool
+  if (pickExtension(tool)?.CanvasPreview) return CanvasPick
   if (!def?.tool) return null
   const cached = lazyToolCache.get(def.tool)
   if (cached) return cached

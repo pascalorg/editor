@@ -315,7 +315,11 @@ export type {
 export { StairEditSystem } from './components/systems/stair/stair-edit-system'
 export { DrawingFamilyMoveTool } from './components/tools/families/drawing-family-move-tool'
 export { DrawingFamilyTool } from './components/tools/families/drawing-family-tool'
-export { consumesPickPointer } from './components/tools/families/pick-tool'
+export {
+  consumesPickPointer,
+  ExtrusionHeight,
+  parseMeasurementExtrusionHeight,
+} from './components/tools/families/pick-tool'
 export { default as PlacementFamilyTool } from './components/tools/families/placement-family-tool'
 export { MoveTool } from './components/tools/item/move-tool'
 // Placement-math helpers — shared by kind-owned placement tools in
@@ -866,6 +870,21 @@ export {
 } from './lib/material-paint'
 export { useMaterialPaintPanelModel } from './lib/material-paint-panel-model'
 export {
+  changeMeasurement,
+  createMeasurementNode,
+  emptyMeasurement,
+  type MeasurementAxis,
+  type MeasurementAxisGuide,
+  type MeasurementDraft,
+  type MeasurementKind,
+  type MeasurementPoint,
+  measurementAnchors,
+  measurementPayload,
+  measurementPolygonMidpoints,
+  measurementVertexSnapAnchors,
+  projectPointToPlane,
+} from './lib/measurement-draft'
+export {
   CREATABLE_MEASUREMENT_KINDS,
   type CreatableMeasurementKind,
   DEFAULT_CREATABLE_MEASUREMENT_KIND,
@@ -880,7 +899,6 @@ export {
   type ParseMeasurementOptions,
   parseMeasurement,
 } from './lib/measurement-parser'
-export { holdMeasurementPoint, measurementVertexSnapAnchors } from './lib/measurement-point-drag'
 export type {
   ModelExport,
   ModelExportArtifact,
@@ -921,6 +939,7 @@ export {
 export {
   DRAWING_PICK_EXTENSION_KEY,
   type DrawingPickExtension,
+  type PickControls,
   type PickFrame,
   type PickRecipe,
 } from './lib/pick-sequence'
@@ -934,7 +953,6 @@ export {
   isUnplaced,
   stripPlacementMetadataFlags,
 } from './lib/placement-metadata'
-export { createPlanPicker } from './lib/plan-pick'
 export {
   type PlanarCursorPlacementMode,
   type PlanarPoint,
@@ -974,11 +992,7 @@ export type { PressEvent } from './lib/press'
 export { buildPrintableRoofSegmentSolids } from './lib/print-roof-solids'
 export { configureManifoldRuntime } from './lib/print-shell-compiler-manifold-worker'
 export type { ManifoldRuntimeOptions } from './lib/print-shell-compiler-protocol'
-export {
-  createQuickMeasurementPointerScheduler,
-  quickMeasurementContext,
-  resolveQuickMeasurementReport,
-} from './lib/quick-measurement'
+export { resolveQuickMeasurementReport } from './lib/quick-measurement'
 export { jointsCannotFollow, showRefusal } from './lib/refusal'
 export { clearRoofDuplicateMetadata, duplicateRoofSubtree } from './lib/roof-duplication'
 // Roof wall-face hit resolution + overlap guard — shared by the
@@ -1050,6 +1064,7 @@ export { surfaceAttachmentId, surfaceFramePose, updateSurfaceNode } from './lib/
 export {
   associateSurfaceHit,
   castVisibleMeasurementSurface,
+  closestMeasurementExtrusionHeight,
   collectMeasurementSurfaceRoots,
   createMeasurementSurfaceQuerySession,
   isMeasurementSurfaceMaterialVisible,
@@ -1236,21 +1251,7 @@ export {
   useMovingNode,
   useReshapingNode,
 } from './store/use-interaction-scope'
-export {
-  commitMeasurementDraft,
-  finishMeasurementDraft,
-  handleMeasurementDraftEscape,
-  type MeasurementAxis,
-  type MeasurementAxisGuide,
-  type MeasurementDraftOwner,
-  type MeasurementDraftPayload,
-  type MeasurementDraftStage,
-  type MeasurementKind,
-  type MeasurementPoint,
-  type MeasurementSurfacePoint,
-  measurementPolygonMidpoints,
-  useMeasurementDraft,
-} from './store/use-measurement-draft'
+export { useMeasurementDraft } from './store/use-measurement-draft'
 export {
   default as useOpeningGuides,
   type OpeningGuide3D,
@@ -1286,7 +1287,6 @@ export {
 } from './store/use-placement-typing'
 export { usePointAsk } from './store/use-point-ask'
 export {
-  activateQuickMeasurementHudSource,
   clearQuickMeasurementHudSource,
   publishQuickMeasurementHudSource,
   type QuickMeasurementHudEntry,

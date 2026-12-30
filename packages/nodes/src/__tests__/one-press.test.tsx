@@ -258,7 +258,7 @@ const HOLDERS: Record<string, string[] | { test: string } | { untested: string }
   'editor/src/components/editor/room-controls.tsx': {
     test: 'editor/src/lib/room-structure.test.ts',
   },
-  'editor/src/lib/measurement-point-drag.ts': {
+  'editor/src/components/tools/families/pick-tool.tsx': {
     test: 'nodes/src/__tests__/held-gestures-input.test.tsx',
   },
   'editor/src/lib/floorplan/site-plan/site-plan-layer.tsx': {
@@ -699,12 +699,8 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/components/tools/families/placement-family-tool.tsx': [4, 0, 'click by click'],
   'editor/src/components/editor-2d/floorplan-registry-move-overlay.tsx': [5, 0, 'click by click'],
   'editor/src/components/editor-2d/renderers/floorplan-registry-layer.tsx': [2, 0, 'a click'],
-  'editor/src/components/editor-2d/floorplan-measurement-tool-layer.tsx': [1, 0, 'a point a click'],
-  'editor/src/components/editor-2d/floorplan-quick-measure-layer.tsx': [1, 0, 'what it is over'],
   'nodes/src/wall/split-pointer.ts': [3, 0, 'a cut a click'],
   'nodes/src/block/selection.tsx': [1, 0, 'where a cut would go'],
-  'nodes/src/measurement/smart-tool.tsx': [1, 0, 'what it is over'],
-  'nodes/src/measurement/tool.tsx': [1, 0, 'a point a click'],
   // Marquees and brushes: they mark and paint, and carry nothing.
   'editor/src/components/tools/select/box-select-tool.tsx': [3, 1, 'a marquee'],
   'editor/src/components/tools/select/box-select-state.ts': [2, 0, 'a marquee'],
