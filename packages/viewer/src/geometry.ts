@@ -82,7 +82,6 @@ export {
   type WallCutter,
   type WallTerrainBottomSampler,
 } from './systems/wall/wall-geometry'
-export { resolveWallTopProfile } from './systems/wall/wall-runs'
 export { louverSpacing } from './systems/window/louver-window-geometry'
 export {
   buildPlainWindowGeometry,

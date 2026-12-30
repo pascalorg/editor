@@ -14,6 +14,9 @@ import {
   useDrawnTransforms,
   useScene,
   type WallNode,
+  type WallTopProfile,
+  wallsBelow,
+  wallTopProfileIn,
   type ZoneNode,
   zoneHasWallFinish,
 } from '@pascal-app/core'
@@ -24,7 +27,6 @@ import { isRevealWaiting } from '../../lib/reveal-pending'
 import { wallCompilerHooks } from './compiler-hooks'
 import { getMiterAdjacentWallIds, sameMiterInputs } from './level-miter-cache'
 import type { WallCutter } from './wall-geometry'
-import { type WallTopProfile, wallsUnder, wallTopProfileIn } from './wall-runs'
 
 /** Asset geometry is read only when the host is invalidated, never by a worker or a camera move. */
 export function wallAssetCutters(
@@ -189,7 +191,7 @@ export class WallNeighbours {
   private *under(walls: (WallNode | undefined)[], nodes: Readonly<Record<string, AnyNode>>) {
     for (const wall of walls)
       if (wall)
-        for (const lower of wallsUnder(wall, nodes)) {
+        for (const lower of wallsBelow(wall, nodes)) {
           const built = this.previous.get(lower.id)
           if (built && !areSemanticValuesEqual(built.topProfile, wallTopProfileIn(lower, nodes)))
             yield lower.id

@@ -206,7 +206,7 @@
     "core/src/agent-operations/create-stair.ts": 12,
     "core/src/agent-operations/design-brief.ts": 3,
     "core/src/agent-operations/detached-structure-check.ts": 16,
-    "core/src/agent-operations/dress-room.ts": 15,
+    "core/src/agent-operations/dress-room.ts": 13,
     "core/src/agent-operations/dress-targets.ts": 10,
     "core/src/agent-operations/duplicate-level.ts": 7,
     "core/src/agent-operations/duplicate-node.ts": 4,

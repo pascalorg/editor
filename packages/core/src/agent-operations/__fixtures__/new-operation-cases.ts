@@ -101,8 +101,12 @@ const gable = (): SceneGraph =>
   )
 
 const rooms = (): SceneGraph => twoRooms()
-const holds = (nodes: Readonly<Record<string, AnyNode>>, type: string) =>
-  Object.values(nodes).filter((node) => node.type === type)
+type Nodes = Readonly<Record<string, AnyNode>>
+/** What stands on a level, or on another node, after the call. */
+const heldBy = (nodes: Nodes, id: string) =>
+  Object.values(nodes).filter((node) => node.parentId === id)
+const copied = (result: Record<string, unknown>, nodes: Nodes) =>
+  (result.copies as { copyId: string }[]).map(({ copyId }) => nodes[copyId]!)
 
 const LEVEL_CASES: AgentToolCase[] = [
   {
@@ -115,12 +119,11 @@ const LEVEL_CASES: AgentToolCase[] = [
         ok: true,
         levelId: 'level_high',
         detachedFromPrototypeId: 'level_low',
-        created: { wall: 1, item: 1 },
         totalCreated: 2,
       },
       check: (_, nodes) => [
         ...((nodes.level_high as LevelNode).instanceOf ? ['the level is still linked'] : []),
-        ...(holds(nodes, 'wall').length === 2 ? [] : ['the wall was not copied']),
+        ...(heldBy(nodes, 'level_high').length === 2 ? [] : ['its wall and chair were not copied']),
       ],
     },
   },
@@ -170,7 +173,10 @@ const LEVEL_CASES: AgentToolCase[] = [
     input: { levelId: 'level_high', newFloorIndex: 0 },
     expect: {
       result: { ok: true, levelId: 'level_high', newFloorIndex: 0 },
-      after: { level_high: { level: 0 }, level_low: { level: 1 } },
+      after: {
+        level_high: { id: 'level_high', level: 0 },
+        level_low: { id: 'level_low', level: 1 },
+      },
     },
   },
   {
@@ -190,8 +196,8 @@ const COPY_CASES: AgentToolCase[] = [
     input: { ids: ['wall_n'], axis: 'x', axisCoord: 6 },
     expect: {
       result: { ok: true, axis: 'x', axisCoord: 6, totalCreated: 1, skippedIds: [] },
-      check: (_, nodes) => {
-        const copy = holds(nodes, 'wall').find((wall) => wall.id !== 'wall_n') as WallNode
+      check: (result, nodes) => {
+        const copy = copied(result, nodes)[0] as WallNode
         const xs = [copy.start[0], copy.end[0]].sort((a, b) => a - b)
         return xs[0] === 8 && xs[1] === 12 ? [] : [`the copy runs from ${xs[0]} to ${xs[1]}`]
       },
@@ -216,11 +222,10 @@ const COPY_CASES: AgentToolCase[] = [
     },
     expect: {
       result: { ok: true, pattern: 'polar', count: 2, totalCreated: 2 },
-      check: (_, nodes) => {
+      check: (result, nodes) => {
         // [2, 2] a quarter turn and a half turn round [0, 0].
-        const at = holds(nodes, 'item')
-          .filter((item) => item.id !== 'item_chair')
-          .map((item) => (item as ItemNode).position)
+        const at = copied(result, nodes)
+          .map((copy) => (copy as ItemNode).position)
           .map(([x, , z]) => `${Math.round(x)},${Math.round(z)}`)
         return at.includes('2,-2') && at.includes('-2,-2') ? [] : [`copies at ${at.join(' ')}`]
       },
@@ -291,9 +296,10 @@ const ROOM_DRESSING_CASES: AgentToolCase[] = [
     },
     expect: {
       result: { ok: true, levelId: 'level_high', count: 2 },
-      check: (_, nodes) => {
-        const walls = holds(nodes, 'wall').filter((wall) => wall.parentId === 'level_high')
-        return walls.length === 7 ? [] : [`${walls.length} walls for two rooms with one shared`]
+      check: (result) => {
+        const rooms = result.rooms as { wallIds: string[]; reusedWalls: number }[]
+        const shared = rooms[1]!.wallIds.filter((id) => rooms[0]!.wallIds.includes(id))
+        return shared.length === 1 ? [] : [`the rooms share ${shared.length} walls`]
       },
     },
   },
@@ -320,10 +326,8 @@ const HOSTED_CASES: AgentToolCase[] = [
     input: { segmentId: 'rseg_n' },
     expect: {
       result: { roofId: 'roof_n', segmentId: 'rseg_n' },
-      check: (_, nodes) =>
-        holds(nodes, 'dormer').length === 1 && holds(nodes, 'window').length === 1
-          ? []
-          : ['no dormer with its window'],
+      check: ({ dormerId, windowId }, nodes) =>
+        nodes[windowId as string]?.parentId === dormerId ? [] : ['no dormer with its window'],
     },
   },
   {
@@ -340,7 +344,8 @@ const HOSTED_CASES: AgentToolCase[] = [
     input: { kind: 'chimney', id: 'roof_n', point: [2, 2] },
     expect: {
       result: { ok: true, kind: 'chimney' },
-      check: (_, nodes) => (holds(nodes, 'chimney').length === 1 ? [] : ['no chimney']),
+      check: ({ id }, nodes) =>
+        nodes[id as string]?.parentId === 'rseg_n' ? [] : ['no chimney on the segment'],
     },
   },
   {
@@ -357,9 +362,10 @@ const HOSTED_CASES: AgentToolCase[] = [
     input: { x: 1, z: 1, rotation: 90, level: 'level_low' },
     expect: {
       result: { ok: true },
-      check: (_, nodes) => {
-        const [shelf] = holds(nodes, 'shelf')
-        return shelf?.parentId === 'level_low' ? [] : ['no shelf on the level named']
+      check: ({ shelfId }, nodes) => {
+        return nodes[shelfId as string]?.parentId === 'level_low'
+          ? []
+          : ['no shelf on the level named']
       },
     },
   },

@@ -31,6 +31,7 @@ import {
   resolveWallFaceBottom,
   resolveWallFinish,
   resolveWallTopLine,
+  resolveWallTopProfile,
   throughCut,
   WALL_SURFACE_SLOT_DEFAULTS,
   type WallFinishLayout,
@@ -39,9 +40,11 @@ import {
   type WallSlabSupport,
   type WallSlabSupportSegment,
   type WallTopLine,
+  type WallTopProfile,
   type WindowNode,
   wallFinishMaterialIndex,
   wallGeometryHeights,
+  wallRunFootprint,
   wallTopAt,
 } from '@pascal-app/core'
 import * as THREE from 'three'
@@ -63,7 +66,6 @@ import {
   type WallFinishGeometryData,
   type WallUnderpinningPalette,
 } from './wall-finish-data'
-import { resolveWallTopProfile, type WallTopProfile, wallRunFootprint } from './wall-runs'
 import { repairWallTJunctions } from './wall-t-junctions'
 import { wallTopNotches } from './wall-top-notches'
 

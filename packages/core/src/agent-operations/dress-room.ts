@@ -5,7 +5,7 @@ import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { wallFaceBaseOffset } from '../lib/wall-face-script'
 import type { MaterialSurface } from '../material-kinds'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
-import { queryNodes } from '../runtime/node-queries'
+import { queryWalls } from '../runtime/node-queries'
 import {
   CeilingFrameConfig,
   type CeilingFrameStyle,
@@ -481,10 +481,9 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
     const owners = zones.map((zone) => dressRegionOwner(zone.id))
     const levelIds = [...new Set(zones.flatMap((zone) => zone.parentId ?? []))]
     const walls = levelIds.length
-      ? [...levelIds, null].flatMap((parentId) => queryNodes(nodes, { type: 'wall', parentId }))
-      : queryNodes(nodes, { type: 'wall' })
+      ? [...levelIds, null].flatMap((levelId) => queryWalls(nodes, levelId))
+      : queryWalls(nodes)
     for (const wall of walls) {
-      if (!isNativeWall(wall)) continue
       const kept = wall.faceRegions?.filter(
         (region) => !owners.some((owner) => region.id.startsWith(owner)),
       )

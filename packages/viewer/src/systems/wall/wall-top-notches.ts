@@ -1,6 +1,10 @@
-import type { Point2D, WallNode } from '@pascal-app/core'
+import {
+  type Point2D,
+  type WallNode,
+  type WallTopProfile,
+  wallRunFootprint,
+} from '@pascal-app/core'
 import * as THREE from 'three'
-import { type WallTopProfile, wallRunFootprint } from './wall-runs'
 
 /**
  * What to cut from a wall that rises to the storey plane, in its own frame: over each stretch that

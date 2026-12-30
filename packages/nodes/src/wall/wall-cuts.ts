@@ -6,11 +6,12 @@ import {
   isNativeWindow,
   type LevelNode,
   resolveWallTopLine,
+  resolveWallTopProfile,
   type WallMiterData,
   type WallNode,
   type WallSlabSupport,
 } from '@pascal-app/core'
-import { type ResolvedWallCuts, resolveWallTopProfile } from '@pascal-app/viewer/geometry'
+import type { ResolvedWallCuts } from '@pascal-app/viewer/geometry'
 
 /** Everything that shapes a wall's body and is read from the scene: its tops and its openings. */
 export function resolveWallCuts(

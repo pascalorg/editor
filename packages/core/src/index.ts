@@ -1951,6 +1951,13 @@ export {
   wallTopPiece,
 } from './systems/wall/wall-top'
 export {
+  resolveWallTopProfile,
+  type WallTopProfile,
+  wallRunFootprint,
+  wallsBelow,
+  wallTopProfileIn,
+} from './systems/wall/wall-top-profile'
+export {
   findOpenWallEnds,
   openWallEnds,
   planJoinOpenWallEnd,

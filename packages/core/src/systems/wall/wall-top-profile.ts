@@ -1,24 +1,23 @@
 import {
-  type AnyNode,
-  type AnyNodeId,
+  getRenderableSlabPolygon,
+  prepareSlabPolygonContext,
+  slabPolygonContextForLevel,
+} from '../../lib/slab-polygon'
+import { queryWalls } from '../../runtime/node-queries'
+import type { AnyNode, AnyNodeId, SlabNode, WallNode } from '../../schema'
+import {
+  authoredStoreyHeight,
   getLevelAbove,
   getLevelBelow,
   getLevelFloorToFloorHeight,
-  getRenderableSlabPolygon,
-  getWallCurveFrameAt,
-  getWallFaceOffsets,
   getWallPlaneTop,
-  getWallThickness,
-  isCurvedWall,
-  type Point2D,
-  pointInPolygon,
-  prepareSlabPolygonContext,
-  queryWalls,
-  type SlabNode,
-  slabPolygonContextForLevel,
-  type WallNode,
-  wallFollowsStorey,
-} from '@pascal-app/core'
+} from '../../services/storey'
+import { pointInPolygon } from '../slab/slab-support'
+import { getWallCurveFrameAt, isCurvedWall } from './wall-curve'
+import { getWallThickness } from './wall-footprint'
+import type { Point2D } from './wall-mitering'
+import { getWallFaceOffsets } from './wall-offsets'
+import { wallFollowsStorey } from './wall-top'
 
 const CURVE_SAMPLES = 24
 const RUN_EPSILON = 1e-7
@@ -107,9 +106,8 @@ export function resolveWallTopProfile(
   nodes: Readonly<Record<string, AnyNode>>,
   loweredTop: number,
 ): WallTopProfile | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level' || wall.endHeightOffset) return null
-  if (!wallFollowsStorey(wall, level.height ?? null)) return null
+  if (wall.endHeightOffset) return null
+  if (!wallFollowsStorey(wall, authoredStoreyHeight(levelId, nodes))) return null
   const record = nodes as Record<AnyNodeId, AnyNode>
   const above = getLevelAbove(levelId, record)
   if (!above) return null
@@ -197,7 +195,7 @@ const planBox = (wall: WallNode) => {
 }
 
 /** The walls of the storey below that `wall` stands over, whose tops may rise to meet it. */
-export function wallsUnder(
+export function wallsBelow(
   wall: WallNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): readonly WallNode[] {

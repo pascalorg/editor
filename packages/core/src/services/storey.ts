@@ -805,9 +805,14 @@ export function getWallTopLine(
   return resolveWallTopLine(wall, plane, electedBase, authored, plane)
 }
 
+/** The storey height a level stores, null where it stores none (or is no level). */
+export const authoredStoreyHeight = (
+  levelId: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+): number | null => levelById(nodes, levelId)?.height ?? null
+
 function wallTopPlane(wall: WallNode, levelId: string, nodes: Record<AnyNodeId, AnyNode>) {
-  const level = levelById(nodes, levelId)
-  const authored = level?.height ?? null
+  const authored = authoredStoreyHeight(levelId, nodes)
   // A fixed body rises from its support. Only a bound top or a storey follower reads covers.
   const plane =
     wall.top || wallFollowsStorey(wall, authored)
