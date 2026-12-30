@@ -7,6 +7,7 @@ import {
   drawBoth,
 } from '../../engine/__tests__/retained-arms'
 import { type RetainedWorld, retainedWorld } from '../../engine/__tests__/retained-world'
+import type { LiveMaterials } from './live-materials'
 import { installDaylightMaterialHooks } from './material-hooks'
 import { restoreOpeningGlassMaterials, syncOpeningGlassMaterials } from './opening-glass'
 import { type RainScenePass, startRainPipelinePrewarm } from './rain-pipeline-prewarm'
@@ -262,4 +263,117 @@ test('one that is seen where no drops show is hardly looked at, until the eye co
   world.camera.position.z = 7.5
   stand(0)
   expect(await frames('rain', () => finish(edge.material) !== '', 40)).toBe(true)
+})
+
+const wetOf = (rain: RainSurfaces) => (rain as unknown as { wet: LiveMaterials }).wet
+
+/** As many new surfaces in view as may change in it. */
+function crowd(world: RetainedWorld, count = 48) {
+  const meshes = Array.from({ length: count }, (_, i) => {
+    const mesh = new Mesh(new BoxGeometry(0.2, 0.2, 0.2), new MeshStandardMaterial({ color: i }))
+    mesh.position.set((i % 8) * 0.4 - 1.4, Math.floor(i / 8) * 0.4 - 1, 5)
+    return mesh
+  })
+  world.scene.add(...meshes)
+  return meshes
+}
+
+const vacate = (meshes: Mesh<BoxGeometry, MeshStandardMaterial>[]) => {
+  for (const mesh of meshes) {
+    mesh.removeFromParent()
+    mesh.material.dispose()
+  }
+}
+
+/** Marks a pane as one of the house, which gives it a material of its own. */
+function hang(mesh: Mesh) {
+  const root = new Group()
+  Object.assign(root, { children: [mesh] })
+  syncOpeningGlassMaterials([{ id: 'door_rebuilt', kind: 'door', object: root }])
+}
+
+test.each([
+  ['before the pane is seen again', false],
+  ['while the pane is in view and has no place', true],
+])('the places of 48 materials are free again once they are disposed of, %s', async (_, seen) => {
+  const { world, frames, wait, stand } = await rainyHouse()
+  const wet = wetOf(surfaces!)
+  const edge = pane(world, 4.6)
+  hang(edge)
+  expect(await frames('rain', () => finish(edge.material) !== '')).toBe(true)
+  edge.material.dispose()
+  const before = wet.size
+
+  const meshes = crowd(world)
+  expect(await frames('rain', () => wet.size === before + 48)).toBe(true)
+  stand(-2.6)
+  await wait(2)
+  edge.material = glass()
+  hang(edge)
+  await wait(75)
+  if (seen) {
+    stand(0)
+    await wait(100)
+  }
+  expect([finish(edge.material), wet.size]).toEqual(['', before + 48])
+
+  vacate(meshes)
+  expect(wet.size).toBe(before)
+  stand(0)
+  expect(await frames('rain', () => finish(edge.material) !== '', 60)).toBe(true)
+  expect(finish(edge.material)).toBe('rain:pane')
+  expect([...wet].filter((material) => meshes.some((mesh) => mesh.material === material))).toEqual(
+    [],
+  )
+})
+
+test('one that is disposed of while it is compiled takes no other one with it', async () => {
+  const { world, frames, wait } = await rainyHouse()
+  for (let after = 0; after < 14; after++) {
+    const [first, second] = crowd(world, 2)
+    // Each has a shader of its own, which takes some steps.
+    first!.material.setValues({ flatShading: after % 2 === 0, alphaTest: 0.1 + after / 100 })
+    await wait(after)
+    vacate([first!])
+    expect(await frames('rain', () => finish(second!.material) !== '', 150)).toBe(true)
+    expect(wetOf(surfaces!).has(first!.material)).toBe(false)
+    vacate([second!])
+  }
+}, 60_000)
+
+test('one that is drawn again after it was disposed of dries with the others', async () => {
+  const { door, wait, frames } = await rainyHouse()
+  const { material } = door
+  material.dispose()
+  expect(wetOf(surfaces!).has(material)).toBe(false)
+  await wait(20)
+  const { version } = material
+  expect(await frames('', () => finish(material) === '')).toBe(true)
+  expect(material.version).toBeGreaterThan(version)
+})
+
+test('nothing listens to a material any more once it is dry', async () => {
+  const listeners = ({ material }: Mesh) =>
+    (material as Any)._listeners?.dispose?.map((listener: unknown) => listener) ?? []
+  const { door, world, frame, frames, wait } = await rainyHouse()
+  const meshes = crowd(world, 3)
+  await wait(80)
+  const inRain = [door, ...meshes].map(listeners)
+  const drawn = () =>
+    [door, ...meshes].map(
+      ({ material }) =>
+        [...(arms.retained.renderer._objects._renderObjects as Set<Any>)].filter(
+          (draw) => draw.material === material,
+        ).length,
+    )
+  const own = (all: unknown[][]) => all.map((of, i) => of.length - drawn()[i]!)
+  const during = own(inRain)
+  expect(await frames('', () => finish(door.material) === '')).toBe(true)
+  await frame('')
+  const after = own([door, ...meshes].map(listeners))
+  // That of the surfaces and that of the prewarm at least.
+  for (const [i, count] of after.entries()) expect(during[i]! - count).toBeGreaterThanOrEqual(2)
+  surfaces!.dispose()
+  surfaces = null
+  expect(own([door, ...meshes].map(listeners))).toEqual(after.map(() => 0))
 })
