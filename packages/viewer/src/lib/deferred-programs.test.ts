@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { Mesh } from 'three'
+import { Mesh, type MeshBasicMaterial } from 'three'
 import { deferredFixture, surfaces } from './__tests__/deferred-frame-fixture'
 import {
   deferNewPrograms,
@@ -165,6 +165,28 @@ test('a loading scene builds more per frame, but not in a view that moves on by 
   expect(builds).toHaveLength(4)
   walking()
   loading()
+})
+
+test('a pane is not kept waiting until every opaque surface has its program', async () => {
+  const { frame, compile, builds } = deferredFixture()
+  const release = deferNewPrograms()
+  const walls = surfaces('a', 'b', 'c', 'd', 'e', 'f')
+  const [pane] = surfaces('pane')
+  ;(pane!.material as MeshBasicMaterial).transparent = true
+  // As three draws them: the opaque ones first, and each picture has time for one build.
+  const picture = async () => {
+    const drawn = frame(...walls, pane!)
+    await compile()
+    return drawn
+  }
+  expect(await picture()).toEqual([])
+  expect(await picture()).toEqual(['a'])
+  expect(await picture()).toEqual(['a', 'pane'])
+  // Its turn cost the walls one picture, and no picture went without a build.
+  for (let more = 0; more < 4; more++) await picture()
+  expect(builds).toHaveLength(7)
+  expect(await picture()).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'pane'])
+  release()
 })
 
 test('a frame that nobody sees works on what is missing, and encodes nothing again', async () => {

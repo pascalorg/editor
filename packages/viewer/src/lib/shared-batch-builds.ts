@@ -31,7 +31,7 @@ import { SCENE_LAYER } from './layers'
 import { disableTextureMatrix } from './three-internals'
 
 /**
- * Shader builds shared by every BatchedMesh of one material and pass.
+ * Shader builds shared by every BatchedMesh of one material and pass, or of any façade pane.
  *
  * three (r187) keys a BatchedMesh's node build on its own matrices and colours textures and
  * bakes those textures into the build as constants, so every BatchedMesh pays a full TSL build
@@ -493,6 +493,19 @@ type NodeManagerLike = {
   __pascalSharedBatch?: boolean
 }
 
+/**
+ * What stands for the material in the build key. Its own identity, which keeps custom inputs apart,
+ * except for a façade pane made of values only: every curtain wall owns its panes, and a build that
+ * reads the values of the material it draws serves them all.
+ */
+function buildIdentity(material: Material): string {
+  if (material.userData.isOpeningGlass !== true) return material.uuid
+  const custom = Object.values(material).some(
+    (value) => typeof value === 'function' || value?.isNode === true || value?.isTexture === true,
+  )
+  return custom ? material.uuid : 'pascal:opening-glass'
+}
+
 /** The render object's build key with the batch textures' identities left out. */
 function sharedCacheKey(renderObject: RenderObjectLike): unknown {
   const { _matricesTexture: matrices, _colorsTexture: colors } = renderObject.object
@@ -511,7 +524,7 @@ function sharedCacheKey(renderObject: RenderObjectLike): unknown {
     // rebuilds of that same instance and object-dependent daylight branches three omits.
     return JSON.stringify([
       renderObject.getCacheKey(),
-      material.uuid,
+      buildIdentity(material),
       material.version,
       material.roughness,
       material.metalness,

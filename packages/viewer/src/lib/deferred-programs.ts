@@ -142,6 +142,9 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   let picture = 0
   let spent = 0
   let buildMs = BUILD_BUDGET_MS
+  /** Whether a transparent surface found no time for its build in this picture, and whose turn it is. */
+  let glassWaits = false
+  let glassTurn = false
   /** The draw in progress, whose own render can start others. */
   let current: Loose | null = null
 
@@ -152,9 +155,13 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   const isBuilt = (renderObject: Loose) => {
     if (nodes.get(renderObject).nodeBuilderState) return true
     if (nodes.nodeBuilderCache.has(nodes.getForRenderCacheKey(renderObject))) return true
-    const { object, camera } = renderObject
+    const { object, camera, material } = renderObject
+    if (glassTurn && !material.transparent) return false
     const budget = hurried && isNear(object, camera) ? Math.max(NEAR_BUDGET_MS, buildMs) : buildMs
-    if (spent >= budget) return false
+    if (spent >= budget) {
+      if (material.transparent) glassWaits = true
+      return false
+    }
     const start = now()
     renderObject.getNodeBuilderState()
     spent += now() - start
@@ -195,6 +202,10 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
       hold = holds
       picture++
       spent = 0
+      // Three draws the opaque surfaces first. They would take the time of every picture until the
+      // last of them has its program, and a house stands without its glass and water meanwhile.
+      glassTurn = glassWaits && !glassTurn
+      glassWaits = false
       // One that moves cannot wait for what a loading scene would build.
       buildMs = Math.min(...[...held].map((holder) => holder.buildMs))
       if (unseen) buildMs *= UNSEEN_BUILDS
