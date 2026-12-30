@@ -4,8 +4,12 @@
  */
 import {
   type AnyNode,
+  applySceneSnapshot,
   createSceneApi,
   defaultI18n,
+  emitter,
+  type GridEvent,
+  getSceneDocument,
   PascalI18nProvider,
   sceneRegistry,
   spatialGridManager,
@@ -32,12 +36,25 @@ import { FloorplanPanel } from '../../../editor/src/components/editor/floorplan-
 import { EditorThreeContextBridge } from '../../../editor/src/components/editor/three-context-bridge'
 import { watchQuestion } from '../../../editor/src/lib/edit-consent'
 import { checkRelease, type InputKind } from './edit-checker'
-import { building, level, seed } from './editor-scene'
+import { building, level, seed, site } from './editor-scene'
 import { paintFrame } from './harness'
 
 type At = [number, number]
 type Extra = Record<string, unknown>
 export type DrawnView = Awaited<ReturnType<typeof openView>>
+
+/** A peer sends the whole committed scene, including fresh copies of unchanged nodes. */
+export async function peerEdit(edit: (scene: ReturnType<typeof getSceneDocument>) => void) {
+  const scene = structuredClone(getSceneDocument())
+  edit(scene)
+  const token = useScene.editToken()
+  await act(async () => {
+    applySceneSnapshot(scene, { origin: 'host', explicitPluginInstallState: true })
+    useScene.resumeEdit(token)
+    await Promise.resolve()
+    paintFrame()
+  })
+}
 
 const DOM = [
   'window',
@@ -172,7 +189,7 @@ async function openPlan(Mode: typeof StrictMode, i18n = defaultI18n) {
   }
 }
 
-async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true) {
+async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true, ground = false) {
   const levelObject = new Group()
   const buildingObject = new Group()
   buildingObject.add(levelObject)
@@ -197,7 +214,24 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
   camera.position.set(2, 20, 2)
   camera.up.set(0, 0, -1)
   camera.lookAt(2, 0, 2)
+  if (ground) {
+    camera.position.set(0, 13, 10)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(0, 0, 0)
+  }
   camera.updateMatrixWorld()
+  // The site renderer is absent here. Keep the real grid's projection, ray and native event.
+  const siteHit = (event: GridEvent) => {
+    if (!event.surfaceHit && event.localRay && Math.abs(event.position[1]) < 1e-8) {
+      event.surfaceHit = { hostId: site.id, face: 'top' } as GridEvent['surfaceHit']
+      event.surfaceNormal = [0, 1, 0]
+      event.surfaceLocalPosition = event.localPosition
+    }
+  }
+  if (ground) {
+    emitter.on('grid:move', siteHit)
+    emitter.on('grid:click', siteHit)
+  }
   let state!: RootState
   function Capture() {
     state = useThree()
@@ -284,6 +318,8 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
         ...extra,
       }),
     async close() {
+      emitter.off('grid:move', siteHit)
+      emitter.off('grid:click', siteHit)
       await act(async () => root.render(null))
       _roots.delete(canvas)
       if (saved) Object.defineProperty(globalThis, 'HTMLCanvasElement', saved)
@@ -304,15 +340,16 @@ export async function openView(
   view: '2d' | '3d' | 'split',
   {
     strict = false,
+    ground = false,
     also,
     i18n,
-  }: { strict?: boolean; also?: ReactNode; i18n?: typeof defaultI18n } = {},
+  }: { strict?: boolean; ground?: boolean; also?: ReactNode; i18n?: typeof defaultI18n } = {},
 ) {
   const Mode = strict ? StrictMode : Fragment
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   const plan = view === '3d' ? null : await openPlan(Mode, i18n)
   // Plan-only projects keep the canvas mounted. It owns the placed families in either view.
-  const host = await openCanvas(Mode, view === '2d' ? undefined : also, !plan)
+  const host = await openCanvas(Mode, view === '2d' ? undefined : also, !plan, ground)
   const canvas = view === '2d' ? null : host
   const unwatch = watchQuestion()
   const shown = (canvas ?? plan)!
@@ -355,6 +392,11 @@ export async function openView(
     await (type === 'pointermove' ? send() : checkRelease(send, kind))
   }
   const move = (at: At, extra?: Extra) => event('pointermove', at, extra)
+  const pressHere = async (at: At, extra: Extra = {}) => {
+    await event('pointerdown', at, { buttons: 1, ...extra })
+    await event('pointerup', at, extra)
+    await event('click', at, { detail: 1, ...extra })
+  }
   return {
     plan,
     canvas,
@@ -362,6 +404,12 @@ export async function openView(
     input: shown.event,
     move,
     event,
+    pressHere,
+    async hover(at: At) {
+      const pixel = canvas?.screen(at) ?? { clientX: at[0] * 100, clientY: at[1] * 100 }
+      for (let i = 5; i >= 0; i--)
+        await move(at, { clientX: pixel.clientX - 4 * i, clientY: pixel.clientY + 2 * i })
+    },
     async click(at: At, extra: Extra = {}) {
       await move(at, extra)
       await event('pointerdown', at, extra)

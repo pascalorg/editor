@@ -7,6 +7,7 @@ import {
   nodeRegistry,
   placementNeeds,
   sceneRegistry,
+  surfaceHostOf,
 } from '@pascal-app/core'
 import { type Object3D, Vector3 } from 'three'
 import type { LegSample } from './drawing-recipe'
@@ -35,6 +36,7 @@ export function drawingHost(
   const over = hit?.node.id ?? event.surfaceHit?.hostId
   if (!over) return
   const on = nodes[over]
+  if (on && surfaceHostOf(on)?.ground) return
   const through = on?.parentId && cutsHost(placementNeeds(nodeRegistry.forNode(on)?.placement, on))
   const id = through ? (on.parentId as AnyNodeId) : over
   const object = through && sceneRegistry.nodes.get(id)

@@ -1,4 +1,4 @@
-import type { AnyNodeId, DuctSegmentNode } from '@pascal-app/core'
+import { type AnyNodeId, type DuctSegmentNode, usePascalI18n } from '@pascal-app/core'
 import { type DrawingLegExtension, useEditor } from '@pascal-app/editor'
 import { RunCursor } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
@@ -10,6 +10,11 @@ import { RunHangerPreview } from '../shared/run-hanger-controls'
 import { ductSegmentRenderDefinition } from './definition.render'
 export const DuctPicture: NonNullable<DrawingLegExtension['Preview']> = ({ preview }) => {
   const { cursor, guide, reason, parentId } = preview
+  const i18n = usePascalI18n()
+  const prompt =
+    cursor && preview.points[0]?.every((v, i) => v === cursor[i])
+      ? i18n._({ id: 'node.pipeSegment.grade.chooseEndpoint', message: 'Choose an endpoint' })
+      : undefined
   const profile = {
     ...ductSegmentRenderDefinition.defaults(),
     ...useEditor.getState().toolDefaults['duct-segment'],
@@ -43,7 +48,7 @@ export const DuctPicture: NonNullable<DrawingLegExtension['Preview']> = ({ previ
               )
               return `${size(false)} → ${size(true)} · ${length.toFixed(2)} m long`
             })
-            .join('; ') || undefined
+            .join('; ') || prompt
         }
       />
       {parts.map((n) =>

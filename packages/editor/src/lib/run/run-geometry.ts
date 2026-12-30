@@ -281,7 +281,8 @@ export function publishRunSurface(
     building.localToWorld(worldAnchor)
     worldNormal.transformDirection(building.matrixWorld)
   }
-  publishPlacementSurface(worldPoint, worldNormal, 'fixed-plane', worldAnchor)
+  // The grid shows the centreline. Projecting the next hit onto it would add clearance again.
+  publishPlacementSurface(worldPoint, worldNormal, 'surface', worldAnchor)
 }
 
 export function surfacePointFromEvent(event: GridEvent, activeLevelId: AnyNodeId) {

@@ -356,7 +356,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const groundScoped = parentKind === 'site'
     const parentId = drawingParentId(definition, { of: node?.parentId, levelId, buildingId })
     if (!parentId) return
-    if (definition.drafting)
+    if (definition.drafting || recipe)
       useInteractionScope.getState().begin({ kind: 'drafting', tool: definition.kind })
     let turns = 0
     let legEvent: GridEvent | undefined
@@ -669,7 +669,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           ...base,
           point,
           canvas: projection ? undefined : canvas?.getState(),
-          event,
+          event: !host && event.surfaceHit ? { ...event, surfaceHit: undefined } : event,
           screenY: projection?.pointer[1] ?? native?.clientY,
           angleSnap: !alt && (base.angleSnap || gridStep > 0),
           sample: { point, raw, view, host },
@@ -1060,7 +1060,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     emitter.on('tool:cancel', toolCancel)
     return () => {
       stopTurn()
-      if (definition.drafting)
+      if (definition.drafting || recipe)
         useInteractionScope
           .getState()
           .endIf((s) => s.kind === 'drafting' && s.tool === definition.kind)

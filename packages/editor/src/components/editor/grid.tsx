@@ -15,6 +15,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
+import { registeredDraftingConfig } from '../../lib/interaction/registered-drafting'
 import { resolvePlacementGridSurface } from '../../lib/placement-grid-surface'
 import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
@@ -330,15 +331,6 @@ export const Grid = ({
         .sub(gridMesh.position)
         .applyQuaternion(invQuatRef.current)
       cursorPositionRef.current.set(wallCursorRef.current.x, wallCursorRef.current.y)
-      const nextGridY = placesOnSiteGround(useEditor.getState().tool)
-        ? FLAT_GROUND_Y
-        : onOrientedPlane
-          ? levelY
-          : surfacePoint.y
-      if (lastGridYRef.current !== nextGridY) {
-        lastGridYRef.current = nextGridY
-        setGridY(nextGridY)
-      }
     } else {
       // Horizontal: lay the lattice on the frame the tools snap in — the
       // active building's yaw and offset, so a turned house's walls sit square
@@ -380,11 +372,19 @@ export const Grid = ({
           .applyQuaternion(invQuatRef.current)
         cursorPositionRef.current.set(local.x, local.y)
       }
-      const inputY = placesOnSiteGround(useEditor.getState().tool) ? FLAT_GROUND_Y : targetY
-      if (lastGridYRef.current !== inputY) {
-        lastGridYRef.current = inputY
-        setGridY(inputY)
-      }
+    }
+
+    // A surface query that misses reads the storey. The patch above follows the preview only.
+    const scope = useInteractionScope.getState().scope
+    const query = scope.kind === 'drafting' && registeredDraftingConfig(scope)?.surfaceQuery
+    const inputY = placesOnSiteGround(useEditor.getState().tool)
+      ? FLAT_GROUND_Y
+      : onOrientedPlane || query
+        ? levelY
+        : (surfacePoint?.y ?? levelY)
+    if (lastGridYRef.current !== inputY) {
+      lastGridYRef.current = inputY
+      setGridY(inputY)
     }
 
     // Floor grid depth-tests against the scene (ground occludes a sub-floor
@@ -399,7 +399,6 @@ export const Grid = ({
     // snapping. Build tools are armed before their interaction scope begins;
     // catalog placement and moves can instead run without an armed build tool.
     const editorState = useEditor.getState()
-    const scope = useInteractionScope.getState().scope
     const placementActive =
       (editorState.mode === 'build' && editorState.tool !== null) ||
       movingForGrid !== null ||

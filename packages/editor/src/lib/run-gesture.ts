@@ -3,6 +3,7 @@ import {
   beginSceneHistoryPauseSession,
   type EditGesture,
   type GesturePreview,
+  isApplyingRemoteSceneChange,
   type SnapResult,
   useScene,
 } from '@pascal-app/core'
@@ -59,7 +60,7 @@ export function runGesture<I>(
   const owner = `${OWNER}${number}`
   const { holds } = options
   let chain = chainOf(holds)
-  const { epoch } = document.revision()
+  let { epoch } = document.revision()
   let own = false
   let shown: GesturePreview = {}
   let frame: number | undefined
@@ -141,7 +142,12 @@ export function runGesture<I>(
     }
   }
   /** Another scene was loaded, or what is in hand hangs elsewhere in this one. */
-  const isGone = () => document.revision().epoch !== epoch || (!own && chainOf(holds) !== chain)
+  const isGone = () => {
+    const now = document.revision().epoch
+    // A peer snapshot also advances the epoch. A tool that can replan checks its own anchors.
+    if (options.refresh && options.hovering?.() && isApplyingRemoteSceneChange()) epoch = now
+    return now !== epoch || (!own && chainOf(holds) !== chain)
+  }
   let stopListening = () => {}
   const release = (cancelled?: GestureCancelReason) => {
     discard()

@@ -250,7 +250,7 @@ export function createDrawingFamilyController(
       forced = undefined
       draft.ids.clear()
       input = null
-      pointer = shown = undefined
+      pointer = shown = resting = undefined
     }
     closed = false
     drawn = null
@@ -508,6 +508,7 @@ export function createDrawingFamilyController(
   // The outgoing end is live. A promoted port exists only in the recipe's proposed fitting.
   const follow = () => {
     const { nodes } = useScene.getState()
+    if (!nodes[leg!.parentId]) return false
     const start = draft.next?.start
     if (!start || snapshot === nodes) return true
     const { port, body } = start.connection ?? {}
@@ -545,8 +546,16 @@ export function createDrawingFamilyController(
     const { nodes } = useScene.getState()
     const settings = options()
     const start = draft.next?.start ?? null
+    // Keep the new start at rest until the pointer moves or the user sets a length or direction.
+    const waiting =
+      resting &&
+      start &&
+      next &&
+      !typed(next) &&
+      !forced &&
+      !verticalRoute(settings, verticalOrigin, next.alt)
     const { sample, guide } = pickLeg(
-      next,
+      waiting ? { ...next, event: undefined, point: start.point } : next,
       leg!,
       nodes,
       settings,
@@ -556,6 +565,7 @@ export function createDrawingFamilyController(
       verticalOrigin,
       selectDirection,
     )
+    if (waiting) return { sample, guide, reply: { accepted: true as const, next: draft.next } }
     const reply: ReturnType<LegRecipe<unknown>['plan']> =
       !nodes[parentId] || (sample?.host && !nodes[sample.host.id])
         ? { accepted: false }
@@ -593,7 +603,9 @@ export function createDrawingFamilyController(
     ray: event && worldRayOf(event, useScene.getState().nodes),
   })
   let pointer: ReturnType<typeof pointed> | undefined
+  let resting: typeof pointer
   const showLeg = (next: DrawingInput) => {
+    if (resting && !samePointer(resting, pointed(next))) resting = undefined
     const asked = ask(next, 'hover')
     shown = asked
     const { reply, sample, guide } = asked
@@ -721,6 +733,7 @@ export function createDrawingFamilyController(
   const accept = (next: DrawingInput, action: 'click' | 'finish') => {
     if (writing || useScene.getState().readOnly) return []
     const { placed } = leg!
+    resting = undefined
     // A tap elsewhere can arrive without a preceding move.
     if (pointer && samePointer(pointer, pointed(next)) && checkLeg(next)) {
       sayChanged()
@@ -757,6 +770,7 @@ export function createDrawingFamilyController(
     draft.next = reply.next
     points = [...(reply.next?.points ?? [])]
     changed = checkedProposal()
+    resting = guide && reply.next ? pointed(next) : undefined
     if (reply.defaults) leg!.defaults(reply.defaults)
     if (!reply.leave) move({ ...next, length: null, heading: null })
     if (proposed || reply.leave) placed(proposed?.selection ?? [], !!reply.leave)
