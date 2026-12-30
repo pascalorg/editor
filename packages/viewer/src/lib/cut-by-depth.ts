@@ -22,7 +22,7 @@ type Builder = NodeBuilder & {
   getBuiltin(name: string, property: string, type: string, stage?: string): string
 }
 type BuildRenderer = {
-  backend: { isWebGPUBackend?: boolean; device?: { adapterInfo?: { vendor: string } } | null }
+  backend: { device?: { adapterInfo?: { vendor: string } } | null }
   currentSamples: number
   depth: boolean
   logarithmicDepthBuffer: boolean
@@ -66,10 +66,13 @@ function isDiscard(node: Node): node is Conditional {
   )
 }
 
+/** The renderers whose pipelines give a cut its strict test. On any other, a far depth would show. */
+const strictRenderers = new WeakSet<object>()
+
 function cutsByDepth(material: Material, renderer: BuildRenderer): boolean {
   const target = renderer.getRenderTarget()
   return (
-    renderer.backend.isWebGPUBackend === true &&
+    strictRenderers.has(renderer) &&
     renderer.backend.device?.adapterInfo?.vendor === 'apple' &&
     navigator.gpu.wgslLanguageFeatures.has('fragment_depth') &&
     (target ? target.depthBuffer : renderer.depth) &&
@@ -108,7 +111,7 @@ type RenderObjectLike = {
 }
 type Backend = {
   isWebGPUBackend?: boolean
-  createRenderPipeline(renderObject: RenderObjectLike, promises: Promise<unknown>[] | null): void
+  createRenderPipeline?(renderObject: RenderObjectLike, promises: Promise<unknown>[] | null): void
 }
 
 /**
@@ -116,10 +119,10 @@ type Backend = {
  * strict test. Set where Three builds the pipeline, whose key holds the program: materials share
  * programs, and the ones that cut by `discard` in another pass keep their own test there.
  */
-export function installDepthCutTest(renderer: unknown): void {
+export function installDepthCutTest(renderer: object): void {
   const { backend } = renderer as { backend?: Backend }
-  if (!backend?.isWebGPUBackend) return
-  const createRenderPipeline = backend.createRenderPipeline
+  const createRenderPipeline = backend?.createRenderPipeline
+  if (!backend?.isWebGPUBackend || typeof createRenderPipeline !== 'function') return
   backend.createRenderPipeline = (renderObject, promises) => {
     const { material, pipeline } = renderObject
     const strict =
@@ -131,4 +134,5 @@ export function installDepthCutTest(renderer: unknown): void {
       if (strict) material.depthFunc = LessEqualDepth
     }
   }
+  strictRenderers.add(renderer)
 }

@@ -38,8 +38,15 @@ function program(
   {
     samples = 0,
     vendor = 'apple',
+    engine = true,
     ...settings
-  }: { samples?: number; vendor?: string; reversedDepthBuffer?: boolean } = {},
+  }: {
+    samples?: number
+    vendor?: string
+    /** Whether the engine made the renderer: a thumbnail's or a preview's is its owner's. */
+    engine?: boolean
+    reversedDepthBuffer?: boolean
+  } = {},
 ): string {
   installDaylightMaterialHooks()
   const renderer: Loose = new WebGPURenderer({
@@ -55,6 +62,7 @@ function program(
   Object.assign(renderer, settings, {
     _bindings: { getSharedBindGroup: (group: unknown) => group },
   })
+  if (engine) installDepthCutTest(renderer)
   renderer.setRenderTarget(new RenderTarget(16, 16, { samples }))
   const mesh = new Mesh(new BoxGeometry(), material)
   const builder = renderer.backend.createNodeBuilder(mesh, renderer)
@@ -102,6 +110,17 @@ test('a mask and an alpha test both cut', () => {
 
 test('a surface that cuts nothing writes no depth', () => {
   expect(program(new MeshStandardNodeMaterial())).not.toContain('frag_depth')
+})
+
+test('a renderer without the strict test keeps the discard, beside one that has it', () => {
+  // Both build the same material through the same global hooks.
+  const material = leaf()
+  material.maskNode = positionLocal.x.greaterThan(0) as unknown as Node<'bool'>
+  const [viewport, thumbnail] = [program(material), program(material, { engine: false })]
+  expect(viewport).toContain('frag_depth')
+  expect(viewport).not.toContain('discard')
+  expect(thumbnail).not.toContain('frag_depth')
+  expect(thumbnail.match(/discard/g)).toHaveLength(2)
 })
 
 test('other GPUs, and a browser that cannot declare the depth, keep the discard', () => {
