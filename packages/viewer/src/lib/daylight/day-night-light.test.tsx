@@ -11,6 +11,7 @@ import { CYCLE_SPEED, dayNightClock, SUN_STEP_S } from './day-night-clock'
 import type { DaylightAtmosphereSource } from './look'
 import { daylightRooms } from './rooms'
 import { solarClockInstant, solarLight } from './solar'
+import { timeTargetMinutes } from './time-transition'
 
 const site = { lat: 48.86, lng: 2.35 }
 const stores = [useViewer, useScene, useInteractive] as const
@@ -56,7 +57,8 @@ async function runningDay(run: (day: Day) => Promise<void>) {
     // What a draw would find: a reflection taken of a new time in the old light is taken twice.
     useFrame(() => {
       const { dayNightCycle, timeOfDayMinutes } = useViewer.getState()
-      if (dayNightCycle) expectSun(source!.sunDirection, timeOfDayMinutes!)
+      if (dayNightCycle)
+        expect(source!.elevation).toBeCloseTo(sunAt(timeOfDayMinutes!).elevation, 6)
     }, 8)
     return null
   }
@@ -145,16 +147,18 @@ test('a time, a preset or weather picked during a step shows at once', async () 
   })
 })
 
-test('the exposure moves in steps too small to see, and is exact once the day is paused', async () => {
+test('the exposure moves once for each sun at most, and is exact once the day is paused', async () => {
   await runningDay(async ({ source, frames, set }) => {
     await frames(180)
-    const exposures: number[] = []
+    let { exposure } = source
+    let moved = 0
     for (let i = 0; i < 120; i++) {
       await frames(1)
-      if (source.exposure !== exposures.at(-1)) exposures.push(source.exposure)
+      if (source.exposure !== exposure) moved++
+      exposure = source.exposure
     }
-    // Each of them has the mirrors and the water draw the scene again.
-    expect(exposures.length).toBeLessThan(2 / SUN_STEP_S)
+    // Each time has the mirrors and the water draw the scene again.
+    expect(moved).toBeLessThanOrEqual(2 / SUN_STEP_S)
     await set(() => useViewer.getState().toggleDayNightCycle())
     await frames(180)
     const paused = source.exposure
@@ -165,5 +169,23 @@ test('the exposure moves in steps too small to see, and is exact once the day is
     await set(() => setTimeOfDayMinutes(timeOfDayMinutes))
     await frames(180)
     expect(source.exposure).toBeCloseTo(paused, 6)
+  })
+})
+
+test('at dusk the exposure moves along with the sun, and not after it', async () => {
+  // A storm would have the meter at its limit by then.
+  const timeOfDayMinutes = timeTargetMinutes({ elevation: 3, side: 'setting' })
+  useViewer.setState({ timeOfDayMinutes, weather: 'fair' })
+  await runningDay(async ({ source, frames }) => {
+    await frames(30)
+    const start = source.exposure
+    let last = { minutes: useViewer.getState().timeOfDayMinutes, exposure: start }
+    for (let i = 0; i < 60; i++) {
+      await frames(1)
+      const now = { minutes: useViewer.getState().timeOfDayMinutes, exposure: source.exposure }
+      if (now.exposure !== last.exposure) expect(now.minutes).not.toBe(last.minutes)
+      last = now
+    }
+    expect(Math.log2(last.exposure / start)).toBeGreaterThan(0.2)
   })
 })

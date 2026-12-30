@@ -16,6 +16,8 @@ const STEP_FRAMES = 4
 export class DayNightClock {
   /** Where the clock is, or null while it stands still. The sky itself is drawn at this time. */
   minutes: number | null = null
+  /** Whether this frame is the first of a new sun. */
+  stepped = false
   private published: number | null = null
   private held = 0
   private slowest = 0
@@ -28,7 +30,8 @@ export class DayNightClock {
     this.held += delta
     this.slowest = Math.max(this.slowest, delta)
     const step = Math.min(MAX_SUN_STEP_S, Math.max(SUN_STEP_S, this.slowest * STEP_FRAMES))
-    if (!takenOver && this.held < step - 1e-6) return null
+    this.stepped = takenOver || this.held >= step - 1e-6
+    if (!this.stepped) return null
     this.published = this.minutes
     this.held = this.slowest = 0
     return this.minutes
@@ -38,6 +41,7 @@ export class DayNightClock {
   stop(): number | null {
     const { minutes } = this
     this.minutes = this.published = null
+    this.stepped = false
     this.held = this.slowest = 0
     return minutes
   }
