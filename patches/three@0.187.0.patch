@@ -1,3 +1,54 @@
+diff --git a/build/three.tsl.js b/build/three.tsl.js
+index 7c8d2322834904c1247c79cda31beff8e2bfc497..a07c184adda009f293c8c86e15698779ef0c4736 100644
+--- a/build/three.tsl.js
++++ b/build/three.tsl.js
+@@ -19961,6 +19961,46 @@ class ViewportDepthTextureNode extends ViewportTextureNode {
+ 
+ 	}
+ 
++	/**
++	 * A depth copy requires the format of the depth buffer it reads, which depends on the
++	 * render target, `stencil` and `reversedDepthBuffer`.
++	 *
++	 * @param {NodeFrame} frame - The current node frame.
++	 */
++	updateBefore( frame ) {
++
++		const renderer = frame.renderer;
++		const renderTarget = renderer.getRenderTarget();
++		const depthTexture = this.getTextureForReference( renderTarget !== null ? renderTarget : renderer.getCanvasTarget() );
++
++		let format, type;
++
++		if ( renderTarget !== null && renderTarget.depthTexture !== null ) {
++
++			format = renderTarget.depthTexture.format;
++			type = renderTarget.depthTexture.type;
++
++		} else {
++
++			const stencil = renderTarget !== null ? renderTarget.stencilBuffer : renderer.stencil;
++
++			format = stencil ? DepthStencilFormat : DepthFormat;
++			type = renderer.reversedDepthBuffer === true ? FloatType : ( stencil ? UnsignedInt248Type : UnsignedIntType );
++
++		}
++
++		if ( depthTexture.format !== format || depthTexture.type !== type ) {
++
++			depthTexture.format = format;
++			depthTexture.type = type;
++			depthTexture.needsUpdate = true;
++
++		}
++
++		super.updateBefore( frame );
++
++	}
++
+ }
+ 
+ /**
 diff --git a/build/three.webgpu.js b/build/three.webgpu.js
 index f8fc49fe7df98cbac4609603a1f2a2c6aea79675..4fe2bf59decdd8c6dfea6bb4f4d04dae79237ab5 100644
 --- a/build/three.webgpu.js
@@ -12,7 +63,7 @@ index f8fc49fe7df98cbac4609603a1f2a2c6aea79675..4fe2bf59decdd8c6dfea6bb4f4d04dae
  			drawBuffers = this.currentDrawbuffers.get( framebuffer );
  
 diff --git a/build/three.webgpu.nodes.js b/build/three.webgpu.nodes.js
-index 39c897cb2f5f2092419c2cd4f464a88f1151d7d0..ee3c6093a557e44f01ec7e376573a18a582a6721 100644
+index 39c897cb2f5f2092419c2cd4f464a88f1151d7d0..1e46b0bc46db05cddc1bf8ec7f296fb708b1cf63 100644
 --- a/build/three.webgpu.nodes.js
 +++ b/build/three.webgpu.nodes.js
 @@ -15805,7 +15805,11 @@ const cameraPosition = /*@__PURE__*/ ( Fn( ( { camera, renderer } ) => {
@@ -28,7 +79,54 @@ index 39c897cb2f5f2092419c2cd4f464a88f1151d7d0..ee3c6093a557e44f01ec7e376573a18a
  
  				const subCameras = camera.cameras;
  				const array = self.array;
-@@ -73737,7 +73741,7 @@ class WebGLState {
+@@ -22103,6 +22107,46 @@ class ViewportDepthTextureNode extends ViewportTextureNode {
+ 
+ 	}
+ 
++	/**
++	 * A depth copy requires the format of the depth buffer it reads, which depends on the
++	 * render target, `stencil` and `reversedDepthBuffer`.
++	 *
++	 * @param {NodeFrame} frame - The current node frame.
++	 */
++	updateBefore( frame ) {
++
++		const renderer = frame.renderer;
++		const renderTarget = renderer.getRenderTarget();
++		const depthTexture = this.getTextureForReference( renderTarget !== null ? renderTarget : renderer.getCanvasTarget() );
++
++		let format, type;
++
++		if ( renderTarget !== null && renderTarget.depthTexture !== null ) {
++
++			format = renderTarget.depthTexture.format;
++			type = renderTarget.depthTexture.type;
++
++		} else {
++
++			const stencil = renderTarget !== null ? renderTarget.stencilBuffer : renderer.stencil;
++
++			format = stencil ? DepthStencilFormat : DepthFormat;
++			type = renderer.reversedDepthBuffer === true ? FloatType : ( stencil ? UnsignedInt248Type : UnsignedIntType );
++
++		}
++
++		if ( depthTexture.format !== format || depthTexture.type !== type ) {
++
++			depthTexture.format = format;
++			depthTexture.type = type;
++			depthTexture.needsUpdate = true;
++
++		}
++
++		super.updateBefore( frame );
++
++	}
++
+ }
+ 
+ /**
+@@ -73737,7 +73781,7 @@ class WebGLState {
  
  		let needsUpdate = false;
  
@@ -54,6 +152,65 @@ index 847c10b0f6b57a83f70c5319a9337194c7c88bd7..fdf1759c08f53367af3f1fdf6e8cf98d
  
  				const subCameras = camera.cameras;
  				const array = self.array;
+diff --git a/src/nodes/display/ViewportDepthTextureNode.js b/src/nodes/display/ViewportDepthTextureNode.js
+index c849b59eeef58ec61d1625672ff6bb3a35db8b46..696b3347af6c5d05b5eeceefcf5de1d8801a607f 100644
+--- a/src/nodes/display/ViewportDepthTextureNode.js
++++ b/src/nodes/display/ViewportDepthTextureNode.js
+@@ -3,6 +3,7 @@ import { nodeProxy } from '../tsl/TSLBase.js';
+ import { screenUV } from './ScreenNode.js';
+ 
+ import { DepthTexture } from '../../textures/DepthTexture.js';
++import { DepthFormat, DepthStencilFormat, FloatType, UnsignedInt248Type, UnsignedIntType } from '../../constants.js';
+ 
+ let _sharedDepthbuffer = null;
+ 
+@@ -46,6 +47,46 @@ class ViewportDepthTextureNode extends ViewportTextureNode {
+ 
+ 	}
+ 
++	/**
++	 * A depth copy requires the format of the depth buffer it reads, which depends on the
++	 * render target, `stencil` and `reversedDepthBuffer`.
++	 *
++	 * @param {NodeFrame} frame - The current node frame.
++	 */
++	updateBefore( frame ) {
++
++		const renderer = frame.renderer;
++		const renderTarget = renderer.getRenderTarget();
++		const depthTexture = this.getTextureForReference( renderTarget !== null ? renderTarget : renderer.getCanvasTarget() );
++
++		let format, type;
++
++		if ( renderTarget !== null && renderTarget.depthTexture !== null ) {
++
++			format = renderTarget.depthTexture.format;
++			type = renderTarget.depthTexture.type;
++
++		} else {
++
++			const stencil = renderTarget !== null ? renderTarget.stencilBuffer : renderer.stencil;
++
++			format = stencil ? DepthStencilFormat : DepthFormat;
++			type = renderer.reversedDepthBuffer === true ? FloatType : ( stencil ? UnsignedInt248Type : UnsignedIntType );
++
++		}
++
++		if ( depthTexture.format !== format || depthTexture.type !== type ) {
++
++			depthTexture.format = format;
++			depthTexture.type = type;
++			depthTexture.needsUpdate = true;
++
++		}
++
++		super.updateBefore( frame );
++
++	}
++
+ }
+ 
+ export default ViewportDepthTextureNode;
 diff --git a/src/renderers/webgl-fallback/utils/WebGLState.js b/src/renderers/webgl-fallback/utils/WebGLState.js
 index 036f0f367c3ca578119245c1c2c8205088474333..7a00aa0a3244a719c9b13df20db6227fdb2952ea 100644
 --- a/src/renderers/webgl-fallback/utils/WebGLState.js

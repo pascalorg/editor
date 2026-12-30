@@ -26,3 +26,84 @@ diff --git a/src/pathways/definition.ts b/src/pathways/definition.ts
 +  capabilities: { selectable: { hitVolume: 'mesh' }, paint: pathwayPaint, deletable: true,
 +    place: { points: ['vertices[].point', 'edges[].controls[]'] } },
    geometry: buildPathwayGeometry,
+diff --git a/src/pond/scene-capture.test.ts b/src/pond/scene-capture.test.ts
+index 1580265..871370b 100644
+--- a/src/pond/scene-capture.test.ts
++++ b/src/pond/scene-capture.test.ts
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'bun:test'
+-import { RenderTarget } from 'three'
++import { DepthTexture, FloatType, RenderTarget, UnsignedIntType } from 'three'
+ import type { NodeFrame } from 'three/webgpu'
+ import { screenUV } from 'three/tsl'
+ import { pondDepthTexture, pondRefractionTexture } from './scene-capture'
+@@ -38,6 +38,34 @@ for (const channel of ['color', 'depth'] as const) test(`${channel}: nested edit
+   }
+ })
+ 
++for (const reversedDepthBuffer of [true, false]) test(`depth capture takes the host depth format (reversed: ${reversedDepthBuffer})`, () => {
++  const capture = pondDepthTexture()
++  const target = new RenderTarget(64, 32)
++  const floatTarget = new RenderTarget(64, 32, { depthTexture: new DepthTexture(64, 32, FloatType) })
++  let current = target
++  const copied: import('three').Texture[] = []
++  const frame = { renderer: {
++    reversedDepthBuffer,
++    getRenderTarget: () => current,
++    getCanvasTarget: () => null,
++    copyFramebufferToTexture: (texture: import('three').Texture) => copied.push(texture),
++  } } as unknown as NodeFrame
++  try {
++    capture.updateBefore(frame)
++    expect(copied.at(-1)!.type).toBe(reversedDepthBuffer ? FloatType : UnsignedIntType)
++    const version = copied.at(-1)!.version
++    capture.updateBefore(frame)
++    expect(copied.at(-1)!.version).toBe(version)
++    current = floatTarget
++    capture.updateBefore(frame)
++    expect(copied.at(-1)!.type).toBe(FloatType)
++  } finally {
++    capture.dispose()
++    target.dispose()
++    floatTarget.dispose()
++  }
++})
++
+ test('ponds share capture nodes and release GPU textures only after the last owner',async()=>{
+   const { retainPondSceneCaptures }=await import('./scene-capture')
+   const { spyOn }=await import('bun:test')
+diff --git a/src/pond/scene-capture.ts b/src/pond/scene-capture.ts
+index 8f65d1a..e248915 100644
+--- a/src/pond/scene-capture.ts
++++ b/src/pond/scene-capture.ts
+@@ -1,10 +1,28 @@
+-import { DepthTexture, FramebufferTexture, type RenderTarget, type Texture } from 'three'
+-import { ViewportTextureNode, type CanvasTarget, type Node } from 'three/webgpu'
++import { DepthFormat, DepthStencilFormat, DepthTexture, FloatType, FramebufferTexture, UnsignedInt248Type, UnsignedIntType,
++  type RenderTarget, type Texture } from 'three'
++import { ViewportTextureNode, type CanvasTarget, type Node, type NodeFrame } from 'three/webgpu'
+ import { nodeObject, screenUV } from 'three/tsl'
+ 
++/** A depth copy needs the format of the depth buffer it reads: a reversed-depth host draws into a float one. */
++function matchDepthFormat(capture: Texture, frame: NodeFrame, target: RenderTarget | null) {
++  if (!(capture instanceof DepthTexture)) return
++  const renderer = frame.renderer as unknown as { stencil?: boolean; reversedDepthBuffer?: boolean }
++  const stencil = target ? target.stencilBuffer : renderer.stencil
++  const format = target?.depthTexture?.format ?? (stencil ? DepthStencilFormat : DepthFormat)
++  const type = target?.depthTexture?.type
++    ?? (renderer.reversedDepthBuffer ? FloatType : stencil ? UnsignedInt248Type : UnsignedIntType)
++  if (capture.format === format && capture.type === type) return
++  capture.format = format; capture.type = type; capture.needsUpdate = true
++}
++
+ class PondViewportTextureNode extends ViewportTextureNode {
+   private readonly captures = new Set<Texture>([this.value])
+ 
++  override updateBefore(frame: NodeFrame) {
++    const renderer = frame.renderer!, target = renderer.getRenderTarget() as RenderTarget | null
++    matchDepthFormat(this.getTextureForReference(target ?? renderer.getCanvasTarget()), frame, target)
++    return super.updateBefore(frame)
++  }
+ 
+   override getTextureForReference(reference: RenderTarget | CanvasTarget | null = null) {
+     const capture = super.getTextureForReference(reference)
