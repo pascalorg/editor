@@ -312,6 +312,8 @@ test.each([
             'solidMeshes',
             'furniture',
             'lot',
+            'waterBodies',
+            'albedoSide',
             'thingLabels',
             'framing',
           ]).toContain(key)

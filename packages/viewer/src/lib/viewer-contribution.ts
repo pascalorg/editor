@@ -1,5 +1,5 @@
 import { type AnyNode, nodeRegistry } from '@pascal-app/core'
-import type { Box3, Object3D } from 'three'
+import type { Box3, Mesh, Object3D } from 'three'
 
 type Point2 = readonly [number, number]
 type Point3 = readonly [number, number, number]
@@ -66,6 +66,13 @@ export type ViewerContribution = {
   furniture?: (node: AnyNode) => FurnitureProxy | null
   /** The line past which its ground is not drawn, in the plan of the node. */
   lot?: (node: AnyNode) => readonly Point2[]
+  /** Water sheets owned by a mounted node for underwater detection (`open` = sea/pond, else basin). */
+  waterBodies?: (
+    node: AnyNode,
+    object: Object3D,
+  ) => readonly { mesh: Mesh; open: boolean; bedY?: (surfaceY: number) => number }[]
+  /** Preferred face side when sampling multi-part albedo for GI (`-1`, `0`, `1`). */
+  albedoSide?: (node: AnyNode) => number | undefined
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

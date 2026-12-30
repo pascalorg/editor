@@ -1,11 +1,6 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  isNativeWall,
-  resolveWallExteriorSide,
-  sceneRegistry,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, sceneRegistry } from '@pascal-app/core'
 import { Color, type Object3D, Vector3 } from 'three'
+import { viewerContribution } from '../viewer-contribution'
 import { type NodePart, visitNodeParts } from './node-parts'
 import type { RoomLamp, RoomLighting } from './rooms'
 import { meshAlbedo, partsAlbedo } from './surface-albedo'
@@ -188,12 +183,10 @@ export function clipCenterFar(
 function surfaceColor(object: Object3D | undefined, solid: boolean, node?: AnyNode): Color {
   const parts: NodePart[] = []
   if (object) visitNodeParts(object, (part) => parts.push(part), true)
-  if (node && isNativeWall(node))
-    // Each finish of a wall can be a part of its own.
-    return boxColor(
-      partsAlbedo(parts, -(resolveWallExteriorSide(node) ?? 0), object?.matrixWorld),
-      solid,
-    )
+  const side = node ? viewerContribution(node)?.albedoSide?.(node) : undefined
+  if (side !== undefined)
+    // Each finish of a multi-faced node can be a part of its own.
+    return boxColor(partsAlbedo(parts, side, object?.matrixWorld), solid)
   for (const part of parts) {
     const albedo = meshAlbedo(part)
     if (albedo) return boxColor(albedo, solid)

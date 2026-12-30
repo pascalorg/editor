@@ -7,9 +7,11 @@ import {
   nodeRegistry,
   SiteNode,
   SlabNode,
+  WallNode,
 } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
 import { publishedKind, viewerContribution } from '@pascal-app/viewer'
+import { Group, Mesh, MeshStandardMaterial, PlaneGeometry } from 'three'
 import { builtinPlugin } from '../index'
 
 let restoreKinds = () => {}
@@ -135,4 +137,50 @@ test('an item is furniture of its scaled size and its main finish, unless it han
 test('the ground of a site ends at its property line', () => {
   const site = SiteNode.parse({ polygon: { type: 'polygon', points: outline } })
   expect(viewerContribution(site)!.lot!(site)).toEqual(outline)
+})
+
+test('a site exposes its coastal and pond water sheets via waterBodies', () => {
+  const site = SiteNode.parse({
+    polygon: { type: 'polygon', points: outline },
+    water: { enabled: true, levelM: -0.5 },
+  })
+  const group = new Group()
+  const pond = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial())
+  pond.name = 'site-water'
+  const coastMat = new MeshStandardMaterial()
+  coastMat.userData.noRooms = true
+  const coast = new Mesh(new PlaneGeometry(10, 10), coastMat)
+  coast.position.y = -0.5
+  const dry = new Mesh(new PlaneGeometry(4, 4), new MeshStandardMaterial())
+  group.add(pond, coast, dry)
+
+  const bodies = viewerContribution(site)!.waterBodies!(site, group)
+  expect(bodies).toEqual([
+    { mesh: pond, open: true },
+    { mesh: coast, open: true },
+  ])
+})
+
+test('a wall declares its preferred interior albedo side', () => {
+  const frontOut = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    frontSide: 'exterior',
+    backSide: 'interior',
+  })
+  const backOut = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    frontSide: 'interior',
+    backSide: 'exterior',
+  })
+  const interior = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    frontSide: 'interior',
+    backSide: 'interior',
+  })
+  expect(viewerContribution(frontOut)!.albedoSide!(frontOut)).toBe(-1)
+  expect(viewerContribution(backOut)!.albedoSide!(backOut)).toBe(1)
+  expect(viewerContribution(interior)!.albedoSide!(interior)).toBe(0)
 })

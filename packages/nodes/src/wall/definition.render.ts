@@ -8,13 +8,14 @@ import {
   highestWallTop,
   isNativeWall,
   isRailingWall,
+  resolveWallExteriorSide,
   type WallNode as WallNodeType,
   wallDraftFields,
 } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { wallFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
-import type { WallCompilerHooks } from '@pascal-app/viewer'
+import type { ViewerContribution, WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { readScriptAsset } from '../wall/script-assets'
@@ -47,7 +48,12 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
   extensions: {
     'pascal:viewer': {
       family: 'walls',
-    },
+      albedoSide: (node) => {
+        if (!isNativeWall(node)) return undefined
+        const side = resolveWallExteriorSide(node)
+        return side ? -side : 0
+      },
+    } satisfies ViewerContribution,
   },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['wall'],

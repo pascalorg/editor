@@ -6,6 +6,7 @@ import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { siteFraming } from './framing'
 import { siteLot } from './lot'
 import { SiteNode } from './schema'
+import { siteWaterBodies } from './water-bodies'
 
 export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kind: 'site' } = {
   kind: 'site',
@@ -14,6 +15,7 @@ export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kin
       family: 'site',
       framing: siteFraming,
       lot: siteLot,
+      waterBodies: siteWaterBodies,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['site'],
