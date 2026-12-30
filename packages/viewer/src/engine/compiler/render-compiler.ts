@@ -140,7 +140,7 @@ export class RenderCompiler implements CompiledParts {
   private oldestSequence = 0
   private nextPage = 0
   workers?: PageWorkers
-  private readonly shown = new ShownParts()
+  readonly shown = new ShownParts()
   private readonly nodeVisibility = this.shown.nodeVisibility
   private readonly storeyVisibility = this.shown.storeyVisibility
   private readonly overrides = this.shown.overrides

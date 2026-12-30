@@ -12,6 +12,7 @@ import type { Object3D } from 'three'
 import type { ViewerEngine } from '../../engine'
 import type { StaticSceneGuard } from '../../engine/types'
 import { canCompileNode } from '../../lib/compiler-ownership'
+import { openingsSwinging } from '../../lib/daylight/opening-swing'
 import { isIsolationActive } from '../../lib/isolation'
 import { isEdited, liveTransformEdits } from '../../lib/live-edits'
 import {
@@ -125,6 +126,13 @@ function readLiveEdits(
   return { liveLevelIds, hasGlobalLiveEdit }
 }
 
+/** Read by the few frames that look for them. */
+const openingIds: Iterable<string> = {
+  *[Symbol.iterator]() {
+    for (const kind of ['door', 'window']) yield* sceneRegistry.byType[kind] ?? []
+  },
+}
+
 const captureActive = () => isCaptureSessionOn() || lod0Locked()
 
 function readGuard(cache: SceneGuardCache, engine?: ViewerEngine): StaticSceneGuard {
@@ -157,6 +165,7 @@ function readGuard(cache: SceneGuardCache, engine?: ViewerEngine): StaticSceneGu
     linkedDependentsByProto,
     compilerDraws: (node) => canCompileNode(node as AnyNode, engine),
     hasNodes: scene.rootNodeIds.length > 0,
+    openings: { ids: openingIds, swinging: openingsSwinging() },
     interactiveObjects: hasSelection ? [...interactive] : undefined,
     interactiveBypass:
       bypass ||

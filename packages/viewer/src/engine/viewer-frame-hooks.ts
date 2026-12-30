@@ -26,6 +26,11 @@ type HookedRender = {
   dt: number
 }
 
+/** Something submitted beside the scene for its pipelines alone, in one synchronous frame. */
+type SubmittedAhead = {
+  render<T>(renderer: unknown, scene: Scene, render: () => T): T
+}
+
 /**
  * Tests a draw against what is being edited, dragged, selected or hovered. Built once per frame.
  * Compiled draws hang under the compiler's own storey groups, not under the level objects.
@@ -85,6 +90,15 @@ function forgetFarMeshes(farPom: FarPomController, scene: Scene, camera: Camera)
 
 /** Draws the scene with per-camera cell culling, particle culling and far parallax swaps. */
 export function renderWithFrameHooks(
+  { ahead, ...hooked }: HookedRender & { ahead: SubmittedAhead | null },
+  lights: SceneLights,
+): void {
+  const draw = () => drawWithFrameHooks(hooked, lights)
+  if (ahead) ahead.render(hooked.renderer, hooked.scene, draw)
+  else draw()
+}
+
+function drawWithFrameHooks(
   {
     renderer,
     scene,
