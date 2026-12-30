@@ -68,6 +68,8 @@ export class OpeningPipelines {
   constructor(private readonly requestFrame: () => void) {
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
+    // The frame submits it last, so that its own draws wait for nothing prepared here.
+    this.group.renderOrder = Number.MAX_SAFE_INTEGER
   }
 
   /** For a frame of a view at rest. One mesh a frame: each has a shader to build first. */
