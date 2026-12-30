@@ -1,4 +1,9 @@
-import { type MeasurementPoint, measurementCentroid, measurementDistance } from '@pascal-app/core'
+import {
+  MEASUREMENT_PLANAR_TOLERANCE,
+  type MeasurementPoint,
+  measurementCentroid,
+  measurementDistance,
+} from '@pascal-app/core'
 import {
   changeMeasurement,
   createMeasurementNode,
@@ -77,7 +82,9 @@ function resolveDraft(state: MeasurementDraft, { nodes, view }: Input) {
     const fallback = projectPointToPlane(point, next.collectionPlane)
     next.points[index] = fallback
     next.anchors[index] =
-      measurementDistance(point, fallback) < 1e-9 ? { ...anchor, fallback } : null
+      measurementDistance(point, fallback) <= MEASUREMENT_PLANAR_TOLERANCE
+        ? { ...anchor, fallback }
+        : null
   }
   if (state.stage !== 'extruding') return next
   const base = close({ ...next, stage: 'collecting', baseNormal: null }, view)
@@ -124,7 +131,7 @@ export const measurementRecipe: Recipe = (input) => {
     if (hit.anchor && (current.collectionPlane || drag)) {
       const { point, dangling } = resolveMeasurementAnchor(hit.anchor, (id) => nodes[id], nodes)
       const projected = projectPointToPlane(hit.point, current.collectionPlane)
-      if (dangling || measurementDistance(point, projected) >= 1e-9)
+      if (dangling || measurementDistance(point, projected) > MEASUREMENT_PLANAR_TOLERANCE)
         hit = { ...hit, anchor: undefined }
     }
     next = changeMeasurement(

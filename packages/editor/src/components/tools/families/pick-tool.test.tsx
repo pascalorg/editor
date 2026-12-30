@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   type AnyNodeDefinition,
   createSceneApi,
+  emitter,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -37,17 +38,18 @@ test('plans with different levels or settings each keep taking their own clicks'
   const level = LevelNode.parse({})
   const upper = LevelNode.parse({ level: 1 })
   const tool = 'test:count-picks'
+  const ZERO: [number, number, number] = [0, 0, 0]
+  let left = 0
   try {
     const picks: DrawingPickExtension<number> = {
       normalize: ({ drawingType }) => ({ drawingType }),
-      recipe: ({ action, draft }) => ({
-        accepted: true,
-        next: {
-          need: 'plan',
-          anchors: [],
-          state: Number(draft?.state ?? 0) + Number(action === 'click'),
-        },
-      }),
+      recipe: ({ action, draft }) => {
+        const anchors = draft?.anchors ?? []
+        if (action === 'escape' && !anchors.length)
+          return { accepted: true, leave: true, next: null }
+        const next = action === 'escape' ? [] : action === 'click' ? [...anchors, ZERO] : anchors
+        return { accepted: true, next: { need: 'plan', anchors: next, state: next.length } }
+      },
       Preview: ({ draft }) => <text>{Number(draft?.state)}</text>,
     }
     registerNode({
@@ -72,6 +74,7 @@ test('plans with different levels or settings each keep taking their own clicks'
     Object.assign(dom.SVGSVGElement.prototype, {
       createSVGPoint: () => ({ matrixTransform: () => ({ x: 1, y: 1 }) }),
     })
+    const finish = () => void left++
     const plan = (activeLevelId: typeof level.id, drawingType: 'floor-plan' | 'site-plan') => (
       <svg>
         <PlanPick
@@ -82,7 +85,7 @@ test('plans with different levels or settings each keep taking their own clicks'
           unit="metric"
           metricNotation="meters"
           selectNode={() => {}}
-          finishTool={() => {}}
+          finishTool={finish}
           gridSnapStep={0.5}
         />
       </svg>
@@ -101,7 +104,18 @@ test('plans with different levels or settings each keep taking their own clicks'
       await act(async () => {
         plans[i]!.dispatchEvent(new dom.MouseEvent('click', { detail: 1 }))
       })
-    expect(Array.from(plans, (svg) => svg.textContent)).toEqual(['3', '2', '1'])
+    const counts = () => Array.from(plans, (svg) => svg.textContent)
+    expect(counts()).toEqual(['3', '2', '1'])
+    const cancelOnce = () => act(async () => emitter.emit('tool:cancel'))
+    await cancelOnce()
+    expect(counts()).toEqual(['0', '2', '1'])
+    // The plans without points do not end the tool while another still has some.
+    await cancelOnce()
+    await cancelOnce()
+    expect(counts()).toEqual(['0', '0', '0'])
+    expect(left).toBe(0)
+    await cancelOnce()
+    expect(left).toBe(1)
   } finally {
     await act(async () => root.unmount())
     useEditor.setState(editor, true)

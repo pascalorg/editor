@@ -78,16 +78,11 @@ function mount(
     consume(event)
     if (action !== 'finish') markToolCancelConsumed()
   }
-  const cancel = (event?: { history?: boolean }) => {
-    clearSurfacePlanSnapFeedback()
-    if (!roots.size || sequence.held || (event?.history && initial?.need !== 'surface')) return
-    if (sequence.act(event?.history ? 'history' : 'escape')) markToolCancelConsumed()
-  }
   useInteractionScope.getState().begin({ kind: 'drafting', tool: kind })
   window.addEventListener('keydown', key, true)
   document.addEventListener('keydown', key, true)
   window.addEventListener('blur', clearSurfacePlanSnapFeedback)
-  emitter.on('tool:cancel', cancel)
+  if (!sessions.size) emitter.on('tool:cancel', cancel)
   const session = {
     kind,
     level,
@@ -102,8 +97,8 @@ function mount(
       window.removeEventListener('keydown', key, true)
       document.removeEventListener('keydown', key, true)
       window.removeEventListener('blur', clearSurfacePlanSnapFeedback)
-      emitter.off('tool:cancel', cancel)
       if (sessions.size) return
+      emitter.off('tool:cancel', cancel)
       clearSurfacePlanSnapFeedback()
       useInteractionScope.getState().endIf((s) => s.kind === 'drafting' && s.tool === kind)
     },
@@ -117,6 +112,18 @@ function mount(
 
 type Session = ReturnType<typeof mount>
 const sessions = new Set<Session>()
+
+/** One Escape is for one plan: the one with points, so that an empty one does not end the tool. */
+function cancel(event?: { history?: boolean }) {
+  clearSurfacePlanSnapFeedback()
+  const open = [...sessions].filter(({ roots }) => roots.size)
+  const drawn = open.find(({ sequence }) => sequence.frame.draft?.anchors.length)
+  const { sequence } = drawn ?? open[0] ?? {}
+  const need = sequence?.frame.draft?.need
+  const undoes = need === 'surface' || need === 'pull'
+  if (!sequence || sequence.held || (event?.history && !undoes)) return
+  if (sequence.act(event?.history ? 'history' : 'escape')) markToolCancelConsumed()
+}
 
 function attach(
   session: Session,

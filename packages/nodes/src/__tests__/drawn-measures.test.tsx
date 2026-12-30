@@ -1260,6 +1260,18 @@ test('a corner projected onto a raised ring cannot bind to the floor below', asy
   })
 })
 
+test('a corner keeps its link on a ring that is off its height by a rounding error', async () => {
+  await open('split', 'area', [wall])
+  const top = 6e-8
+  box([6, 1, 6], [2, top - 0.5, 2])
+  await pane('3d').click(onSurface([0, top, 2]), { altKey: true })
+  const plan = pane('2d')
+  await plan.click([4, 0])
+  await plan.click([4, 3])
+  expect(draft().points[0]![1]).not.toBe(0)
+  expect(draft().anchors[1]).toMatchObject({ reference: end.reference })
+})
+
 for (const after of ['Backspace', 'drag', 'miss'])
   test(`double click closes a ring after a ${after}`, async () => {
     await open('split', 'area')
