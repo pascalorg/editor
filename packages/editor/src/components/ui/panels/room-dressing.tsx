@@ -42,6 +42,7 @@ const control = 'w-full rounded-md border border-border bg-transparent px-2 py-1
 const button = 'rounded-full border border-border px-3 py-1 text-xs disabled:opacity-40'
 const trim = (kind: DressLayerKind) => ['skirting', 'chairRail', 'crown'].includes(kind)
 const selected = (select: HTMLSelectElement) => Array.from(select.selectedOptions, (option) => option.value)
+const UNREAD: ReturnType<typeof useScene.getState>['nodes'] = {}
 type Row = { id: number; layer: DressLayer }
 type Report = { rooms: DressedRoom[]; skipped?: { why: string }[]; note?: string; written: boolean }
 
@@ -49,16 +50,20 @@ type Report = { rooms: DressedRoom[]; skipped?: { why: string }[]; note?: string
 export function RoomDressing({ zoneId }: { zoneId: string }) {
   const i18n = usePascalI18n()
   const kinds = layerLabels(i18n)
-  const nodes = useScene((state) => state.nodes)
   const readOnly = useScene((state) => state.readOnly)
   const [open, setOpen] = useState(false)
+  const zone = useScene(({ nodes }) => {
+    const node = nodes[zoneId as AnyNodeId]
+    return node?.type === 'zone' ? node : undefined
+  })
+  // Only the open form lists walls and fixtures; closed, an edit elsewhere is no concern of it.
+  const nodes = useScene((state) => (open ? state.nodes : UNREAD))
   const [rows, setRows] = useState<Row[]>([])
   const [report, setReport] = useState<Report>()
   const [error, setError] = useState<string>()
   const nextId = useRef(0)
   const regionId = useId()
-  const zone = nodes[zoneId as AnyNodeId]
-  if (zone?.type !== 'zone') return null
+  if (!zone) return null
   const levelId = findLevelAncestorId(zone.id, nodes)
   const walls = (zone.boundaryWallIds ?? []).flatMap((id) => nodes[id] ? [nodes[id]!] : [])
   const targets = Object.values(nodes).filter((node) =>

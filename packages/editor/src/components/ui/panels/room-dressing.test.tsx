@@ -12,7 +12,7 @@ import {
 } from '@pascal-app/core'
 import { DRESS_FINISH_DEFAULTS } from '@pascal-app/core/agent-operations'
 import { Window } from 'happy-dom'
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RoomDressing } from './room-dressing'
 
@@ -86,7 +86,14 @@ async function open() {
     Object.assign(globals, before)
     await dom.happyDOM.close()
   }
-  await act(async () => root.render(<RoomDressing zoneId="zone_a" />))
+  let renders = 0
+  await act(async () =>
+    root.render(
+      <Profiler id="dressing" onRender={() => renders++}>
+        <RoomDressing zoneId="zone_a" />
+      </Profiler>,
+    ),
+  )
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find(
       (el) => el.textContent?.trim() === label || el.getAttribute('aria-label') === label,
@@ -94,7 +101,7 @@ async function open() {
   const press = (label: string) => act(async () => button(label)!.click())
   await press('Dress room')
   await press('Add layer')
-  return { button, container, press }
+  return { button, container, press, renders: () => renders }
 }
 
 const tops = () =>
@@ -130,4 +137,19 @@ test('a layer length is left to the room until it is edited, and can be left to 
   expect(button('Edit To')!.textContent).toBe('Existing or default')
   await press('Apply')
   expect(tops()).toEqual(Array(4).fill(DRESS_FINISH_DEFAULTS.to.wainscot))
+})
+
+test('closed, the form does not follow edits elsewhere; its layers are there on opening it again', async () => {
+  room()
+  const { container, press, renders } = await open()
+  const rename = () =>
+    act(async () => useScene.getState().updateNode('wall_0' as AnyNodeId, { name: 'North' }))
+  await press('Dress room')
+  const before = renders()
+  await rename()
+  expect(renders()).toBe(before)
+
+  await press('Dress room')
+  expect(container.querySelectorAll('[data-dress-layer]')).toHaveLength(1)
+  expect(container.textContent).toContain('North')
 })
