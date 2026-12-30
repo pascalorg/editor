@@ -146,7 +146,9 @@ export function lawnBladeMaterial(
     return position
   })()
   // Each plane contains leaves facing both ways. A mostly upward canopy normal
-  // avoids lighting the whole silhouette as one vertical sheet.
+  // avoids lighting the whole silhouette as one vertical sheet. It is no relief on the mesh, whose
+  // own normal is that of the unplaced card: the viewer must not fade one into the other.
+  material.userData.completeNormal = true
   material.normalNode = transformNormalToView(
     vec3(sin(yaw).mul(0.26), 1, cos(yaw).mul(0.26)).normalize(),
   )
