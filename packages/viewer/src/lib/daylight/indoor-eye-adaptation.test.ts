@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { useInteractive, useScene } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import {
   Box3,
   BoxGeometry,
@@ -13,8 +13,10 @@ import {
   Vector2,
   Vector3,
 } from 'three'
+import { DayNightCycle } from '../../components/viewer/day-night-cycle'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import useViewer from '../../store/use-viewer'
+import { dayNightClock } from './day-night-clock'
 import { daylightBalance } from './daylight-balance'
 import { IndoorEyeAdaptation, windowViewCoverage } from './indoor-eye-adaptation'
 import { ENV_INTENSITY, indoorEV, meterEV } from './photometry'
@@ -492,4 +494,38 @@ describe('the daylight atmosphere', () => {
       expect(windowAdaptation.value).toBe(0)
     },
   )
+
+  test('rests between the suns of a running day, as mirrors draw each exposure again', async () => {
+    useScene.setState({ nodes: {}, rootNodeIds: [] })
+    useViewer.setState({
+      renderQuality: 'ultra',
+      renderContext: 'viewer',
+      daylightSite: { northRotation: 0, lat: -42.88, lng: 147.33 },
+      timeOfDayMinutes: 1050,
+      transparentBackground: false,
+      weather: 'fair',
+    })
+    const day = [DayNightCycle, DaylightAtmosphere].map((part, key) => createElement(part, { key }))
+    const renderer = await create(createElement(Fragment, null, day), {
+      onCreated: ({ camera }) => {
+        const pose = facing(1.2)
+        camera.position.copy(pose.position)
+        camera.quaternion.copy(pose.quaternion)
+      },
+    })
+    daylightRooms.build(house([ROOM]))
+    useViewer.getState().setDayNightCycle(true)
+    await renderer.advanceFrames(60, 1 / 60)
+    let moved = 0
+    for (let i = 0; i < 180; i++) {
+      const last = emitterExpInv.value
+      await renderer.advanceFrames(1, 1 / 60)
+      if (!dayNightClock.stepped && emitterExpInv.value !== last) moved++
+    }
+    const inside = daylightRooms.isEnclosedAt(facing(1.2).position).inside
+    await renderer.unmount()
+    dayNightClock.stop()
+    expect(inside).toBe(true)
+    expect(moved).toBeLessThan(18)
+  })
 })

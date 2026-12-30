@@ -190,6 +190,7 @@ export function DaylightAtmosphere() {
   const drawnSun = useRef<SolarLight | undefined>(undefined)
   const meter = useRef({
     ev: 0,
+    target: 0,
     keyE: 0,
     night: 0,
     skyLum: 0,
@@ -417,6 +418,10 @@ export function DaylightAtmosphere() {
     const target = inside
       ? indoorEV(viewed.sceneE) + lampMood(daylightRooms, room)
       : meterEV(viewed.sceneE)
+    // The eye follows the running day all along. Easing after each of its steps would have the
+    // picture dip and recover a few times a second.
+    if (dayNightClock.stepped) meter.current.ev += target - meter.current.target
+    meter.current.target = target
     meter.current.ev = adaptAndSnapDaylightValue(
       meter.current.ev,
       target,
@@ -436,7 +441,8 @@ export function DaylightAtmosphere() {
     })
     const metered = roomEv + eye.stops
     const last = Math.log2(source.exposure)
-    const holds = dayNightClock.minutes !== null && Math.abs(metered - last) < CYCLE_EV_HOLD
+    const between = dayNightClock.minutes !== null && !dayNightClock.stepped
+    const holds = between && Math.abs(metered - last) < CYCLE_EV_HOLD
     const ev = holds ? last : metered
     source.exposure = 2 ** ev
     // Lightning lights the surfaces through the sky's own light: no lamp, no shader of its own. The
