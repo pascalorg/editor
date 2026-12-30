@@ -3,16 +3,21 @@ import {
   type AnyNode,
   buildLawn,
   clearSceneHistory,
+  commitTerrainField,
+  createTerrainField,
   LAWN_LIMITS,
   LawnNode,
   type LawnStroke,
+  PlantingNode,
   SiteNode,
+  TreeNode,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { addSiteSurface, lawnPatchFacts } from '@pascal-app/core/agent-operations'
 import { createBrushGesture } from '@pascal-app/editor'
 import { type LawnBrushSettings, lawnBrushConsumer } from './brush'
+import { keepLawnBuildFor, lawnGeometryKey, setLawnStrokeChunked } from './stroke-rebuild'
 
 type Point = [number, number]
 const outline: Point[] = [
@@ -516,4 +521,93 @@ test('detailed strokes may exceed 128 points without resampling away their corne
   for (let index = 1; index <= 160; index++) points.push([0.1 + index / 200, index % 2 ? 0.6 : 0.4])
   drag(points, { effect: 'taller' }).up(1)
   expect(current().strokes[0]?.points).toEqual(points)
+})
+
+test('a saved lawn keeps its build until something the build reads changes', () => {
+  const bed = PlantingNode.parse({
+    id: 'planting_key',
+    parentId: site.id,
+    outline: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [1, 2],
+    ],
+  })
+  const tree = TreeNode.parse({ id: 'tree_key', parentId: site.id, position: [3, 0, 3] })
+  setScene({ ...site, children: [lawn.id, bed.id, tree.id] } as AnyNode, lawn, bed, tree)
+  const { updateNode } = useScene.getState()
+  const key = () => lawnGeometryKey(current())
+  const saved = key()
+  expect(key()).toBe(saved)
+  updateNode(tree.id, { position: [3.5, 0, 3] })
+  updateNode(site.id, { name: 'Renamed' })
+  updateNode(lawn.id, { name: 'Front lawn' })
+  expect(key()).toBe(saved)
+
+  const seen = new Set([saved])
+  const changes: (() => void)[] = [
+    () =>
+      updateNode(bed.id, {
+        outline: [
+          [1, 1],
+          [3, 1],
+          [3, 2],
+          [1, 2],
+        ],
+      }),
+    () => updateNode(lawn.id, { height: lawn.height * 1.5 }),
+    () => updateNode(lawn.id, { strokes: [{ ...settings, points: [[1, 3]] }] }),
+    () =>
+      updateNode(site.id, {
+        polygon: {
+          type: 'polygon',
+          points: [
+            [0, 0],
+            [3.5, 0],
+            [3.5, 4],
+            [0, 4],
+          ],
+        },
+      }),
+    () => updateNode(site.id, { terrain: commitTerrainField(createTerrainField()) }),
+  ]
+  for (const change of changes) {
+    change()
+    const next = key()
+    expect(seen.has(next)).toBe(false)
+    expect(key()).toBe(next)
+    seen.add(next)
+  }
+  // A preview is read by the build but not by the key, so every call rebuilds, and so does its end.
+  useLiveNodeOverrides.getState().set(bed.id, { outline })
+  const previewed = key()
+  expect(key()).not.toBe(previewed)
+  useLiveNodeOverrides.getState().clearAll()
+  expect(key()).not.toBe(previewed)
+})
+
+test('a cancelled stroke and an undone one rebuild the lawn the stroke repainted in place', () => {
+  const key = () => lawnGeometryKey(current())
+  const saved = key()
+  const stroke = () => {
+    const gesture = drag([
+      [1, 1],
+      [2, 1],
+    ])
+    // As the mounted lawn does while it redraws single chunks.
+    setLawnStrokeChunked(lawn.id, true)
+    expect(key()).toBe(lawnGeometryKey(current()))
+    return gesture
+  }
+  stroke().cancel()
+  const cancelled = key()
+  expect(cancelled).not.toBe(saved)
+
+  stroke().up(1)
+  keepLawnBuildFor(lawn.id, useScene.getState().nodes)
+  expect(key()).toBe(cancelled)
+  useScene.temporal.getState().undo()
+  expect(current().strokes).toEqual([])
+  expect(key()).not.toBe(cancelled)
 })
