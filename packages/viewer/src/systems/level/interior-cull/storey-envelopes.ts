@@ -3,15 +3,12 @@ import {
   type AnyNodeId,
   containsPoint,
   findLevelAncestorId,
-  furnishingKinds,
-  isOpenOrOutdoorZone,
-  isOutdoorRoom,
+  furnishingOf,
   type MultiPolygon,
   OUTDOOR_ZONE_RE,
   resolveLinkedLevelPrototype,
   sceneRegistry,
   transformLinkedLevelPoint,
-  type ZoneNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import {
@@ -20,7 +17,7 @@ import {
 } from '../../../lib/daylight/material-hooks'
 import { inverseTransformLinkedLevelPoint } from '../cutaway-cover-cache'
 import { levelInverse } from '../storey-plan-frame'
-import { declaredMaxExtent, INDOOR_FURNISHINGS, PROTECTED_EXTERIOR_ROLES } from './furnishings'
+import { declaredMaxExtent, PROTECTED_EXTERIOR_ROLES } from './furnishings'
 import { getLevelCullMetadata } from './level-metadata'
 import { resolveNodeLevelXZ } from './level-position'
 import { INTERIOR_CULL_MAX_EXTENT_M } from './thresholds'
@@ -57,17 +54,15 @@ function envelopeFor(levelId: string, nodes: Readonly<Record<string, AnyNode>>) 
   const publicSpaces: MultiPolygon = []
   const exterior: MultiPolygon = []
   const shafts: MultiPolygon = []
-  for (const id of meta.zones.get(levelId) ?? []) {
-    const zone = nodes[id] as ZoneNode
-    const polygon = { outer: zone.polygon, holes: zone.holes ?? [] }
-    const name = zone.name ?? ''
-    if (isOutdoorRoom(zone) || OUTDOOR_ZONE_RE.test(name) || zone.metadata?.role === 'outdoor')
-      exterior.push(polygon)
-    else if (PROTECTED_SPACE.test(name) || (zone.enclosureStatus === 'open' && ATRIUM.test(name))) {
+  for (const { name, polygon: outer, holes, outdoors, openPlan, enclosed } of meta.rooms.get(
+    levelId,
+  ) ?? []) {
+    const polygon = { outer, holes }
+    if (outdoors || OUTDOOR_ZONE_RE.test(name)) exterior.push(polygon)
+    else if (PROTECTED_SPACE.test(name) || (openPlan && ATRIUM.test(name))) {
       publicSpaces.push(polygon)
       if (/atrium/i.test(name)) shafts.push(polygon)
-    } else if (zone.enclosureStatus === 'enclosed' && !isOpenOrOutdoorZone(zone))
-      rooms.push(polygon)
+    } else if (enclosed) rooms.push(polygon)
     else exterior.push(polygon)
   }
   // Keep the outside hull separate from the enclosure used for atrium containment.
@@ -94,7 +89,8 @@ export function isEnvelopeProp(
   levelId: string,
   nodes: Readonly<Record<string, AnyNode>>,
 ) {
-  if (!node || !furnishingKinds().has(node.type)) return false
+  const furnishing = node && furnishingOf(node)
+  if (!furnishing) return false
   const { rooms, publicSpaces, exterior, props } = envelopeFor(levelId, nodes)
   const known = props.get(node)
   if (known !== undefined) return known
@@ -103,8 +99,7 @@ export function isEnvelopeProp(
   const name = node.name ?? ''
   const candidate =
     !(node as { transversal?: boolean }).transversal &&
-    (node.type !== 'item' || explicit || INDOOR_FURNISHINGS.has(node.asset.category)) &&
-    (node.type !== 'procedural-item' || explicit) &&
+    (furnishing.indoor || explicit) &&
     !(typeof role === 'string' && PROTECTED_EXTERIOR_ROLES.has(role)) &&
     !PROTECTED_SPACE.test(name) &&
     !OUTDOOR_ZONE_RE.test(name) &&

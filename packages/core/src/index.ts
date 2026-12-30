@@ -1350,9 +1350,12 @@ export {
   type EnclosureContribution,
   enclosesOf,
   enclosureOf,
+  type FurnishesCapability,
+  type Furnishing,
   furnishingKinds,
+  furnishingOf,
 } from './registry/enclosure'
-export { capabilityOf, declaredClass } from './registry/registry'
+export { capabilityOf, declaredClass, perRegistry } from './registry/registry'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.

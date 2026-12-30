@@ -1,4 +1,4 @@
-import { type AnyNode, type ItemNode, sceneRegistry, type ZoneNode } from '@pascal-app/core'
+import { type AnyNode, furnishingOf, sceneRegistry } from '@pascal-app/core'
 import * as THREE from 'three'
 import { ConcentricRingGrid } from '../../../engine/concentric-rings'
 import { setRingFadeTier, supportsRingFade } from '../../../lib/daylight/material-hooks'
@@ -6,14 +6,14 @@ import { type FadeTier, setRingFadeFrameState } from '../../../lib/ring-dither-f
 import { traverseSceneVisibility } from '../../../lib/scene-visibility'
 import { interiorDecorRoom } from './enclosing-rooms'
 import { type CachedItemMetrics, isStandInObject, protectedDraw } from './item-draws'
-import { getLevelCullMetadata } from './level-metadata'
+import { getLevelCullMetadata, type LevelRoom } from './level-metadata'
 import { distanceCullSuspendDepth } from './suspension'
 
 export type RingProp = {
   tier: FadeTier
   meshes: THREE.Mesh[]
   metrics: CachedItemMetrics
-  room: ZoneNode
+  room: LevelRoom
 }
 
 const _localVec = new THREE.Vector3()
@@ -22,15 +22,16 @@ const _localStepMatrix = new THREE.Matrix4()
 /** Every drawable of the item must be independently addressable and opaque.
  * Never tag a collective draw, a hosted child or a compiler-owned proxy. */
 export function ringProp(
-  node: ItemNode,
+  node: AnyNode,
   root: THREE.Object3D,
   metrics: CachedItemMetrics,
-  room: ZoneNode,
+  room: LevelRoom,
   levelId: string,
   nodes: Readonly<Record<string, AnyNode>>,
   resolvedLevelPosition?: readonly [number, number],
 ): RingProp | undefined {
-  if (node.children?.length || node.asset.attachTo || isStandInObject(root)) return
+  const { children } = node as { children?: unknown[] }
+  if (children?.length || furnishingOf(node)?.hung || isStandInObject(root)) return
   // A GLB pivot can be indoors while the actual geometry sits on a terrace.
   // Require the measured center to prove the same room and storey.
   const level = sceneRegistry.nodes.get(levelId)

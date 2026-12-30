@@ -298,7 +298,6 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   item: {
-    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: itemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -353,7 +352,6 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'procedural-item': {
-    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: proceduralItemSurfaceHost,
     duplicable: { subtree: 'with-children' },

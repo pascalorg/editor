@@ -5,9 +5,9 @@ import {
   polygonsIntersect,
   polygonsOverlap,
   type SlabNode,
-  type ZoneNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import type { LevelRoom } from './level-metadata'
 
 export type FloorPlate = SlabNode | CeilingNode
 
@@ -144,7 +144,7 @@ function cellSum(sat: Uint32Array, stride: number, x: number, z: number, r: numb
 // Leave a 2 mm guard around certificates, including very short edges.
 export const EDGE_GUARD = 0.002
 export function coversRectangle(
-  plate: FloorPlate | ZoneNode,
+  plate: FloorPlate | Pick<LevelRoom, 'part' | 'polygon' | 'holes'>,
   x: number,
   z: number,
   r: number,
@@ -153,7 +153,7 @@ export function coversRectangle(
   const { box, rectangular } = ringExtent(plate.polygon)
   if (!(x > box.min.x && z > box.min.y && r < box.max.x && b < box.max.y)) return false
   if (rectangular && !plate.holes?.length) return true
-  if (plate.type !== 'zone') {
+  if ('type' in plate) {
     const { step, stride, solidSat, anySat } = plateGrid(plate, box)
     const left = x - box.min.x,
       top = z - box.min.y

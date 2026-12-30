@@ -24,6 +24,7 @@ import { daylightUniforms, setActiveDaylightAtmosphere } from '../../lib/dayligh
 import { SCENE_LAYER } from '../../lib/layers'
 import useViewer from '../../store/use-viewer'
 import { compiledParts } from './__tests__/compiled-parts.fixture'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { createInteriorCullController } from './interior-cull/frame-controller'
 import { isDistanceCulledNode, withDistanceCullSuspended } from './interior-cull/suspension'
 import { InteriorCullSystem } from './interior-cull-system'
@@ -36,6 +37,8 @@ const reset = () => {
   sceneRegistry.clear()
   useInteractive.setState({ doors: {}, doorAnimations: {}, windows: {}, windowAnimations: {} })
 }
+furnishTests()
+
 beforeEach(() => {
   previousViewer = useViewer.getState()
   outside = daylightUniforms.cameraOutside.value

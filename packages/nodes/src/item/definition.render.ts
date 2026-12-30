@@ -7,6 +7,7 @@ import { itemBatchable } from '../shared/node-batch/batchable'
 import { authoredItemFaceHost } from './authored-face-host'
 import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
+import { itemFurnishes } from './furnishes'
 import { ItemNode } from './schema'
 import { itemLoadSphere, itemTiers } from './visual-tiers'
 
@@ -83,6 +84,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     }) as unknown as Omit<ItemNodeType, 'id' | 'type'>,
   capabilities: {
     ...coreDefinitions['item'],
+    furnishes: itemFurnishes,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['scale'],
     batchable: itemBatchable,

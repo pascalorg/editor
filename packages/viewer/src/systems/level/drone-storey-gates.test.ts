@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { daylightUniforms } from '../../lib/daylight/runtime'
 import { SCENE_LAYER } from '../../lib/layers'
 import useViewer from '../../store/use-viewer'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { createInteriorCullController } from './interior-cull/frame-controller'
 import { createLinkedLevelSyncState, syncLinkedLevels } from './linked-level-system'
 
@@ -21,6 +22,8 @@ const STOREY_M = 4
 const LINKS = 15
 
 let previousViewer: ReturnType<typeof useViewer.getState>
+furnishTests()
+
 beforeEach(() => {
   previousViewer = useViewer.getState()
   sceneRegistry.clear()

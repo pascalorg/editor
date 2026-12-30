@@ -25,7 +25,6 @@ import {
 import { createEyePlanner } from './eye-planner'
 import { behindFloor, FLOOR_OCCLUSION_BAND_M, type FloorOccluders } from './floor-occlusion'
 import { readFrameView } from './frame-view'
-import { RING_CATEGORIES } from './furnishings'
 import { createInteriorHolds, keepBatchedCasters } from './interior-holds'
 import { decorMargin, measureInteriorItem } from './interior-item'
 import { isStandInObject } from './item-draws'
@@ -287,15 +286,14 @@ export function createFrameController(scene?: THREE.Scene) {
         roomTargets,
       })
     }
-    for (const { id, node, levelId, floorCandidate } of items) {
+    for (const { id, node, levelId, prop, floorCandidate } of items) {
       if (draws.excluded.has(id) || protectedIds.has(id) || (outsideRooms && !floorCandidate))
         continue
       const levelProtected = levelProtectedCache.get(levelId)
       const prototype = meta.linkedPrototypeLevelIds.has(levelId)
       const sizeOnly = levelProtected || (prototype && !walk)
       const warmOnly = warmLevel === levelId && levelProtected
-      const decorCandidate =
-        (ringView || warmOnly) && node.type === 'item' && RING_CATEGORIES.has(node.asset.category)
+      const decorCandidate = (ringView || warmOnly) && prop
       if ((sizeOnly || walk) && !decorCandidate && !floorCandidate) continue
       const baseY = walkBases.get(levelId)
       const offFloor =

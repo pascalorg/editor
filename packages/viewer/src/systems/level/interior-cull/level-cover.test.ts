@@ -1,14 +1,11 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import {
   type AnyNode,
-  type AnyNodeDefinition,
   type AnyNodeId,
   BuildingNode,
-  type Capabilities,
   CeilingNode,
   type ItemNode,
   LevelNode,
-  nodeRegistry,
   RoofNode,
   SiteNode,
   SlabNode,
@@ -29,20 +26,12 @@ import {
   square,
   withNodes,
 } from './__tests__/cull-scene.fixture'
+import { declare } from './__tests__/furnishing.fixture'
 import { isEligibleInteriorCullNode } from './eligibility'
 import { createInteriorCullController } from './frame-controller'
 import { getLevelCullMetadata } from './level-metadata'
 
 isolateCullTests()
-
-let restoreRegistry: () => void
-beforeEach(() => {
-  restoreRegistry = nodeRegistry._snapshot()
-})
-afterEach(() => restoreRegistry())
-
-const declare = (kind: string, capabilities: Capabilities) =>
-  nodeRegistry._register({ kind, schemaVersion: 1, capabilities } as unknown as AnyNodeDefinition)
 
 const building = (id: string, extra: object = {}) => BuildingNode.parse({ id, ...extra })
 const storey = (id: string, parentId: string, level: number, extra: object = {}) =>
@@ -263,9 +252,8 @@ test('a plugin kind closes a storey, stands in it or does neither, as its defini
     mast,
   )
   const eligible = () => {
-    const nodes = { ...scene }
     const viewer = cutAbove(ground.id, true)
-    return [lantern, mast].map((prop) => isEligibleInteriorCullNode(prop, nodes, { viewer }))
+    return [lantern, mast].map((prop) => isEligibleInteriorCullNode(prop, scene, { viewer }))
   }
   // No kind that says nothing hides anything, nor is hidden.
   expect(eligible()).toEqual([false, false])
@@ -289,7 +277,7 @@ test('the plate of a floor is open wherever a kind says it cuts it', () => {
   const slab = SlabNode.parse({ id: 'slab_cut', parentId: level.id, polygon: square(5) })
   const hatch = { id: 'hatch', type: 'lot:hatch', parentId: slab.id, visible: true }
   const nodes = graph(tower, level, slab, hatch as unknown as AnyNode)
-  const holes = () => getLevelCullMetadata({ ...nodes }).floorPlates.get(level.id)![0]!.holes
+  const holes = () => getLevelCullMetadata(nodes).floorPlates.get(level.id)![0]!.holes
   expect(holes()).toEqual([])
   declare('lot:hatch', {
     cuts: (_, { host }) => [

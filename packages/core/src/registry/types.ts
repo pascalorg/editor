@@ -18,7 +18,7 @@ import type { SurfaceProvider } from '../services/surface-hosting'
 import type { InteractiveState } from '../store/use-interactive'
 import type { AssetTiers } from './asset-tiers'
 import type { EditRule } from './edit-rules'
-import type { EnclosesCapability } from './enclosure'
+import type { EnclosesCapability, FurnishesCapability } from './enclosure'
 import type { HandleEditPlan, HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition, ToolChoice } from './placement'
@@ -2206,9 +2206,10 @@ export type Capabilities = {
   /**
    * The kind stands in rooms and is no part of the building, so it is not drawn while nothing of
    * its room shows. Declare it only where a missing one is never seen: an undeclared kind is
-   * always drawn.
+   * always drawn. A function says more of each piece: how big it is, and how it stands there. See
+   * `Furnishing`.
    */
-  furnishes?: true
+  furnishes?: FurnishesCapability
   /**
    * Kind cuts a hole in the ceiling surface it is attached to (e.g. recessed
    * downlights). The viewer's `CeilingSystem` calls this for each child of a

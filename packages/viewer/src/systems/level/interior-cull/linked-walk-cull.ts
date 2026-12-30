@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   containsPoint,
+  getRegistryVersion,
   resolveLinkedLevelPrototype,
   sceneRegistry,
   transformLinkedLevelPoint,
@@ -33,6 +34,7 @@ import { capturing, distanceCullSuspendDepth } from './suspension'
 
 type LinkedWalkCheck = {
   nodes: Readonly<Record<string, AnyNode>>
+  kinds: number
   ids: ReadonlySet<string>
   levelId: string
   ceilingTops: boolean
@@ -97,6 +99,7 @@ export function shouldCullLinkedWalkFurniture(
   if (
     !check ||
     check.nodes !== nodes ||
+    check.kinds !== getRegistryVersion() ||
     check.ids !== ids ||
     check.checkRooms !== checkRooms ||
     check.levelId !== levelId ||
@@ -147,6 +150,7 @@ export function shouldCullLinkedWalkFurniture(
     }
     check = {
       nodes,
+      kinds: getRegistryVersion(),
       ids,
       levelId,
       ceilingTops: viewer.showCeilingTops,

@@ -37,6 +37,7 @@ import {
   createLinkedLevelSyncState,
   syncLinkedLevels,
 } from '../../../../viewer/dist/systems/level/linked-level-system'
+import { itemFurnishes } from '../../item/furnishes'
 import { itemBatchable } from './batchable'
 import { resetNodeBatchState, runBatchFrame } from './system'
 
@@ -65,7 +66,7 @@ function fixture(mode: string, x: number, z: number, detail: Detail = 'plain') {
   nodeRegistry._register({
     kind: 'item',
     schemaVersion: 1,
-    capabilities: { batchable: itemBatchable },
+    capabilities: { batchable: itemBatchable, furnishes: itemFurnishes },
   } as never)
   sceneRegistry.clear()
   resetNodeBatchState()

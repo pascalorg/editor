@@ -31,6 +31,7 @@ import { readShadowCacheStats } from '../../lib/shadow-cache'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
 import { buildDoorPreviewMesh } from '../door/door-system'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { linkedCullGates, withDistanceCullSuspended } from './interior-cull/suspension'
 import { LevelSystem } from './level-system'
 import {
@@ -42,6 +43,8 @@ import {
 import { shadowOnlyLevels } from './shadow-only-levels'
 
 let previousViewerState = useViewer.getState()
+
+furnishTests()
 
 beforeEach(() => {
   previousViewerState = useViewer.getState()

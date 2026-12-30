@@ -3,6 +3,8 @@ import {
   type AnyNodeId,
   findLevelAncestorId,
   furnishingKinds,
+  furnishingOf,
+  getRegistryVersion,
   type LevelNode,
   sceneRegistry,
   useDrawnOverrides,
@@ -21,11 +23,7 @@ import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { readPerfBatchStats } from '../../lib/perf-panel-store'
 import { heldReasons, traverseSceneVisibility } from '../../lib/scene-visibility'
 import type { InteriorCullViewerState } from './interior-cull/cull-view'
-import {
-  getItemPlaybackRevision,
-  isStaticFurnishing,
-  STATIC_FURNISHINGS,
-} from './interior-cull/furnishings'
+import { getItemPlaybackRevision, isStaticFurnishing } from './interior-cull/furnishings'
 import { isLevelGlazingProtected } from './interior-cull/glazing'
 import type { CachedInteriorItem } from './interior-cull/interior-item'
 import { collectDraws, isStandInObject } from './interior-cull/item-draws'
@@ -62,6 +60,7 @@ export type RoomProof = {
 export type StructureEpoch = {
   nodes: Nodes
   registry: number
+  kinds: number
   geometry: number | undefined
   layout: number
   transforms: unknown
@@ -84,7 +83,14 @@ export type InteriorStructure = {
   protectedLevels: Map<string, boolean>
   hulls: Map<string, THREE.Box3>
   walkBases: Map<string, number>
-  items: { id: string; node: AnyNode; levelId: string; floorCandidate: boolean }[]
+  items: {
+    id: string
+    node: AnyNode
+    levelId: string
+    /** Small enough to leave by its distance alone. */
+    prop: boolean
+    floorCandidate: boolean
+  }[]
   draws: VisibilityDrawIndex
 }
 
@@ -116,7 +122,7 @@ export function structureDelta(
   checkProofs: boolean,
 ): StructureDelta {
   const last = structure?.epoch
-  if (!last || last.nodes !== nodes) return 'edited'
+  if (!last || last.nodes !== nodes || last.kinds !== getRegistryVersion()) return 'edited'
   const interactive = useInteractive.getState()
   if (
     last.transforms !== useDrawnTransforms.getState().transforms ||
@@ -160,6 +166,7 @@ export function* buildInteriorStructure({
   const epoch: StructureEpoch = {
     nodes,
     registry: sceneRegistry.revision,
+    kinds: getRegistryVersion(),
     geometry: viewer.geometryRevision,
     layout: getLayoutRevision(),
     transforms: useDrawnTransforms.getState().transforms,
@@ -223,8 +230,8 @@ export function* buildInteriorStructure({
   }
   // A mounted slab can be the only authored enclosure on a sky deck.
   const levelIds = fullFloorView
-    ? new Set([...meta.zones.keys(), ...meta.floorPlates.keys()])
-    : meta.zones.keys()
+    ? new Set([...meta.rooms.keys(), ...meta.floorPlates.keys()])
+    : meta.rooms.keys()
   for (const levelId of levelIds) {
     if (tiers?.has(levelId) || envelopeOnly) continue
     // The eye's room and intermediate cells can be empty.
@@ -282,12 +289,13 @@ export function* buildInteriorStructure({
           }
         }
       }
-      if (walk && (node.type !== 'item' || !STATIC_FURNISHINGS.has(node.asset.category))) continue
+      const { still, prop } = furnishingOf(node) ?? {}
+      if (walk && !still) continue
       const floorCandidate =
         fullFloorView &&
         meta.floorPlates.has(levelId) &&
         isStaticFurnishing(node, levelId, nodes) &&
-        !node.children?.length
+        !(node as { children?: unknown[] }).children?.length
       if (root) {
         draws.owner(id, root, levelId, false)
         draws.refresh(true)
@@ -297,7 +305,7 @@ export function* buildInteriorStructure({
           if (known.sigA === _hashA && known.sigB === _hashB) metrics.set(id, known)
         }
       }
-      items.push({ id, node, levelId, floorCandidate })
+      items.push({ id, node, levelId, prop: !!prop, floorCandidate })
       yield
     }
   }

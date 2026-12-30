@@ -55,13 +55,9 @@ export function resolveNodeLevelXZ(
   while (current?.parentId && current.parentId !== levelId && depth++ < 32) {
     const parent: AnyNode | undefined = nodes[current.parentId]
     if (!parent) return null
-    if (parent.type === 'procedural-item') {
-      const attachments = (parent as { attachments?: Record<string, unknown> }).attachments
-      if (attachments && attachments[current.id] !== undefined) {
-        // Pure-node check cannot evaluate procedural recipe surface frames without live Object3D hierarchy.
-        return null
-      }
-    }
+    // It stands on a surface its host builds, whose frame only the mounted host knows.
+    const { attachments } = parent as { attachments?: Record<string, unknown> }
+    if (attachments?.[current.id] !== undefined) return null
     if (parent.type === 'ceiling') {
       // Ceilings live in level XZ space with no horizontal offset or rotation.
       current = parent
