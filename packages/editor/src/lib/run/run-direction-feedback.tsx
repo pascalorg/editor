@@ -4,6 +4,7 @@ import { useThree } from '@react-three/fiber'
 import { useMemo } from 'react'
 import { OrthographicCamera, Quaternion, Vector3 } from 'three'
 import { EDITOR_LAYER } from '../constants'
+import { dot, less } from '../placement-scene'
 import type { RunPoint } from './run-geometry'
 
 export type RunDirectionMode = 'free' | 'angle' | 'snap' | 'vertical'
@@ -20,43 +21,32 @@ const WORLD_DIRECTIONS: RunPoint[] = Array.from({ length: 24 }, (_, index) => {
   return [Math.cos(angle), 0, Math.sin(angle)]
 })
 
-function horizontalDirection(direction: RunVector): RunPoint | null {
-  const length = Math.hypot(direction[0], direction[2])
-  return length < 1e-6 ? null : [direction[0] / length, 0, direction[2] / length]
-}
-
 function normalizedDirection(direction: RunVector): RunPoint | null {
-  const length = Math.hypot(direction[0], direction[1], direction[2])
-  if (length < 1e-6) return null
-  const normalized = direction.map((component) => component / length) as RunPoint
-  return normalized.map((component) => (Math.abs(component) < 1e-12 ? 0 : component)) as RunPoint
+  const length = Math.hypot(...direction)
+  return length < 1e-6
+    ? null
+    : (direction.map((v) => (Math.abs(v / length) < 1e-12 ? 0 : v / length)) as RunPoint)
 }
-
-function cross(a: RunVector, b: RunVector): RunPoint {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
 export function run3DDirectionCandidates(sourceDirection: RunVector): RunPoint[] {
   const source = normalizedDirection(sourceDirection)
   if (!source) return []
-  const reference: RunPoint = Math.abs(source[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0]
-  const lateral = normalizedDirection(cross(source, reference))
-  if (!lateral) return [source]
-  const upright = normalizedDirection(cross(lateral, source))
-  if (!upright) return [source]
-
+  const axis = new Vector3(...source)
+  const lateral = axis
+    .clone()
+    .cross(Math.abs(source[1]) < 0.95 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0))
+    .normalize()
+  const upright = lateral.clone().cross(axis)
   const candidates: RunPoint[] = [source]
   for (const perpendicular of [upright, lateral]) {
     for (const sign of [1, -1] as const) {
       // Preserve the order in which Tab visits square, diagonal and intermediate turns.
       for (const increment of [6, 3, 1, 2, 4, 5]) {
         const radians = (increment * Math.PI) / 12
-        const direction = normalizedDirection(
-          source.map(
-            (axis, i) => axis * Math.cos(radians) + perpendicular[i]! * sign * Math.sin(radians),
-          ) as RunPoint,
-        )
-        if (direction) candidates.push(direction)
+        const turned = axis
+          .clone()
+          .multiplyScalar(Math.cos(radians))
+          .addScaledVector(perpendicular, sign * Math.sin(radians))
+        candidates.push(normalizedDirection(turned.toArray())!)
       }
     }
   }
@@ -64,15 +54,13 @@ export function run3DDirectionCandidates(sourceDirection: RunVector): RunPoint[]
 }
 
 export function runHorizontalDirectionCandidates(sourceDirection: RunVector | null): RunPoint[] {
-  if (!sourceDirection) return WORLD_DIRECTIONS
-  const source = horizontalDirection(sourceDirection)
-  if (!source) return WORLD_DIRECTIONS
-  const angle = Math.atan2(source[2], source[0])
-  return Array.from({ length: 13 }, (_, i) => ((i - 6) * Math.PI) / 12).map((offset) => [
-    Math.cos(angle + offset),
-    0,
-    Math.sin(angle + offset),
-  ])
+  if (!sourceDirection || Math.hypot(sourceDirection[0], sourceDirection[2]) < 1e-6)
+    return WORLD_DIRECTIONS
+  const angle = Math.atan2(sourceDirection[2], sourceDirection[0])
+  return Array.from({ length: 13 }, (_, i) => {
+    const heading = angle + ((i - 6) * Math.PI) / 12
+    return [Math.cos(heading), 0, Math.sin(heading)]
+  })
 }
 
 /**
@@ -92,7 +80,7 @@ export function resolveRunDirectionCandidates(
   sourceDirection: RunVector | null,
   mode: RunDirectionMode,
 ): RunDirectionCandidate[] {
-  const delta: RunPoint = [cursor[0] - start[0], cursor[1] - start[1], cursor[2] - start[2]]
+  const delta = less(cursor, start)
   if (mode === 'vertical') {
     const activeSign = delta[1] < 0 ? -1 : 1
     return ([1, -1] as const).map((sign) => ({
@@ -104,22 +92,9 @@ export function resolveRunDirectionCandidates(
   const directions = sourceDirection
     ? run3DDirectionCandidates(sourceDirection)
     : runHorizontalDirectionCandidates(null)
-  let activeIndex = -1
-  const pointerDirection = normalizedDirection(delta)
-  if (pointerDirection && mode === 'angle') {
-    let bestDot = Number.NEGATIVE_INFINITY
-    for (let index = 0; index < directions.length; index++) {
-      const direction = directions[index]!
-      const dot =
-        direction[0] * pointerDirection[0] +
-        direction[1] * pointerDirection[1] +
-        direction[2] * pointerDirection[2]
-      if (dot > bestDot) {
-        bestDot = dot
-        activeIndex = index
-      }
-    }
-  }
+  const scores = directions.map((direction) => dot(direction, delta))
+  const activeIndex =
+    mode === 'angle' && Math.hypot(...delta) > 1e-6 ? scores.indexOf(Math.max(...scores)) : -1
   return directions.map((direction, index) => ({ direction, active: index === activeIndex }))
 }
 
@@ -142,94 +117,65 @@ export function RunDirectionFeedback({
     () => resolveRunDirectionCandidates(start, cursor, sourceDirection, mode),
     [cursor, mode, sourceDirection, start],
   )
-  const distance = Math.hypot(cursor[0] - start[0], cursor[1] - start[1], cursor[2] - start[2])
+  const delta = less(cursor, start)
+  const distance = Math.hypot(...delta)
   const candidateLength = Math.min(1.8, Math.max(0.7, distance * 0.7))
-  const activeColor = snapped ? '#22c55e' : '#818cf8'
-
-  return (
-    <group>
-      {candidates.map((candidate, index) => (
-        <DirectionRay
-          active={candidate.active}
-          color={candidate.active ? activeColor : '#818cf8'}
-          direction={candidate.direction}
-          key={`${index}:${candidate.direction.join(':')}`}
-          length={candidate.active ? Math.max(distance, candidateLength) : candidateLength}
-          origin={start}
-          onDirectionSelect={onDirectionSelect}
-        />
-      ))}
-      {distance > 0.01 && mode !== 'angle' && mode !== 'vertical' && (
-        <DirectionRay
-          active
-          color={activeColor}
-          direction={[
-            (cursor[0] - start[0]) / distance,
-            (cursor[1] - start[1]) / distance,
-            (cursor[2] - start[2]) / distance,
-          ]}
-          length={distance}
-          origin={start}
-          onDirectionSelect={onDirectionSelect}
-        />
-      )}
-    </group>
-  )
-}
-
-function DirectionRay({
-  origin,
-  direction,
-  length,
-  active,
-  color,
-  onDirectionSelect,
-}: {
-  origin: RunPoint
-  direction: RunPoint
-  length: number
-  active: boolean
-  color: string
-  onDirectionSelect?: (direction: RunPoint) => void
-}) {
   const { camera } = useThree()
   const zoomScale = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const rotation = new Quaternion().setFromUnitVectors(
-    new Vector3(0, 1, 0),
-    new Vector3(...direction).normalize(),
-  )
-  const radius = (active ? 0.012 : 0.006) * zoomScale
-  const arrowLength = (active ? 0.1 : 0.07) * zoomScale
-  const arrowRadius = (active ? 0.04 : 0.025) * zoomScale
-  const shared = { layers: EDITOR_LAYER, renderOrder: active ? 4 : 2 }
-  const material = (
-    <meshBasicMaterial
-      color={color}
-      depthTest={false}
-      depthWrite={false}
-      opacity={active ? 0.9 : 0.18}
-      transparent
-    />
-  )
+  const ray = (
+    { direction, active }: RunDirectionCandidate,
+    length: number,
+    key = direction.join(':'),
+  ) => {
+    const rotation = new Quaternion().setFromUnitVectors(
+      new Vector3(0, 1, 0),
+      new Vector3(...direction).normalize(),
+    )
+    const radius = (active ? 0.012 : 0.006) * zoomScale
+    const arrowLength = (active ? 0.1 : 0.07) * zoomScale
+    const arrowRadius = (active ? 0.04 : 0.025) * zoomScale
+    const shared = { layers: EDITOR_LAYER, renderOrder: active ? 4 : 2 }
+    const material = (
+      <meshBasicMaterial
+        color={active && snapped ? '#22c55e' : '#818cf8'}
+        depthTest={false}
+        depthWrite={false}
+        opacity={active ? 0.9 : 0.18}
+        transparent
+      />
+    )
+    return (
+      <group
+        key={key}
+        position={[start[0], start[1] + 0.015, start[2]]}
+        quaternion={rotation}
+        onPointerDown={(event) => {
+          if (!onDirectionSelect) return
+          event.stopPropagation()
+          event.nativeEvent.stopImmediatePropagation()
+          onDirectionSelect([...direction])
+        }}
+      >
+        <mesh {...shared} position-y={length / 2} scale={[radius, length, radius]}>
+          <cylinderGeometry args={[1, 1, 1, 8]} />
+          {material}
+        </mesh>
+        <mesh {...shared} position-y={length} scale={[arrowRadius, arrowLength, arrowRadius]}>
+          <coneGeometry args={[1, 1, 10]} />
+          {material}
+        </mesh>
+      </group>
+    )
+  }
   return (
-    <group
-      position={[origin[0], origin[1] + 0.015, origin[2]]}
-      quaternion={rotation}
-      onPointerDown={(event) => {
-        if (!onDirectionSelect) return
-        event.stopPropagation()
-        event.nativeEvent.stopImmediatePropagation()
-        onDirectionSelect([...direction])
-      }}
-    >
-      <mesh {...shared} position-y={length / 2} scale={[radius, length, radius]}>
-        <cylinderGeometry args={[1, 1, 1, 8]} />
-        {material}
-      </mesh>
-      <mesh {...shared} position-y={length} scale={[arrowRadius, arrowLength, arrowRadius]}>
-        <coneGeometry args={[1, 1, 10]} />
-        {material}
-      </mesh>
+    <group>
+      {candidates.map((candidate) =>
+        ray(candidate, candidate.active ? Math.max(candidateLength, distance) : candidateLength),
+      )}
+      {distance > 0.01 &&
+        mode !== 'angle' &&
+        mode !== 'vertical' &&
+        ray({ direction: normalizedDirection(delta)!, active: true }, distance, 'cursor')}
     </group>
   )
 }

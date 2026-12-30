@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AnyNodeId } from '@pascal-app/core'
 import { intersectRunPlane, resolveRunCursorPlane } from './run-cursor'
-import {
-  createRunSurfaceFrame,
-  isSameRunWallSurface,
-  shouldLockRunWallSurface,
-} from './run-geometry'
+import { createRunSurfaceFrame, isSameRunWallSurface, wallForStart } from './run-geometry'
 
 describe('surface-first run cursor', () => {
   test('matches only the wall host and face that started the draft', () => {
@@ -54,9 +50,9 @@ describe('surface-first run cursor', () => {
       bounds: { minU: 0, maxU: 1, minV: 0, maxV: 1 },
     }
 
-    expect(shouldLockRunWallSurface(target, { port: null, body: null })).toBe(true)
-    expect(shouldLockRunWallSurface(target, { port: {} as never, body: null })).toBe(false)
-    expect(shouldLockRunWallSurface(target, { port: null, body: {} as never })).toBe(false)
+    expect(wallForStart(target, { port: null, body: null })).toBe(target)
+    expect(wallForStart(target, { port: {} as never, body: null })).toBeNull()
+    expect(wallForStart(target, { port: null, body: {} as never })).toBeNull()
   })
 
   test('reacquires either ceiling face from free space with duct or pipe clearance', () => {

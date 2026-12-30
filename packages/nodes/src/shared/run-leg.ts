@@ -15,6 +15,7 @@ import {
   type RunPoint,
   type RunSurfaceTarget,
   type ScenePort,
+  wallForStart,
 } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
 import { MAX_TURN_RAD } from './auto-fitting'
@@ -39,6 +40,7 @@ export type RunPlan<R extends AnyNode, F extends AnyNode> = {
   fittings: F[]
   validationMessage: string | null
   edit?: Omit<PlacementEditPlan, 'node'>
+  preview?: Omit<PlacementEditPlan, 'node'>
   next: Anchor | null
   fixedStart?: boolean
 }
@@ -106,7 +108,11 @@ export function junctions<F extends AnyNode>(
     b = sample.body?.nodeId === a?.nodeId ? null : sample.body
   const end = sample.port
   // A junction centre is not an open collar. Never cap a new leg inside it.
-  if (!end && !b && atRunJunction(nodes, input.parentId, fitting, sample.point)) return null
+  if (
+    (!end && !b && atRunJunction(nodes, input.parentId, fitting, sample.point)) ||
+    (!start.port && !a && atRunJunction(nodes, input.parentId, fitting, start.point))
+  )
+    return null
   const first = a && tap(a, dir, ids('start-tee'))
   const last = b && tap(b, reverse, ids('end-tee'))
   const hit =
@@ -207,7 +213,12 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
   const outgoing = runs.at(-1)!
   const port = linkPorts(outgoing)?.find((p) => p.id === 'end')
   if (!port) return refusal()
+  const preview = {
+    creates: ordered.map((node) => ({ node, parentId: input.parentId })),
+    changes: [...changes, ...splits.map((s) => s.update)],
+  }
   return {
+    preview,
     runs,
     fittings,
     fixedStart,
@@ -226,8 +237,8 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
         fitting,
       )
       return {
-        creates: ordered.map((node) => ({ node, parentId: input.parentId })),
-        changes: [...changes, ...splits.map((s) => s.update), ...caps.changes],
+        creates: preview.creates,
+        changes: [...preview.changes, ...caps.changes],
         removals: caps.removals,
         selection: [],
       }
@@ -293,7 +304,9 @@ export function runRecipe<R extends AnyNode, F extends AnyNode, O>(
       if (!start) {
         if (action === 'finish') return { accepted: false }
         const { point, connection, surface } = sample
-        const locked = !connection && surface && 'bounds' in surface ? surface : null
+        if (!connection && atRunJunction(nodes, input.parentId, section.systems, point))
+          return { accepted: false, preview: empty, refusal: () => FITTING_CLEARANCE_MESSAGE }
+        const locked = wallForStart(surface, connection)
         return {
           accepted: true,
           preview: empty,
@@ -334,7 +347,7 @@ export function runRecipe<R extends AnyNode, F extends AnyNode, O>(
         get edit() {
           return result.edit
         },
-        preview: () => result.edit!,
+        preview: () => result.preview!,
         next: next
           ? {
               state: null,

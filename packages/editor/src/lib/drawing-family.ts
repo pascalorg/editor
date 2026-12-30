@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   bestJoin,
   type DrawingPlan,
   type DrawnOutline,
@@ -26,12 +25,20 @@ import type { RootState } from '@react-three/fiber'
 import { commitOrSay } from './commit-or-say'
 import { portReach } from './dragged-port'
 import { type OutlineSource, pickDrawingOutline, rectangleRing } from './drawing-outline'
-import type { DrawingEdit, LegInput, LegNext, LegRecipe, LegSample } from './drawing-recipe'
+import {
+  clearDrawingContinuation,
+  type DrawingEdit,
+  type LegInput,
+  type LegNext,
+  type LegRecipe,
+  type LegSample,
+} from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
 import { checkedProposal, same } from './gesture-changes'
 import { nodeWith } from './node-with'
 import type { PlacePointer } from './placement-scene'
-import { pickRun, type RunGuide, stepDirection } from './run/run-pick'
+import { quantize } from './placement-snap'
+import { pickLeg, type RunGuide, stepDirection } from './run/run-pick'
 import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
 import { sayChanged } from './say-changed'
 import { triggerSFX } from './sfx-bus'
@@ -175,20 +182,18 @@ export function createDrawingFamilyController(
   const meets = (point: DrawingPoint, corner: DrawingPoint, next = input) =>
     distance(point, corner) < (typed(next) || points.includes(point) ? SAME : least)
   const draft = legDraft()
-  const section = leg?.recipe.section
   let forced: DrawingPoint | undefined
   let snapshot = useScene.getState().nodes
   // Only the initial handle may supply a synthetic collar. Escape and a successful
   // leg both retire it, even while the same tool stays mounted.
-  let armed = section && leg?.options().continuation
-  let guide: RunGuide | undefined
+  let armed = leg?.recipe.section && leg.options().continuation
   let changed = checkedProposal()
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
   let ray: number | null = null
-  let vertical = false
-  let verticalOrigin: number | undefined
+  // Undefined is level. Null is vertical without a pointer height yet.
+  let verticalOrigin: number | null | undefined
   let supportElevation: number | null = null
   let storeyElevation: number | null = null
   let base: DrawnRunBase | null = null
@@ -241,8 +246,9 @@ export function createDrawingFamilyController(
     if (leg) {
       changed = checkedProposal()
       draft.next = null
+      if (armed) clearDrawingContinuation(leg.kind)
       armed = undefined
-      forced = guide = undefined
+      forced = undefined
       draft.ids.clear()
       input = null
     }
@@ -254,7 +260,7 @@ export function createDrawingFamilyController(
     chainStart = null
     cursor = null
     ray = null
-    vertical = false
+    verticalOrigin = undefined
     supportElevation = null
     storeyElevation = null
     base = null
@@ -338,9 +344,9 @@ export function createDrawingFamilyController(
     // A rectangle's second corner sets no direction from the first.
     const start = outline ? undefined : points.at(-1)
     const step = next.alt ? 0 : next.gridStep
-    const q = (v: number) => (step > 0 ? Math.round(v / step) * step : v)
+    const q = (v: number) => quantize(v, step)
     const y = (start ?? points[0])?.[1] ?? next.supportElevation ?? raw[1]
-    if (start && vertical && !next.alt) {
+    if (start && verticalOrigin !== undefined && !next.alt) {
       const rise =
         next.screenY != null && verticalOrigin != null
           ? (verticalOrigin - next.screenY) / 100
@@ -494,21 +500,7 @@ export function createDrawingFamilyController(
       } as Partial<AnyNode>)
     } else tx.createNode(node)
   }
-  const arm = () => {
-    const { recipe, parentId, options } = leg!
-    return recipe.plan({
-      action: 'arm',
-      start: null,
-      sample: null,
-      points: [],
-      state: draft.next?.state ?? null,
-      parentId,
-      options: { ...options(), continuation: armed },
-      nodes: useScene.getState().nodes,
-      id: draft.id,
-      modifiers: { altKey: false },
-    })
-  }
+  const arm = () => ask(null, 'arm').reply
   // The outgoing end is live. A promoted port exists only in the recipe's proposed fitting.
   const follow = () => {
     const { nodes } = useScene.getState()
@@ -521,6 +513,7 @@ export function createDrawingFamilyController(
     snapshot = nodes
     if (!id || (!armed && before === now)) return true
     if (!before || !now || before.parentId !== now.parentId) return false
+    if (body) return 'path' in before && 'path' in now && same(before.path, now.path)
     if (armed) {
       const reply = arm()
       if (!reply.accepted || !reply.next) return false
@@ -536,52 +529,46 @@ export function createDrawingFamilyController(
         start: { ...start, point, connection: { port: { ...live, nodeId: id }, body: null } },
       }
       points = [point]
-    } else if (body) return 'path' in before && 'path' in now && same(before.path, now.path)
-    else return same({ ...before, name: now.name }, now)
+    } else return same({ ...before, name: now.name }, now)
     return true
   }
   const selectDirection = (direction: DrawingPoint) => {
     forced = direction
     if (input) move(input)
   }
-  const ask = (next: DrawingInput, action: LegInput<unknown>['action']) => {
-    const { parentId, recipe, options, kind } = leg!
+  const ask = (next: DrawingInput | null, action: LegInput<unknown>['action']) => {
+    const { parentId, recipe, options } = leg!
     const { nodes } = useScene.getState()
-    const settings = section ? { ...options(), continuation: armed } : options()
+    const settings = options()
     const start = draft.next?.start ?? null
-    const picked =
-      section &&
-      pickRun(
-        next,
-        start,
-        section,
-        kind,
-        parentId as AnyNodeId,
-        nodes,
-        settings,
-        forced,
-        guide?.direction,
-        vertical ? verticalOrigin : undefined,
-      )
-    const sample = picked?.sample ?? next.sample ?? null
-    if (picked) guide = { ...picked.guide, select: selectDirection }
+    const { sample, guide } = pickLeg(
+      next,
+      leg!,
+      nodes,
+      settings,
+      start,
+      forced,
+      preview?.guide?.direction,
+      verticalOrigin,
+      selectDirection,
+    )
     const reply: ReturnType<LegRecipe<unknown>['plan']> =
       !nodes[parentId] || (sample?.host && !nodes[sample.host.id])
         ? { accepted: false }
         : recipe.plan({
-            length: next.length,
+            length: next?.length,
             action,
             parentId,
             nodes,
             sample,
-            points,
-            start,
+            points: next ? points : [],
+            start: next ? start : null,
             state: draft.next?.state ?? null,
             options: settings,
-            modifiers: next.modifiers ?? { altKey: !!next.alt },
+            modifiers: next?.modifiers ?? { altKey: !!next?.alt },
             id: draft.id,
           })
-    return { reply, sample }
+    return { reply, sample, guide }
   }
   const checkLeg = (next: DrawingInput, shown?: ReturnType<typeof ask>) => {
     const { nodes } = useScene.getState()
@@ -600,7 +587,7 @@ export function createDrawingFamilyController(
   const showLeg = (next: DrawingInput) => {
     const asked = ask(next, 'hover')
     shown = asked
-    const { reply, sample } = asked
+    const { reply, sample, guide } = asked
     cursor = (reply.accepted && reply.next?.start.point) || sample?.point || next.point
     const checked: DrawingPreview = {
       points: [...points],
@@ -664,7 +651,7 @@ export function createDrawingFamilyController(
         keepSelection: true,
         hovering: () => !!leg || (points.length === 0 && committed.length === 0),
         refresh: leg && refresh,
-        stale: section ? () => !follow() : undefined,
+        stale: leg ? () => !follow() : undefined,
       })
     return running
   }
@@ -689,11 +676,8 @@ export function createDrawingFamilyController(
     if (point) move({ point, sample: { point, raw: point }, gridStep: 0, angleSnap: false })
   }
   const refresh = () => {
-    if (!input) {
-      if (section && leg!.options().routingMode === 'vertical') aimFromStart()
-      return
-    }
-    const target = !section && shown?.reply.accepted && shown.reply.edit?.node?.parentId
+    if (!input) return draft.next && aimFromStart()
+    const target = shown?.reply.preview?.().node?.parentId
     if (!target || useScene.document.get(target)) return running?.preview(input)
     preview = null
     args.onPreview(null)
@@ -707,9 +691,9 @@ export function createDrawingFamilyController(
       move(next)
       return []
     }
-    const { reply } = ask(next, action)
+    const { reply, guide } = ask(next, action)
     if (!reply.accepted) {
-      if (section && !reply.refusal && action === 'click') sayChanged()
+      if (preview?.valid && !reply.refusal && action === 'click') sayChanged()
       if (action === 'click' || reply.refusal) move(next)
       return []
     }
@@ -726,12 +710,14 @@ export function createDrawingFamilyController(
         writing = undefined
       }
       draft.ids.clear()
-      triggerSFX('sfx:structure-build')
-    } else if (!draft.next && reply.next) triggerSFX('sfx:structure-build-start')
+      triggerSFX(guide ? 'sfx:item-place' : 'sfx:structure-build')
+    } else if (!draft.next && reply.next)
+      triggerSFX(guide ? 'sfx:grid-snap' : 'sfx:structure-build-start')
     snapshot = useScene.getState().nodes
+    if (armed) clearDrawingContinuation(leg!.kind)
     armed = undefined
-    forced = guide = undefined
-    vertical = false
+    forced = undefined
+    verticalOrigin = undefined
     draft.next = reply.next
     points = [...(reply.next?.points ?? [])]
     changed = checkedProposal()
@@ -785,7 +771,10 @@ export function createDrawingFamilyController(
       points = [...reply.next.points]
       if (reply.defaults) leg!.defaults(reply.defaults)
       aimFromStart()
-    } else armed = undefined
+    } else {
+      armed = undefined
+      clearDrawingContinuation(leg!.kind)
+    }
   }
   return {
     move,
@@ -811,7 +800,7 @@ export function createDrawingFamilyController(
       args.onPreview(preview)
     },
     click(next: DrawingInput, double = false) {
-      if (double && section) {
+      if (double && preview?.guide) {
         running?.cancel()
         return []
       }
@@ -840,8 +829,8 @@ export function createDrawingFamilyController(
           if (heard) triggerSFX('sfx:structure-build-start')
         }
         points.push(point)
-        if (last && !perLeg) vertical = false
-        verticalOrigin = next.screenY
+        if (last && !perLeg) verticalOrigin = undefined
+        else if (verticalOrigin !== undefined) verticalOrigin = next.screenY ?? null
         ray = null
         input = { ...next, length: null, heading: null }
       }
@@ -863,7 +852,7 @@ export function createDrawingFamilyController(
         chainStart ??= points[0]!
         const end = points[1]!
         points = [end]
-        vertical = false
+        verticalOrigin = undefined
         identities[0] = generateId(seed.type)
         if (
           definition?.options.single ||
@@ -885,7 +874,7 @@ export function createDrawingFamilyController(
       if (input) move(input)
     },
     backspace() {
-      if (section && points.length) running?.cancel()
+      if (leg && points.length) running?.cancel()
       if (leg || committed.length) return
       points.pop()
       ray = null
@@ -897,7 +886,8 @@ export function createDrawingFamilyController(
       }
     },
     cycleRay(back = false) {
-      if (guide && points.length) {
+      const guide = preview?.guide
+      if (guide?.select && points.length) {
         const dir = stepDirection(guide, back)
         if (dir) selectDirection(dir)
         return
@@ -916,12 +906,10 @@ export function createDrawingFamilyController(
     /** What the drawing stands on, once begun; null before, and for a kind that is told. */
     base: () => (points.length ? base : null),
     /** Whether the next leg goes straight up or down. */
-    rising: () => vertical,
+    rising: () => verticalOrigin !== undefined,
     toggleVertical() {
-      if (!section && (definition?.family !== 'draw-along-path' || !definition.options.vertical))
-        return
-      vertical = !vertical
-      verticalOrigin = input?.screenY ?? 0
+      if (!leg && (definition?.family !== 'draw-along-path' || !definition.options.vertical)) return
+      verticalOrigin = verticalOrigin === undefined ? (input?.screenY ?? null) : undefined
       if (input) move(input)
     },
     cancel() {

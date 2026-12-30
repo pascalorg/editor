@@ -54,16 +54,9 @@ export function RunCursor({
         <Html style={{ pointerEvents: 'none' }}>
           {createPortal(
             <div
-              style={{
-                position: 'fixed',
-                left: snap.x,
-                top: snap.y,
-                pointerEvents: 'none',
-                zIndex: 110,
-              }}
-            >
-              <div className="absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-emerald-500 bg-emerald-500/20 ring-2 ring-background" />
-            </div>,
+              className="pointer-events-none fixed z-[110] h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-emerald-500 bg-emerald-500/20 ring-2 ring-background"
+              style={{ left: snap.x, top: snap.y }}
+            />,
             document.body,
           )}
         </Html>
@@ -75,7 +68,7 @@ export function RunCursor({
           snapped={snapped}
           sourceDirection={source}
           start={start}
-          onDirectionSelect={routingMode === 'vertical' ? undefined : select}
+          onDirectionSelect={select}
         />
       )}
       <CursorSphere

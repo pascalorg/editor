@@ -75,12 +75,12 @@ describe('snapping shortcuts while entering a run length', () => {
     expect(hasSceneKeyboardFocus(true)).toBe(true)
     useEditor.getState().closeView('pascal:opening-data')
   })
-  test('allows snap mode and spacing shortcuts in the duct and pipe length field', () => {
+  test('allows snap mode and spacing shortcuts on the run measurement', () => {
     const field = {
-      tagName: 'INPUT',
+      tagName: 'SPAN',
       isContentEditable: false,
-      hasAttribute: (name: string) => name === 'data-run-length-input',
-      closest: (): object => field,
+      hasAttribute: () => false,
+      closest: () => null,
     }
     expect(blocksSnappingShortcut(field)).toBe(false)
   })
@@ -123,11 +123,11 @@ describe('snapping shortcuts while entering a run length', () => {
     )
   })
 
-  test('reserves the run-length exception for its actual input, not another editable owner', () => {
+  test('keeps snapping shortcuts away from an editable measurement', () => {
     const textarea = {
       tagName: 'TEXTAREA',
       isContentEditable: false,
-      hasAttribute: (name: string) => name === 'data-run-length-input',
+      hasAttribute: () => false,
       closest: (): object => textarea,
     }
     expect(blocksSnappingShortcut(textarea)).toBe(true)

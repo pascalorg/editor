@@ -1,6 +1,6 @@
 import { type AnyNodeId, formatFixed, type PipeSegmentNode, usePascalI18n } from '@pascal-app/core'
 import { type DrawingLegExtension, EDITOR_LAYER, useEditor } from '@pascal-app/editor'
-import { RUN_PREVIEW_OPACITY, type RunPoint } from '@pascal-app/editor/distribution'
+import { RUN_PREVIEW_OPACITY, RunCursor, type RunPoint } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
 import { ConnectionFeedback } from '../shared/connection-feedback'
 import { isPortKind } from '../shared/linked-port'
@@ -12,15 +12,16 @@ export const PipePicture: NonNullable<DrawingLegExtension['Preview']> = ({ previ
   const { cursor, guide, reason, parentId, points } = preview
   const start = points[0]
   const i18n = usePascalI18n()
-  const { diameter, system } = {
+  const profile = {
     ...pipeSegmentRenderDefinition.defaults(),
     ...useEditor.getState().toolDefaults['pipe-segment'],
   } as PipeSegmentNode
   return (
     <>
+      <RunCursor preview={preview} profile={profile} />
       <ConnectionFeedback
         point={cursor}
-        profile={{ diameter, system }}
+        profile={profile}
         target={guide?.port}
         screen={guide?.snap ?? guide?.screen}
         error={reason}

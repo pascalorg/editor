@@ -1,5 +1,6 @@
 import type { AnyNodeId, DuctSegmentNode } from '@pascal-app/core'
 import { type DrawingLegExtension, useEditor } from '@pascal-app/editor'
+import { RunCursor } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { ConnectionFeedback } from '../shared/connection-feedback'
@@ -17,6 +18,7 @@ export const DuctPicture: NonNullable<DrawingLegExtension['Preview']> = ({ previ
   const ghostFittings = parts.filter((n) => isPortKind(n, 'duct-fitting'))
   return (
     <>
+      <RunCursor preview={preview} profile={profile} />
       <ConnectionFeedback
         point={cursor}
         profile={profile}

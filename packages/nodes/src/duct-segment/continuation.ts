@@ -11,6 +11,8 @@ import { useEditor } from '@pascal-app/editor'
 import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
 import { useViewer } from '@pascal-app/viewer'
 import {
+  branchOn,
+  continuationFrom,
   findMatedScenePorts,
   planDuctElbowBranchPromotion,
   planDuctTeeCrossPromotion,
@@ -25,22 +27,11 @@ export type DuctContinuationSeed = {
   promotedFitting?: DuctFittingNode
 }
 
-type DuctContinuationDefaults = {
-  continuation?: {
-    nodeId?: unknown
-    portId?: unknown
-    endpoint?: unknown
-    fittingId?: unknown
-    segmentIndex?: unknown
-    point?: unknown
-  }
-}
-
 export function resolveDuctContinuationSeed(
   defaults: unknown,
   nodes: Record<string, AnyNode>,
 ): DuctContinuationSeed | null {
-  const continuation = (defaults as DuctContinuationDefaults | null)?.continuation
+  const continuation = continuationFrom(defaults)
   if (typeof continuation?.portId === 'string' && typeof continuation.nodeId === 'string') {
     const source = nodes[continuation.nodeId]
     const port = source && linkPorts(source)?.find((p) => p.id === continuation.portId)
@@ -63,37 +54,19 @@ export function resolveDuctContinuationSeed(
       body: null,
     }
   }
-  const endpoint = continuation?.endpoint
-  const nodeId = continuation?.nodeId
-  if (endpoint === 'branch' && typeof nodeId === 'string') {
-    const node = nodes[nodeId as AnyNodeId]
-    const segmentIndex = continuation?.segmentIndex
-    const point = continuation?.point
-    if (
-      isPortKind(node, 'duct-segment') &&
-      typeof segmentIndex === 'number' &&
-      Array.isArray(point) &&
-      point.length === 3
-    ) {
-      return {
-        duct: node,
-        port: null,
-        body: { nodeId: node.id, segmentIndex, point: point as [number, number, number] },
-      }
-    }
-  }
-  if (
-    (endpoint !== 'start' && endpoint !== 'end') ||
-    typeof nodeId !== 'string' ||
-    nodeId.length === 0
-  )
-    return null
-  const node = nodes[nodeId as AnyNodeId]
+  if (!continuation || typeof continuation.nodeId !== 'string') return null
+  const { endpoint, nodeId } = continuation
+  const node = nodes[nodeId]
   if (!isPortKind(node, 'duct-segment')) return null
+  if (endpoint === 'branch') {
+    const body = branchOn(node, continuation)
+    return body ? { duct: node, port: null, body } : null
+  }
+  if (endpoint !== 'start' && endpoint !== 'end') return null
   const port = ductEndpointPort(node, endpoint)
   if (!port) return null
-  if (typeof continuation?.fittingId !== 'string') return { duct: node, port, body: null }
-  const fitting = nodes[continuation.fittingId as AnyNodeId]
+  if (typeof continuation.fittingId !== 'string') return { duct: node, port, body: null }
+  const fitting = nodes[continuation.fittingId]
   if (!isPortKind(fitting, 'duct-fitting')) return null
   const fittingPort = findMatedScenePorts(port, nodes).find((mate) => mate.nodeId === fitting.id)
   if (!fittingPort) return null
@@ -117,27 +90,8 @@ export function activateDuctBranch(
   segmentIndex: number,
   point: [number, number, number],
 ): void {
-  const segment = duct.path[segmentIndex]
-  const next = duct.path[segmentIndex + 1]
-  if (!segment || !next) return
-  const editor = useEditor.getState()
-  editor.setToolDefaults('duct-segment', {
-    ...editor.toolDefaults['duct-segment'],
-    routingMode: 'surface',
-    crossingMode: 'connect',
-    continuation: { nodeId: duct.id, endpoint: 'branch', segmentIndex, point },
-    shape: duct.shape,
-    diameter: duct.diameter,
-    width: duct.width,
-    height: duct.height,
-    ductMaterial: duct.ductMaterial,
-    seamDetail: duct.seamDetail,
-    insulated: duct.insulated,
-    insulationR: duct.insulationR,
-    system: duct.system,
-  })
-  useViewer.getState().setSelection({ selectedIds: [] })
-  editor.setTool('duct-segment')
+  if (duct.path[segmentIndex] && duct.path[segmentIndex + 1])
+    startFrom(duct, { nodeId: duct.id, endpoint: 'branch', segmentIndex, point })
 }
 
 export function activateDuctContinuation(
@@ -145,13 +99,17 @@ export function activateDuctContinuation(
   endpoint: DuctEndpoint,
   fittingId?: AnyNodeId,
 ): void {
-  if (!ductEndpointPort(duct, endpoint)) return
+  if (ductEndpointPort(duct, endpoint))
+    startFrom(duct, { nodeId: duct.id, endpoint, ...(fittingId ? { fittingId } : {}) })
+}
+
+function startFrom(duct: DuctSegmentNode, continuation: Record<string, unknown>) {
   const editor = useEditor.getState()
   editor.setToolDefaults('duct-segment', {
     ...editor.toolDefaults['duct-segment'],
     routingMode: 'surface',
     crossingMode: 'connect',
-    continuation: { nodeId: duct.id, endpoint, ...(fittingId ? { fittingId } : {}) },
+    continuation,
     shape: duct.shape,
     diameter: duct.diameter,
     width: duct.width,

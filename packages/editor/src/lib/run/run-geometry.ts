@@ -9,18 +9,17 @@ import {
 } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import { clearPlacementSurface, publishPlacementSurface } from '../active-placement-surface'
-import type {
-  RunPoint,
-  RunSurfaceBounds,
-  RunSurfaceFrame,
-  RunSurfaceTarget,
+import { along, between, dot, less } from '../placement-scene'
+import { quantize } from '../placement-snap'
+import {
+  type RunPoint,
+  type RunSurfaceFrame,
+  type RunSurfaceTarget,
+  runPointToSurfaceUV,
 } from './distribution-run-contract'
 import type { RunBodyHit, ScenePort } from './ports'
 import { intersectRunPlane } from './run-cursor'
-import {
-  run3DDirectionCandidates,
-  runHorizontalDirectionCandidates,
-} from './run-direction-feedback'
+import { run3DDirectionCandidates } from './run-direction-feedback'
 import { chooseScreenDirection, onScreenGuide, screenDirectionScore } from './run-screen-direction'
 
 export type { RunPoint, RunSurfaceFrame } from './distribution-run-contract'
@@ -42,23 +41,13 @@ export type CameraDirectionProjection = {
 
 type RunWallSurfaceTarget = Extract<RunSurfaceTarget, { kind: 'wall' }>
 
-export function shouldLockRunWallSurface(
-  target: RunSurfaceTarget | null | undefined,
-  connection: RunConnection,
-): target is RunWallSurfaceTarget {
-  return target?.kind === 'wall' && !connection.port && !connection.body
+export function wallForStart(surface?: RunSurfaceTarget | null, connection?: RunConnection) {
+  return surface && 'bounds' in surface && !connection?.port && !connection?.body ? surface : null
 }
 
 export function isSameRunWallSurface(
   target: RunWallSurfaceTarget,
-  hit:
-    | {
-        kind?: string
-        hostId?: string
-        face?: string
-        side?: string
-      }
-    | undefined,
+  hit: GridEvent['surfaceHit'] | undefined,
 ): boolean {
   return (
     hit?.kind === 'wall' &&
@@ -70,14 +59,6 @@ export function isSameRunWallSurface(
 
 const UP: RunPoint = [0, 1, 0]
 const vector = (point: readonly number[]) => new Vector3().fromArray(point)
-const offset = (a: readonly number[], b: readonly number[]) => vector(a).sub(vector(b)).toArray()
-const along = (from: readonly number[], axis: readonly number[], distance: number) =>
-  vector(from).addScaledVector(vector(axis), distance).toArray()
-
-function dotRun(a: readonly number[], b: readonly number[]): number {
-  return a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
-}
-
 /** Walls use the building vertical. Floors and ceilings stay aligned to the grid. */
 export function createRunSurfaceFrame(
   origin: readonly number[],
@@ -98,7 +79,7 @@ export function projectRunPointToSurface(
   point: readonly number[],
   { origin, normal }: RunSurfaceFrame,
 ): RunPoint {
-  return along(point, normal, -dotRun(offset(point, origin), normal))
+  return along(point, normal, -dot(less(point, origin), normal))
 }
 
 export function snapRunPointToSurface(
@@ -109,9 +90,9 @@ export function snapRunPointToSurface(
   const projected = projectRunPointToSurface(point, frame)
   if (step <= 0) return projected
   const { origin, tangent, bitangent } = frame
-  const delta = offset(projected, origin)
-  const u = snapRunValue(dotRun(delta, tangent), step),
-    v = snapRunValue(dotRun(delta, bitangent), step)
+  const delta = less(projected, origin)
+  const u = quantize(dot(delta, tangent), step),
+    v = quantize(dot(delta, bitangent), step)
   return along(along(origin, tangent, u), bitangent, v)
 }
 
@@ -119,47 +100,23 @@ export function projectRunToSurfaceAngleLock(
   from: readonly number[],
   raw: readonly number[],
   frame: RunSurfaceFrame,
-  sourceDirection: readonly number[] | null = null,
 ): RunPoint {
-  const fromOffset = offset(from, frame.origin)
-  const rawOffset = offset(raw, from)
-  const rawU = dotRun(rawOffset, frame.tangent)
-  const rawV = dotRun(rawOffset, frame.bitangent)
-  const sourceU = sourceDirection ? dotRun(sourceDirection, frame.tangent) : 0
-  const sourceV = sourceDirection ? dotRun(sourceDirection, frame.bitangent) : 0
-  const sourceAngle =
-    sourceDirection && Math.hypot(sourceU, sourceV) > 1e-6
-      ? Math.atan2(sourceV, sourceU)
-      : Math.atan2(rawV, rawU)
-  const angle = Math.round(sourceAngle / TUNING.turn.step) * TUNING.turn.step
-  const distance = Math.max(0, rawU * Math.cos(angle) + rawV * Math.sin(angle))
-  const u = dotRun(fromOffset, frame.tangent) + Math.cos(angle) * distance
-  const v = dotRun(fromOffset, frame.bitangent) + Math.sin(angle) * distance
-  return along(along(frame.origin, frame.tangent, u), frame.bitangent, v)
+  const delta = less(raw, from)
+  const { tangent, bitangent } = frame
+  const angle = quantize(Math.atan2(dot(delta, bitangent), dot(delta, tangent)), TUNING.turn.step)
+  const axis = along(
+    tangent.map((v) => v * Math.cos(angle)),
+    bitangent,
+    Math.sin(angle),
+  )
+  return projectRunToDirection(projectRunPointToSurface(from, frame), raw, axis)
 }
 
 export const RUN_PREVIEW_OPACITY = 0.55
 export const RUN_SNAP_CURSOR_COLOR = '#22c55e'
 
-export function snapRunValue(value: number, step: number): number {
-  if (step <= 0) return value
-  return Math.round(value / step) * step
-}
-
 export function runDistanceSquared(a: readonly number[], b: readonly number[]): number {
   return vector(a).distanceToSquared(vector(b))
-}
-
-export function projectRunToAngleLock(
-  from: RunPoint,
-  raw: RunPoint,
-  sourceDirection: readonly [number, number, number] | null = null,
-): RunPoint {
-  if (!sourceDirection) return projectRunToSurfaceAngleLock(from, raw, createRunSurfaceFrame(from))
-  const delta = offset(raw, from)
-  const dirs = runHorizontalDirectionCandidates(sourceDirection)
-  const best = dirs.reduce((a, b) => (dotRun(a, delta) >= dotRun(b, delta) ? a : b))
-  return projectRunToDirection(from, raw, best)
 }
 
 function normalizedRunVector(vector: readonly number[]): RunPoint | null {
@@ -168,19 +125,17 @@ function normalizedRunVector(vector: readonly number[]): RunPoint | null {
 }
 
 export function snapRunLength(from: RunPoint, point: RunPoint, step: number): RunPoint {
-  const delta = offset(point, from)
+  const delta = less(point, from)
   const length = Math.hypot(...delta)
-  return step <= 0 || length < 1e-9
-    ? point
-    : along(from, delta, snapRunValue(length, step) / length)
+  return step <= 0 || length < 1e-9 ? point : along(from, delta, quantize(length, step) / length)
 }
 
 export function projectRunToDirection(
   from: RunPoint,
-  raw: RunPoint,
+  raw: readonly number[],
   direction: readonly [number, number, number],
 ): RunPoint {
-  return along(from, direction, Math.max(0, dotRun(offset(raw, from), direction)))
+  return along(from, direction, Math.max(0, dot(less(raw, from), direction)))
 }
 
 export function projectRunToCameraDirection(
@@ -195,28 +150,32 @@ export function projectRunToCameraDirection(
     project: (point: RunPoint) => [number, number] | null
     pointer: [number, number]
     previous: RunPoint | null
+    clearance?: number
   },
 ): CameraDirectionProjection | null {
   const rayDirection = normalizedRunVector(ray.direction)
   if (!rayDirection) return null
-  const fromRayOrigin = offset(ray.origin, from)
+  const fromRayOrigin = less(ray.origin, from)
   const origin = screen?.project(from)
+  // The pointer can be on the supporting plane a half section below the centreline.
+  const foot = screen?.clearance ? along(from, [0, -1, 0], screen.clearance) : null
+  const base = foot && screen?.project(foot)
   let winner: CameraDirectionProjection | null = null
   let winningAim = Number.NEGATIVE_INFINITY
   const projectedCandidates: CameraDirectionProjection[] = []
   const scores: number[] = []
 
   for (const direction of candidates) {
-    const parallel = dotRun(rayDirection, direction)
+    const parallel = dot(rayDirection, direction)
     const denominator = 1 - parallel * parallel
     const projectedDistance =
       Math.abs(denominator) < 1e-9
         ? minimumDistance
-        : (dotRun(fromRayOrigin, direction) - parallel * dotRun(fromRayOrigin, rayDirection)) /
+        : (dot(fromRayOrigin, direction) - parallel * dot(fromRayOrigin, rayDirection)) /
           denominator
     const distance = Math.max(
       minimumDistance,
-      snapRunValue(Math.max(projectedDistance, minimumDistance), gridStep),
+      quantize(Math.max(projectedDistance, minimumDistance), gridStep),
     )
     const point = along(from, direction, distance)
     if (
@@ -227,20 +186,25 @@ export function projectRunToCameraDirection(
     }
     if (screen) {
       const tip = screen.project(along(from, direction, 1))
-      const followed = !!screen.previous && dotRun(direction, screen.previous) > 0.9999
+      const followed = !!screen.previous && dot(direction, screen.previous) > 0.9999
       const pointedAt =
         !!origin &&
         !!tip &&
         (!!surfaceFrame ||
           Math.abs(direction[1]) < 1e-6 ||
           onScreenGuide(origin, tip, screen.pointer, followed))
-      scores.push(pointedAt ? screenDirectionScore(origin, tip, screen.pointer) : Infinity)
+      let score = pointedAt ? screenDirectionScore(origin, tip, screen.pointer) : Infinity
+      if (foot && base && Math.abs(direction[1]) < 1e-6) {
+        const end = screen.project(along(foot, direction, 1))
+        if (end) score = Math.min(score, screenDirectionScore(base, end, screen.pointer))
+      }
+      scores.push(score)
       projectedCandidates.push({ point, direction })
       continue
     }
-    const aim = normalizedRunVector(offset(point, ray.origin))
+    const aim = normalizedRunVector(less(point, ray.origin))
     if (!aim) continue
-    const aimDot = dotRun(rayDirection, aim)
+    const aimDot = dot(rayDirection, aim)
     if (aimDot > winningAim) {
       winningAim = aimDot
       winner = { point, direction }
@@ -256,13 +220,23 @@ export function projectRunToCameraDirection(
       if (!surfaceFrame && Math.abs(direction[1]) >= 1e-6 && scores[i]! + 4 >= level)
         scores[i] = Infinity
     const previous = projectedCandidates.findIndex(
-      (candidate) => screen.previous && dotRun(candidate.direction, screen.previous) > 0.9999,
+      (candidate) => screen.previous && dot(candidate.direction, screen.previous) > 0.9999,
     )
     return projectedCandidates[chooseScreenDirection(scores, previous)] ?? null
   }
   return winner
 }
 
+export function stepRunProfile(
+  sizes: readonly number[],
+  current: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+  step: 1 | -1,
+) {
+  return {
+    diameter: stepNominalRunSize(sizes, Number(current.diameter ?? defaults.diameter), step),
+  }
+}
 export function stepNominalRunSize(
   sizes: readonly number[],
   current: number,
@@ -275,58 +249,18 @@ export function stepNominalRunSize(
   return sizes[Math.min(sizes.length - 1, Math.max(0, nearest + direction))] ?? current
 }
 
-/** The wall's face in its own frame: from its start along the face, and from the floor up. */
-function wallSurfaceBounds(hostId: AnyNodeId, frame: RunSurfaceFrame): RunSurfaceBounds {
-  const { nodes } = useScene.getState()
-  const wall = nodes[hostId]
-  if (!isNativeWall(wall)) {
-    return { minU: 0, maxU: 0, minV: 0, maxV: 0 }
-  }
-  const along =
-    (wall.end[0] - wall.start[0]) * frame.tangent[0] +
-    (wall.end[1] - wall.start[1]) * frame.tangent[2]
-  return {
-    minU: Math.min(0, along),
-    maxU: Math.max(0, along),
-    minV: 0,
-    maxV: getWallEffectiveHeightForNodes(wall, nodes),
-  }
-}
-
 /** Whether the pointer is over the wall's face, through whatever stands in front of it. */
-export function pointsAtWallFace(
-  { frame, bounds }: RunWallSurfaceTarget,
-  ray: RunCursorRay,
-): boolean {
-  const point = intersectRunPlane(ray, frame)
+export function pointsAtWallFace(wall: RunWallSurfaceTarget, ray: RunCursorRay): boolean {
+  const point = intersectRunPlane(ray, wall.frame)
   if (!point) return false
-  const delta = offset(point, frame.origin)
-  const u = dotRun(delta, frame.tangent)
-  const v = dotRun(delta, frame.bitangent)
+  const { bounds } = wall
+  const [u, v] = runPointToSurfaceUV(point, wall)
   return (
     u >= bounds.minU - TUNING.run.wallEdge &&
     u <= bounds.maxU + TUNING.run.wallEdge &&
     v >= bounds.minV - TUNING.run.wallEdge &&
     v <= bounds.maxV + TUNING.run.wallEdge
   )
-}
-
-function stableWallFrame(
-  frame: RunSurfaceFrame,
-  hostId: AnyNodeId,
-  activeLevelId: AnyNodeId | null,
-): RunSurfaceFrame {
-  const wall = useScene.getState().nodes[hostId]
-  if (!isNativeWall(wall)) return frame
-  const origin = new Vector3(wall.start[0], 0, wall.start[1])
-  const ownerLevel = wall.parentId ? sceneRegistry.nodes.get(wall.parentId as AnyNodeId) : null
-  const activeLevel = activeLevelId ? sceneRegistry.nodes.get(activeLevelId) : null
-  if (ownerLevel) ownerLevel.localToWorld(origin)
-  if (activeLevel) activeLevel.worldToLocal(origin)
-  return {
-    ...frame,
-    origin: projectRunPointToSurface(origin.toArray(), frame),
-  }
 }
 
 export function publishRunSurface(
@@ -350,55 +284,51 @@ export function publishRunSurface(
   publishPlacementSurface(worldPoint, worldNormal, 'fixed-plane', worldAnchor)
 }
 
-export function surfacePointFromEvent(
-  event: GridEvent,
-  activeLevelId: AnyNodeId | null,
-): {
-  point: RunPoint
-  frame: RunSurfaceFrame
-  isHorizontal: boolean
-  target: RunSurfaceTarget | null
-} {
+export function surfacePointFromEvent(event: GridEvent, activeLevelId: AnyNodeId) {
   const source = event.surfaceLocalPosition ?? event.localPosition
   const point: RunPoint = [source[0], source[1], source[2]]
   const frame = createRunSurfaceFrame(point, event.surfaceNormal ?? UP)
-  const planeDistance = dotRun(point, frame.normal)
+  const planeDistance = dot(point, frame.normal)
   frame.origin = frame.normal.map((value) => value * planeDistance) as RunPoint
-  const floorLevelId = event.surfaceHit?.levelId ?? activeLevelId
-  const wallNode = event.surfaceHit?.hostId
-    ? useScene.getState().nodes[event.surfaceHit.hostId]
-    : undefined
-  // The selected level can legitimately remain on the ground floor while the
-  // cursor is over a wall on another storey. Resolve the wall's owning level
-  // from the hit node so the wall target cannot be downgraded to a floor target.
-  const wallLevelId = isNativeWall(wallNode) ? (wallNode.parentId as AnyNodeId) : undefined
-  const target =
-    event.surfaceHit?.kind === 'wall' && event.surfaceHit.face === 'side' && wallLevelId
-      ? {
-          kind: 'wall' as const,
-          levelId: wallLevelId,
-          hostId: event.surfaceHit.hostId,
-          side: event.surfaceHit.side ?? 'front',
-          frame: stableWallFrame(frame, event.surfaceHit.hostId, activeLevelId),
-          bounds: wallSurfaceBounds(event.surfaceHit.hostId, frame),
-        }
-      : floorLevelId
-        ? {
-            kind:
-              event.surfaceHit?.kind === 'ceiling' || frame.normal[1] < -0.98
-                ? ('ceiling' as const)
-                : Math.abs(frame.normal[1]) > 0.98
-                  ? ('floor' as const)
-                  : ('surface' as const),
-            hostId: event.surfaceHit?.hostId,
-            levelId: floorLevelId,
-            frame,
-          }
-        : null
+  const hit = event.surfaceHit
+  const { nodes } = useScene.getState()
+  const wall = hit?.hostId ? nodes[hit.hostId] : undefined
+  let target: RunSurfaceTarget
+  if (hit?.kind === 'wall' && hit.face === 'side' && isNativeWall(wall)) {
+    const [x, z] = wall.start
+    frame.origin = projectRunPointToSurface(
+      between([x, 0, z], wall.parentId, activeLevelId, nodes),
+      frame,
+    )
+    const length = dot([wall.end[0] - x, 0, wall.end[1] - z], frame.tangent)
+    target = {
+      kind: 'wall',
+      hostId: wall.id,
+      levelId: wall.parentId as AnyNodeId,
+      side: hit.side ?? 'front',
+      frame,
+      bounds: {
+        minU: Math.min(0, length),
+        maxU: Math.max(0, length),
+        minV: 0,
+        maxV: getWallEffectiveHeightForNodes(wall, nodes),
+      },
+    }
+  } else
+    target = {
+      kind:
+        hit?.kind === 'ceiling' || frame.normal[1] < -0.98
+          ? 'ceiling'
+          : Math.abs(frame.normal[1]) > 0.98
+            ? 'floor'
+            : 'surface',
+      hostId: hit?.hostId,
+      levelId: hit?.levelId ?? activeLevelId,
+      frame,
+    }
   return {
     point,
-    frame: target?.frame ?? frame,
-    isHorizontal: event.surfaceNormal == null || Math.abs(frame.normal[1]) > 0.98,
+    frame,
     target,
   }
 }

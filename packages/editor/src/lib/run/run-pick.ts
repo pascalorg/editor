@@ -10,9 +10,11 @@ import {
 import { Vector3 } from 'three'
 import { isSnappingOff } from '../../store/use-editor'
 import type { DrawingInput, DrawingPoint } from '../drawing-family'
-import type { Anchor, LegSample } from '../drawing-recipe'
+import type { Anchor, LegRecipe, LegSample } from '../drawing-recipe'
 import { storeyPointer } from '../family-surface-point'
 import { getGridEventScreenProjection } from '../grid-event-presentation'
+import { dot, less } from '../placement-scene'
+import { quantize } from '../placement-snap'
 import {
   offsetRunPointFromSurface,
   type RunPoint,
@@ -38,8 +40,8 @@ import {
   runDistanceSquared,
   snapRunLength,
   snapRunPointToSurface,
-  snapRunValue,
   surfacePointFromEvent,
+  wallForStart,
 } from './run-geometry'
 import { findScreenPort, type PortScreenPoint } from './run-port-snap'
 
@@ -130,18 +132,20 @@ function projection(event: GridEvent, levelId: AnyNodeId, three: DrawingInput['c
   }
 }
 
-export function pickRun(
-  input: DrawingInput,
-  anchor: Anchor | null,
-  section: RunSection,
-  kind: string,
-  levelId: AnyNodeId,
+export function pickLeg(
+  input: DrawingInput | null,
+  { recipe, kind, parentId }: { recipe: LegRecipe<unknown>; kind: string; parentId: string },
   nodes: Nodes,
   options: Settings,
+  anchor: Anchor | null,
   forced: RunPoint | undefined,
   previous: RunPoint | undefined,
-  rise: number | undefined,
-): { sample: LegSample; guide: RunGuide } {
+  rise: number | null | undefined,
+  select: (direction: RunPoint) => void,
+): { sample: LegSample | null; guide?: RunGuide } {
+  const section = recipe.section
+  if (!input || !section) return { sample: input?.sample ?? null }
+  const levelId = parentId as AnyNodeId
   const { gridStep: step, angleSnap, alt, length } = input
   const event = input.event
   const start = anchor?.point
@@ -151,7 +155,9 @@ export function pickRun(
   const elevation = start?.[1] ?? Number(options.elevation ?? 0)
   const pointer = input.screen
   const guide: RunGuide = {
-    mode: angleSnap ? 'angle' : 'free',
+    direction: forced,
+    select: route === 'vertical' ? undefined : select,
+    mode: forced || angleSnap ? 'angle' : 'free',
     source: explicit ? null : (source?.direction ?? null),
     screen:
       input.sample?.view === '2d' && pointer
@@ -178,26 +184,26 @@ export function pickRun(
     // Test the final endpoints, including a typed length or an end snapped to a port.
     if (start && surface && 'bounds' in surface) {
       const { origin, normal } = surface.frame
-      const gap = (p: RunPoint) =>
-        Math.abs(new Vector3(...p).sub(new Vector3(...origin)).dot(new Vector3(...normal)))
+      const gap = (p: RunPoint) => Math.abs(dot(less(p, origin), normal))
       const required = section.clearance(options, true)
       if ([start, point].some((p) => Math.abs(gap(p) - required) > 1e-4)) surface = null
     }
     return { sample: { ...input.sample!, point, surface, connection }, guide }
   }
-  if (start && (route === 'vertical' || (rise != null && !alt))) {
+  if (start && (route === 'vertical' || (rise !== undefined && !alt))) {
     guide.mode = 'vertical'
     const dy = rise == null ? 0 : rise - (input.screenY ?? rise)
     const y =
       Math.abs(dy) < 1
         ? Number(options.targetElevation ?? 3)
-        : start[1] + snapRunValue(dy / TUNING.run.risePxPerMetre, step)
+        : start[1] + quantize(dy / TUNING.run.risePxPerMetre, step)
     return result([start[0], y, start[2]], null)
   }
   if (!event) return result(input.point, null)
   const hit = surfacePointFromEvent(event, levelId)
   const ray = event.localRay
-  const lock = !explicit && anchor?.surface && 'bounds' in anchor.surface ? anchor.surface : null
+  const held = wallForStart(anchor?.surface)
+  const lock = !explicit && held && nodes[held.hostId] ? held : null
   const sameWall = lock && isSameRunWallSurface(lock, event.surfaceHit)
   const leave = lock && !sameWall && ray && !pointsAtWallFace(lock, ray)
   const wall = leave ? null : lock
@@ -225,7 +231,9 @@ export function pickRun(
   const free = (point: RunPoint) =>
     start ? section.freeEnd(start, point, source, nodes, options) : point
   const routeHeight = (p: readonly number[]) => free([p[0]!, elevation, p[2]!])[1]
-  const onRoute = (p: readonly number[]) => !explicit || Math.abs(p[1]! - routeHeight(p)) < 1e-4
+  const onRoute = (p: readonly number[]) =>
+    (!explicit || Math.abs(p[1]! - routeHeight(p)) < 1e-4) &&
+    (!start || length == null || Math.abs(Math.hypot(...less(p, start)) - length) < 1e-6)
   const project = pointer ? projection(event, levelId, input.canvas) : () => null
   const off = isSnappingOff()
   const aim = off ? storeyPointer(event, levelId, nodes, input.sample?.view === '2d') : null
@@ -274,8 +282,9 @@ export function pickRun(
   const constrained = target && ('bounds' in target || target.kind === 'ceiling')
   let point = raw
   if (explicit && forced && Math.abs(forced[1]) > 1e-6) forced = undefined
-  if (forced) point = projectRunToDirection(start, raw, forced)
-  else if (angleSnap && runDistanceSquared(start, projectRunPointToSurface(start, frame)) < 1e-6)
+  if (forced) {
+    point = projectRunToDirection(start, raw, forced)
+  } else if (angleSnap && runDistanceSquared(start, projectRunPointToSurface(start, frame)) < 1e-6)
     point = projectRunToSurfaceAngleLock(start, raw, frame)
   if (step) point = snapRunLength(start, point, step)
   if (ray && !alt && (forced || angleSnap)) {
@@ -296,6 +305,7 @@ export function pickRun(
         ? {
             pointer,
             previous: previous ?? null,
+            clearance: constrained ? 0 : section.clearance(options, false),
             project: (p) => {
               const screen = project(p, false)
               return screen ? [screen.x, screen.y] : null
@@ -303,8 +313,7 @@ export function pickRun(
           }
         : undefined,
     )
-    // A projected diagonal can beat a short floor leg by a fraction of a pixel.
-    if (picked && (forced || constrained || start[1] < 0 || picked.point[1] >= -1e-6)) {
+    if (picked) {
       guide.direction = picked.direction
       guide.mode = 'angle'
       point = picked.point

@@ -1,9 +1,7 @@
+export { RunCursor } from '../../components/tools/families/run-cursor'
 export * from './connection-compatibility'
 export * from './distribution-run-contract'
-export * from './draw-alignment'
 export * from './ports'
-// The name published plugins read it by; the arguments they pass are the same.
-export { findNearestRunBody as findNearestRunBody3D } from './ports'
 export * from './run-cursor'
 export * from './run-direction-feedback'
 export * from './run-geometry'

@@ -12,8 +12,10 @@ import {
   mayJoin,
   type NodePort,
   nodeRegistry,
+  portDistributionRole,
   useScene,
 } from '@pascal-app/core'
+import { dot, less } from '../placement-scene'
 import type { RunSurfaceTarget } from './distribution-run-contract'
 
 /** A port plus the scene node that owns it. */
@@ -36,16 +38,33 @@ export type PortFilter = {
 
 // All pointer queries share the immutable scene snapshot. Rebuild only when
 // the scene or registered providers change, including late plugin loading.
-type Candidates = { revision: number; owners: AnyNode[]; runs: AnyNode[] }
+type Candidates = {
+  revision: number
+  owners: AnyNode[]
+  runs: AnyNode[]
+  junctions: { node: AnyNode; center: readonly number[]; radius: number; system?: string }[]
+}
 const snapshots = new WeakMap<Readonly<Record<AnyNodeId, AnyNode>>, Candidates>()
 function candidates(nodes: Readonly<Record<AnyNodeId, AnyNode>>): Candidates {
   const revision = getRegistryVersion()
   const existing = snapshots.get(nodes)
   if (existing?.revision === revision) return existing
-  const result: Candidates = { revision, owners: [], runs: [] }
+  const result: Candidates = { revision, owners: [], runs: [], junctions: [] }
   for (const node of Object.values(nodes)) {
     if (!node || isGeneralElement(node)) continue
-    if (nodeRegistry.forNode(node)?.ports) result.owners.push(node)
+    const def = nodeRegistry.forNode(node)
+    if (def?.ports) result.owners.push(node)
+    if ('position' in node && portDistributionRole(node) === 'fitting') {
+      const ports = def?.ports?.(node)
+      const center = node.position
+      if (ports && ports.length >= 3 && center.length === 3)
+        result.junctions.push({
+          node,
+          center,
+          system: ports[0]?.system,
+          radius: Math.min(...ports.map((p) => Math.hypot(...less(p.position, center)))),
+        })
+    }
     if ('path' in node) result.runs.push(node)
   }
   snapshots.set(nodes, result)
@@ -55,23 +74,17 @@ function candidates(nodes: Readonly<Record<AnyNodeId, AnyNode>>): Candidates {
 export function atRunJunction(
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   parent: string | null,
-  kind: string,
+  match: string | readonly string[],
   point: readonly number[],
 ) {
-  return candidates(nodes).owners.some((node) => {
-    if (
-      node.parentId !== parent ||
-      nodeRegistry.forNode(node)?.kind !== kind ||
-      !('position' in node)
-    )
-      return false
-    const [x, y, z] = node.position
-    return (
-      z != null &&
-      Math.hypot(x - point[0]!, y - point[1]!, z - point[2]!) < 1e-4 &&
-      (nodeRegistry.forNode(node)?.ports?.(node)?.length ?? 0) >= 3
-    )
-  })
+  return candidates(nodes).junctions.some(
+    ({ node, center, radius, system }) =>
+      node.parentId === parent &&
+      (typeof match === 'string'
+        ? nodeRegistry.forNode(node)?.kind === match
+        : !system || match.includes(system)) &&
+      Math.hypot(...less(point, center)) < radius - 1e-6,
+  )
 }
 
 /**
@@ -175,22 +188,9 @@ export function findRunBodyCrossingSurface(
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = useScene.getState().nodes,
 ): RunBodyHit | null {
   const project = (p: readonly [number, number, number]): [number, number, number] => {
-    const d: [number, number, number] = [
-      p[0] - surface.frame.origin[0],
-      p[1] - surface.frame.origin[1],
-      p[2] - surface.frame.origin[2],
-    ]
-    return [
-      d[0] * surface.frame.tangent[0] +
-        d[1] * surface.frame.tangent[1] +
-        d[2] * surface.frame.tangent[2],
-      d[0] * surface.frame.bitangent[0] +
-        d[1] * surface.frame.bitangent[1] +
-        d[2] * surface.frame.bitangent[2],
-      d[0] * surface.frame.normal[0] +
-        d[1] * surface.frame.normal[1] +
-        d[2] * surface.frame.normal[2],
-    ]
+    const { origin, tangent, bitangent, normal } = surface.frame
+    const d = less(p, origin)
+    return [dot(d, tangent), dot(d, bitangent), dot(d, normal)]
   }
   const s0 = project(start),
     s1 = project(end)

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { OrthographicCamera, PerspectiveCamera, Raycaster, Vector2, Vector3 } from 'three'
+import { quantize } from '../placement-snap'
+import { runHorizontalDirectionCandidates } from './run-direction-feedback'
 import {
   createRunSurfaceFrame,
   projectRunPointToSurface,
-  projectRunToAngleLock,
   projectRunToCameraDirection,
   projectRunToDirection,
   projectRunToSurfaceAngleLock,
@@ -12,14 +13,17 @@ import {
   runDistanceSquared,
   snapRunLength,
   snapRunPointToSurface,
-  snapRunValue,
   stepNominalRunSize,
 } from './run-geometry'
 
 describe('distribution run drafting helpers', () => {
   test('grid length preserves a diagonal from an off-grid socket', () => {
     const start: RunPoint = [0.13, 0.27, 0.19]
-    const angled = projectRunToAngleLock(start, [1.4, 0.27, 1.3])
+    const angled = projectRunToSurfaceAngleLock(
+      start,
+      [1.4, 0.27, 1.3],
+      createRunSurfaceFrame(start),
+    )
     const point = snapRunLength(start, angled, 0.25)
     expect(point[0] - start[0]).toBeCloseTo(point[2] - start[2])
     expect(Math.sqrt(runDistanceSquared(start, point))).toBeCloseTo(1.75)
@@ -148,12 +152,16 @@ describe('distribution run drafting helpers', () => {
   })
 
   test('snaps values only when the step is active', () => {
-    expect(snapRunValue(1.13, 0.25)).toBe(1.25)
-    expect(snapRunValue(1.13, 0)).toBe(1.13)
+    expect(quantize(1.13, 0.25)).toBe(1.25)
+    expect(quantize(1.13, 0)).toBe(1.13)
   })
 
   test('projects a cursor onto the nearest 45 degree ray', () => {
-    const point = projectRunToAngleLock([2, 3, 4], [4, 9, 5.8])
+    const point = projectRunToSurfaceAngleLock(
+      [2, 3, 4],
+      [4, 9, 5.8],
+      createRunSurfaceFrame([2, 3, 4]),
+    )
 
     expect(point[1]).toBe(3)
     expect(point[0] - 2).toBeCloseTo(point[2] - 4)
@@ -161,7 +169,14 @@ describe('distribution run drafting helpers', () => {
 
   test('projects a connected continuation onto directions relative to its source run', () => {
     const source = [Math.SQRT1_2, 0, Math.SQRT1_2] as const
-    const projected = projectRunToAngleLock([0, 0, 0], [1, 0, -2], source)
+    const projected = projectRunToCameraDirection(
+      [0, 0, 0],
+      { origin: [1, 3, -2], direction: [0, -1, 0] },
+      [...source],
+      0.05,
+      0,
+      runHorizontalDirectionCandidates(source),
+    )!.point
 
     expect(projected[0]).toBeCloseTo(1.5)
     expect(projected[1]).toBe(0)

@@ -46,6 +46,11 @@ export type DrawingRecipeInput<S> = {
   id: (kind: string) => string
 }
 
+export function clearDrawingContinuation(kind: string) {
+  const { continuation, ...settings } = useEditor.getState().toolDefaults[kind] ?? {}
+  if (continuation) useEditor.getState().setToolDefaults(kind, settings)
+}
+
 type Message = (i18n: PascalI18n) => string
 type StrokeNext<S> = { state: S; points?: readonly Point[] }
 

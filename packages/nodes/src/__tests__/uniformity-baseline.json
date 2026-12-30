@@ -842,7 +842,7 @@
     "editor/src/lib/room-transform-session.ts": 3,
     "editor/src/lib/room-zone-routing.ts": 1,
     "editor/src/lib/rooms.ts": 2,
-    "editor/src/lib/run/run-geometry.ts": 7,
+    "editor/src/lib/run/run-geometry.ts": 4,
     "editor/src/lib/run/run-pick.ts": 2,
     "editor/src/lib/scene-clipboard.ts": 12,
     "editor/src/lib/scene.ts": 9,

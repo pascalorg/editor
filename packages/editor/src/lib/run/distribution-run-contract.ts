@@ -1,5 +1,6 @@
 import type { AnyNodeId, WallNode } from '@pascal-app/core'
 
+import { along, dot, less } from '../placement-scene'
 export type RunPoint = [number, number, number]
 
 export type RunWallSide = 'front' | 'back'
@@ -53,27 +54,16 @@ export function offsetRunPointFromSurface(
   target: RunSurfaceTarget | null,
   offset: number,
 ): RunPoint {
-  if (!target || offset === 0) return [...point]
-  return [
-    point[0] + target.frame.normal[0] * offset,
-    point[1] + target.frame.normal[1] * offset,
-    point[2] + target.frame.normal[2] * offset,
-  ]
+  return target ? along(point, target.frame.normal, offset) : [...point]
 }
 
 export function runPointToSurfaceUV(
   point: RunPoint,
   target: Extract<RunSurfaceTarget, { kind: 'wall' }>,
 ): [number, number] {
-  const dx = point[0] - target.frame.origin[0]
-  const dy = point[1] - target.frame.origin[1]
-  const dz = point[2] - target.frame.origin[2]
-  return [
-    dx * target.frame.tangent[0] + dy * target.frame.tangent[1] + dz * target.frame.tangent[2],
-    dx * target.frame.bitangent[0] +
-      dy * target.frame.bitangent[1] +
-      dz * target.frame.bitangent[2],
-  ]
+  const { origin, tangent, bitangent } = target.frame
+  const delta = less(point, origin)
+  return [dot(delta, tangent), dot(delta, bitangent)]
 }
 
 export function createRunWallAttachment(

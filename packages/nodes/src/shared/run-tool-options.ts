@@ -4,11 +4,6 @@ import { choice, number, updateToolDefaults } from './tool-options'
 
 type RunKind = 'duct-segment' | 'pipe-segment'
 
-export function clearRunContinuation(kind: RunKind): void {
-  const { continuation: _continuation, ...settings } = useEditor.getState().toolDefaults[kind] ?? {}
-  useEditor.getState().setToolDefaults(kind, settings)
-}
-
 function routing(kind: RunKind): ToolOption[] {
   return [
     choice(

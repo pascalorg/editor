@@ -198,7 +198,7 @@ export const drawPipe = runRecipe(
       ? pipeGrade([0, 0, 0], port.direction)
       : run && pipeGrade(run.path[index]!, run.path[index + 1]!)
     return {
-      system: size.system,
+      ...(size.system && { system: size.system }),
       diameter: size.diameter,
       ...(owner && 'pipeMaterial' in owner && { pipeMaterial: owner.pipeMaterial }),
       ...(grade !== null && {

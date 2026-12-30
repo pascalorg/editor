@@ -602,6 +602,7 @@ export {
 } from './lib/drawing-outline-extension'
 export { useDrawingPull } from './lib/drawing-pull'
 export {
+  clearDrawingContinuation,
   DRAWING_STROKE_EXTENSION_KEY,
   type DrawingRecipe,
   type DrawingRecipeReply,
@@ -1227,13 +1228,6 @@ export {
   type PaletteViewProps,
   usePaletteViewRegistry,
 } from './store/use-palette-view-registry'
-export {
-  type PathDraftKind,
-  type PathDraftParameter,
-  type PathDraftParameters,
-  type PathDraftPoint,
-  usePathDraftPreview,
-} from './store/use-path-draft-preview'
 export {
   default as usePlacementPreview,
   type PlacementPreviewDimension,

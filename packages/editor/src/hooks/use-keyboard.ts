@@ -301,7 +301,6 @@ export function blocksSnappingShortcut(
   target: Pick<HTMLElement, 'tagName' | 'isContentEditable' | 'hasAttribute'> | null,
 ): boolean {
   if (!target) return false
-  if (target.tagName === 'INPUT' && target.hasAttribute('data-run-length-input')) return false
   return (
     target.tagName === 'INPUT' ||
     target.tagName === 'TEXTAREA' ||
@@ -371,18 +370,6 @@ export const useKeyboard = ({
         // Any non-modifier key (or a modifier combined with Ctrl/Meta) breaks
         // the clean tap.
         ctrlTapClean = false
-      }
-
-      if (
-        shouldCancelDraftOnHistoryJump() &&
-        isHistoryShortcut(e) &&
-        e.target instanceof HTMLInputElement &&
-        e.target.hasAttribute('data-run-length-input')
-      ) {
-        if (isVersionPreviewMode || useDeleteConfirmation.getState().request) return
-        e.preventDefault()
-        runHistoryShortcut(e.shiftKey ? 'redo' : 'undo', e.timeStamp)
-        return
       }
 
       // Editable controls own their keyboard events.

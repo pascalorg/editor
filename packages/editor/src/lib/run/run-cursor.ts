@@ -1,16 +1,11 @@
+import { along, meetPlane } from '../placement-scene'
 import type { RunPoint, RunSurfaceFrame } from './distribution-run-contract'
 
 export function intersectRunPlane(
   ray: { origin: RunPoint; direction: RunPoint },
   frame: RunSurfaceFrame,
 ): RunPoint | null {
-  const denominator = ray.direction.reduce((sum, value, i) => sum + value * frame.normal[i]!, 0)
-  if (Math.abs(denominator) < 1e-5) return null
-  const distance =
-    frame.origin.reduce((sum, value, i) => sum + (value - ray.origin[i]!) * frame.normal[i]!, 0) /
-    denominator
-  if (distance < 0 || !Number.isFinite(distance)) return null
-  return ray.origin.map((value, i) => value + distance * ray.direction[i]!) as RunPoint
+  return meetPlane(ray, frame.origin, frame.normal)?.point ?? null
 }
 
 export function resolveRunCursorPlane({
@@ -27,8 +22,7 @@ export function resolveRunCursorPlane({
   clearance: number
 }): { point: RunPoint; frame: RunSurfaceFrame } {
   if (hit) {
-    const offset = (point: RunPoint): RunPoint =>
-      point.map((value, i) => value + hit.frame.normal[i]! * clearance) as RunPoint
+    const offset = (point: RunPoint): RunPoint => along(point, hit.frame.normal, clearance)
     return { point: offset(hit.point), frame: { ...hit.frame, origin: offset(hit.frame.origin) } }
   }
   if (!working) throw new Error('A cursor requires a surface or a working plane')
