@@ -1395,7 +1395,8 @@ export function applyScenePatch(changes: ScenePatch): boolean {
 }
 
 export type ApplySceneSnapshotOptions = {
-  origin: Extract<SceneCommitOrigin, 'load' | 'host'>
+  /** Use local for a user import that starts a new undo history and must still be saved. */
+  origin: SceneCommitOrigin
   /** The snapshot's plugin list was chosen, not defaulted, so hosts keep it as is. */
   explicitPluginInstallState?: boolean
 }
@@ -1406,6 +1407,9 @@ export function applySceneSnapshot(
 ): boolean {
   runSceneWriteGuards(useScene)
   const beforeState = useScene.getState()
+  if (options.origin === 'local' && beforeState.readOnly) {
+    throw new Error('Cannot replace a read-only scene')
+  }
   const before = sceneHistorySnapshotFromState(beforeState)
   const temporalState = useScene.temporal.getState()
   if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneInteraction()) {
@@ -1415,7 +1419,7 @@ export function applySceneSnapshot(
 
   pauseSceneHistory(useScene)
   try {
-    runAsRemoteSceneChange(() =>
+    const replace = () =>
       useScene.getState().setScene(snapshot.nodes, snapshot.rootNodeIds, {
         collections: snapshot.collections,
         installedPlugins: snapshot.installedPlugins,
@@ -1423,8 +1427,9 @@ export function applySceneSnapshot(
         materials: snapshot.materials,
         familyVersions: snapshot.familyVersions,
         quarantine: snapshot.quarantine,
-      }),
-    )
+      })
+    if (options.origin === 'local') replace()
+    else runAsRemoteSceneChange(replace)
     useScene.temporal.getState().clear()
   } finally {
     resumeSceneHistory(useScene)
