@@ -495,26 +495,37 @@ describe('the daylight atmosphere', () => {
     },
   )
 
-  test('rests between the suns of a running day, as mirrors draw each exposure again', async () => {
+  /** A running day from `minutes` on, seen from in front of the window. */
+  async function runningDay(minutes: number, distance: number) {
     useScene.setState({ nodes: {}, rootNodeIds: [] })
     useViewer.setState({
       renderQuality: 'ultra',
       renderContext: 'viewer',
       daylightSite: { northRotation: 0, lat: -42.88, lng: 147.33 },
-      timeOfDayMinutes: 1050,
+      timeOfDayMinutes: minutes,
+      dayNightCycle: false,
       transparentBackground: false,
       weather: 'fair',
     })
+    let camera!: PerspectiveCamera
     const day = [DayNightCycle, DaylightAtmosphere].map((part, key) => createElement(part, { key }))
     const renderer = await create(createElement(Fragment, null, day), {
-      onCreated: ({ camera }) => {
-        const pose = facing(1.2)
+      onCreated: (state) => {
+        camera = state.camera as PerspectiveCamera
+        const pose = facing(distance)
         camera.position.copy(pose.position)
         camera.quaternion.copy(pose.quaternion)
       },
     })
     daylightRooms.build(house([ROOM]))
+    expect(daylightRooms.isEnclosedAt(camera.position).inside).toBe(true)
+    await renderer.advanceFrames(150, 1 / 60)
     useViewer.getState().setDayNightCycle(true)
+    return { camera, renderer }
+  }
+
+  test('rests between the suns of a running day, as mirrors draw each exposure again', async () => {
+    const { renderer } = await runningDay(1050, 1.2)
     await renderer.advanceFrames(60, 1 / 60)
     let moved = 0
     for (let i = 0; i < 180; i++) {
@@ -522,10 +533,27 @@ describe('the daylight atmosphere', () => {
       await renderer.advanceFrames(1, 1 / 60)
       if (!dayNightClock.stepped && emitterExpInv.value !== last) moved++
     }
-    const inside = daylightRooms.isEnclosedAt(facing(1.2).position).inside
     await renderer.unmount()
-    dayNightClock.stop()
-    expect(inside).toBe(true)
     expect(moved).toBeLessThan(18)
+  })
+
+  test('eases through a doorway of a running day, on the frame of a new sun too', async () => {
+    const stepped = new Set<boolean>()
+    for (let frame = 0; frame < 12; frame++) {
+      const { camera, renderer } = await runningDay(738, 3)
+      await renderer.advanceFrames(30 + frame, 1 / 60)
+      const ev = () => -Math.log2(Number(emitterExpInv.value))
+      const inside = ev()
+      camera.position.z = -6
+      await renderer.advanceFrames(1, 1 / 60)
+      stepped.add(dayNightClock.stepped)
+      const first = ev()
+      await renderer.advanceFrames(150, 1 / 60)
+      const outside = ev()
+      await renderer.unmount()
+      expect(outside - inside).toBeLessThan(-1)
+      expect((first - inside) / (outside - inside)).toBeLessThan(0.4)
+    }
+    expect(stepped.size).toBe(2)
   })
 })
