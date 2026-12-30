@@ -1,6 +1,7 @@
 import { ACESFilmicToneMapping, type BufferGeometry, PCFShadowMap, type ToneMapping } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { disposeBackgroundPipelines, installBackgroundPipelines } from '../lib/background-pipelines'
+import { installDepthCutTest } from '../lib/cut-by-depth'
 import { installDeferredPrograms } from '../lib/deferred-programs'
 import { hasDrawableGeometry } from '../lib/drawable-geometry'
 import { installGpuPassTiming, installGpuWorkCounters } from '../lib/gpu-pass-timing'
@@ -288,6 +289,7 @@ export async function acquireEngineRenderer(
   }
 
   installEngineEmptyDrawGuard(renderer)
+  installDepthCutTest(renderer)
   installBackgroundPipelines(renderer)
   shareBatchBuilds(renderer)
   holdShaderBuilds(renderer)
