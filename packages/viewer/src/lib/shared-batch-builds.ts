@@ -526,6 +526,8 @@ function sharedCacheKey(renderObject: RenderObjectLike): unknown {
       renderObject.getCacheKey(),
       buildIdentity(material),
       material.version,
+      // Three's key only says whether there is a depth test. `cutByDepth` depends on which.
+      material.depthFunc,
       material.roughness,
       material.metalness,
       material.emissive?.getHex(),
