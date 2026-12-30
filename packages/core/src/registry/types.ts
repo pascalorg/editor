@@ -2202,6 +2202,12 @@ export type Capabilities = {
    */
   furnishes?: FurnishesCapability
   /**
+   * Non-shadow-casting architectural detail meshes of this kind (trims, hardware, glazing bars,
+   * capitals) may be pooled for distance culling on linked storeys. Undeclared kinds are always
+   * drawn.
+   */
+  cullableDetail?: true
+  /**
    * Kind cuts a hole in the ceiling surface it is attached to (e.g. recessed
    * downlights). The viewer's `CeilingSystem` calls this for each child of a
    * ceiling to collect extra holes before triangulating. See `CeilingCutCapability`.

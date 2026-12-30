@@ -10,7 +10,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Window } from 'happy-dom'
-import { act, createElement } from 'react'
+import { act, createElement, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { RoomIsolationHud } from './room-isolation-hud'
 
@@ -88,17 +88,28 @@ describe('RoomIsolationHud', () => {
     })
     useViewer.setState({ isolatedZoneId: zone.id })
 
-    let renderCount = 0
-    function TrackedHud() {
-      renderCount += 1
-      return createElement(RoomIsolationHud)
-    }
-
+    let commits = 0
     await act(async () => {
-      root.render(createElement(TrackedHud))
+      root.render(
+        createElement(
+          Profiler,
+          {
+            id: 'hud-zone',
+            onRender: () => {
+              commits += 1
+            },
+          },
+          createElement(RoomIsolationHud),
+        ),
+      )
     })
 
-    expect(renderCount).toBe(1)
+    // Trigger an equivalent scene store update: shallow-stable selector must not rerender the HUD.
+    await act(async () => {
+      useScene.setState({ nodes: { ...useScene.getState().nodes } })
+    })
+
+    expect(commits).toBe(1)
     expect(container.querySelector('[data-testid="room-isolation-hud"]')).not.toBeNull()
     expect(container.textContent).toContain('Living Room')
   })
@@ -151,10 +162,27 @@ describe('RoomIsolationHud', () => {
       })
       useViewer.setState({ isolatedZoneId: customRoom.id as ZoneNode['id'] })
 
+      let commits = 0
       await act(async () => {
-        root.render(createElement(RoomIsolationHud))
+        root.render(
+          createElement(
+            Profiler,
+            {
+              id: 'hud-plugin',
+              onRender: () => {
+                commits += 1
+              },
+            },
+            createElement(RoomIsolationHud),
+          ),
+        )
       })
 
+      await act(async () => {
+        useScene.setState({ nodes: { ...useScene.getState().nodes } })
+      })
+
+      expect(commits).toBe(1)
       expect(container.querySelector('[data-testid="room-isolation-hud"]')).not.toBeNull()
       expect(container.textContent).toContain('Atelier')
     } finally {
