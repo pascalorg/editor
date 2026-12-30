@@ -114,7 +114,13 @@ const CabinetAnimationSystem = ({ sceneApi }: { sceneApi: SceneApi }) => {
       changedFootprints.push(removed.footprint)
     }
     if (changedFootprints.length > 0) {
-      bumpCabinetRunsNear(sceneApi, changedFootprints, changedIds, refreshed)
+      const targets = bumpCabinetRunsNear(sceneApi, changedFootprints, changedIds, refreshed)
+      // Our own bump must not count as a refresh by the next edit.
+      for (const id of targets) {
+        const saved = signatures.get(id)
+        const run = sceneApi.get(id)
+        if (saved && run) saved.revision = cabinetAdjacencyRevision(run.metadata)
+      }
     }
     // Throttle the heavy JS flame-tube vertex rebuild to ~30fps; the cheap
     // ring/core/halo pulses stay at the render frame rate.

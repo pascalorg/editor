@@ -6,6 +6,7 @@ import type {
   GeometryContext,
 } from '@pascal-app/core'
 import {
+  areSemanticValuesEqual,
   changedNodeKeys,
   composeCabinetDuplicatePose,
   floorplanGeometryMetadata,
@@ -104,7 +105,7 @@ export function cabinetPreviewParts(scene: Scene) {
 }
 
 // Keep only the last drawing on this version of the scene.
-const outlines = new WeakMap<Scene, Map<string, FloorplanGeometry>>()
+const outlines = new WeakMap<Scene, { style: object; shapes: Map<string, FloorplanGeometry> }>()
 
 export function buildCabinetFloorplan(
   node: CabinetNode,
@@ -114,7 +115,9 @@ export function buildCabinetFloorplan(
   const base = scene && recordBase(scene)
   if (!scene || !base || !ctx.extensions?.['pascal:editor/drawing-outline'])
     return runOutline(node, ctx)
-  const previous = outlines.get(base)
+  const style = { viewState: ctx.viewState, extensions: ctx.extensions }
+  const cached = outlines.get(base)
+  const previous = cached && areSemanticValuesEqual(cached.style, style) ? cached.shapes : undefined
   const next = new Map<string, FloorplanGeometry>()
   const children: FloorplanGeometry[] = []
   // The base outline is opaque. Draw it below the module symbols and wall units.
@@ -124,7 +127,7 @@ export function buildCabinetFloorplan(
       Number('runTier' in b.node) - Number('runTier' in a.node),
   )
   for (const { node, ctx: local, picture } of parts) {
-    const context = { ...local, viewState: ctx.viewState, extensions: ctx.extensions }
+    const context = { ...local, ...style }
     const shape =
       previous?.get(picture) ??
       ('runTier' in node ? runOutline(node, context) : buildCabinetModuleFloorplan(node, context))
@@ -134,7 +137,7 @@ export function buildCabinetFloorplan(
       children.push(shape)
     }
   }
-  outlines.set(base, next)
+  outlines.set(base, { style, shapes: next })
   return { kind: 'group', children }
 }
 

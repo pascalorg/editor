@@ -572,6 +572,47 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     }
   })
 
+  for (const action of ['move', 'undo', 'delete', 'move both neighbors'])
+    test(`the worktop refreshes again on the very next frame: ${action}`, async () => {
+      const run = (x: number) =>
+        CabinetNode.parse({ parentId: LEVEL_ID, position: [x, 0, 0.4], width: 1 })
+      const a = run(1.5)
+      const b = run(2.5)
+      const left = run(0.5)
+      const row = action === 'move both neighbors' ? [left, a, b] : [a, b]
+      makeBaseScene(row)
+      const renderer = await mount(<CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />)
+      const registered = sceneRegistry.byType.cabinet!
+      for (const node of row) registered.add(node.id)
+      const revision = () => useScene.getState().nodes[a.id]!.metadata.cabinetAdjacencyRevision
+      const frame = () => settle(renderer, 1)
+      try {
+        await frame()
+        useScene.getState().updateNode(b.id, { position: [action === 'undo' ? 5 : 2.51, 0, 0.4] })
+        await frame()
+        expect(revision()).toBe(1)
+        const dirty = useScene.getState().dirtyNodes
+        dirty.clear()
+        if (action === 'undo') useScene.temporal.getState().undo()
+        else if (action === 'delete') useScene.getState().deleteNode(b.id)
+        else {
+          useScene.getState().updateNode(b.id, { position: [5, 0, 0.4] })
+          if (action === 'move both neighbors')
+            useScene.getState().updateNode(left.id, { position: [-3, 0, 0.4] })
+        }
+        await frame()
+        expect(revision()).toBe(2)
+        expect(useScene.getState().dirtyNodes.has(a.id)).toBe(true)
+        useScene.getState().dirtyNodes.clear()
+        await frame()
+        expect(revision()).toBe(2)
+        expect(useScene.getState().dirtyNodes.has(a.id)).toBe(false)
+      } finally {
+        for (const node of row) registered.delete(node.id)
+        await renderer.unmount()
+      }
+    })
+
   test('a straight and corner beside a counter publish one edit each, including on undo', async () => {
     const { run, extra } = makeStraightRunOnBackWall({ constrained: false })
     makeBaseScene(extra)
@@ -648,6 +689,7 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       expect(useScene.temporal.getState().pastStates).toHaveLength(1)
       expect(writes).toHaveLength(1)
       expect(writes[0]).toContain(other.id)
+      expect(saved[other.id]!.metadata.cabinetAdjacencyRevision).toBe(1)
       expect(useScene.getState().nodes[other.id]).toEqual(saved[other.id])
       await act(async () => useScene.temporal.getState().undo())
       await settle(renderer)

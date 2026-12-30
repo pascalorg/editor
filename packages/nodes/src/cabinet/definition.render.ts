@@ -269,7 +269,7 @@ export function bumpCabinetRunsNear(
       if (distance <= siblingFootprint.reach + footprint.reach) targets.add(childId)
     }
   }
-  if (targets.size === 0) return
+  if (targets.size === 0) return targets
   // A mover's own trim also depends on its offset to those neighbors, and
   // `position` is not in its geometryKey — re-key it alongside them. Movers
   // with no neighbors in range never reach here, keeping lone-cabinet moves
@@ -297,6 +297,7 @@ export function bumpCabinetRunsNear(
   } finally {
     sceneApi.resumeHistory()
   }
+  return targets
 }
 
 /** Inputs of a run that can change a NEIGHBOR's countertop join. */

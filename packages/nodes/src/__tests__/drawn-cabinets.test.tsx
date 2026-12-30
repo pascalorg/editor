@@ -1720,6 +1720,34 @@ for (const layout of ['2d', '3d'] as const) {
     expect(preview().reason).toBe('No space in this run')
   })
 
+  for (const input of ['click', 'Enter'])
+    test(`${input} shows a newly unblocked blank end before saving in ${layout}`, async () => {
+      const side = wall([3.1, 0], [3.1, 2])
+      const v = await open(layout, [back, side])
+      await line(v)
+      expect(ghost()).toBeNull()
+      await change(side, null)
+      const accept = () => (input === 'click' ? v.press(end) : v.key('Enter'))
+      expect(ghost()).toBeNull()
+      await accept()
+      expect(parts()).toHaveLength(5)
+      expect(ghost()?.width).toBeCloseTo(0.5)
+      await accept()
+      expect(parts()).toHaveLength(6)
+      if (input === 'Enter') expect(ghost()).toBeNull()
+    })
+
+  test(`Enter ends a run with no room at the blank end in ${layout}`, async () => {
+    const v = await open(layout, [back, wall([3.1, 0], [3.1, 2])])
+    await line(v)
+    expect(ghost()).toBeNull()
+    await v.key('Enter')
+    await v.move(free)
+    expect(ghost()?.children).toHaveLength(1)
+    expect(parts()).toHaveLength(5)
+    expect(steps()).toBe(1)
+  })
+
   test(`plain finger taps propose and build each leg at its own point in ${layout}`, async () => {
     const v = await open(layout, [back])
     const input = layout === '2d' ? v.plan! : v.canvas!

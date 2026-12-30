@@ -253,8 +253,8 @@ function CabinetPlacementTool() {
       })
     let placing = makePlacement()
     const press = onePress()
-    const hide = () => {
-      painted.current = null
+    const hide = (blank: CabinetProposal | null = null) => {
+      painted.current = blank
       setShown(null)
       preview().clear()
       useAlignmentGuides.getState().clear()
@@ -379,7 +379,7 @@ function CabinetPlacementTool() {
       const was = current
       current = next
       if (valid && !edit) {
-        hide()
+        hide(next)
         return picture
       }
       const center = cabinetSpanCenter(next, stretch)
@@ -548,6 +548,7 @@ function CabinetPlacementTool() {
       if (!current || !sampleAt) return
       const next = current
       if (before && before !== next && !same(pictureKey(before), pictureKey(next))) return
+      if (finish && next.valid && !next.edit) return clear()
       if (!next.valid || !next.edit || !gesture?.active) return
       const at = sampleAt
       if (!start && continuous()) {
