@@ -1,4 +1,5 @@
-import { type Object3D, Sphere, Vector3 } from 'three'
+import { type Object3D, type RenderTarget, Sphere, Vector3 } from 'three'
+import type { Renderer } from 'three/webgpu'
 import { requestViewerFrame } from './frame-demand'
 
 type Loose = { [key: string]: any }
@@ -70,6 +71,32 @@ const leftOut = new WeakMap<object, number>()
 
 /** Whether a held view still lacks a draw of `object`: a recording made now would lack it too. */
 export const isLeftOut = (object: object) => held.size > 0 && leftOut.has(object)
+
+/** The renderers that draw an effect now, and whether it has all of its pipelines so far. */
+const effects = new WeakMap<object, { whole: boolean }>()
+
+/**
+ * Runs `render`, an effect of several passes that ends in `output`, without waiting for a pipeline:
+ * one it lacks compiles on the side, and a frame is asked for once it is there. `output` is black
+ * until every pass is made. One that is missing leaves its clear colour, which the next would read.
+ */
+export function drawEffectWhenCompiled(
+  renderer: Pick<Renderer, 'clearColor' | 'setClearColor' | 'setRenderTarget'>,
+  output: RenderTarget,
+  render: () => void,
+): void {
+  const effect = { whole: true }
+  effects.set(renderer, effect)
+  try {
+    render()
+  } finally {
+    effects.delete(renderer)
+  }
+  if (effect.whole) return
+  renderer.setClearColor(0x00_00_00, 1)
+  renderer.setRenderTarget(output)
+  renderer.clearColor()
+}
 
 /** Lets `renderer` leave draws out. Call it after it initialised. */
 export function installDeferredPrograms(renderer: unknown, now = () => performance.now()): void {
@@ -158,9 +185,11 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   }
 
   pipelines.updateForRender = function (renderObject: Loose) {
-    if (renderObject !== current) return updateForRender.call(this, renderObject)
+    const effect = effects.get(r)
+    if (renderObject !== current && !effect) return updateForRender.call(this, renderObject)
     const started: Promise<unknown>[] = []
     this.getForRender(renderObject, started)
+    if (effect && !this.isReady(renderObject)) effect.whole = false
     if (!started.length) return
     const count = (change: number) => compiling.set(r, compilingPrograms(r) + change)
     count(started.length)
