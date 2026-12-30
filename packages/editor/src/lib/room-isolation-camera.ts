@@ -1,4 +1,5 @@
 import { type AnyNode, sceneRegistry, type ZoneNode } from '@pascal-app/core'
+import { resolveIsolatedRoom } from '@pascal-app/core/agent-operations'
 import { Box3, type Camera, type OrthographicCamera, type PerspectiveCamera, Vector3 } from 'three'
 
 /**
@@ -69,19 +70,17 @@ export function roomIsolationWorldBounds(
   zoneId: string,
   nodes: Readonly<Record<string, AnyNode>>,
 ): Box3 | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || zone.polygon.length < 3) return null
-  const level = zone.parentId ? nodes[zone.parentId] : undefined
-  if (level?.type !== 'level') return null
+  const room = resolveIsolatedRoom(nodes, zoneId)
+  if (!room) return null
 
-  const frameObj = sceneRegistry.nodes.get(level.id) ?? sceneRegistry.nodes.get(zone.id)
+  const frameObj = sceneRegistry.nodes.get(room.levelId) ?? sceneRegistry.nodes.get(room.id)
   if (!frameObj) return null
 
   frameObj.updateWorldMatrix(true, false)
-  const height = Math.max(0.5, level.height ?? 2.5)
+  const height = Math.max(0.5, room.levelHeight)
   const box = new Box3()
   const pt = new Vector3()
-  for (const [x, z] of zone.polygon) {
+  for (const [x, z] of room.polygon) {
     pt.set(x, 0, z).applyMatrix4(frameObj.matrixWorld)
     box.expandByPoint(pt)
     pt.set(x, height, z).applyMatrix4(frameObj.matrixWorld)

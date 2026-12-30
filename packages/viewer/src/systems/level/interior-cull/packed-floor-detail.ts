@@ -1,10 +1,4 @@
-import {
-  type AnyNode,
-  enclosureOf,
-  furnishingOf,
-  getRegistryVersion,
-  sceneRegistry,
-} from '@pascal-app/core'
+import { type AnyNode, furnishingOf, getRegistryVersion, sceneRegistry } from '@pascal-app/core'
 import * as THREE from 'three'
 import { enclosedFloorRoom } from './enclosing-rooms'
 import { declaredMaxExtent, isBelowSlabFurnishing, isStaticFurnishing } from './furnishings'
@@ -154,7 +148,8 @@ export function packedFloorDetail(
     floorOnly ||= declaredMaxExtent(node) > 3.5
     radius = Math.max(radius, Math.hypot(...furnishingOf(node)!.size!) / 2)
   }
-  const plates = getLevelCullMetadata(nodes).floorPlates.get(levelId)
+  const meta = getLevelCullMetadata(nodes)
+  const plates = meta.floorPlates.get(levelId)
   const bounds = box.clone()
   // Level-local matrices are baked by the store. The page itself must be
   // an identity child of the level, checked before the cache lookup.
@@ -175,12 +170,8 @@ export function packedFloorDetail(
   // Without a live slice count, a room tag contradicted by the measured
   // occupants cannot establish full membership for the new slab-only path.
   if (belowOnly && !('instanceCount' in mesh) && mesh.userData.roomId) {
-    const tagged = nodes[mesh.userData.roomId]
-    const room = tagged && enclosureOf(tagged, nodes)
-    if (
-      room?.part === 'room' &&
-      !coversRectangle(room as LevelRoom, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z)
-    )
+    const room = meta.rooms.get(levelId)?.find((candidate) => candidate.id === mesh.userData.roomId)
+    if (room && !coversRectangle(room, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z))
       return
   }
   // A slab proof must never grant the small-prop distance heuristic.

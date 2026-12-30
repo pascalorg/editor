@@ -1,7 +1,7 @@
 'use client'
 
 import { type AnyNode, sceneRegistry, useScene } from '@pascal-app/core'
-import { isolatedZoneHiddenIds } from '@pascal-app/core/agent-operations'
+import { isolatedZoneHiddenIds, resolveIsolatedRoom } from '@pascal-app/core/agent-operations'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type { Object3D } from 'three'
@@ -101,9 +101,8 @@ export function createRoomIsolationController(
       return hadHidden
     }
 
-    const zone = nodes[isolatedZoneId]
-    const level = zone?.type === 'zone' && zone.parentId ? nodes[zone.parentId] : undefined
-    if (zone?.type !== 'zone' || level?.type !== 'level' || zone.polygon.length < 3) {
+    const room = resolveIsolatedRoom(nodes, isolatedZoneId)
+    if (!room) {
       restoreAll()
       if (useViewer.getState().isolatedZoneId === isolatedZoneId) {
         useViewer.getState().setIsolatedZone(null)
@@ -115,7 +114,7 @@ export function createRoomIsolationController(
     if (semanticChanged) {
       cachedZoneId = isolatedZoneId
       cachedNodesRef = nodes
-      const hiddenIds = computeHiddenIds(nodes, level.id, isolatedZoneId)
+      const hiddenIds = computeHiddenIds(nodes, room.levelId, isolatedZoneId)
       cachedExpandedHiddenIds = expandHiddenHostIds(new Set(hiddenIds), nodes)
       cachedHiddenLevelIds = new Set<string>()
       for (const id of cachedExpandedHiddenIds) {
@@ -123,7 +122,7 @@ export function createRoomIsolationController(
       }
     }
 
-    const levelObj = sceneRegistry.nodes.get(level.id)
+    const levelObj = sceneRegistry.nodes.get(room.levelId)
     const registryRev = sceneRegistry.revision
     const layoutRev = getLayoutRevision()
     const levelChildCount = levelObj ? levelObj.children.length : -1

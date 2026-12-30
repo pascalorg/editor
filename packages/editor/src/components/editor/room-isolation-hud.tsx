@@ -1,6 +1,7 @@
 'use client'
 
 import { usePascalI18n, useScene } from '@pascal-app/core'
+import { resolveIsolatedRoom } from '@pascal-app/core/agent-operations'
 import { useViewer } from '@pascal-app/viewer'
 import { displayRoomName } from '@pascal-app/viewer/ui'
 import { X } from 'lucide-react'
@@ -8,15 +9,12 @@ import { X } from 'lucide-react'
 export function RoomIsolationHud() {
   const i18n = usePascalI18n()
   const isolatedZoneId = useViewer((s) => s.isolatedZoneId)
-  const zone = useScene((s) => {
-    const node = isolatedZoneId ? s.nodes[isolatedZoneId] : undefined
-    return node?.type === 'zone' ? node : null
-  })
+  const room = useScene((s) => resolveIsolatedRoom(s.nodes, isolatedZoneId))
 
-  if (!zone) return null
+  if (!room) return null
 
   const roomName =
-    displayRoomName(zone.name?.trim() ?? '', i18n) ||
+    displayRoomName(room.name?.trim() ?? '', i18n) ||
     i18n._({ id: 'editor.roomIsolation.unnamed', message: 'Room' })
 
   return (
@@ -32,7 +30,7 @@ export function RoomIsolationHud() {
         <span
           aria-hidden="true"
           className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-          style={{ backgroundColor: zone.color || '#3b82f6' }}
+          style={{ backgroundColor: room.color || '#3b82f6' }}
         />
         <span className="text-[11px] text-muted-foreground">
           {i18n._({ id: 'editor.roomIsolation.isolated', message: 'Isolated' })}

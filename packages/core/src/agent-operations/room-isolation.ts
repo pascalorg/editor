@@ -1,6 +1,7 @@
 import { distanceToSegment } from '../lib/room-topology-index'
 import type { Frame } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
+import { enclosureOf } from '../registry/enclosure'
 import { levelOf } from '../runtime/dependencies'
 import { levelById, roomById } from '../runtime/node-queries'
 import type { AnyNode, WallNode, ZoneNode } from '../schema'
@@ -296,14 +297,71 @@ function openingsByWall(nodes: Nodes): Map<string, Opening[]> {
   return found
 }
 
+export type IsolatedRoomInfo = {
+  id: string
+  levelId: string
+  levelHeight: number
+  polygon: Pt[]
+  holes: Pt[][]
+  walls?: readonly string[]
+  name?: string
+  color?: string
+}
+
+/**
+ * Resolves a node as an isolatable room: first through its registered `encloses` contribution
+ * (`part === 'room'`), falling back to built-in `zone` when built-in definitions aren't loaded.
+ */
+export function resolveIsolatedRoom(
+  nodes: Nodes,
+  roomId: string | null | undefined,
+): IsolatedRoomInfo | null {
+  if (!roomId) return null
+  const node = nodes[roomId]
+  if (!node) return null
+  const enc = enclosureOf(node, nodes)
+  if (enc) {
+    if (enc.part !== 'room' || enc.polygon.length < 3) return null
+    const levelId = levelOf(nodes, node.id)
+    const level = levelById(nodes, levelId)
+    if (!levelId || !level) return null
+    const rec = node as { name?: string; color?: string; boundaryWallIds?: readonly string[] }
+    return {
+      id: node.id,
+      levelId,
+      levelHeight: level.height ?? 2.5,
+      polygon: enc.polygon as Pt[],
+      holes: enc.holes as Pt[][],
+      walls: enc.walls ?? rec.boundaryWallIds,
+      name: rec.name,
+      color: rec.color,
+    }
+  }
+  const zone = roomById(nodes, roomId)
+  if (!zone || zone.polygon.length < 3) return null
+  const levelId = zone.parentId
+  const level = levelById(nodes, levelId)
+  if (!levelId || !level) return null
+  return {
+    id: zone.id,
+    levelId,
+    levelHeight: level.height ?? 2.5,
+    polygon: zone.polygon as Pt[],
+    holes: (zone.holes ?? []) as Pt[][],
+    walls: zone.boundaryWallIds,
+    name: zone.name,
+    color: zone.color,
+  }
+}
+
 function wallTouchesZone(
   wall: WallNode,
   openings: readonly Opening[],
-  zone: ZoneNode,
+  zone: Pick<IsolatedRoomInfo, 'polygon' | 'holes' | 'walls'>,
   margin: number,
 ): boolean {
-  if (zone.boundaryWallIds?.includes(wall.id)) return true
-  const { polygon, holes } = outlineOf(zone)
+  if (zone.walls?.includes(wall.id)) return true
+  const { polygon, holes } = zone
   const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
   if (length <= 1e-4) return pointInOrNearZone(wallPoint(wall, 0), polygon, holes, margin)
 
@@ -375,9 +433,9 @@ export function isolatedZoneHiddenIds(
   { keepCovers = false }: { keepCovers?: boolean } = {},
 ): string[] {
   const level = levelById(nodes, levelId)
-  const zone = roomById(nodes, zoneId)
-  if (!level || !zone || zone.parentId !== levelId || zone.polygon.length < 3) return []
-  const { polygon, holes } = outlineOf(zone)
+  const room = resolveIsolatedRoom(nodes, zoneId)
+  if (!level || !room || room.levelId !== levelId) return []
+  const { polygon, holes } = room
   const margin = ROOM_ISOLATION_MARGIN_M
   const plan: Plan = { nodes, frames: new Map() }
   const openings = openingsByWall(nodes)
@@ -410,7 +468,7 @@ export function isolatedZoneHiddenIds(
       if (!keepCovers) hidden.add(node.id)
       return true
     }
-    if (node.type === 'zone') {
+    if (node.id === zoneId || resolveIsolatedRoom(nodes, node.id)) {
       keepIf(node, node.id === zoneId)
       return true
     }
@@ -423,7 +481,7 @@ export function isolatedZoneHiddenIds(
       return true
     }
     if (isNativeWall(node)) {
-      keepIf(node, wallTouchesZone(node, openings.get(node.id) ?? [], zone, margin))
+      keepIf(node, wallTouchesZone(node, openings.get(node.id) ?? [], room, margin))
       return true
     }
     if (isNativeStair(node)) {
@@ -483,25 +541,23 @@ export function resolveContainingZoneId(
 ): ZoneNode['id'] | null {
   const node = nodes[nodeId]
   if (!node) return null
-  if (node.type === 'zone') return node.polygon.length >= 3 ? node.id : null
+  if (resolveIsolatedRoom(nodes, node.id)) return node.id as ZoneNode['id']
   const opening = hasNativeTrait(node, 'wallCut') ? node : null
   const wall = isNativeWall(node) ? node : opening && wallOfOpening(nodes, opening)
   const levelId = levelOf(nodes, node.id) ?? (wall && levelOf(nodes, wall.id))
   if (!levelId) return null
-  const zones = queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId }).filter(
-    (candidate) => candidate.polygon.length >= 3,
-  )
+  const rooms = queryNodes(nodes, { parentId: levelId })
+    .map((candidate) => resolveIsolatedRoom(nodes, candidate.id))
+    .filter((room): room is IsolatedRoomInfo => room !== null)
   const margin = ROOM_ISOLATION_MARGIN_M
 
-  const smallest = (candidates: ZoneNode[]): ZoneNode['id'] | null =>
-    (
+  const smallest = (candidates: IsolatedRoomInfo[]): ZoneNode['id'] | null =>
+    ((
       candidates.find((candidate) => candidate.id === preferredZoneId) ??
       [...candidates].sort(
-        (a, b) =>
-          polygonArea(a.polygon as Pt[]) - polygonArea(b.polygon as Pt[]) ||
-          a.id.localeCompare(b.id),
+        (a, b) => polygonArea(a.polygon) - polygonArea(b.polygon) || a.id.localeCompare(b.id),
       )[0]
-    )?.id ?? null
+    )?.id as ZoneNode['id'] | undefined) ?? null
 
   if (wall) {
     const [dx, dz] = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]]
@@ -517,10 +573,10 @@ export function resolveContainingZoneId(
     )
     const openings = opening ? [] : (openingsByWall(nodes).get(wall.id) ?? [])
     return smallest(
-      zones.filter((zone) => {
-        const { polygon, holes } = outlineOf(zone)
+      rooms.filter((room) => {
+        const { polygon, holes } = room
         if (sides.some((point) => pointStrictlyInZone(point, polygon, holes))) return true
-        if (!opening) return wallTouchesZone(wall, openings, zone, margin)
+        if (!opening) return wallTouchesZone(wall, openings, room, margin)
         return span
           ? spanNearZone(span, polygon, holes, margin)
           : pointInOrNearZone(center, polygon, holes, margin)
@@ -542,21 +598,22 @@ export function resolveContainingZoneId(
       outline.reduce((sum, [, z]) => sum + z, 0) / outline.length,
     ])
 
-  const containing = zones.filter((zone) => {
-    const { polygon, holes } = outlineOf(zone)
-    return probes.some((point) => pointStrictlyInZone(point, polygon, holes))
-  })
+  const containing = rooms.filter((room) =>
+    probes.some((point) => pointStrictlyInZone(point, room.polygon, room.holes)),
+  )
   if (containing.length > 0) return smallest(containing)
 
   // A piece hung on a wall's face may stand just outside its room's outline.
-  const nearby = zones
-    .map((zone) => ({
-      zone,
-      distance: Math.min(
-        ...probes.map((point) => distanceToRingEdges(point, zone.polygon as Pt[])),
-      ),
+  const nearby = rooms
+    .map((room) => ({
+      room,
+      distance: Math.min(...probes.map((point) => distanceToRingEdges(point, room.polygon))),
     }))
     .filter((entry) => entry.distance <= margin)
-    .sort((a, b) => a.distance - b.distance || a.zone.id.localeCompare(b.zone.id))
-  return (nearby.find((entry) => entry.zone.id === preferredZoneId) ?? nearby[0])?.zone.id ?? null
+    .sort((a, b) => a.distance - b.distance || a.room.id.localeCompare(b.room.id))
+  return (
+    ((nearby.find((entry) => entry.room.id === preferredZoneId) ?? nearby[0])?.room.id as
+      | ZoneNode['id']
+      | undefined) ?? null
+  )
 }
