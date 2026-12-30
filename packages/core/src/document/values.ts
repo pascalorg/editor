@@ -67,6 +67,18 @@ export function freeze<T>(value: T): T {
   }
   return value
 }
+/** A fresh copy leaves out fields without a value, as saving it does.
+ * In a write (`top`) such a field stays, since it removes that field. */
+function settle<T>(value: T, top = false): T {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value
+  if (ArrayBuffer.isView(value) || value instanceof Int16Array) return value
+  const fields = value as Record<string, unknown>
+  if (!top && !Array.isArray(value))
+    for (const key of Object.keys(value)) if (fields[key] === undefined) delete fields[key]
+  Object.freeze(value)
+  for (const child of Object.values(value)) settle(child)
+  return value
+}
 /** Point tuples are common independent writes. Own them without serializing
  * the enclosing patch. General graphs keep structured clone semantics. */
 export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
@@ -76,7 +88,7 @@ export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
     const points: Record<string, unknown> = {}
     for (const key of keys) {
       const point = record[key]
-      if (key === '__proto__') return own(value) as Record<string, unknown>
+      if (key === '__proto__') return own(value, true) as Record<string, unknown>
       if (
         point == null ||
         typeof point === 'number' ||
@@ -93,16 +105,16 @@ export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
         typeof point[1] !== 'number' ||
         Object.keys(point).length !== 2
       )
-        return own(value) as Record<string, unknown>
+        return own(value, true) as Record<string, unknown>
       points[key] = Object.freeze([point[0], point[1]])
     }
     return points
   }
-  return own(value) as Record<string, unknown>
+  return own(value, true) as Record<string, unknown>
 }
-export function own<T>(value: T): T {
+export function own<T>(value: T, top = false): T {
   try {
-    return freeze(structuredClone(value))
+    return settle(structuredClone(value), top)
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error
     const seen = new WeakMap<object, unknown>()
@@ -117,7 +129,7 @@ export function own<T>(value: T): T {
         (result as Record<string, unknown>)[key] = copy(child)
       return result
     }
-    return freeze(copy(value) as T)
+    return settle(copy(value) as T, top)
   }
 }
 export function childrenOf(node: AnyNode | undefined): readonly AnyNodeId[] {
