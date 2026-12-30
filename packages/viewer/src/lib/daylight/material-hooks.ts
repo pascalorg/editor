@@ -68,6 +68,7 @@ import {
   Renderer,
   MeshStandardNodeMaterial as StandardNodeMaterial,
 } from 'three/webgpu'
+import { cutByDepth } from '../cut-by-depth'
 import { isHighlight } from '../editor-highlight'
 import { SCENE_LAYER } from '../layers'
 import { prepareSamplerPacks, tier4Slots } from '../material-sampler-pack'
@@ -952,7 +953,7 @@ export function installDaylightMaterialHooks(): void {
 
   const setupDiffuseColor = proto.setupDiffuseColor
   proto.setupDiffuseColor = function (builder) {
-    setupDiffuseColor.call(this, builder)
+    cutByDepth(this, builder, () => setupDiffuseColor.call(this, builder))
     if (!hooked(this, builder)) return
     const rgb = diffuseColor.rgb
     // The range is for paint. A metal's colour is its F0, up to 0.98, and it keeps all of it.
