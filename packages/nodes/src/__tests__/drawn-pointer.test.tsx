@@ -774,17 +774,33 @@ const emit = (name: 'grid:move' | 'grid:click', event: object) =>
     paintFrame()
   })
 
-test('a wall sliding behind the end of a leg leaves the leg shown and taken', async () => {
+test('a leg that went from view when its end wall slid is shown again before it is taken', async () => {
   const v = await open('pipe-segment', '3d', [near])
   await v.click([0, 4])
   const end = faceHit(v, 0, 1.2, 0.1)
   await emit('grid:move', end)
-  const shown = preview()?.nodes[0]
-  expect(shown).toMatchObject({ type: 'pipe-segment' })
+  useFloorplanMode.getState().dismissNotice()
   await changeWall({ start: [-2.5, 0], end: [3.5, 0] })
-  expect(preview()?.nodes[0]).toMatchObject({ path: (shown as { path: number[][] }).path })
+  expect(preview()).toBeNull()
   await emit('grid:click', end)
-  expect(placed('pipe-segment')).toMatchObject([{ path: (shown as { path: number[][] }).path }])
+  expect(placed('pipe-segment')).toHaveLength(0)
+  expect(notice()).toContain('Someone else')
+  const { path } = preview()!.nodes[0] as { path: number[][] }
+  await emit('grid:click', end)
+  expect(placed('pipe-segment')).toMatchObject([{ path }])
+})
+
+test('a leg held back by an own change blames nobody', async () => {
+  const v = await open('pipe-segment', '3d', [near])
+  await v.click([0, 4])
+  const end = faceHit(v, 0, 1.2, 0.1)
+  await emit('grid:move', end)
+  useFloorplanMode.getState().dismissNotice()
+  await act(async () => useScene.getState().deleteNode(near.id))
+  const { surfaceHit: _, ...floor } = end
+  await emit('grid:click', floor)
+  expect(placed('pipe-segment')).toHaveLength(0)
+  expect(notice()).toBeUndefined()
 })
 
 test('a leg whose end wall is deleted goes, and the click says so before it takes the floor', async () => {

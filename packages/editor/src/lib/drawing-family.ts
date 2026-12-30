@@ -17,6 +17,7 @@ import {
   placementEditPreview,
   placementEditSelection,
   pointInPolygon2D,
+  remoteSceneChanges,
   surfacesOf,
   TUNING,
   useScene,
@@ -611,7 +612,9 @@ export function createDrawingFamilyController(
     ray: event && worldRayOf(event, useScene.getState().nodes),
   })
   type Aim = ReturnType<typeof pointed>
-  let pointer: (Aim & { nodes: typeof snapshot; shown: ReturnType<typeof ask> }) | undefined
+  let pointer:
+    | (Aim & { nodes: typeof snapshot; changes: number; shown: ReturnType<typeof ask> })
+    | undefined
   const hostMoved = (id?: string | null, from = pointer?.nodes) => {
     const nodes = useScene.getState().nodes
     if (!id || !from || from === nodes) return false
@@ -621,9 +624,6 @@ export function createDrawingFamilyController(
       s[id] && surfacesOf(s[id], (key) => s[key]).map((face) => [face.frame(0, 0), face.boundary()])
     return !same(shape(from), shape(nodes))
   }
-  /** What a shown leg stands on. A surface it only ends in front of does not carry it. */
-  const carrier = ({ sample, reply }: ReturnType<typeof ask>) =>
-    sample?.surface?.hostId ?? reply.preview?.().node?.parentId
   let resting: Aim | undefined
   const showLeg = (next: DrawingInput) => {
     if (resting && !samePointer(resting, pointed(next))) resting = undefined
@@ -704,7 +704,13 @@ export function createDrawingFamilyController(
     const gesture = begin()
     const previous = cursor
     gesture.preview(next)
-    if (leg && shown) pointer = { ...pointed(next), nodes: useScene.getState().nodes, shown }
+    if (leg && shown)
+      pointer = {
+        ...pointed(next),
+        nodes: useScene.getState().nodes,
+        changes: remoteSceneChanges(),
+        shown,
+      }
     if (
       heard &&
       !picks &&
@@ -746,9 +752,8 @@ export function createDrawingFamilyController(
     if (leg && !input?.event)
       return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
     if (!input) return
-    const host = input.sample?.host?.id
-    const gone = host && !useScene.getState().nodes[host]
-    if (!gone && !hostMoved(shown && carrier(shown))) return running?.preview(input)
+    const target = shown?.reply.preview?.().node?.parentId
+    if (!hostMoved(input.sample?.host?.id ?? target)) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }
@@ -767,13 +772,14 @@ export function createDrawingFamilyController(
       const removed =
         proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
       const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
-      const { sample } = pointer.shown
-      const moved = hostMoved(carrier(pointer.shown))
+      const { sample, reply } = pointer.shown
+      const moved = hostMoved(sample?.surface?.hostId ?? reply.preview?.().node?.parentId)
       const tolerance =
         !draft.next && sample?.surface?.hostId && !sample.connection ? SAME + 1e-9 : undefined
-      const matches = !moved && same(proposal(pointer.shown), proposal(live), tolerance)
+      // What went from view is shown again before it is placed.
+      const matches = preview && !moved && same(proposal(pointer.shown), proposal(live), tolerance)
       if (!matches || gone(pointer.nodes) !== gone(nodes)) {
-        sayChanged()
+        if (pointer.changes !== remoteSceneChanges()) sayChanged()
         if (moved) preview = null
         move(next)
         return []
