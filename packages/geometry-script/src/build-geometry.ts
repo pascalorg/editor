@@ -38,7 +38,7 @@ export function expandInstances(root: THREE.Object3D) {
     const materials = tint
       ? authored.map((m) => Object.assign(m.clone(), { vertexColors: true }))
       : authored
-    const material = materials.length === 1 ? materials[0]! : materials
+    const material = Array.isArray(source.material) ? materials : materials[0]!
     for (let i = 0; i < source.count; i++) {
       let geometry = source.geometry
       if (tint) {
@@ -107,10 +107,60 @@ function drawableMaterialGroups(
   return valid
 }
 
+function coversBufferExactly(
+  groups: readonly { start: number; count: number }[],
+  total: number,
+): boolean {
+  let cursor = 0
+  for (const group of groups) {
+    if (group.start !== cursor) return false
+    cursor += group.count
+  }
+  return cursor === total
+}
+
+function compactMaterialGroups(
+  prev: THREE.BufferGeometry,
+  valid: readonly { start: number; count: number; materialIndex: number }[],
+): THREE.BufferGeometry | null {
+  const parts: THREE.BufferGeometry[] = []
+  const groups: THREE.GeometryGroup[] = []
+  let offset = 0
+  try {
+    for (const group of valid) {
+      const section = prev.clone()
+      section.clearGroups()
+      section.setDrawRange(group.start, group.count)
+      const slice = compactDrawRange(section) ?? section
+      if (slice !== section) section.dispose()
+      const count = slice.index?.count ?? slice.getAttribute('position')?.count ?? 0
+      if (count < 3) {
+        slice.dispose()
+        continue
+      }
+      if (valid.length > 1) BufferGeometryUtils.deinterleaveGeometry(slice)
+      parts.push(slice)
+      groups.push({ start: offset, count, materialIndex: group.materialIndex })
+      offset += count
+    }
+    if (!parts.length) return null
+    const merged =
+      parts.length === 1 ? parts[0]! : BufferGeometryUtils.mergeGeometries(parts, false)
+    if (!merged) return null
+    merged.clearGroups()
+    for (const group of groups) merged.addGroup(group.start, group.count, group.materialIndex)
+    if (parts.length > 1) for (const part of parts) part.dispose()
+    parts.length = 0
+    return merged
+  } finally {
+    for (const part of parts) part.dispose()
+  }
+}
+
 /**
  * Compact restricted geometry drawRanges into owned buffers before bounds, cuts, and GLB export,
- * and drop non-drawing array-material meshes (empty or invalid groups that GLTFExporter omits)
- * so manifest counts and bounds always match the exported GLB.
+ * and drop or compact array-material meshes to their drawable groups so manifest counts and bounds
+ * always match the exported GLB.
  */
 export function applyDrawRanges(root: THREE.Object3D): void {
   const replaced = new Set<THREE.BufferGeometry>()
@@ -128,12 +178,12 @@ export function applyDrawRanges(root: THREE.Object3D): void {
       replaceWithEmptyGroup(mesh)
       continue
     }
-    if (valid.length !== mesh.geometry.groups.length) {
-      const updated = mesh.geometry.clone()
-      updated.clearGroups()
-      for (const group of valid) updated.addGroup(group.start, group.count, group.materialIndex)
+    const total = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0
+    if (valid.length === mesh.geometry.groups.length && coversBufferExactly(valid, total)) continue
+    const grouped = compactMaterialGroups(mesh.geometry, valid)
+    if (grouped) {
       replaced.add(mesh.geometry)
-      mesh.geometry = updated
+      mesh.geometry = grouped
     }
   }
   disposeUnusedGeometries(root, replaced)

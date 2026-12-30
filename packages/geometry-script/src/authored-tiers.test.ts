@@ -226,3 +226,43 @@ test('array-material meshes with no drawable groups are dropped so manifest matc
   )
   expect(glbTris).toBe(12)
 })
+
+test('mixed valid and invalid/zero material groups compact so manifest matches decoded GLB', async () => {
+  for (const secondGroup of ['geo.addGroup(3, 3, 5)', 'geo.addGroup(3, 0, 0)']) {
+    const result = await compile(`
+      export const build = ({ THREE: T }) => {
+        const geo = new T.PlaneGeometry(2, 2, 1, 1)
+        geo.clearGroups()
+        geo.addGroup(0, 3, 0)
+        ${secondGroup}
+        return new T.Mesh(geo, [new T.MeshStandardMaterial({ name: 'slot_a' })])
+      }`)
+    expect(result.manifest.triangles).toBe(1)
+    const scene = await tierScene(result, 'lod0')
+    const glbTris = meshesOf(scene).reduce(
+      (sum, m) => sum + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3,
+      0,
+    )
+    expect(glbTris).toBe(1)
+  }
+})
+
+test('floor-hosted instanced meshes preserve one-element material arrays and drop empty groups', async () => {
+  for (const groupSetup of ['', 'geo.addGroup(0, 0, 0)', 'geo.addGroup(0, 6, 4)']) {
+    await expect(
+      compile(
+        `
+        export const build = ({ THREE: T }) => {
+          const geo = new T.PlaneGeometry(1, 1, 1, 1)
+          geo.clearGroups()
+          ${groupSetup}
+          const mesh = new T.InstancedMesh(geo, [new T.MeshStandardMaterial({ name: 'slot_a' })], 2)
+          mesh.setMatrixAt(0, new T.Matrix4().makeTranslation(0.5, 0.01, 0.5))
+          mesh.setMatrixAt(1, new T.Matrix4().makeTranslation(2.5, 0.01, 0.5))
+          return mesh
+        }`,
+        FLOOR,
+      ),
+    ).rejects.toThrow('no visible meshes')
+  }
+})
