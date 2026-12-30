@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatFixed, formatList } from './format'
+import { formatFixed, formatList, formatNumber, parseLocalizedNumber } from './format'
 
 test('English lists keep the plain comma list; other locales use their own separators', () => {
   expect(formatList(['Kitchen', 'Hall'], 'en')).toBe('Kitchen, Hall')
@@ -23,4 +23,15 @@ test('formatFixed rounds like toFixed, then writes the locale notation without -
   expect(formatFixed(1234.5, 1, 'fr')).toBe('1234,5')
   expect(formatFixed(-0.001, 2, 'en')).toBe('0.00')
   expect(formatFixed(-0, 1, 'fr')).toBe('0,0')
+})
+
+test('accepts digits and sign marks emitted by the active numbering system', () => {
+  for (const locale of ['ar-EG', 'fa-IR', 'bn-BD', 'en-u-nu-fullwide']) {
+    for (const value of [-12.75, 0, 98.5]) {
+      expect(parseLocalizedNumber(formatNumber(value, { locale }), locale)).toBe(value)
+    }
+  }
+  expect(parseLocalizedNumber('١٬٢٣٤', 'ar-EG')).toBeNull()
+  expect(parseLocalizedNumber('١٢', 'en')).toBeNull()
+  expect(parseLocalizedNumber('1,25e2', 'fr')).toBe(125)
 })
