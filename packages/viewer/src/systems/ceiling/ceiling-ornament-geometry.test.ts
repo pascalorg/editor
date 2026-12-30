@@ -150,3 +150,57 @@ describe('ceiling frame geometry', () => {
     ).toBeNull()
   })
 })
+
+/** UV area over plan area of each triangle: 1 where a texture lies at one repeat per metre. */
+function texelScales(geometry: THREE.BufferGeometry): number[] {
+  const flat = geometry.index ? geometry.toNonIndexed() : geometry
+  const { position, uv } = flat.attributes
+  const area = (at: (i: number) => [number, number], i: number) => {
+    const [a, b, c] = [at(i), at(i + 1), at(i + 2)]
+    return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2
+  }
+  const scales: number[] = []
+  for (let i = 0; i < position!.count; i += 3) {
+    const plan = area((k) => [position!.getX(k), position!.getZ(k)], i)
+    if (plan > 1e-7) scales.push(area((k) => [uv!.getX(k), uv!.getY(k)], i) / plan)
+  }
+  return scales
+}
+
+describe('ornament UVs are metres', () => {
+  test('a medallion shows a texture at one scale whatever its diameter', () => {
+    for (const diameter of [0.6, 1.8]) {
+      const scales = texelScales(
+        buildCeilingMedallionGeometry({ style: 'moulure-anneaux', diameter, relief: 0.04 }, [3, 2]),
+      )
+      expect(scales.length).toBeGreaterThan(1000)
+      expect(Math.min(...scales)).toBeCloseTo(1, 2)
+      expect(Math.max(...scales)).toBeCloseTo(1, 2)
+    }
+  })
+
+  test('a frame moulding keeps that scale all the way round, its last side included', () => {
+    for (const width of [0.06, 0.18]) {
+      const scales = texelScales(
+        buildCeilingFrameGeometry(RECT, [], {
+          style: 'haussmann-cadre',
+          inset: 0.42,
+          width,
+          relief: 0.03,
+          notchedCorners: false,
+        })!,
+      )
+      // Mitred ends run a little long outside and short inside.
+      expect(Math.min(...scales)).toBeGreaterThan(0.9)
+      expect(Math.max(...scales)).toBeLessThan(1.1)
+    }
+  })
+
+  test('a medallion continues the UVs of the ceiling it sits on', () => {
+    const { uv } = buildCeilingMedallionGeometry(
+      { style: 'haussmann-acanthe', diameter: 1, relief: 0.04 },
+      [3, 2],
+    ).attributes
+    expect([uv!.getX(0), uv!.getY(0)]).toEqual([3, -2])
+  })
+})

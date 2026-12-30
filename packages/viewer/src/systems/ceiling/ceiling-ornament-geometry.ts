@@ -385,7 +385,8 @@ function sampleMedallionHeight(
 
 /**
  * Build a watertight, continuous polar bas-relief mesh for a ceiling medallion (rosace),
- * seated flush at y = 0 and protruding down into the room (-Y) with verified downward normals.
+ * seated flush at y = 0 and protruding down into the room (-Y) with verified downward normals. Its
+ * UVs are plan metres, the flat ceiling's own, so a finish keeps its scale at any diameter.
  */
 export function buildCeilingMedallionGeometry(
   config: Pick<CeilingMedallionConfig, 'style' | 'diameter' | 'relief'>,
@@ -407,8 +408,8 @@ export function buildCeilingMedallionGeometry(
   positions[0] = cx
   positions[1] = -relief * h0
   positions[2] = cz
-  uvs[0] = 0.5
-  uvs[1] = 0.5
+  uvs[0] = cx
+  uvs[1] = -cz
 
   let ptr = 1
   for (let ir = 1; ir <= radialSegments; ir++) {
@@ -422,8 +423,8 @@ export function buildCeilingMedallionGeometry(
       positions[ptr * 3] = cx + r * cos
       positions[ptr * 3 + 1] = -relief * h
       positions[ptr * 3 + 2] = cz + r * sin
-      uvs[ptr * 2] = 0.5 + 0.5 * u * cos
-      uvs[ptr * 2 + 1] = 0.5 + 0.5 * u * sin
+      uvs[ptr * 2] = cx + r * cos
+      uvs[ptr * 2 + 1] = -(cz + r * sin)
       ptr++
     }
   }
@@ -634,6 +635,22 @@ const BAGUETTE_PROFILE: readonly [number, number][] = [
 ]
 
 /**
+ * Gives a loop's last stretch a ring of its own to end on, at the loop's full length: sharing the
+ * first ring would run the texture backwards over it. The ring keeps the first one's normals.
+ */
+function closeLoopUvs(geometry: THREE.BufferGeometry, rings: number, ring: number, length: number) {
+  for (const name of ['position', 'normal', 'uv']) {
+    const { array, itemSize } = geometry.getAttribute(name)
+    const first = Array.from(array.slice(0, ring * itemSize))
+    if (name === 'uv') for (let i = 0; i < first.length; i += 2) first[i] = length
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute([...array, ...first], itemSize))
+  }
+  const index = geometry.getIndex()!
+  for (let i = (index.count / rings) * (rings - 1); i < index.count; i++)
+    if (index.getX(i) < ring) index.setX(i, index.getX(i) + rings * ring)
+}
+
+/**
  * Sweep a downward-protruding plaster moulding profile around a closed CCW loop in XZ.
  * All outward/downward faces have verified FrontSide normals pointing into the room.
  */
@@ -692,7 +709,7 @@ function sweepClosedMouldingLoop(
       positions[idx * 3 + 1] = -h * relief
       positions[idx * 3 + 2] = pz + mz * (s * width)
       uvs[idx * 2] = accumU
-      uvs[idx * 2 + 1] = s + 0.5
+      uvs[idx * 2 + 1] = (s + 0.5) * width
     }
   }
 
@@ -717,6 +734,12 @@ function sweepClosedMouldingLoop(
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
+  closeLoopUvs(
+    geometry,
+    n,
+    pCount,
+    accumU + Math.hypot(ccw[0]![0] - ccw[n - 1]![0], ccw[0]![1] - ccw[n - 1]![1]),
+  )
   ensureUv2(geometry)
   return geometry
 }
@@ -747,7 +770,7 @@ function sweepStraightRib(
       positions[idx * 3 + 1] = -h * relief
       positions[idx * 3 + 2] = pz + nz * (s * width)
       uvs[idx * 2] = end * len
-      uvs[idx * 2 + 1] = s + 0.5
+      uvs[idx * 2 + 1] = (s + 0.5) * width
     }
   }
   const indices: number[] = []
