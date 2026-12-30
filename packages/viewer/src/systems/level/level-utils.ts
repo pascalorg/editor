@@ -1,15 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type ElevatorNode,
   EXPLODED_GAP,
   getLevelElevations,
   type ItemNode,
   isRoofLevel,
   type LevelNode,
   queryNodes,
-  resolveElevatorLevels,
   sceneRegistry,
+  transversalKinds,
+  transversalSpanOf,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -191,8 +191,11 @@ export function levelVisibilityKey(
  *   sit entirely above it. When the highest level (e.g. Roof) is selected, nothing above is
  *   hidden, so all transversals remain visible.
  */
-export function isTransversalHiddenByPresentation(
-  item: Pick<ItemNode, 'transversal' | 'parentId' | 'position' | 'scale' | 'asset'>,
+function isUnclippedTransversalHidden(
+  role: 'shaft' | 'structure' | 'envelope',
+  parentId: string | null | undefined,
+  localBottomY: number,
+  localTopY: number,
   nodes: Record<string, AnyNode | undefined>,
   presentation: {
     levelMode: 'stacked' | 'exploded' | 'solo' | 'manual'
@@ -200,8 +203,6 @@ export function isTransversalHiddenByPresentation(
     selectedLevelId: string | null
   },
 ): boolean {
-  const kind = item.transversal
-  if (!kind) return false
   const { levelMode, hideAbove, selectedLevelId } = presentation
   if (levelMode === 'exploded') return true
   if (levelMode !== 'solo' && !hideAbove) return false
@@ -217,24 +218,21 @@ export function isTransversalHiddenByPresentation(
   const activeBuildingY =
     activeBuilding?.type === 'building' ? (activeBuilding.position?.[1] ?? 0) : 0
 
-  const itemParent = item.parentId ? nodes[item.parentId] : undefined
+  const itemParent = parentId ? nodes[parentId] : undefined
   const itemParentWorldY = itemParent?.type === 'building' ? (itemParent.position?.[1] ?? 0) : 0
-  const bottomY =
-    item.parentId === buildingId
-      ? item.position[1]
-      : item.position[1] + itemParentWorldY - activeBuildingY
-  const itemH = (item.asset?.dimensions?.[1] ?? 0) * (item.scale?.[1] ?? 1)
-  const topY = bottomY + itemH
+  const parentOffsetY = parentId === buildingId ? 0 : itemParentWorldY - activeBuildingY
+  const bottomY = localBottomY + parentOffsetY
+  const topY = localTopY + parentOffsetY
 
   const roofSelected = isRoofLevel(activeLevel)
   const activeTopY = roofSelected ? Number.POSITIVE_INFINITY : elev.baseY + elev.height
   const EPS = 0.05
 
   if (levelMode === 'solo') {
-    if (kind === 'shaft') {
+    if (role === 'shaft') {
       return Math.min(topY, activeTopY) - Math.max(bottomY, elev.baseY) <= EPS
     }
-    if (kind === 'envelope' && roofSelected) {
+    if (role === 'envelope' && roofSelected) {
       return topY <= elev.baseY + EPS
     }
     return true
@@ -256,10 +254,32 @@ export function isTransversalHiddenByPresentation(
   }
   if (!hasLevelAbove) return false
 
-  if (kind === 'shaft') {
+  if (role === 'shaft') {
     return bottomY >= activeTopY - EPS
   }
   return topY > activeTopY + EPS
+}
+
+export function isTransversalHiddenByPresentation(
+  item: Pick<ItemNode, 'transversal' | 'parentId' | 'position' | 'scale' | 'asset'>,
+  nodes: Record<string, AnyNode | undefined>,
+  presentation: {
+    levelMode: 'stacked' | 'exploded' | 'solo' | 'manual'
+    hideAbove: boolean
+    selectedLevelId: string | null
+  },
+): boolean {
+  const kind = item.transversal
+  if (!kind) return false
+  const itemH = (item.asset?.dimensions?.[1] ?? 0) * (item.scale?.[1] ?? 1)
+  return isUnclippedTransversalHidden(
+    kind,
+    item.parentId,
+    item.position[1],
+    item.position[1] + itemH,
+    nodes,
+    presentation,
+  )
 }
 
 /**
@@ -285,10 +305,10 @@ const HIDDEN: TransversalPresentation = { visible: false, clipBand: null }
 
 export function resolveTransversalPresentation(
   item:
+    | AnyNode
     | (Pick<ItemNode, 'transversal' | 'parentId' | 'position' | 'scale' | 'asset'> & {
-        type?: 'item'
-      })
-    | ElevatorNode,
+        type: string
+      }),
   nodes: Record<string, AnyNode | undefined>,
   presentation: {
     levelMode: 'stacked' | 'exploded' | 'solo' | 'manual'
@@ -296,10 +316,10 @@ export function resolveTransversalPresentation(
     selectedLevelId: string | null
   },
 ): TransversalPresentation {
-  const elevator = item.type === 'elevator'
-  if (!elevator && !item.transversal) return WHOLE
+  const span = transversalSpanOf(item as AnyNode, nodes as Record<string, AnyNode>)
+  if (!span) return WHOLE
   const { levelMode, hideAbove, selectedLevelId } = presentation
-  if (levelMode === 'exploded') return elevator ? WHOLE : HIDDEN
+  if (levelMode === 'exploded') return span.exploded === 'whole' ? WHOLE : HIDDEN
   if ((levelMode !== 'solo' && !hideAbove) || !selectedLevelId) return WHOLE
 
   const activeLevel = nodes[selectedLevelId]
@@ -314,16 +334,9 @@ export function resolveTransversalPresentation(
 
   const itemParent = item.parentId ? nodes[item.parentId] : undefined
   const itemParentWorldY = itemParent?.type === 'building' ? (itemParent.position?.[1] ?? 0) : 0
-  const originY = item.position[1] + (itemParentWorldY - activeBuildingY)
-  let bottomY = originY
-  let topY: number
-  if (elevator) {
-    const shaft = resolveElevatorLevels(item, nodes as Record<string, AnyNode>)
-    bottomY += shaft.shaftBaseY
-    topY = originY + shaft.shaftTopY
-  } else {
-    topY = originY + (item.asset?.dimensions?.[1] ?? 0) * (item.scale?.[1] ?? 1)
-  }
+  const parentOffsetY = itemParentWorldY - activeBuildingY
+  const bottomY = span.bottomY + parentOffsetY
+  const topY = span.topY + parentOffsetY
 
   const roofSelected = isRoofLevel(activeLevel)
   const activeTopY = roofSelected ? Number.POSITIVE_INFINITY : elev.baseY + elev.height
@@ -356,8 +369,9 @@ export function resolveTransversalPresentation(
 }
 
 function* transversalIds() {
-  yield* sceneRegistry.byType.item ?? []
-  yield* sceneRegistry.byType.elevator ?? []
+  for (const kind of transversalKinds()) {
+    yield* sceneRegistry.byType[kind] ?? []
+  }
 }
 
 /** Plane constants that leave everything unclipped. */
@@ -487,15 +501,9 @@ export class StoreyPresentation {
     const seen = new Set<Object3D>()
     for (const id of transversalIds()) {
       const item = nodes[id as AnyNodeId]
-      if (
-        item?.type !== 'elevator' &&
-        (item?.type !== 'item' ||
-          !item.transversal ||
-          item.asset.interactive ||
-          item.children?.length ||
-          item.source?.manifest.animations.length)
-      )
-        continue
+      if (!item) continue
+      const span = transversalSpanOf(item, nodes)
+      if (!span?.sliceable) continue
       const root = sceneRegistry.nodes.get(id)
       if (!root || item.visible === false) continue
       const parent = item.parentId ? nodes[item.parentId as AnyNodeId] : undefined
@@ -551,7 +559,7 @@ export class StoreyPresentation {
       if (seen.has(obj)) continue
       this.remove(obj, entry.display)
       const node = nodes[entry.id]
-      if (node?.type !== 'item' && node?.type !== 'elevator') continue
+      if (!node) continue
       const fallback = resolveTransversalPresentation(node, nodes, state)
       obj.visible = node.visible !== false && fallback.visible
       const clip = transversalClipGroup(obj)
@@ -629,7 +637,7 @@ export function snapLevelsToTruePositions({
   }> = []
   for (const itemId of transversalIds()) {
     const node = nodes[itemId as AnyNodeId]
-    if (node?.type !== 'elevator' && (node?.type !== 'item' || !node.transversal)) continue
+    if (!node || !transversalSpanOf(node, nodes)) continue
     const obj = sceneRegistry.nodes.get(itemId)
     if (!obj) continue
     const clipGroup = transversalClipGroup(obj)
@@ -720,13 +728,22 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
   }
   for (const itemId of transversalIds()) {
     const item = nodes[itemId as AnyNodeId]
-    if (item?.type !== 'elevator' && (item?.type !== 'item' || !item.transversal)) continue
+    if (!item) continue
+    const span = transversalSpanOf(item, nodes)
+    if (!span) continue
     const obj = sceneRegistry.nodes.get(itemId)
     if (!obj || mountedDisplays.has(obj)) continue
     const clipGroup = transversalClipGroup(obj)
     if (!clipGroup) {
-      if (item.type === 'elevator') continue
-      const hidden = isTransversalHiddenByPresentation(item, nodes, levelPresentation)
+      if (!span.unclippedRole) continue
+      const hidden = isUnclippedTransversalHidden(
+        span.unclippedRole,
+        item.parentId,
+        span.bottomY,
+        span.topY,
+        nodes,
+        levelPresentation,
+      )
       obj.visible = item.visible !== false && !hidden
       continue
     }

@@ -21,6 +21,7 @@ import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import * as THREE from 'three'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { resetViewMotion, updateViewMotion, willDrawMoving } from '../../engine/view-motion'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { daylightUniforms } from '../../lib/daylight/runtime'
 import { getLayoutRevision, LayerPassIndex } from '../../lib/layer-pass'
@@ -35,6 +36,7 @@ import { buildDoorPreviewMesh } from '../door/door-system'
 import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { linkedCullGates, withDistanceCullSuspended } from './interior-cull/suspension'
 import { LevelSystem } from './level-system'
+import { findProxyTree, structureDetails } from './linked-level/proxy-tree'
 import {
   createLinkedLevelSyncState,
   getLinkedProxyRevision,
@@ -2202,9 +2204,19 @@ test('registry capability removal bypasses publication pacing for multiple slice
       } as Record<AnyNodeId, AnyNode>,
     })
 
+    // Record the initial stationary camera so a subsequent move triggers real motion pacing.
+    updateViewMotion(camera)
+    expect(willDrawMoving(camera)).toBe(false)
+
     // Initial publication of both pools while camera is stationary.
     syncLinkedLevels(state, camera, 800)
     expect([...state.published.values()].map((p) => p.version)).toEqual([1, 1])
+    const detailCounts = () =>
+      [gL1, gL2].map((levelObj) => {
+        const { structureGroup } = findProxyTree(levelObj)
+        return structureGroup ? (structureDetails.get(structureGroup)?.length ?? 0) : -1
+      })
+    expect(detailCounts()).toEqual([1, 1])
 
     // Remove cullableDetail and move the camera so `willDrawMoving(camera)` is true.
     nodeRegistry._register({
@@ -2214,15 +2226,18 @@ test('registry capability removal bypasses publication pacing for multiple slice
     } as never)
     camera.position.set(2, 5, 15)
     camera.updateMatrixWorld(true)
+    expect(willDrawMoving(camera)).toBe(true)
 
     syncLinkedLevels(state, camera, 800)
     expect([...state.published.values()].map((p) => p.version)).toEqual([2, 2])
+    expect(detailCounts()).toEqual([0, 0])
     expect(
       [...state.prototypes.values()].every((entry) =>
         entry.snapshot.drawables.every((d) => d.detail === undefined),
       ),
     ).toBe(true)
   } finally {
+    resetViewMotion()
     restoreRegistry()
     sceneRegistry.clear()
     useScene.setState({ nodes: prevNodes })

@@ -24,6 +24,7 @@ import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition, ToolChoice } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
 import type { SurfaceHost } from './surface-host'
+import type { TransversalCapability } from './transversal'
 import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
@@ -2207,6 +2208,12 @@ export type Capabilities = {
    * drawn.
    */
   cullableDetail?: true
+  /**
+   * Vertical span and storey-presentation rules for nodes that cross multiple levels (e.g.
+   * multi-storey facades, shafts, elevators). The level presentation system queries this instead
+   * of switching on built-in kinds so plugins participate in clipping, storey slicing and captures.
+   */
+  transversal?: TransversalCapability
   /**
    * Kind cuts a hole in the ceiling surface it is attached to (e.g. recessed
    * downlights). The viewer's `CeilingSystem` calls this for each child of a
