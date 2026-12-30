@@ -24,7 +24,9 @@ import {
   MeshStandardMaterial,
   type Object3D,
   PlaneGeometry,
+  Vector3,
 } from 'three/webgpu'
+import { onlyKinds } from '../../lib/__tests__/viewer-kinds'
 import { underwaterNow } from '../../lib/daylight/underwater-volume'
 import {
   AMBIANCE_SECONDS,
@@ -537,11 +539,41 @@ test('an eye in a pool or in the sea wears the water, walking or not, and a dry 
     sheet('pool-water', 4, 8, -0.1),
     sheet('pool-shell-floor', 4, 8, -1.6),
   )
+  const restoreKinds = onlyKinds({
+    site: {
+      lot: (node) => (node as SiteNode).polygon.points,
+      waterBodies: (_node, object) =>
+        object.children
+          .filter((child): child is Mesh => child.name === 'site-water')
+          .map((mesh) => ({ mesh, open: true })),
+    },
+    'test:basin': {
+      waterBodies: (_node, object) => {
+        const waterMesh = object.getObjectByName('pool-water') as Mesh | undefined
+        if (!waterMesh) return []
+        return [
+          {
+            mesh: waterMesh,
+            open: false,
+            bedY: () => {
+              const floor = object.getObjectByName('pool-shell-floor') as Mesh | undefined
+              if (!floor) return Number.NEGATIVE_INFINITY
+              if (!floor.geometry.boundingBox) floor.geometry.computeBoundingBox()
+              return new Vector3()
+                .copy(floor.geometry.boundingBox!.min)
+                .applyMatrix4(floor.matrixWorld).y
+            },
+          },
+        ]
+      },
+    },
+  })
+  const poolNode = { id: 'pool-under-test', type: 'test:basin' } as unknown as AnyNode
   sceneRegistry.nodes.set(site.id, siteGroup)
   sceneRegistry.byType.site!.add(site.id)
   sceneRegistry.nodes.set('pool-under-test', pool)
-  sceneRegistry.byType['pool:pool']!.add('pool-under-test')
-  useScene.setState({ nodes: { [site.id]: site } })
+  ;(sceneRegistry.byType as Record<string, Set<string>>)['test:basin']!.add('pool-under-test')
+  useScene.setState({ nodes: { [site.id]: site, [poolNode.id]: poolNode } })
   const { renderer, camera } = await mountLights()
   const stand = async (x: number, y: number) => {
     camera.position.set(x, y, 0)
@@ -583,10 +615,11 @@ test('an eye in a pool or in the sea wears the water, walking or not, and a dry 
     }
   } finally {
     await renderer.unmount()
+    restoreKinds()
     sceneRegistry.nodes.delete(site.id)
     sceneRegistry.byType.site!.delete(site.id)
     sceneRegistry.nodes.delete('pool-under-test')
-    sceneRegistry.byType['pool:pool']!.delete('pool-under-test')
+    ;(sceneRegistry.byType as Record<string, Set<string>>)['test:basin']!.delete('pool-under-test')
     useScene.setState({ nodes })
   }
   expect(underwaterNow().factor).toBe(0)
