@@ -24,9 +24,9 @@ export function areSemanticValuesEqual(left: unknown, right: unknown): boolean {
   return true
 }
 
-/** Equal once saved: a field without a value is not written, so it equals a missing one. */
+/** Equal once saved: a field without a value is not written, and minus zero is written as zero. */
 export function areStoredValuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true
+  if (left === right || Object.is(left, right)) return true
   if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
   if (Array.isArray(left) || Array.isArray(right))
     return (
