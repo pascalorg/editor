@@ -7,7 +7,7 @@ import {
   buildFirstPersonColliderWorldFromRegistry,
   type FirstPersonColliderWorld,
 } from './build-collider-world'
-import { watchColliderEdits } from './collider-edits'
+import { ColliderEdits, watchColliderEdits } from './collider-edits'
 import { watchScriptedDoors } from './mechanism-targets'
 import type { walkClearance } from './walk-clearance'
 
@@ -40,7 +40,7 @@ export function useColliderWorld(
   const deferredRef = useRef(false)
   // Scene builds since the world was last read: whether any were pending then, whether only the
   // openings were read, the pending count and whether the scene root had mounted, whether either
-  // has changed since, and when first and last.
+  // has changed since, when first and last, and for how many frames none has to be pending.
   const pendingBuildsRef = useRef({
     waiting: false,
     openingsOnly: false,
@@ -50,6 +50,7 @@ export function useColliderWorld(
     movedAt: 0,
     changedAt: 0,
   })
+  const editsRef = useRef<ColliderEdits | null>(null)
 
   const setDeferred = useCallback(
     (value: boolean) => {
@@ -106,6 +107,7 @@ export function useColliderWorld(
 
   useEffect(() => {
     if (!active) return
+    editsRef.current = new ColliderEdits(useScene.getState().nodes)
     rebuild()
     const stop = watchColliderEdits(pendingBuildsAfterEdit, rebuild, onTimeout, clearance?.edit)
     return () => {
@@ -159,6 +161,8 @@ export function useColliderWorld(
       rebuild()
       return
     }
+    const edits = editsRef.current?.look(useScene.getState().nodes)
+    if (edits?.openings) refreshOpenings()
     const builds = pendingBuildsRef.current
     if (
       !builds.waiting ||
@@ -177,7 +181,7 @@ export function useColliderWorld(
     }
     const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
     const overdue = builds.moved && now - builds.movedAt >= PENDING_BUILD_MAX_WAIT_MS
-    if (pending !== 0 && !stalled && !overdue) return
+    if (pending === 0 ? --builds.quiet > 0 : !stalled && !overdue) return
     if (builds.openingsOnly) refreshOpenings()
     else rebuild()
   })
