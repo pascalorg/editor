@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  createHostedCutterHoleLookup,
   enclosesOf,
   enclosureOf,
   findLevelAncestorId,
@@ -12,10 +13,7 @@ import {
   type MultiPolygon,
   plateDoorwayCuts,
   plateLevelContext,
-  rockHolesIn,
   roofFaceOf,
-  type SlabNode,
-  withHostedCutterHoles,
   type ZoneNode,
 } from '@pascal-app/core'
 import type * as THREE from 'three'
@@ -211,21 +209,10 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
     })
   }
 
-  // Enumerating a document snapshot inside each plate's cutter and rock lookup is costly.
-  // Keep the full host resolver when items carry cutters. Otherwise only visible site rocks
-  // can punch holes, and the same core section test still reads the complete construction graph.
-  const entries = Object.values(nodes)
-  const hasCutters = entries.some((n) => n?.type === 'item' && n.source?.manifest.cutters?.length)
-  const rocks = entries.filter(
-    (n): n is Extract<AnyNode, { type: 'rock' }> => n?.type === 'rock' && n.visible !== false,
-  )
-  const cutPlate = (slab: SlabNode) => {
-    if (hasCutters) return withHostedCutterHoles(slab, nodes)
-    const holes = rocks.flatMap((rock) => rockHolesIn(slab, rock, nodes))
-    return holes.length ? { ...slab, holes: [...slab.holes, ...holes] } : slab
-  }
+  // Asked of every plate: the lookup finds what cuts the slabs of a level once, by capability.
+  const cutters = createHostedCutterHoleLookup(nodes)
 
-  for (const entry of entries) {
+  for (const entry of Object.values(nodes)) {
     if (!entry) continue
     if (entry.type === 'level') {
       const level = entry as LevelNode
@@ -292,7 +279,7 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
             context = plateLevelContext(nodes[lvlId] ?? null, resolve)
             slabContexts.set(lvlId, context)
           }
-          const solid = liftedManualSlab(nodes, cutPlate(plate))
+          const solid = liftedManualSlab(nodes, cutters.withHostedCutterHoles(plate))
           const cuts = plateDoorwayCuts(solid, context)
           pushPlate(lvlId, {
             ...solid,

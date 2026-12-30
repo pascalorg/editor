@@ -704,6 +704,7 @@ export {
 export { ancestorAt, childrenAt, nodeAt, nodesOfKind } from './lib/node-lookup'
 export { HIDDEN_SITE_NOTE, hidesDescendants } from './lib/node-visibility'
 export {
+  createHostedCutterHoleLookup,
   cutterContextNodes,
   getEffectiveCutterNode,
   hostedCutterHoles,
