@@ -79,14 +79,64 @@ export function visibleMeshes(root: THREE.Object3D, skipHidden = false): THREE.M
   return meshes
 }
 
-/** Compact restricted geometry drawRanges into owned buffers before bounds, cuts, and GLB export. */
+function replaceWithEmptyGroup(mesh: THREE.Mesh) {
+  const group = THREE.Object3D.prototype.copy.call(new THREE.Group(), mesh, false) as THREE.Group
+  group.uuid = mesh.uuid
+  for (const child of [...mesh.children]) group.add(child)
+  mesh.parent?.add(group).remove(mesh)
+}
+
+function drawableMaterialGroups(
+  geometry: THREE.BufferGeometry,
+  materials: readonly THREE.Material[],
+): { start: number; count: number; materialIndex: number }[] {
+  const total = geometry.index?.count ?? geometry.getAttribute('position')?.count ?? 0
+  if (total < 3 || !geometry.groups.length) return []
+  const valid: { start: number; count: number; materialIndex: number }[] = []
+  for (const group of geometry.groups) {
+    const materialIndex = group.materialIndex ?? 0
+    if (!materials[materialIndex] || !group.count) continue
+    const lo = Math.max(0, Math.min(total, group.start))
+    const hi =
+      group.count === Number.POSITIVE_INFINITY
+        ? total
+        : Math.max(lo, Math.min(total, Math.max(0, group.start) + Math.max(0, group.count)))
+    const count = hi - lo - ((hi - lo) % 3)
+    if (count >= 3) valid.push({ start: lo, count, materialIndex })
+  }
+  return valid
+}
+
+/**
+ * Compact restricted geometry drawRanges into owned buffers before bounds, cuts, and GLB export,
+ * and drop non-drawing array-material meshes (empty or invalid groups that GLTFExporter omits)
+ * so manifest counts and bounds always match the exported GLB.
+ */
 export function applyDrawRanges(root: THREE.Object3D): void {
+  const replaced = new Set<THREE.BufferGeometry>()
   for (const mesh of visibleMeshes(root)) {
-    const compacted = compactDrawRange(mesh.geometry)
+    const prev = mesh.geometry
+    const compacted = compactDrawRange(prev)
     if (compacted) {
       mesh.geometry = compacted
+      replaced.add(prev)
+    }
+    if (!Array.isArray(mesh.material)) continue
+    const valid = drawableMaterialGroups(mesh.geometry, mesh.material)
+    if (!valid.length) {
+      replaced.add(mesh.geometry)
+      replaceWithEmptyGroup(mesh)
+      continue
+    }
+    if (valid.length !== mesh.geometry.groups.length) {
+      const updated = mesh.geometry.clone()
+      updated.clearGroups()
+      for (const group of valid) updated.addGroup(group.start, group.count, group.materialIndex)
+      replaced.add(mesh.geometry)
+      mesh.geometry = updated
     }
   }
+  disposeUnusedGeometries(root, replaced)
 }
 
 /** The build with every InstancedMesh expanded, for readings that need each copy; shares geometry. */
@@ -104,9 +154,11 @@ export function expandedCopy(root: THREE.Object3D): THREE.Object3D {
 
 function flipWinding(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone()
+  BufferGeometryUtils.deinterleaveGeometry(geometry)
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    const { itemSize, array } = attribute as THREE.BufferAttribute
-    for (let vertex = 0; vertex + 2 < attribute.count; vertex += 3) {
+    const attr = attribute as THREE.BufferAttribute
+    const { itemSize, array } = attr
+    for (let vertex = 0; vertex + 2 < attr.count; vertex += 3) {
       for (let k = 0; k < itemSize; k++) {
         const b = (vertex + 1) * itemSize + k
         const c = (vertex + 2) * itemSize + k
@@ -115,7 +167,15 @@ function flipWinding(source: THREE.BufferGeometry): THREE.BufferGeometry {
         array[c] = swapped
       }
     }
-    if (name === 'normal') for (let i = 0; i < array.length; i++) array[i] = -array[i]!
+    if (name === 'normal') {
+      if ('isFloat16BufferAttribute' in attr && attr.isFloat16BufferAttribute) {
+        for (let i = 0; i < attr.count; i++) {
+          attr.setXYZ(i, -attr.getX(i), -attr.getY(i), -attr.getZ(i))
+        }
+      } else {
+        for (let i = 0; i < array.length; i++) array[i] = -array[i]!
+      }
+    }
   }
   return geometry
 }
@@ -133,14 +193,19 @@ function bakeGroupGeometry(
   source: THREE.BufferGeometry,
   side: THREE.Side,
 ): THREE.BufferGeometry | null {
-  if (side === THREE.FrontSide) return source.index ? source.toNonIndexed() : source.clone()
+  if (side === THREE.FrontSide) {
+    const geometry = source.index ? source.toNonIndexed() : source.clone()
+    BufferGeometryUtils.deinterleaveGeometry(geometry)
+    return geometry
+  }
   const back = flipWinding(source)
   if (side === THREE.BackSide) return back
-  const front = source.index ? source.toNonIndexed() : source
+  const front = source.index ? source.toNonIndexed() : source.clone()
+  BufferGeometryUtils.deinterleaveGeometry(front)
   try {
     return BufferGeometryUtils.mergeGeometries([front, back])
   } finally {
-    if (front !== source) front.dispose()
+    front.dispose()
     back.dispose()
   }
 }

@@ -145,3 +145,84 @@ test('a module-scoped shared DoubleSide material keeps its authored side for eve
     expect([countBlocked(scene, [front]), countBlocked(scene, [back])]).toEqual([1, 1])
   }
 })
+
+for (const side of ['DoubleSide', 'BackSide'] as const) {
+  test(`non-indexed interleaved ${side} geometry reverses winding cleanly across every tier`, async () => {
+    const result = await compile(`
+      const interleavedCurtain = (T, segments) => {
+        const src = new T.PlaneGeometry(2, 2, segments, segments).toNonIndexed()
+        const pos = src.getAttribute('position')
+        const norm = src.getAttribute('normal')
+        const uv = src.getAttribute('uv')
+        const data = new Float32Array(pos.count * 8)
+        for (let i = 0; i < pos.count; i++) {
+          const o = i * 8
+          data[o] = pos.getX(i)
+          data[o + 1] = pos.getY(i)
+          data[o + 2] = pos.getZ(i)
+          data[o + 3] = norm.getX(i)
+          data[o + 4] = norm.getY(i)
+          data[o + 5] = norm.getZ(i)
+          data[o + 6] = uv.getX(i)
+          data[o + 7] = uv.getY(i)
+        }
+        const buf = new T.InterleavedBuffer(data, 8)
+        const geo = new T.BufferGeometry()
+        geo.setAttribute('position', new T.InterleavedBufferAttribute(buf, 3, 0))
+        geo.setAttribute('normal', new T.InterleavedBufferAttribute(buf, 3, 3))
+        geo.setAttribute('uv', new T.InterleavedBufferAttribute(buf, 2, 6))
+        geo.addGroup(0, pos.count, 0)
+        return new T.Mesh(geo, [new T.MeshStandardMaterial({ name: 'slot_cloth', side: T.${side} })])
+      }
+      export const build = ({ THREE: T }) => interleavedCurtain(T, 21)
+      export const buildLod = ({ THREE: T, level }) => interleavedCurtain(T, level === 1 ? 3 : 1)`)
+    const front: Ray = [new Vector3(0.3, 1.2, 3), new Vector3(0, 0, -1)]
+    const back: Ray = [new Vector3(0.3, 1.2, -3), new Vector3(0, 0, 1)]
+    const faces = side === 'DoubleSide' ? 2 : 1
+    expect(result.manifest.triangles).toBe(21 * 21 * 2 * faces)
+    const baseScene = await tierScene(result, 'lod0')
+    expect([countBlocked(baseScene, [front]), countBlocked(baseScene, [back])]).toEqual([
+      faces - 1,
+      1,
+    ])
+    for (const [tier, segs] of [
+      ['lod1', 3],
+      ['lod2', 1],
+    ] as const) {
+      const lod = result.manifest.lods![tier]
+      if (lod.kind !== 'mesh') throw new Error(`${tier} fell back to ${JSON.stringify(lod)}`)
+      expect(lod.cost.drawnTriangles).toBe(segs * segs * 2 * faces)
+      const scene = await tierScene(result, tier)
+      expect([countBlocked(scene, [front]), countBlocked(scene, [back])]).toEqual([faces - 1, 1])
+    }
+  })
+}
+
+test('array-material meshes with no drawable groups are dropped so manifest matches GLB', async () => {
+  await expect(
+    compile(`
+      export const build = ({ THREE: T }) =>
+        new T.Mesh(new T.PlaneGeometry(2, 2, 21, 21), [new T.MeshStandardMaterial({ name: 'slot_a' })])`),
+  ).rejects.toThrow('no visible meshes')
+
+  const result = await compile(`
+    export const build = ({ THREE: T }) => {
+      const group = new T.Group()
+      group.add(new T.Mesh(new T.BoxGeometry(1, 1, 1), new T.MeshStandardMaterial({ name: 'slot_solid' })))
+      const empty = new T.Mesh(
+        new T.PlaneGeometry(2, 2, 21, 21),
+        [new T.MeshStandardMaterial({ name: 'slot_phantom' })],
+      )
+      const allZero = new T.PlaneGeometry(2, 2, 5, 5)
+      allZero.addGroup(0, 0, 0)
+      group.add(empty, new T.Mesh(allZero, [new T.MeshStandardMaterial({ name: 'slot_zero' })]))
+      return group
+    }`)
+  expect(result.manifest.triangles).toBe(12)
+  const scene = await tierScene(result, 'lod0')
+  const glbTris = meshesOf(scene).reduce(
+    (sum, m) => sum + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3,
+    0,
+  )
+  expect(glbTris).toBe(12)
+})
