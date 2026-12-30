@@ -1,17 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  buildRoofSegmentCoveringTriangles,
   getLevelElevations,
   getRegistryVersion,
-  isNativeRoof,
-  isNativeRoofSegment,
   roofFaceOf,
-  roofSegmentFrame,
   sceneRegistry,
   useScene,
+  worldPoses,
 } from '@pascal-app/core'
 import { Box3, Matrix4, ShapeUtils, Vector2, Vector3 } from 'three'
+import { documentPose } from '../../lib/daylight/interior-parallax-furniture'
 import {
   CELLS_PER_METRE,
   drawRainShelter,
@@ -127,7 +125,7 @@ function transformRingToWorld(
 }
 
 /** The surface of a face of a roof (`capabilities.roofs`), in the frame of its roof. */
-function faceTriangles(face: AnyNode): Vector3[] {
+function faceTriangles(face: AnyNode): (readonly [number, number, number])[] {
   const roofs = roofFaceOf(face)
   const corners = roofs
     ?.outline(face)
@@ -135,7 +133,9 @@ function faceTriangles(face: AnyNode): Vector3[] {
   if (!corners || corners.length < 3 || corners.some((at) => !Number.isFinite(at.lengthSq())))
     return []
   const plan = corners.map(({ x, z }) => new Vector2(x, z))
-  return ShapeUtils.triangulateShape(plan, []).flatMap((ids) => ids.map((i) => corners[i]!))
+  return ShapeUtils.triangulateShape(plan, []).flatMap((ids) =>
+    ids.map((i) => corners[i]!.toArray()),
+  )
 }
 
 /** Decompose a world-space XZ polygon (minus holes) into conservative inscribed shelter boxes. */
@@ -225,37 +225,30 @@ function levelPlace(buildingId: string, baseY: number, nodes: NodesMap) {
 }
 
 /**
- * The roof segments of the document as they are built, slopes, overhangs, trims and all, and the
- * faces that other kinds give a roof: their models come frames later, and are not there to be looked
- * at in the first of them.
+ * The roofs that the document tells of by itself, from their slopes to their trims: what kinds cover
+ * (`rainCover`), and the faces that they give a roof. Their models come frames later, and are not
+ * there to be looked at in the first of them.
  */
 export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
-  const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
+  const scene = nodes as Record<AnyNodeId, AnyNode>
+  const elevations = getLevelElevations(scene)
+  const poses = worldPoses(scene)
   const patches: RoofPatch[] = []
   for (const node of Object.values(nodes)) {
     if (!node || node.visible === false) continue
-    const holder = node.parentId ? nodes[node.parentId] : undefined
-    const roof = holder && isNativeRoof(holder) ? holder : undefined
-    if (roof?.visible === false) continue
-    let points: (readonly [number, number, number])[]
-    if (roof && isNativeRoofSegment(node)) {
-      const { localToLevel } = roofSegmentFrame(roof, node)
-      points = buildRoofSegmentCoveringTriangles(
-        roof,
-        node,
-        nodes as Record<string, AnyNode>,
-      ).flatMap(({ vertices }) => vertices.map(localToLevel))
-    } else {
-      const inRoof = new Matrix4().makeRotationY(roof?.rotation ?? 0)
-      inRoof.setPosition(...(roof?.position ?? [0, 0, 0]))
-      points = faceTriangles(node).map((at) => at.clone().applyMatrix4(inRoof).toArray())
-    }
+    if (node.parentId && nodes[node.parentId]?.visible === false) continue
+    const cover = viewerContribution(node)?.rainCover?.(node, nodes)
+    const points = cover ?? faceTriangles(node)
     if (!points.length) continue
     const levelId = findAncestorLevelId(node, nodes)
     const level = levelId ? elevations.get(levelId) : undefined
     if (!level?.buildingId) continue
+    // A cover is in the metres of its level, and a face in the frame of the roof that holds it.
     const { posX, posZ, rotation, baseY } = levelPlace(level.buildingId, level.baseY, nodes)
-    const world = new Matrix4().makeRotationY(rotation).setPosition(posX, baseY, posZ)
+    const world = cover
+      ? new Matrix4().makeRotationY(rotation).setPosition(posX, baseY, posZ)
+      : documentPose(poses, node.parentId!)
+    if (!world) continue
     const patch = trianglesPatch(
       {
         count: points.length,

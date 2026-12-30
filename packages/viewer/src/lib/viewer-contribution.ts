@@ -2,6 +2,7 @@ import { type AnyNode, nodeRegistry } from '@pascal-app/core'
 import type { Box3, Object3D } from 'three'
 
 type Point2 = readonly [number, number]
+type Point3 = readonly [number, number, number]
 type Nodes = Readonly<Record<string, AnyNode | undefined>>
 
 /** A flat piece that keeps the rain off what is under it, in the metres of its level. */
@@ -12,6 +13,28 @@ export type RainPlate = {
   high: number
   /** It is walked on: the one of the lowest storey has nothing indoors under it. */
   floor?: boolean
+}
+
+/** A flat solid of the house, in the metres of its level: what light does not go through. */
+export type SolidPlate = {
+  outline: readonly Point2[]
+  holes?: readonly (readonly Point2[])[]
+  low: number
+  high: number
+  /** The side that is looked at. A plate too thin to be sampled is thickened away from it. */
+  face: 'top' | 'bottom'
+  /** It is walked on: the stairs and lifts that go through it are cut out of it. */
+  floor?: boolean
+  /** There is water over it. */
+  pool?: boolean
+}
+
+/** A piece of furniture seen from across a street. */
+export type FurnitureProxy = {
+  /** Width, height and depth, in metres. */
+  size: readonly [number, number, number]
+  /** Its finish until its model is there to be read. */
+  color?: string
 }
 
 /** What tells of a thing whether it is a plant: what it is called, filed under and made of. */
@@ -30,6 +53,19 @@ export type ViewerContribution = {
   opens?: true
   /** What it keeps the rain off: a plate, or what the triangles of its model cover. */
   rainShelter?: 'model' | ((node: AnyNode, nodes: Nodes) => RainPlate | null)
+  /**
+   * The triangles that keep the rain off, for a kind whose model comes frames after the document:
+   * their corners, three by three, in the metres of the level.
+   */
+  rainCover?: (node: AnyNode, nodes: Nodes) => readonly Point3[]
+  /** The solid that a node is to the distance field. */
+  solidPlate?: (node: AnyNode, nodes: Nodes) => SolidPlate | null
+  /** Its meshes are its solid in the distance field, where the document gives it none. */
+  solidMeshes?: true
+  /** What it is in a room behind a far pane. Null for what is no furniture. */
+  furniture?: (node: AnyNode) => FurnitureProxy | null
+  /** The line past which its ground is not drawn, in the plan of the node. */
+  lot?: (node: AnyNode) => readonly Point2[]
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

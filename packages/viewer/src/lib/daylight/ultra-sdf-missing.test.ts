@@ -4,15 +4,14 @@ import {
   BuildingNode,
   ItemNode,
   LevelNode,
-  nodeRegistry,
   sceneRegistry,
   WallNode,
 } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
-// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
-import { builtinPlugin } from '@pascal-app/nodes'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three'
+import { onlyKinds } from '../__tests__/viewer-kinds'
 import { SCENE_LAYER } from '../layers'
+import type { ThingLabels } from '../viewer-contribution'
 import type { RawBoxBatch } from './ultra-sdf-extract'
 import { publishedKind } from './ultra-sdf-foliage'
 import { AsyncSdfProducer } from './ultra-sdf-producer'
@@ -25,11 +24,17 @@ import {
   type SdfBox,
 } from './ultra-sdf-scene'
 
+/** A thing that is told by labels of its own. */
+const labelled = (node: AnyNode, labels: ThingLabels) => ({ ...node, labels }) as AnyNode
+const thingLabels = (node: AnyNode) => (node as unknown as { labels: ThingLabels }).labels
+
 let restoreKinds = () => {}
 beforeAll(() => {
-  restoreKinds = nodeRegistry._snapshot()
-  nodeRegistry._reset()
-  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+  restoreKinds = onlyKinds({
+    item: { thingLabels, solidMeshes: true },
+    'procedural-item': { thingLabels },
+    wall: {},
+  })
 })
 afterAll(() => restoreKinds())
 
@@ -76,53 +81,60 @@ function draw(id: string, parts: Bounds[], parent: Object3D) {
   return object
 }
 
-const item = (name: string, tags: string[] = [], id = 'item_thing') =>
-  ItemNode.parse({
-    id,
-    parentId: 'level_1',
-    position: [2, 0, 2],
-    asset: {
-      id: name,
-      name,
-      category: 'furniture',
-      tags,
-      thumbnail: '',
-      src: 'https://example.com/thing.glb',
-      dimensions: [0.69, 1.63, 0.83],
-    },
-  })
+const item = (name: string, tags: string[] = [], id = 'item_thing', called?: string) =>
+  labelled(
+    ItemNode.parse({
+      id,
+      parentId: 'level_1',
+      name: called,
+      position: [2, 0, 2],
+      asset: {
+        id: name,
+        name,
+        category: 'furniture',
+        tags,
+        thumbnail: '',
+        src: 'https://example.com/thing.glb',
+        dimensions: [0.69, 1.63, 0.83],
+      },
+    }),
+    { names: [called, name], category: 'furniture', tags },
+  )
 
 const pottedRecipe = () =>
-  ProceduralItemNode.parse({
-    id: 'procedural-item_thing',
-    parentId: 'level_1',
-    position: [2, 0, 2],
-    recipe: parseRecipe({
-      version: 2,
-      name: 'Corner piece',
-      description: 'A pot with leaves.',
-      parameters: [
-        { id: 'height', label: 'Height', default: 1.2, min: 1, max: 2, step: 0.1, unit: 'm' },
-      ],
-      slots: [{ id: 'body', label: 'Body', color: '#805030' }],
-      parts: ['pot', 'foliage'].map((id, i) => ({
-        id,
-        label: id,
-        count: 1,
-        ...(i && { parent: 'pot' }),
-        shapes: [
-          {
-            id: 'box',
-            primitive: 'box',
-            slot: 'body',
-            size: [0.6, 'height', 0.6],
-            position: [0, 0.6, 0],
-          },
+  labelled(
+    ProceduralItemNode.parse({
+      id: 'procedural-item_thing',
+      parentId: 'level_1',
+      position: [2, 0, 2],
+      recipe: parseRecipe({
+        version: 2,
+        name: 'Corner piece',
+        description: 'A pot with leaves.',
+        parameters: [
+          { id: 'height', label: 'Height', default: 1.2, min: 1, max: 2, step: 0.1, unit: 'm' },
         ],
-      })),
-      constraints: [],
+        slots: [{ id: 'body', label: 'Body', color: '#805030' }],
+        parts: ['pot', 'foliage'].map((id, i) => ({
+          id,
+          label: id,
+          count: 1,
+          ...(i && { parent: 'pot' }),
+          shapes: [
+            {
+              id: 'box',
+              primitive: 'box',
+              slot: 'body',
+              size: [0.6, 'height', 0.6],
+              position: [0, 0.6, 0],
+            },
+          ],
+        })),
+        constraints: [],
+      }),
     }),
-  })
+    { names: ['Corner piece'], parts: ['pot', 'foliage'].map((id) => ({ id, label: id })) },
+  )
 
 const wall = WallNode.parse({ id: 'wall_1', parentId: 'level_1', start: [0, 0], end: [4, 0] })
 const house = (things: AnyNode[]) =>
@@ -247,10 +259,10 @@ test('a published plant is one by any name, and what is no plant is none by the 
     scene.updateMatrixWorld(true)
     return hydrateRawBoxes(none, {}, scene).boxes.length
   }
-  const renamed = { ...item('Indoor Plant', PLANT_TAGS), name: 'Corner 01' } as AnyNode
+  const renamed = item('Indoor Plant', PLANT_TAGS, undefined, 'Corner 01')
   expect(boxesOf(renamed, 'Corner 01')).toBe(0)
   expect(boxesOf(pottedRecipe(), 'Item')).toBe(0)
-  const sofa = { ...item('Sofa'), name: 'Olive' } as AnyNode
+  const sofa = item('Sofa', [], undefined, 'Olive')
   expect(boxesOf(sofa, 'Olive')).toBeGreaterThan(0)
   expect(publishedKind(wall)).toEqual({ kind: 'wall' })
 })

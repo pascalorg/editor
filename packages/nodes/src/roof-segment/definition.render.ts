@@ -11,6 +11,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { ROOF_ASK } from '../shared/ask-words'
 import { buildRoofSegmentFloorplan } from './floorplan'
 import { matchRoofSegmentMeasurementFeature, roofSegmentMeasurementFeatures } from './measurement'
+import { roofSegmentRainCover } from './rain-cover'
 import { RoofSegmentNode } from './schema'
 
 export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmentNode> & {
@@ -18,7 +19,11 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
 } = {
   kind: 'roof-segment',
   extensions: {
-    'pascal:viewer': { family: 'roofs', rainShelter: 'model' } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'roofs',
+      rainShelter: 'model',
+      rainCover: roofSegmentRainCover,
+    } satisfies ViewerContribution,
   },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['roof-segment'],

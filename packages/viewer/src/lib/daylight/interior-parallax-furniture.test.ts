@@ -13,7 +13,7 @@ import {
 } from './interior-parallax-furniture'
 import type { Part } from './interior-parallax-shapes'
 
-const item = (dimensions: [number, number, number], attachTo?: 'wall-side' | 'ceiling') =>
+const item = (dimensions: [number, number, number]) =>
   ItemNode.parse({
     asset: {
       id: 'a',
@@ -22,7 +22,6 @@ const item = (dimensions: [number, number, number], attachTo?: 'wall-side' | 'ce
       thumbnail: '',
       src: 'asset://a',
       dimensions,
-      attachTo,
     },
   })
 const at = (x: number, y: number, z: number, turned = 0) =>
@@ -32,7 +31,7 @@ const at = (x: number, y: number, z: number, turned = 0) =>
     new Vector3(1, 1, 1),
   )
 const WOOD = new Color(0.4, 0.2, 0.1)
-const place = (size: [number, number, number], matrix = at(0, 0, 0)) => pieceOf(item(size), matrix)
+const place = (size: [number, number, number], matrix = at(0, 0, 0)) => pieceOf({ size }, matrix)
 
 describe('the pieces of a room', () => {
   test('are its furniture, standing where it stands', () => {
@@ -84,8 +83,7 @@ describe('the pieces of a room', () => {
     expect(place([...size])).toBeNull()
   })
 
-  test('leave out what hangs from the ceiling or lies on its side', () => {
-    expect(pieceOf(item([3, 0.4, 1.7], 'ceiling'), at(0, 3, 0))).toBeNull()
+  test('leave out what lies on its side', () => {
     expect(place([1, 1, 1], new Matrix4().makeRotationX(Math.PI / 2))).toBeNull()
   })
 })

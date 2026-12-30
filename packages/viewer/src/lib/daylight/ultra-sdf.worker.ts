@@ -1,11 +1,16 @@
-import { extractRawBoxes, type NodesRecord, type RawBoxBatch } from './ultra-sdf-extract'
+import {
+  extractRawBoxes,
+  type KindReadings,
+  type NodesRecord,
+  type RawBoxBatch,
+} from './ultra-sdf-extract'
 
 export type SdfWorkerRequest = {
   kind: 'ultra-sdf-extract'
   revision: number
   nodes: NodesRecord
-  /** The plants among them, which leave no box. */
-  foliage: string[]
+  /** What their kinds say of them: none is registered here. */
+  kinds: KindReadings
 }
 
 export type SdfWorkerResponse = {
@@ -22,7 +27,7 @@ if ('DedicatedWorkerGlobalScope' in globalThis) {
     const t0 = performance.now()
     let batch: RawBoxBatch | null = null
     try {
-      batch = extractRawBoxes(data.nodes, data.foliage)
+      batch = extractRawBoxes(data.nodes, data.kinds)
     } catch {
       batch = null
     }

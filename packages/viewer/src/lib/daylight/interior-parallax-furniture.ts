@@ -2,8 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   getLevelElevations,
-  getScaledDimensions,
-  type ItemNode,
   type LevelNode,
   sceneRegistry,
   useScene,
@@ -29,6 +27,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { type Node, type NodeBuilder, StorageBufferAttribute } from 'three/webgpu'
+import { type FurnitureProxy, viewerContribution } from '../viewer-contribution'
 import { type Part, shapeOf } from './interior-parallax-shapes'
 import { daylightRooms } from './rooms'
 
@@ -52,24 +51,19 @@ const SOFT = 0.48
 const PRESENCE = 0.92
 const MUTED = 0.25
 
-/** Fallback soft mass colour from manifest slots when a culled interior mesh is not loaded yet. */
 const FALLBACK_FURNITURE_COLOR = new Color(0.22, 0.16, 0.12)
-function manifestFallbackParts(item: ItemNode): Part[] {
-  const slots = item.source?.manifest?.slots
-  let chosen: Color | null = null
-  if (Array.isArray(slots)) {
-    for (const slot of slots) {
-      if (slot.transparent || slot.emissive || !slot.color) continue
-      const c = new Color(slot.color)
-      // Prefer richer upholstery/wood/leather tones over pure white trims.
-      if (!chosen || c.r + c.g + c.b < chosen.r + chosen.g + chosen.b) chosen = c
-    }
-  }
-  const color = (chosen ?? FALLBACK_FURNITURE_COLOR).clone()
-  return [{ low: new Vector3(0.06, 0, 0.06), high: new Vector3(0.94, 0.92, 0.94), color }]
+/** A soft mass for a piece whose culled mesh is not loaded yet. */
+function fallbackParts({ color }: FurnitureProxy): Part[] {
+  return [
+    {
+      low: new Vector3(0.06, 0, 0.06),
+      high: new Vector3(0.94, 0.92, 0.94),
+      color: color ? new Color(color) : FALLBACK_FURNITURE_COLOR.clone(),
+    },
+  ]
 }
 
-/** Where a node of the document stands, for an item without a live mesh. Null for a broken chain. */
+/** Where a node of the document stands, for one without a live mesh. Null for a broken chain. */
 export function documentPose(poses: WorldPoses, id: string): Matrix4 | null {
   try {
     const pose = poses.pose(id)
@@ -81,6 +75,20 @@ export function documentPose(poses: WorldPoses, id: string): Matrix4 | null {
   }
 }
 
+const proxies = new WeakMap<AnyNode, FurnitureProxy | null>()
+
+/** What a node is as furniture, by its kind. */
+function furnitureOf(node: AnyNode): FurnitureProxy | null {
+  const read = viewerContribution(node)?.furniture
+  if (!read || node.visible === false) return null
+  let proxy = proxies.get(node)
+  if (proxy === undefined) {
+    proxy = read(node)
+    proxies.set(node, proxy)
+  }
+  return proxy
+}
+
 export type Piece = {
   /** The middle of its foot. */
   foot: Vector3
@@ -90,11 +98,9 @@ export type Piece = {
   parts: readonly Part[]
 }
 
-/** Where an item stands, or null for one that is no furniture. */
-export function pieceOf(item: ItemNode, matrix: Matrix4): Piece | null {
-  if (item.visible === false || item.asset.attachTo === 'ceiling') return null
+/** Where a piece stands, or null for one that a room is not known by. */
+export function pieceOf({ size }: FurnitureProxy, matrix: Matrix4): Piece | null {
   const e = matrix.elements
-  const size = getScaledDimensions(item)
   const [width, height, depth] = size
   const [thin, long] = [Math.min(width, depth), Math.max(width, depth)]
   if (thin < PIECE.thin || long > PIECE.long || height < PIECE.low || height > PIECE.tall)
@@ -165,6 +171,8 @@ const LATE_PACE = 2000
 /** Milliseconds of a frame for reading the meshes of new pieces. */
 const SHAPING = 3
 
+type Found = Piece & { node: AnyNode; proxy: FurnitureProxy }
+
 function furnitureTable() {
   const attribute = new StorageBufferAttribute(new Float32Array((HEADER + MOST_BOXES * 2) * 4), 4)
   attribute.name = 'roomFurniture'
@@ -208,9 +216,9 @@ function furnitureTable() {
       linkedByProto.set(linked.prototypeLevelId, list)
     }
 
-    const found = new Map<number, (Piece & { node: ItemNode })[]>()
+    const found = new Map<number, Found[]>()
     const middle = new Vector3()
-    const addToRoom = (piece: Piece & { node: ItemNode }) => {
+    const addToRoom = (piece: Found) => {
       const room = daylightRooms.roomAt(middle.copy(piece.foot).setY(piece.foot.y + 0.3))
       const inside = daylightRooms.rooms[room]
       if (!inside?.enclosed || Math.abs(piece.foot.y - inside.centroid.y) > PIECE.off) return
@@ -221,16 +229,17 @@ function furnitureTable() {
 
     let poses: WorldPoses | null = null
     for (const node of Object.values(sceneNodes)) {
-      if (node.type !== 'item') continue
+      const proxy = furnitureOf(node)
+      if (!proxy) continue
       const live = sceneRegistry.nodes.get(node.id)?.matrixWorld
-      let piece = live ? pieceOf(node, live) : null
+      let piece = live ? pieceOf(proxy, live) : null
       if (!piece) {
         poses ??= worldPoses(sceneNodes)
         const placed = documentPose(poses, node.id)
-        piece = placed && pieceOf(node, placed)
+        piece = placed && pieceOf(proxy, placed)
       }
       if (!piece) continue
-      addToRoom({ ...piece, node })
+      addToRoom({ ...piece, node, proxy })
       // Project prototype-level furniture onto every linked storey copy.
       let parentId = node.parentId
       let guard = 0
@@ -251,7 +260,7 @@ function furnitureTable() {
                 copy.oz - lx * sin + lz * cos,
               )
               const yaw = (copy.mx * copy.mz < 0 ? -piece.yaw : piece.yaw) - copy.rad
-              addToRoom({ ...piece, foot, yaw, node })
+              addToRoom({ ...piece, foot, yaw, node, proxy })
             }
           }
           break
@@ -261,7 +270,7 @@ function furnitureTable() {
     }
     unread = 0
     for (const [room, pieces] of found) {
-      const chosen = largest(pieces) as (Piece & { node: ItemNode })[]
+      const chosen = largest(pieces) as Found[]
       for (const piece of chosen) {
         let parts = shapes.get(piece.node)
         if (!parts && performance.now() - start < SHAPING) {
@@ -274,9 +283,9 @@ function furnitureTable() {
         if (parts) {
           piece.parts = parts
         } else {
-          // Even when culled/unloaded at > 40 m, supply real-dimension + manifest-colour fallback
+          // Even when culled/unloaded at > 40 m, supply real-dimension + main-finish fallback
           // silhouettes so distant glass interiors never render as empty rooms.
-          piece.parts = manifestFallbackParts(piece.node)
+          piece.parts = fallbackParts(piece.proxy)
           unread++
         }
       }

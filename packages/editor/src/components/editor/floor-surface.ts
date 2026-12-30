@@ -1,5 +1,5 @@
 import { type AnyNode, type AnyNodeId, nodeAt, sceneRegistry, useScene } from '@pascal-app/core'
-import { BATCHED_LAYER, SCENE_LAYER } from '@pascal-app/viewer'
+import { BATCHED_LAYER, SCENE_LAYER, viewerContribution } from '@pascal-app/viewer'
 import { Box3, type Intersection, type Mesh, type Object3D, Raycaster, Vector3 } from 'three'
 
 // Drawn by the scene pass or by a merged batch that stands in for the mesh.
@@ -227,8 +227,7 @@ export class FloorSurface {
         collect(object, object)
         for (const mesh of meshes.slice(first)) this.siteGround.add(mesh)
         const node = nodes[id as AnyNodeId]
-        const outline = node && 'polygon' in node ? node.polygon : undefined
-        const points = outline && 'points' in outline ? outline.points : undefined
+        const points = node && viewerContribution(node)?.lot?.(node)
         if (points && points.length >= 3) this.lot = { site: object, points }
       }
     }

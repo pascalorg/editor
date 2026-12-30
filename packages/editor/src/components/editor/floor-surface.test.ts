@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type AnyNode, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, nodeRegistry, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
 import * as THREE from 'three'
 import { FloorSurface } from './floor-surface'
 
@@ -144,19 +144,24 @@ test('the surface says how high the sculpted ground stands', () => {
 })
 
 test('past the property line the sculpted ground is not there: nothing of it is drawn', () => {
+  const restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  nodeRegistry._register({
+    kind: 'site',
+    schemaVersion: 1,
+    capabilities: {},
+    extensions: { 'pascal:viewer': { lot: ({ line }: any) => line } },
+  } as never)
   scene([
     node(GROUND, 'level', null, { level: 0 }),
     // A lot of 4 x 4 m on terrain that reaches 5 m each way, as a height field does past any lot.
     node('site_a', 'site', null, {
-      polygon: {
-        type: 'polygon',
-        points: [
-          [-2, -2],
-          [2, -2],
-          [2, 2],
-          [-2, 2],
-        ],
-      },
+      line: [
+        [-2, -2],
+        [2, -2],
+        [2, 2],
+        [-2, 2],
+      ],
     }),
   ])
   const site = new THREE.Group()
@@ -170,6 +175,7 @@ test('past the property line the sculpted ground is not there: nothing of it is 
   // eye out there is not held over it.
   expect(topAt(surface, 4, 1)).toBeNull()
   expect(topAt(surface, -1, -4.5)).toBeNull()
+  restoreKinds()
 })
 
 test('rebuilding a slab in place moves the revision so a cached answer is refreshed', () => {

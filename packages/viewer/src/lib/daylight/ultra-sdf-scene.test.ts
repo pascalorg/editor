@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
@@ -10,12 +10,18 @@ import {
 } from '@pascal-app/core'
 import { usageShapes } from '@pascal-app/core/usage-field'
 import { Color, Vector3 } from 'three'
+import { onlyKinds } from '../__tests__/viewer-kinds'
+import type { SolidPlate } from '../viewer-contribution'
 import {
   BOX_CATEGORY_PROP,
   BOX_CATEGORY_STAIR,
   BOX_CATEGORY_STRUCTURAL,
+  BOX_FLAG_POOL,
   extractRawBoxes,
+  type KindReadings,
+  RAW_BOX_STRIDE,
 } from './ultra-sdf-extract'
+import { readKinds } from './ultra-sdf-kinds'
 import { AsyncSdfProducer } from './ultra-sdf-producer'
 import {
   buildSdfSpatialIndex,
@@ -35,6 +41,21 @@ import {
   type SdfBox,
   STRUCTURAL_QUOTA_RATIO,
 } from './ultra-sdf-scene'
+
+/** A plate that says of itself what it is, but for its outline. */
+const solidPlate = (node: AnyNode): SolidPlate => {
+  const { polygon, holes, plate } = node as unknown as Record<string, any>
+  return { outline: polygon, holes, ...plate }
+}
+const PLATES: Record<string, Omit<SolidPlate, 'outline'>> = {
+  slab_s: { low: -0.25, high: 0.05, face: 'top', floor: true },
+  ceiling_c: { low: 2.4, high: 2.4, face: 'bottom' },
+}
+let restoreKinds = () => {}
+beforeAll(() => {
+  restoreKinds = onlyKinds({ slab: { solidPlate }, ceiling: { solidPlate } })
+})
+afterAll(() => restoreKinds())
 
 const nodes = Object.fromEntries(
   [
@@ -91,11 +112,11 @@ const nodes = Object.fromEntries(
       ],
       height: 2.4,
     }),
-  ].map((node: AnyNode) => [node.id, node]),
+  ].map((node: AnyNode) => [node.id, { ...node, plate: PLATES[node.id] }]),
 )
 
 test('usageShapes door cut, header, slab shaft and ceiling survive rotated building placement and strip merge', () => {
-  const raw = extractRawBoxes(nodes, [])
+  const raw = extractRawBoxes(nodes, readKinds(nodes))
   expect(raw.rawStripCount).toBeGreaterThanOrEqual(raw.boxCount)
   const boxes = extractBoxes(nodes)
   const walls = usageShapes(nodes).levels[0]!.prisms.filter((p) => p.kind === 'wall')
@@ -119,6 +140,25 @@ test('usageShapes door cut, header, slab shaft and ceiling survive rotated build
   expect(contains('slab_s', 13, 2, 1)).toBe(false)
   expect(contains('slab_s', 11, 2, 1)).toBe(true)
   expect(contains('ceiling_c', 13, 4.45, 1)).toBe(true)
+})
+
+test('a plate is as thick as its kind says, and one cell of the field at the least', () => {
+  const spanOf = (id: string, plate: object) => {
+    const changed = { ...nodes, [id]: { ...nodes[id]!, plate: { ...PLATES[id]!, ...plate } } }
+    const { data, nodeIds } = extractRawBoxes(changed as never, readKinds(changed as never))
+    const at = nodeIds.indexOf(id) * RAW_BOX_STRIDE
+    if (at < 0) return null
+    // The building stands 2 m up.
+    return [data[at + 1]! - data[at + 5]! - 2, data[at + 1]! + data[at + 5]! - 2, data[at + 9]!]
+  }
+  const near = (...values: number[]) => values.map((value) => expect.closeTo(value, 5))
+  expect(spanOf('slab_s', {})).toEqual(near(-0.25, 0.05, 0))
+  expect(spanOf('slab_s', { low: 0 })).toEqual(near(0.05 - CELL_NEAR, 0.05, 0))
+  expect(spanOf('ceiling_c', {})).toEqual(near(2.4, 2.4 + CELL_NEAR, 0))
+  expect(spanOf('ceiling_c', { high: 2.7 })).toEqual(near(2.4, 2.7, 0))
+  // The floor of a pool is no floor to stand on: its own outline and height are all there is.
+  const pool = { low: -1.5, high: -1.2, floor: false, pool: true }
+  expect(spanOf('slab_s', pool)).toEqual(near(-1.5, -1.2, BOX_FLAG_POOL))
 })
 
 test('P1 #4: structural quota protects walls/slabs/ceilings from stair tread flooding', () => {
@@ -180,10 +220,10 @@ test('P0 #1: AsyncSdfProducer coalesces rapid revisions off main thread and pres
       if (type === 'message') listeners.push(fn)
     },
     removeEventListener() {},
-    postMessage(msg: { revision: number; nodes: typeof nodes; foliage: string[] }) {
+    postMessage(msg: { revision: number; nodes: typeof nodes; kinds: KindReadings }) {
       dispatched.push(msg.revision)
       pendingWorkerCb = () => {
-        const batch = extractRawBoxes(msg.nodes, msg.foliage)
+        const batch = extractRawBoxes(msg.nodes, msg.kinds)
         for (const fn of listeners) {
           fn({
             data: {

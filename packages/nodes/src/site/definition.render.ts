@@ -4,12 +4,17 @@ import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { siteFraming } from './framing'
+import { siteLot } from './lot'
 import { SiteNode } from './schema'
 
 export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kind: 'site' } = {
   kind: 'site',
   extensions: {
-    'pascal:viewer': { family: 'site', framing: siteFraming } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'site',
+      framing: siteFraming,
+      lot: siteLot,
+    } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['site'],
   schema: SiteNode,

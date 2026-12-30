@@ -32,6 +32,7 @@ import {
 } from './materials'
 import { ceilingRainPlate } from './rain-plate'
 import { CeilingNode } from './schema'
+import { ceilingSolidPlate } from './solid-plate'
 
 export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> & {
   kind: 'ceiling'
@@ -41,6 +42,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     'pascal:viewer': {
       family: 'roofs',
       rainShelter: ceilingRainPlate,
+      solidPlate: ceilingSolidPlate,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['ceiling'],

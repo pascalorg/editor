@@ -10,7 +10,6 @@ import {
   deepestDrawnY,
   emitter,
   groundHeightAt,
-  type LevelNode,
   levelHoldsSomething,
   lowestGroundY,
   nodesOfKind,
@@ -178,7 +177,7 @@ function orbitGroundY(
 ) {
   const { nodes } = useScene.getState()
   const baseFloorY = levelOrbitFloorY(levelId, nodes, levelMode)
-  const level = levelId ? (nodes[levelId as AnyNodeId] as LevelNode | undefined) : undefined
+  const level = levelId ? nodes[levelId as AnyNodeId] : undefined
   if (!(level && levelHoldsSomething(level))) {
     const site = siteOf(nodes)
     if (terrainFieldOf(site)) {

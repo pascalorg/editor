@@ -78,8 +78,11 @@ const childrenOf = (nodes: Nodes, level: LevelNode) =>
   level.children.map((id) => nodes[id]).filter((child): child is AnyNode => child !== undefined)
 
 /** A linked storey holds what its prototype does, and has no children of its own. */
-export const holdsSomething = (level: LevelNode) =>
-  level.children.length > 0 || Boolean(level.instanceOf)
+export const holdsSomething = (level: {
+  id: string
+  children?: readonly string[]
+  instanceOf?: unknown
+}) => (level.children?.length ?? 0) > 0 || Boolean(level.instanceOf)
 
 /** A level holding roofs and nothing a storey holds, unless declared a support. */
 const holdsOnlyRoofs = (nodes: Nodes, level: LevelNode) => {
