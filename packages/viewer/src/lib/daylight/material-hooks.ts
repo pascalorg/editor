@@ -94,6 +94,7 @@ import {
 } from './facade-glass'
 import { weatherHardSurface } from './hard-surface-weathering'
 import { practicalIrradianceDelta } from './ies-profiles'
+import { tunedInteriorGlassNodes, windowReflectionNode } from './pane-reflection'
 import { roomProbeBindings } from './room-pmrem'
 import { daylightRooms } from './rooms'
 import { daylightUniforms, isDaylightRenderer } from './runtime'
@@ -476,6 +477,8 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
       // The room's light comes after the coating, on a display scale the night exposure cannot lift.
       radiance = mix(coated, mirror, mirrorFar).add(clearPaneRoomNode(pane, far))
     }
+    // Whole on the clearest pane. An eye indoors keeps its view out free of it.
+    radiance = radiance.add(windowReflectionNode().mul(u.cameraOutside))
     return {
       colorNode: custom ? roomCue.mul(materialColor) : roomCue.mul(u.glassTint),
       ...(!custom && { emissiveNode: vec3(0) }),
@@ -492,30 +495,6 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
   return {
     opacityNode: clamp(mix(nearFrostedOp, float(0.95), mirrorFar), 0, 0.95),
     emissiveNode: frostedEmission(material),
-  }
-}
-
-/**
- * Interior / item glass (vitrines, glass tables, partitions, vehicle glazing):
- * neutralizes the library's `#87ceeb` placeholder tint and avoids exterior distance hazing,
- * back-face opacity blow-up, and exterior night-window emissive glow.
- */
-function tunedInteriorGlassNodes(material: HookedMaterial) {
-  const V = normalize(cameraPosition.sub(positionWorld))
-  const N = normalWorld
-  const fresnel = pow(float(1).sub(abs(dot(N, V))), 5)
-  if (hasCustomGlassStyle(material)) {
-    const baseOp = clamp(materialOpacity, 0.04, 1)
-    return {
-      opacityNode: clamp(baseOp.add(fresnel.mul(0.22)), 0, 0.92),
-      ...((material.roughness ?? 0.1) > 0.25 && { emissiveNode: frostedEmission(material) }),
-    }
-  }
-  return {
-    colorNode: daylightUniforms.glassTint,
-    roughnessNode: float(0.04),
-    metalnessNode: float(0),
-    opacityNode: clamp(float(0.06).add(fresnel.mul(0.32)), 0, 0.42),
   }
 }
 
@@ -879,7 +858,9 @@ export function installDaylightMaterialHooks(): void {
     if (kind)
       Object.assign(
         local,
-        kind === 'opening' ? tunedOpeningGlassNodes(local) : tunedInteriorGlassNodes(local),
+        kind === 'opening'
+          ? tunedOpeningGlassNodes(local)
+          : tunedInteriorGlassNodes(local, hasCustomGlassStyle(local)),
       )
     const source = builder.material
     const context = builder.context as { material: unknown }
