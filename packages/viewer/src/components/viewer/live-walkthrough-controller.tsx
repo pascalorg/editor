@@ -102,20 +102,18 @@ import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
 import {
-  buildFirstPersonColliderWorldFromRegistry,
   deriveFirstPersonSpawn,
   FIRST_PERSON_SPAWN_EYE_HEIGHT,
   type FirstPersonColliderWorld,
   type FirstPersonSpawn,
 } from './first-person/build-collider-world'
-import { watchColliderEdits } from './first-person/collider-edits'
 import {
   hasNativeLeaf,
   mechanismHudInteract,
   mechanismTargetIds,
   nativeOpeningIds,
-  watchScriptedDoors,
 } from './first-person/mechanism-targets'
+import { useColliderWorld } from './first-person/use-collider-world'
 import { walkClearance } from './first-person/walk-clearance'
 import {
   CROUCH_CAPSULE,
@@ -129,7 +127,6 @@ import {
   STAND_FLOAT_HEIGHT,
   WALKTHROUGH_FOV,
 } from './glb-walkthrough-controller'
-import { hasCommittedSceneRoot, pendingBuildsAfterEdit, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 
@@ -143,8 +140,6 @@ const ELEVATOR_COLLIDER_FLOOR_THICKNESS = 0.08
 const ELEVATOR_COLLIDER_DOOR_DEPTH = 0.12
 const ELEVATOR_ENTRY_DOOR_OPEN_THRESHOLD = 0.72
 const VOID_FALL_RESPAWN_DEPTH = 12
-const PENDING_BUILD_STALL_MS = 1000
-const PENDING_BUILD_MAX_WAIT_MS = 3000
 const HUD_LABEL_SAMPLE_FRAMES = 10
 
 type MovementKeyName = Exclude<keyof MovementInput, 'joystick'>
@@ -891,20 +886,9 @@ function LiveWalkthroughSession({
   const rideLockedRef = useRef(false)
   const [clearance] = useState(walkClearance)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
-  // Scene builds since the world was last built: whether any were pending then, the pending count
-  // and whether the scene root had mounted, whether either has changed since, and when first and
-  // last.
-  const pendingBuildsRef = useRef({
-    waiting: false,
-    last: 0,
-    rooted: false,
-    moved: false,
-    movedAt: 0,
-    changedAt: 0,
-  })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
-  const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   const meshesRef = useRef<Mesh[]>([])
+  const waitingBuildsRef = useRef(false)
   const deferredRebuild = useRef(false)
   const [controllerStart, setControllerStart] = useState<{
     position: [number, number, number]
@@ -949,35 +933,20 @@ function LiveWalkthroughSession({
     return () => useFirstPersonHud.getState().reset()
   }, [])
 
-  const rebuildColliderWorld = useCallback(() => {
-    if (isLiveFrameHeld()) {
-      deferredRebuild.current = true
-      return
-    }
-    deferredRebuild.current = false
-    const pending = pendingSceneBuildCount()
-    const now = performance.now()
-    pendingBuildsRef.current = {
-      waiting: pending > 0,
-      last: pending,
-      rooted: hasCommittedSceneRoot(),
-      moved: false,
-      movedAt: now,
-      changedAt: now,
-    }
-    const next = buildFirstPersonColliderWorldFromRegistry()
-    const elevators = buildElevatorColliderMeshes()
-    const previous = worldRef.current
+  const rebuildElevatorColliderMeshes = useCallback(() => {
     const previousElevators = elevatorColliderMeshesRef.current
-    // Publish the BVH and its revision together. Physics can run before React commits.
-    worldRef.current = next
+    const elevators = buildElevatorColliderMeshes()
+    const next = worldRef.current
+    // Publish the BVH, openings and elevator meshes together. Physics can run before React commits.
     elevatorColliderMeshesRef.current = elevators
-    meshesRef.current = next ? [next.mesh, ...elevators] : elevators
-    clearance.clear()
-    setWorld(next)
-    previous?.dispose()
+    meshesRef.current = next ? [next.mesh, next.openings, ...elevators] : elevators
     disposeElevatorColliderMeshes(previousElevators)
-  }, [clearance])
+  }, [])
+  const world = useColliderWorld(worldRef, !isDroneMode, rebuildElevatorColliderMeshes, exit, {
+    clearance,
+    waitingRef: waitingBuildsRef,
+    deferredRef: deferredRebuild,
+  })
 
   const setElevatorRideLocked = useCallback((locked: boolean) => {
     if (rideLockedRef.current === locked) return
@@ -1462,86 +1431,13 @@ function LiveWalkthroughSession({
   }, [placedSpawnNode])
 
   useEffect(() => {
-    // Drone has no gravity, no floor and no collision, so the BVH collider world
-    // (a full-scene traversal, rebuilt on every door/window animation) is pure
-    // cost there. Switching modes disposes it and rebuilds on the way back.
     if (isDroneMode) return
-    rebuildColliderWorld()
-    const stop = watchColliderEdits(
-      pendingBuildsAfterEdit,
-      rebuildColliderWorld,
-      exit,
-      clearance.edit,
-    )
     return () => {
-      stop()
-      worldRef.current?.dispose()
-      worldRef.current = null
       disposeElevatorColliderMeshes(elevatorColliderMeshesRef.current)
       elevatorColliderMeshesRef.current = []
       meshesRef.current = []
-      deferredRebuild.current = false
-      setWorld(null)
     }
-  }, [isDroneMode, rebuildColliderWorld, exit, clearance])
-
-  useEffect(() => {
-    if (isDroneMode) return
-    // Settling a leaf must not publish an unrelated, still-building edit.
-    const settled = () => {
-      if (worldRef.current?.revision === useScene.document.revision()) rebuildColliderWorld()
-      else clearance.invalidate()
-    }
-    emitter.on('door:animation-completed', settled)
-    emitter.on('window:animation-completed', settled)
-    // A door built from a script opens by its model's clip, which reports no animation end.
-    const stopWatching = watchScriptedDoors(settled)
-    // Any kind whose mechanism moves solid parts through its own geometry (a fence gate's leaves).
-    emitter.on('mechanism:settled', settled)
-    return () => {
-      emitter.off('door:animation-completed', settled)
-      emitter.off('window:animation-completed', settled)
-      emitter.off('mechanism:settled', settled)
-      stopWatching()
-    }
-  }, [isDroneMode, rebuildColliderWorld, clearance])
-
-  // A world built while walls, roofs, stairs or item models were still on their mount-time
-  // placeholders (a walk started right after the viewer mounted) lets the player through them.
-  // Rebuild as those builds settle: none left, or a count that moved since the last build and then
-  // stopped (a node no system settles). Moved, not lower: other nodes can become pending while
-  // walls finish. The count reads 1 before the scene root mounts, so the root mounting counts as a
-  // move. While the count keeps moving (models loading one after another), rebuild a few seconds
-  // after it started to, so what has built already blocks the player.
-  useFrame(() => {
-    if (isDroneMode || isLiveFrameHeld()) return
-    if (
-      deferredRebuild.current &&
-      (!worldRef.current || worldRef.current.revision === useScene.document.revision())
-    ) {
-      rebuildColliderWorld()
-      return
-    }
-    const builds = pendingBuildsRef.current
-    if (
-      !builds.waiting ||
-      (worldRef.current && worldRef.current.revision !== useScene.document.revision())
-    )
-      return
-    const pending = pendingSceneBuildCount()
-    const rooted = hasCommittedSceneRoot()
-    const now = performance.now()
-    if (pending !== builds.last || rooted !== builds.rooted) {
-      if (!builds.moved) builds.movedAt = now
-      builds.last = pending
-      builds.rooted = rooted
-      builds.moved = true
-      builds.changedAt = now
-    }
-    const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
-    const overdue = builds.moved && now - builds.movedAt >= PENDING_BUILD_MAX_WAIT_MS
-    if (pending === 0 || stalled || overdue) rebuildColliderWorld()
-  })
+  }, [isDroneMode])
 
   // A walk session started before a drone detour would otherwise resume at its
   // original spawn; drop it so the next walk re-derives one.
@@ -1905,7 +1801,7 @@ function LiveWalkthroughSession({
     const group = controllerRef.current?.group
     return (
       !!group &&
-      !pendingBuildsRef.current.waiting &&
+      !waitingBuildsRef.current &&
       !elevatorColliderMeshesRef.current.length &&
       clearance.permits(current.revision, group.position, reach)
     )
