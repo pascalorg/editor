@@ -525,6 +525,31 @@ capabilities: {
 
 ---
 
+### `capabilities.encloses`
+
+What a node is in the shell of its storey, in the plan of its level: a `ceiling`, a `floor`, a `room`, a `boundary`, an `opening` or a `roof`. The viewer's interior culling adds the answers up to know which rooms can be seen from where the camera stands. It keeps the sums and every camera decision; a definition says nothing of cameras.
+
+```ts
+type EnclosesCapability = (node: AnyNode, nodes) => EnclosureContribution | null
+
+// A plugin's vault closes the storey it stands in.
+capabilities: {
+  encloses: (vault) => ({ part: 'ceiling', polygon: vault.outline, holes: [], plate: null }),
+}
+```
+
+- **Return `null`** when this node is no part of the shell, such as one without an outline.
+- **Say open when in doubt.** `open: true` on a room, a boundary or an opening keeps drawing what is behind it. A side left out hides furniture that can be seen.
+- **`plate`** is the slab or ceiling a part is built as, when nothing shows through it. It hides what is above a floor or below a ceiling, so a deck, a glass floor and a recessed slab give `null`. It is read only on a direct child of the level.
+- **A roof's faces** declare `roofs` instead, and the readers take their `outline`. A roof with neither an outline nor such a face covers its whole building.
+- The answer is read by kind (`enclosureOf`), whatever builds the node: a wall of an open class still stands between a room and the outside.
+
+### `capabilities.furnishes`
+
+`furnishes: true` says the kind stands in rooms and is no part of the building, so the viewer may leave it out while nothing of its room shows. A kind that does not declare it is always drawn. The viewer keeps no list of furniture kinds.
+
+---
+
 ### `capabilities.cuts`
 
 Frozen contract (F5b cut intents), not read by any host yet. A kind that removes material from a host publishes what it removes, and each host kernel intersects the intents with its own faces. It supersedes `cuttable`, which nothing ever read: that field stays as a deprecated, ignored alias until plugin API v2.
@@ -748,13 +773,20 @@ materials of their slots, and it is built only if one of those changed. A `geome
 export and hosts outside ViewerEngine. When the engine claims a definition, the island omits its
 node fibers and source meshes; the compiler owns rendering, address identity and bounds.
 
-A static asset adapter may provide `compiledAsset: { eligible, load }`. The loader resolves the
+A static asset adapter may provide `compiledAsset: { eligible, load, tiers?, loadSphere? }`. The loader resolves the
 existing authored material/asset policy and returns `{ root, release }` for buffer extraction, or
 null when animation or another unsupported feature requires the island renderer. The extracted
 object is never added to the live scene. `release` relinquishes that load’s shared source ownership;
 the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
 assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
 ownership.
+
+The adapter also says what levels of detail a model has, and the viewer picks among them:
+
+- **`tiers(node)`** returns the model's `bounds`, the `mesh` of each level (its `key`, the `file` it is fetched from, and `load`, which gives the placement as the adapter's own `load` must receive it), and `standIns`, what may be shown until the mesh a place needs is there. `lods` carries the measured costs, when there are any. Return `null` for a model that is always drawn whole.
+- **`loadSphere(node, parent)`** says where the node stands, to rank its load for the camera. A kind without it loads first.
+
+Which level the camera needs, whose turn it is to load, what stays in memory and when a swap reaches the screen belong to the viewer (`visual-tiers.ts`, `visual-lod.ts`), which knows neither manifests nor catalogs. The item's own reading of both is in `packages/nodes/src/item/visual-tiers.ts`.
 
 ### Multi-level rendering capabilities
 

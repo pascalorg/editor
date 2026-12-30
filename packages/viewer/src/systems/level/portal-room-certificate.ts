@@ -5,6 +5,7 @@ import {
   difference,
   getCachedLevelMiters,
   getWallPlanFootprint,
+  isOpenOrOutdoorZone,
   type LevelNode,
   type MultiPolygon,
   pointInPolygon2D,
@@ -25,7 +26,7 @@ import {
   type WorldBox,
 } from '../../engine/portal-graph'
 import useViewer from '../../store/use-viewer'
-import { isOpenOrOutdoorZone, type LevelCullMetadata } from './interior-cull/level-metadata'
+import type { LevelCullMetadata } from './interior-cull/level-metadata'
 import { EDGE_GUARD } from './interior-cull/plate-coverage'
 import type { RoomProof } from './interior-structure-build'
 import { openingPortal } from './portal-glass-policy'

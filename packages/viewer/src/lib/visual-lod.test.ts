@@ -1,18 +1,14 @@
 import { expect, test } from 'bun:test'
-import { ItemNode } from '@pascal-app/core'
 import { Box3, Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
 import {
   acquireLod0Lock,
-  bootstrapLevel,
   boundsInView,
   getViewerVisualBudget,
   isCoarseBoxFallback,
-  itemVisualBounds,
   levelForPixels,
   lod0Locked,
   projectedLevel,
   registerVisualOwner,
-  resolveVisualTierSource,
   tierPoseChanged,
   tryAdmitVisualChange,
   visualArtifact,
@@ -551,117 +547,18 @@ test('linked demotions have bounded capacity independent of missing and upgradin
   }
 })
 
-const baseUrl = 'https://example.com/fixture.glb'
-const catalog = {
-  version: 1,
-  bounds: { min: [-1, 0, -1], max: [1, 2, 1] },
-  base: { url: baseUrl, hash: 'a'.repeat(64), triangles: 15000 },
-  mid: { hash: 'b'.repeat(64), triangles: 4000 },
-  far: { url: '/far.glb', triangles: 100 },
-}
-const catalogNode = (visualLods?: object) =>
-  ItemNode.parse({
-    id: 'item_catalog',
-    scale: [2, 1, 1],
-    asset: {
-      id: 'chair',
-      name: 'Chair',
-      category: 'furniture',
-      thumbnail: '',
-      src: baseUrl,
-      offset: [1, 2, 3],
-      scale: [-2, 1, 3],
-      visualLods,
-    },
-  })
-
-test('catalog URLs and hashes share corrected bounds and fall back to the nearest finer tier', () => {
-  const node = catalogNode(catalog)
-  expect(node.source).toBeUndefined()
-  expect(visualArtifact(node)).toEqual([baseUrl, `artifact://${catalog.mid.hash}`, catalog.far.url])
-  const bounds = itemVisualBounds(node)
-  expect(bounds.min.toArray()).toEqual([-2, 2, 0])
-  expect(bounds.max.toArray()).toEqual([6, 4, 6])
-  expect(visualArtifact(catalogNode({ ...catalog, mid: undefined }))).toEqual([
-    baseUrl,
-    baseUrl,
-    catalog.far.url,
-  ])
-  const mid = `artifact://${catalog.mid.hash}`
-  expect(visualArtifact(catalogNode({ ...catalog, far: undefined }))).toEqual([baseUrl, mid, mid])
-  expect(
-    visualArtifact(catalogNode({ ...catalog, far: { ...catalog.far, triangles: 4010 } })),
-  ).toEqual([baseUrl, mid, mid])
-  expect(visualArtifact(catalogNode())).toBeUndefined()
-  expect(
-    visualArtifact(catalogNode({ ...catalog, mid: catalog.base, far: undefined })),
-  ).toBeUndefined()
-  node.asset.src = '/new.glb'
-  expect(visualArtifact(node)).toBeUndefined()
-  node.asset.src = baseUrl
-  node.asset.interactive = { controls: [], effects: [] }
-  expect(visualArtifact(node)).toBeUndefined()
-  for (const mid of [
-    { triangles: 1 },
-    { triangles: 1, url: 'javascript:bad' },
-    { triangles: 1, hash: 'bad' },
-  ])
-    expect(() => catalogNode({ ...catalog, mid })).toThrow()
-})
-
-test('script tiers take precedence, honor reuse and cull and never bypass interaction gates', () => {
-  const node = ItemNode.parse({
-    ...catalogNode(catalog),
-    source: {
-      kind: 'script',
-      script: 'c'.repeat(64),
-      artifact: catalog.base.hash,
-      manifest: {
-        triangles: 15000,
-        bounds: catalog.bounds,
-        lods: {
-          version: 1,
-          generatorVersion: 1,
-          lod0: {
-            storedTriangles: 15000,
-            drawnTriangles: 15000,
-            storedBytes: 8000,
-            geometryBytes: 6000,
-            drawGroups: 1,
-          },
-          lod1: { kind: 'reuse', level: 0 },
-          lod2: { kind: 'cull' },
-        },
-      },
-    },
-  })
-  const base = `artifact://${catalog.base.hash}`
-  expect(visualArtifact(node)).toEqual([base, base, null])
-  const manifest = node.source!.manifest
-  manifest.lods!.lod2 = { kind: 'reuse', level: 1 }
-  expect(visualArtifact(node)).toEqual([base, base, base])
-  manifest.collider = true
-  expect(visualArtifact(node)).toBeUndefined()
-  manifest.collider = false
-  manifest.animations = [{ name: 'open', duration: 1 }]
-  expect(visualArtifact(node)).toBeUndefined()
-  manifest.animations = []
-  manifest.lods = undefined
-  expect(visualArtifact(node)).toBeUndefined()
-})
-
 test('a cold linked catalog copy falls back to base and releases a stale load after disposal', async () => {
   const { LinkedVisual } = await import('./linked-visual-group')
   const { Group, PerspectiveCamera } = await import('three')
-  const node = catalogNode(catalog)
-  const urls = visualArtifact(node)!
+  const [baseUrl, farUrl] = ['/base.glb', '/far.glb']
+  const urls = [baseUrl, '/mid.glb', farUrl]
   const calls: string[] = [],
     releases: string[] = []
   const pending = Promise.withResolvers<void>()
   const visual = new LinkedVisual(
     {
-      bounds: itemVisualBounds(node),
-      hash: (level) => urls[level],
+      bounds: new Box3(new Vector3(-2, 2, 0), new Vector3(6, 4, 6)),
+      hash: (level) => urls[level]!,
       load: async (src) => {
         calls.push(src)
         if (calls.length === 1) return null
@@ -682,7 +579,7 @@ test('a cold linked catalog copy falls back to base and releases a stale load af
   try {
     visual.update(camera, 500, false)
     await Bun.sleep(0)
-    expect(calls).toEqual([catalog.far.url, baseUrl])
+    expect(calls).toEqual([farUrl, baseUrl])
     expect(visual.children[0]?.name).toBe(baseUrl)
     visual.update(camera, 500, false)
   } finally {
@@ -690,7 +587,7 @@ test('a cold linked catalog copy falls back to base and releases a stale load af
     pending.resolve()
   }
   await Bun.sleep(0)
-  expect(releases).toEqual([baseUrl, catalog.far.url])
+  expect(releases).toEqual([baseUrl, farUrl])
   expect(visual.children).toHaveLength(0)
 })
 
@@ -775,80 +672,6 @@ test('a landmark is foreground at any distance and keeps its tier while the eye 
   // Too far to matter: the tier goes as before.
   expect(at(46, 2500, 0)).toBe(2)
   expect(at(2, 120, 0)).toBe(2)
-})
-
-test('an empty place first gets its middle mesh, and its far one only when tiny on screen', () => {
-  const cost = {
-    drawnTriangles: 9000,
-    storedTriangles: 9000,
-    storedBytes: 900_000,
-    geometryBytes: 1,
-    drawGroups: 4,
-  }
-  const mesh = (artifact: string, drawnTriangles: number) => ({
-    kind: 'mesh' as const,
-    artifact: artifact.repeat(64),
-    slotIds: [],
-    cost: {
-      ...cost,
-      drawnTriangles,
-      storedTriangles: drawnTriangles,
-      storedBytes: 12_000,
-      drawGroups: 1,
-    },
-  })
-  const node = ItemNode.parse({
-    ...catalogNode(catalog),
-    source: {
-      kind: 'script',
-      script: 'c'.repeat(64),
-      artifact: 'a'.repeat(64),
-      manifest: {
-        triangles: 9000,
-        bounds: catalog.bounds,
-        lods: {
-          version: 1,
-          generatorVersion: 1,
-          lod0: cost,
-          lod1: mesh('b', 2000),
-          lod2: mesh('d', 300),
-        },
-      },
-    },
-  })
-  const lods = node.source!.manifest.lods!
-  const first = (pixels: number) =>
-    ([0, 1, 2] as const).map((level) => bootstrapLevel(node, level, pixels))
-  expect(first(300)).toEqual([1, 1, 2])
-  expect(first(25)).toEqual([1, 1, 2])
-  expect(first(23)).toEqual([1, 2, 2])
-  expect(first(15)).toEqual([2, 2, 2])
-  // Fewer than 129 triangles, or 40 times fewer than the full model, read as blocks sooner.
-  for (const triangles of [128, 224]) {
-    lods.lod2 = mesh('d', triangles)
-    expect(first(23)).toEqual([1, 1, 2])
-    expect(first(19)).toEqual([1, 2, 2])
-  }
-  lods.lod2 = mesh('d', 300)
-  // An item with lights is not tiered, yet a lighter mesh can still stand in for it.
-  node.asset.interactive = { controls: [], effects: [] }
-  expect(visualArtifact(node)).toBeUndefined()
-  expect(resolveVisualTierSource(node, 0, 300).key).toBe('b'.repeat(64))
-  expect(resolveVisualTierSource(node, 0, 5).key).toBe('d'.repeat(64))
-  lods.lod2 = { kind: 'reuse', level: 1 }
-  expect(first(5)).toEqual([1, 1, 2])
-  // A dummy box is no silhouette.
-  lods.lod1 = { kind: 'reuse', level: 0 }
-  lods.lod2 = mesh('d', 12)
-  expect(bootstrapLevel(node, 0, 5)).toBe(0)
-  lods.lod1 = mesh('b', 2000)
-  lods.lod2 = mesh('d', 300)
-  lods.lod0.storedBytes = 128 * 1024
-  expect(bootstrapLevel(node, 0, 300)).toBe(0)
-  const flat = catalogNode({ ...catalog, far: { ...catalog.far, proxy: true } })
-  expect(bootstrapLevel(flat, 0, 5)).toBe(1)
-  expect(bootstrapLevel(catalogNode(catalog), 0, 5)).toBe(2)
-  expect(bootstrapLevel(catalogNode(catalog), 0, 300)).toBe(1)
 })
 
 test('blocks never stand tall: a chunky far mesh goes at 20 px, a landmark keeps its middle one', async () => {

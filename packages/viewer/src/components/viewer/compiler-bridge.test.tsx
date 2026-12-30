@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
+  artifactUrl,
   ClassElementNode,
   DoorNode,
   ElementNode,
@@ -21,15 +22,18 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
+import type { AssetTiers } from '@pascal-app/core/registry'
 import { getRootState } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import {
   BoxGeometry,
   Group,
+  type Matrix4,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
   type Scene,
+  Sphere,
   Vector3,
 } from 'three'
 import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
@@ -44,7 +48,12 @@ import { getLayoutRevision, LayerPassIndex } from '../../lib/layer-pass'
 import { SCENE_LAYER } from '../../lib/layers'
 import { sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import { readShadowLedger, requestShadowUpdate } from '../../lib/shadow-cache'
-import { acquireLod0Lock, getViewerVisualBudget } from '../../lib/visual-lod'
+import {
+  acquireLod0Lock,
+  getViewerVisualBudget,
+  lodStandIns,
+  visualArtifact,
+} from '../../lib/visual-lod'
 import useViewer from '../../store/use-viewer'
 import {
   getLegacyGeometryRevision,
@@ -514,6 +523,25 @@ test('a door that swings tells its room of a pose only, and no door costs the st
 const hash = (letter: string) => letter.repeat(64)
 
 /** A compiled item scene with slabs: the item kind's floor lift and LOD sidecars are the real ones. */
+/** The levels of a scripted item, as its kind's own adapter tells them. */
+function scriptTiers(node: ItemNode): AssetTiers<ItemNode> | null {
+  const { artifact, manifest } = node.source ?? {}
+  if (!artifact || !manifest?.lods) return null
+  const lods = manifest.lods
+  return {
+    bounds: () => manifest.bounds,
+    lods,
+    standIns: () => lodStandIns(lods),
+    mesh(level) {
+      const key = visualArtifact(lods, artifact, level)
+      const file = key && artifactUrl(key)
+      return file
+        ? { key, file, load: (placed) => ({ ...placed, asset: { ...placed.asset, src: file } }) }
+        : null
+    },
+  }
+}
+
 async function slabScene(nodes: AnyNode[], castsShadow = false) {
   const restoreRegistry = nodeRegistry._snapshot()
   const previousScene = useScene.getState()
@@ -553,6 +581,11 @@ async function slabScene(nodes: AnyNode[], castsShadow = false) {
         },
         compiledAsset: {
           eligible: () => true,
+          tiers: scriptTiers,
+          loadSphere: ({ position }: ItemNode, parent?: Matrix4) => {
+            const sphere = new Sphere(new Vector3(...position), 0.9)
+            return parent ? sphere.applyMatrix4(parent) : sphere
+          },
           load: async (node: ItemNode) => {
             urls.push(node.asset.src)
             const root = new Group()

@@ -3,16 +3,13 @@ import {
   type AnyNodeId,
   containsPoint,
   findLevelAncestorId,
+  furnishingKinds,
   type LevelNode,
   type MultiPolygon,
 } from '@pascal-app/core'
 import useViewer from '../../../store/use-viewer'
 import type { InteriorCullViewerState } from './cull-view'
-import {
-  declaredMaxExtent,
-  INTERIOR_CULL_NODE_TYPES,
-  PROTECTED_EXTERIOR_ROLES,
-} from './furnishings'
+import { declaredMaxExtent, PROTECTED_EXTERIOR_ROLES } from './furnishings'
 import { isLevelGlazingProtected } from './glazing'
 import { isPositionOpenFromAbove } from './level-cover'
 import { getLevelCullMetadata } from './level-metadata'
@@ -47,7 +44,7 @@ export function isEligibleInteriorCullNodeInternal(
   options: InteriorCullEligibilityOptions,
   precheckedLevelProtected?: { levelId: string; allowPrototype: boolean },
 ): boolean {
-  if (!node || !INTERIOR_CULL_NODE_TYPES.has(node.type)) return false
+  if (!node || !furnishingKinds().has(node.type)) return false
   if ((node as { transversal?: unknown }).transversal) return false
 
   const role = (node.metadata as { role?: unknown } | undefined)?.role

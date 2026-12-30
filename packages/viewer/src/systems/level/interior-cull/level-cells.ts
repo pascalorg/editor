@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   isNativeWall,
+  isOpenOrOutdoorZone,
   sceneRegistry,
   useDrawnOverrides,
   type ZoneNode,
@@ -17,7 +18,6 @@ import { _hullMatrix, computeLevelWorldHullBox } from './level-hull'
 import {
   findBuildingAncestorId,
   isNodeTreeVisible,
-  isOpenOrOutdoorZone,
   type LevelCullMetadata,
   pushIdToMap,
 } from './level-metadata'

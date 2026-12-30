@@ -5,6 +5,7 @@ import {
   getScaledDimensions,
   type ItemNode,
   isNativeWall,
+  isOpenOrOutdoorZone,
   polygonsOverlap,
   useDrawnOverrides,
   type ZoneNode,
@@ -12,12 +13,7 @@ import {
 import type * as THREE from 'three'
 import { isDecorAsset, isSilhouetteLevel, SILHOUETTE_ROOM } from './furnishings'
 import { isLevelGlazingProtected } from './glazing'
-import {
-  getLevelCullMetadata,
-  isNodeTreeVisible,
-  isOpenOrOutdoorZone,
-  type LevelCullMetadata,
-} from './level-metadata'
+import { getLevelCullMetadata, isNodeTreeVisible, type LevelCullMetadata } from './level-metadata'
 import { resolveNodeLevelXZ } from './level-position'
 import { coversRectangle, rectangle } from './plate-coverage'
 

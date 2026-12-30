@@ -1,16 +1,17 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type ItemNode,
+  nodeRegistry,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import type { DocumentCommit } from '@pascal-app/core/document'
-import { type Box3, Matrix4 } from 'three'
+import type { AssetTiers } from '@pascal-app/core/registry'
+import { Box3, Matrix4, Vector3 } from 'three'
 import type { ViewerEngine } from '../../engine'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { isCameraMoving, isViewObserved } from '../../engine/view-motion'
-import { CameraLoadOrder, itemLoadSphere } from '../../lib/camera-load-priority'
+import { CameraLoadOrder } from '../../lib/camera-load-priority'
 import type { AssetTier } from '../../lib/compiled-asset'
 import { shadowDepthVersion, withCompilerShadowSource } from '../../lib/shadow-cache'
 import { markDerivedGeometryRevision } from '../../lib/shadow-urgency'
@@ -21,11 +22,8 @@ import {
   FOREGROUND_UPGRADES,
   getLodCaptureView,
   getViewerVisualBudget,
-  hasVisualLods,
-  itemVisualBounds,
   projectedLevel,
   registerVisualOwner,
-  resolveVisualTierSource,
   tierJump,
   tierPoseChanged,
   type VisualAdmissionPriority,
@@ -54,7 +52,8 @@ type Host = {
 }
 
 type Selection = {
-  node: ItemNode
+  node: AnyNode
+  tiers: AssetTiers<AnyNode>
   bounds: Box3
   world: Matrix4
   storeyId: string
@@ -66,7 +65,10 @@ type Selection = {
   culledAt?: number
 }
 
-/** Chooses the level of detail of each item for the camera, and loads what it lacks in turn. */
+const assetOf = (node: AnyNode) => nodeRegistry.forNode(node)?.compiledAsset
+const parentMatrix = (node: AnyNode) => sceneRegistry.nodes.get(node.parentId ?? '')?.matrixWorld
+
+/** Chooses the level of detail of each model for the camera, and loads what it lacks in turn. */
 export class VisualTiers {
   private readonly selections = new Map<AnyNodeId, Selection>()
   private scan?: MapIterator<[AnyNodeId, Selection]>
@@ -100,7 +102,7 @@ export class VisualTiers {
     upgrade: new Map(),
     downgrade: new Map(),
   }
-  /** Until every item in view shows something, distant ones do not compete for a finer mesh. */
+  /** Until every place in view shows something, distant ones do not compete for a finer mesh. */
   private filling = true
   private deferredUpdates = false
   private readonly loadOrder = new CameraLoadOrder<AnyNodeId>()
@@ -143,9 +145,10 @@ export class VisualTiers {
   readonly order = (ids: Iterable<AnyNodeId>, revision: number) =>
     this.loadOrder.next(ids, revision, this.engine.camera, (id) => {
       const node = useScene.document.transient.standing(id)
-      if (node?.type !== 'item' || useViewer.getState().selection.selectedIds.includes(id))
+      const loadSphere = node && assetOf(node)?.loadSphere
+      if (!loadSphere || useViewer.getState().selection.selectedIds.includes(id))
         return { first: true }
-      return { sphere: itemLoadSphere(node, sceneRegistry.nodes.get(node.parentId!)?.matrixWorld) }
+      return { sphere: loadSphere(node, parentMatrix(node)) }
     })
 
   /** Whether a publication of these leaves what the shadow maps hold as it is. */
@@ -159,19 +162,22 @@ export class VisualTiers {
 
   /** The mesh a node was built with last. Nothing when its model has only one. */
   selected(node: AnyNode): Pick<AssetTier, 'level' | 'mesh'> | undefined {
-    if (!hasVisualLods(node)) return
+    if (!assetOf(node)?.tiers?.(node)) return
     const entry = this.selections.get(node.id)
     return { level: entry?.builtLevel ?? 2, mesh: entry?.mesh ?? null }
   }
 
   /** Chooses the mesh the build of a node starts from. Nothing when its model has only one. */
   select(node: AnyNode): AssetTier | undefined {
-    if (!hasVisualLods(node)) return
+    const tiers = assetOf(node)?.tiers?.(node)
+    if (!tiers) return
     const previous = this.selections.get(node.id)
     const world = this.host.world(node)
+    const { min, max } = tiers.bounds()
     const entry: Selection = {
       node,
-      bounds: itemVisualBounds(node),
+      tiers,
+      bounds: new Box3(new Vector3(...min), new Vector3(...max)),
       storeyId: this.host.storeyOf(node.id),
       world,
       level: previous?.level ?? 2,
@@ -199,8 +205,8 @@ export class VisualTiers {
     return this.tier(entry)
   }
 
-  private tier({ node, mesh, level }: Selection): AssetTier {
-    const { src } = resolveVisualTierSource(node, level)
+  private tier({ node, tiers, mesh, level }: Selection): AssetTier {
+    const source = tiers.mesh(level)
     const drawn = this.host.madeLevel(node.id)
     const failed = (cause?: unknown) => {
       if (visualLod0Required() && !level)
@@ -208,11 +214,10 @@ export class VisualTiers {
     }
     return {
       level,
-      mesh: src && mesh,
+      mesh: source && mesh,
       load: async (asset, placed, ctx) => {
         try {
-          const item = placed as ItemNode
-          const loaded = await asset.load({ ...item, asset: { ...item.asset, src: src! } }, ctx)
+          const loaded = await asset.load(source!.load(placed), ctx)
           if (loaded) getViewerVisualBudget(this.engine.renderer).loaded(mesh!, loaded.root)
           else failed()
           return loaded
@@ -223,7 +228,7 @@ export class VisualTiers {
       },
       // What replaces a mesh starts at once: it was admitted already. What fills an empty place
       // waits until the camera wants it next, unless a picture does.
-      turn: drawn === undefined ? (start) => this.waitTurn(node, src!, start) : undefined,
+      turn: drawn === undefined ? (start) => this.waitTurn(node, source!.file, start) : undefined,
       resident:
         drawn !== undefined && level < drawn
           ? (primitives) => this.waitTextures(primitives)
@@ -231,18 +236,21 @@ export class VisualTiers {
     }
   }
 
-  private waitTurn(node: ItemNode, src: string, start: () => void): (() => void) | undefined {
+  private waitTurn(node: AnyNode, file: string, start: () => void): (() => void) | undefined {
     if (this.capturing) {
       start()
       return
     }
-    const parent = sceneRegistry.nodes.get(node.parentId!)?.matrixWorld
     const run = () => {
       this.waits.delete(run)
       start()
     }
     this.waits.add(run)
-    const leave = this.tierBudget().outlines.requestItem(node, parent, run, src)
+    const sphere = assetOf(node)?.loadSphere?.(node, parentMatrix(node))
+    const leave = this.tierBudget().outlines.request(
+      { first: !sphere, sphere, file, id: node.id },
+      run,
+    )
     return () => {
       this.waits.delete(run)
       leave()
@@ -272,26 +280,24 @@ export class VisualTiers {
     )
   }
 
-  private choose({ node, storeyId, world, bounds, level: current }: Selection) {
+  private choose({ node, tiers, storeyId, world, bounds, level: current }: Selection) {
     const { engine, projection } = this
     const storey = engine.compiler.storeys.get(storeyId)
     const posed = storey ? this.display.multiplyMatrices(storey.matrix, world) : world
-    const lods = node.source?.manifest.lods
     const { height } = engine.viewportSize
     const project = (previous: VisualLevel) =>
-      projectedLevel(bounds, posed, engine.camera, height, previous, lods, projection)
+      projectedLevel(bounds, posed, engine.camera, height, previous, tiers.lods, projection)
     const needed = visualLod0Required() ? 0 : project(current)
     let level = needed
     if (!this.capturing && !getLodCaptureView()) {
       // An empty place, or a far mesh that the camera has come close to.
       if (!engine.compiler.identity.nodes.has(node.id)) {
         // Off view it loads what looking back would need, unless it had nothing to load.
-        if (level === 2 && !projection.pixels && resolveVisualTierSource(node, 2).key)
-          level = project(1)
-        level = bootstrapLevel(node, level, projection.pixels || Infinity)
-      } else if (!level && current === 2) level = bootstrapLevel(node, level, Infinity)
+        if (level === 2 && !projection.pixels && tiers.mesh(2)) level = project(1)
+        level = bootstrapLevel(level, projection.pixels || Infinity, tiers.standIns())
+      } else if (!level && current === 2) level = bootstrapLevel(level, Infinity, tiers.standIns())
     }
-    const { key: mesh } = resolveVisualTierSource(node, level)
+    const mesh = tiers.mesh(level)?.key ?? null
     const priority: VisualAdmissionPriority =
       mesh &&
       this.host.madeLevel(node.id) === undefined &&

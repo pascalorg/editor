@@ -534,20 +534,16 @@ export {
   boundsInView,
   getLodCaptureView,
   getViewerVisualBudget,
-  hasVisualLods,
-  itemVisualBounds,
   type LodCaptureView,
   levelForPixels,
   lod0Locked,
   projectedLevel,
   registerVisualOwner,
-  resolveVisualTierSource,
   tierPoseChanged,
   tryAdmitVisualChange,
   type VisualAdmissionBudget,
   type VisualAdmissionPriority,
   type VisualLevel,
-  visualArtifact,
   visualBudgetForCamera,
 } from './lib/visual-lod'
 export { createWalkthroughInput, type WalkthroughInput } from './lib/walkthrough-input'
@@ -687,7 +683,6 @@ export {
   isEligibleInteriorCullNode,
 } from './systems/level/interior-cull/eligibility'
 export { createInteriorCullController } from './systems/level/interior-cull/frame-controller'
-export { INTERIOR_CULL_NODE_TYPES } from './systems/level/interior-cull/furnishings'
 export {
   getDistanceCullRevision,
   hasDistanceCulledNodes,

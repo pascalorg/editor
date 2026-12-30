@@ -1,12 +1,6 @@
 import { expect, jest, test } from 'bun:test'
-import { ItemNode } from '@pascal-app/core/schema'
-import { Matrix4, PerspectiveCamera, Sphere, Vector3 } from 'three'
-import {
-  CameraLoadOrder,
-  CameraLoadQueue,
-  CameraLoadView,
-  itemLoadSphere,
-} from './camera-load-priority'
+import { PerspectiveCamera, Sphere, Vector3 } from 'three'
+import { CameraLoadOrder, CameraLoadQueue, CameraLoadView } from './camera-load-priority'
 
 const camera = () => {
   const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 500)
@@ -42,6 +36,10 @@ test('the place itself loads first, then what is in view by footprint, then the 
     'cupFar',
     'sofaBehind',
   ])
+})
+
+test('a load that does not say where it stands is ranked last', () => {
+  expect(new CameraLoadView(camera()).score({ sphere: null })).toBe(0)
 })
 
 test('an order holds until the queue gains an entry or the camera moves', () => {
@@ -160,67 +158,28 @@ test('models that land are shown together: when the last is in, or a second late
   }
 })
 
-test('an item is ranked where it stands: its own pose and scale, in its parent frame', () => {
-  const node = ItemNode.parse({
-    id: 'item_sphere',
-    position: [2, 0, 0],
-    rotation: [0, Math.PI / 2, 0],
-    scale: [2, 1, 1],
-    asset: {
-      id: 'bench',
-      name: 'Bench',
-      category: 'seating',
-      thumbnail: '',
-      src: '/bench.glb',
-      dimensions: [2, 1, 1],
-    },
-    source: {
-      kind: 'script',
-      artifact: 'a'.repeat(64),
-      script: 'b'.repeat(64),
-      manifest: { triangles: 12, bounds: { min: [0, 0, 0], max: [2, 1, 1] } },
-    },
-  })
-  const parent = new Matrix4().makeTranslation(0, 10, 0)
-  const sphere = itemLoadSphere(node, parent)
-  expect(sphere.radius).toBeCloseTo(Math.hypot(4, 1, 1) / 2)
-  // The centre (2, 0.5, 0.5) turned a quarter about Y, then placed.
-  expect(sphere.center.toArray().map((v) => +v.toFixed(3))).toEqual([2.5, 10.5, -2])
-  expect(itemLoadSphere(node).center.y).toBeCloseTo(0.5)
-  expect(new CameraLoadView(camera()).score({ sphere: null })).toBe(0)
-})
-
 test('a load counts as unshown until what it brought is on screen, for what is in view and tall enough', () => {
-  const item = (id: string, z: number, size: number) =>
-    ItemNode.parse({
-      id: `item_${id}`,
-      position: [0, 0, z],
-      asset: {
-        id,
-        name: id,
-        category: 'x',
-        thumbnail: '',
-        src: `/${id}.glb`,
-        dimensions: [size, size, size],
-      },
-    })
+  const place = (id: string, z: number, size: number) => ({
+    id,
+    sphere: new Sphere(new Vector3(0, size / 2, z), (size * Math.sqrt(3)) / 2),
+  })
   const queue = new CameraLoadQueue(1)
   const start = () => {}
-  const facade = queue.requestItem(item('facade', -100, 60), undefined, start)
-  const statue = queue.requestItem(item('statue', -20, 10), undefined, start)
-  queue.requestItem(item('cup', -5, 0.1), undefined, start)
-  queue.requestItem(item('behind', 90, 60), undefined, start)
+  const facade = queue.request(place('facade', -100, 60), start)
+  const statue = queue.request(place('statue', -20, 10), start)
+  queue.request(place('cup', -5, 0.1), start)
+  queue.request(place('behind', 90, 60), start)
   const unshown = () => queue.unshownInView(180, 720)
   expect(unshown()).toEqual([])
   queue.camera = camera()
-  expect(unshown()).toEqual(['item_facade', 'item_statue'])
+  expect(unshown()).toEqual(['facade', 'statue'])
   jest.useFakeTimers()
   try {
     // It landed, but waits to be shown with the others.
     facade(() => {})
-    expect(unshown()).toEqual(['item_facade', 'item_statue'])
+    expect(unshown()).toEqual(['facade', 'statue'])
     jest.advanceTimersByTime(1000)
-    expect(unshown()).toEqual(['item_statue'])
+    expect(unshown()).toEqual(['statue'])
     // One that failed, or left the scene, is not waited for.
     statue()
     expect(unshown()).toEqual([])

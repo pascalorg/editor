@@ -8,7 +8,6 @@ import {
   useScene,
 } from '@pascal-app/core'
 import type { ViewerEngine } from '../engine'
-import { hasVisualLods } from './visual-lod'
 
 /**
  * The node as it is drawn now and what draws it. Both come from the same node: a preview may give
@@ -39,7 +38,7 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boo
   // The linked copies of a storey each choose the detail of its models by their own distance, so
   // those stay mounted there.
   if (
-    hasVisualLods(effective) &&
+    definition!.compiledAsset?.tiers?.(effective) &&
     useScene.document
       .byKind('level')
       .some(

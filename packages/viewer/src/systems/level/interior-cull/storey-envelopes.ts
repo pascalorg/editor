@@ -3,8 +3,11 @@ import {
   type AnyNodeId,
   containsPoint,
   findLevelAncestorId,
+  furnishingKinds,
+  isOpenOrOutdoorZone,
   isOutdoorRoom,
   type MultiPolygon,
+  OUTDOOR_ZONE_RE,
   resolveLinkedLevelPrototype,
   sceneRegistry,
   transformLinkedLevelPoint,
@@ -17,13 +20,8 @@ import {
 } from '../../../lib/daylight/material-hooks'
 import { inverseTransformLinkedLevelPoint } from '../cutaway-cover-cache'
 import { levelInverse } from '../storey-plan-frame'
-import {
-  declaredMaxExtent,
-  INDOOR_FURNISHINGS,
-  INTERIOR_CULL_NODE_TYPES,
-  PROTECTED_EXTERIOR_ROLES,
-} from './furnishings'
-import { getLevelCullMetadata, isOpenOrOutdoorZone, OUTDOOR_ZONE_RE } from './level-metadata'
+import { declaredMaxExtent, INDOOR_FURNISHINGS, PROTECTED_EXTERIOR_ROLES } from './furnishings'
+import { getLevelCullMetadata } from './level-metadata'
 import { resolveNodeLevelXZ } from './level-position'
 import { INTERIOR_CULL_MAX_EXTENT_M } from './thresholds'
 
@@ -96,7 +94,7 @@ export function isEnvelopeProp(
   levelId: string,
   nodes: Readonly<Record<string, AnyNode>>,
 ) {
-  if (!node || !INTERIOR_CULL_NODE_TYPES.has(node.type)) return false
+  if (!node || !furnishingKinds().has(node.type)) return false
   const { rooms, publicSpaces, exterior, props } = envelopeFor(levelId, nodes)
   const known = props.get(node)
   if (known !== undefined) return known
