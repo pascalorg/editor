@@ -49,6 +49,22 @@ export function scaleGroups(mesh: THREE.InstancedMesh, limit = MAX_SCALE_GROUPS)
       else groups.push({ scale, instances: [i] })
     }
     if (!groups.length) return [{ scale: scales[0]!, instances: collapsed }]
+    if (groups.length > 1) {
+      for (const entry of groups) entry.instances = []
+      for (const [i, scale] of scales.entries()) {
+        if (scale.lengthSq() < 1e-12) continue
+        let nearest = groups[0]!
+        let gap = ratio(nearest.scale, scale)
+        for (let g = 1; g < groups.length; g++) {
+          const apart = ratio(groups[g]!.scale, scale)
+          if (apart < gap) {
+            nearest = groups[g]!
+            gap = apart
+          }
+        }
+        nearest.instances.push(i)
+      }
+    }
     groups[0]!.instances.push(...collapsed)
     return groups
   }

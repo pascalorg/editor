@@ -94,3 +94,54 @@ test('a proxy whose baked back faces pass its triangle budget is refused', async
     export const buildLod = ({ THREE: T, level }) => level === 2 ? curtain(T, 4) : null`)
   expect(result.manifest.lods!.lod2).toEqual({ kind: 'reuse', level: 1 })
 })
+
+for (const side of ['DoubleSide', 'BackSide'] as const) {
+  test(`a grouped ${side} material-array mesh has its back face baked and counted in every tier`, async () => {
+    const result = await compile(`
+      const curtain = (T, segments) => {
+        const geometry = new T.PlaneGeometry(2, 2, segments, segments)
+        geometry.clearGroups()
+        geometry.addGroup(0, geometry.index.count, 0)
+        return new T.Mesh(geometry, [new T.MeshStandardMaterial({ name: 'slot_cloth', side: T.${side} })])
+      }
+      export const build = ({ THREE: T }) => curtain(T, 12)
+      export const buildLod = ({ THREE: T, level }) => curtain(T, level === 1 ? 2 : 1)`)
+    const front: Ray = [new Vector3(0.3, 1.2, 3), new Vector3(0, 0, -1)]
+    const back: Ray = [new Vector3(0.3, 1.2, -3), new Vector3(0, 0, 1)]
+    const faces = side === 'DoubleSide' ? 2 : 1
+    for (const [tier, quads] of [
+      ['lod1', 4],
+      ['lod2', 1],
+    ] as const) {
+      const lod = result.manifest.lods![tier]
+      if (lod.kind !== 'mesh') throw new Error(`${tier} fell back to ${JSON.stringify(lod)}`)
+      expect(lod.cost.drawnTriangles).toBe(quads * 2 * faces)
+      const scene = await tierScene(result, tier)
+      for (const { material } of meshesOf(scene))
+        expect(material).toMatchObject({ side: FrontSide })
+      expect([countBlocked(scene, [front]), countBlocked(scene, [back])]).toEqual([faces - 1, 1])
+    }
+  })
+}
+
+test('a module-scoped shared DoubleSide material keeps its authored side for every buildLod tier', async () => {
+  const result = await compile(`
+    let shared
+    const cloth = (T) => (shared ??= new T.MeshStandardMaterial({ name: 'slot_cloth', side: T.DoubleSide }))
+    const curtain = (T, segments) => new T.Mesh(new T.PlaneGeometry(2, 2, segments, segments), cloth(T))
+    export const build = ({ THREE: T }) => curtain(T, 20)
+    export const buildLod = ({ THREE: T, level }) => curtain(T, level === 1 ? 2 : 1)`)
+  expect(result.manifest.triangles).toBe(1600)
+  const front: Ray = [new Vector3(0.3, 1.2, 3), new Vector3(0, 0, -1)]
+  const back: Ray = [new Vector3(0.3, 1.2, -3), new Vector3(0, 0, 1)]
+  for (const [tier, expectedTris] of [
+    ['lod1', 16],
+    ['lod2', 4],
+  ] as const) {
+    const lod = result.manifest.lods![tier]
+    if (lod.kind !== 'mesh') throw new Error(`${tier} fell back to ${JSON.stringify(lod)}`)
+    expect(lod.cost.drawnTriangles).toBe(expectedTris)
+    const scene = await tierScene(result, tier)
+    expect([countBlocked(scene, [front]), countBlocked(scene, [back])]).toEqual([1, 1])
+  }
+})

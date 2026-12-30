@@ -129,46 +129,122 @@ export function disposeUnusedGeometries(root: THREE.Object3D, replaced: Set<THRE
   for (const geometry of replaced) geometry.dispose()
 }
 
+function bakeGroupGeometry(
+  source: THREE.BufferGeometry,
+  side: THREE.Side,
+): THREE.BufferGeometry | null {
+  if (side === THREE.FrontSide) return source.index ? source.toNonIndexed() : source.clone()
+  const back = flipWinding(source)
+  if (side === THREE.BackSide) return back
+  const front = source.index ? source.toNonIndexed() : source
+  try {
+    return BufferGeometryUtils.mergeGeometries([front, back])
+  } finally {
+    if (front !== source) front.dispose()
+    back.dispose()
+  }
+}
+
+function bakeGroupedGeometry(
+  prev: THREE.BufferGeometry,
+  materials: readonly THREE.Material[],
+): THREE.BufferGeometry | null {
+  const parts: THREE.BufferGeometry[] = []
+  const groups: THREE.GeometryGroup[] = []
+  let offset = 0
+  try {
+    for (const group of prev.groups) {
+      const materialIndex = group.materialIndex ?? 0
+      const material = materials[materialIndex]
+      if (!material || !group.count) continue
+      const section = prev.clone()
+      section.clearGroups()
+      section.setDrawRange(group.start, group.count)
+      const slice = compactDrawRange(section) ?? section
+      try {
+        const position = slice.getAttribute('position')
+        if (!position || position.count < 3) continue
+        const baked = bakeGroupGeometry(slice, material.side)
+        if (!baked) return null
+        const bakedCount = baked.getAttribute('position')?.count ?? 0
+        if (bakedCount < 3) {
+          baked.dispose()
+          continue
+        }
+        parts.push(baked)
+        groups.push({ start: offset, count: bakedCount, materialIndex })
+        offset += bakedCount
+      } finally {
+        if (slice !== section) slice.dispose()
+        section.dispose()
+      }
+    }
+    if (!parts.length) return null
+    const merged =
+      parts.length === 1 ? parts[0]! : BufferGeometryUtils.mergeGeometries(parts, false)
+    if (!merged) return null
+    merged.clearGroups()
+    for (const group of groups) merged.addGroup(group.start, group.count, group.materialIndex)
+    if (parts.length > 1) for (const part of parts) part.dispose()
+    parts.length = 0
+    return merged
+  } finally {
+    for (const part of parts) part.dispose()
+  }
+}
+
 /**
  * The viewer draws every material front side only (its WebGPU MRT workaround),
  * so a double-sided plane shows nothing from behind. The back face is baked into
  * the geometry instead: the triangles again, wound the other way with their
  * normals negated; a back-side material keeps only that copy. Runs before the
- * triangle count and the merge, so both see what is exported. Materials turn
- * front-side only once every mesh is baked: a material shared by several
- * meshes (a pair of curtains) must still read as double-sided on the last one.
+ * triangle count and the merge, so both see what is exported. Sided materials
+ * are cloned to front-side copies inside compiler ownership so an author's
+ * module-scoped material keeps its original side for subsequent `buildLod` calls.
  */
 export function bakeBackFaces(root: THREE.Object3D) {
-  const sided: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] = []
+  const sided: THREE.Mesh[] = []
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || isHelper(mesh) || Array.isArray(mesh.material)) return
-    if (mesh.material.side !== THREE.FrontSide)
-      sided.push(mesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material>)
+    if (!mesh.isMesh || isHelper(mesh)) return
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    if (materials.some((material) => material && material.side !== THREE.FrontSide))
+      sided.push(mesh)
   })
+  if (!sided.length) return
+  const frontSideCopies = new Map<THREE.Material, THREE.Material>()
+  const toFrontSide = (material: THREE.Material): THREE.Material => {
+    if (!material || material.side === THREE.FrontSide) return material
+    let copy = frontSideCopies.get(material)
+    if (!copy) {
+      copy = material.clone()
+      copy.side = THREE.FrontSide
+      frontSideCopies.set(material, copy)
+    }
+    return copy
+  }
   const replaced = new Set<THREE.BufferGeometry>()
   for (const mesh of sided) {
     const prev = mesh.geometry
-    const back = flipWinding(prev)
-    if (mesh.material.side === THREE.BackSide) {
-      mesh.geometry = back
-      replaced.add(prev)
-    } else {
-      const front = prev.index ? prev.toNonIndexed() : prev
-      try {
-        const merged = BufferGeometryUtils.mergeGeometries([front, back])
-        if (merged) {
-          mesh.geometry = merged
+    if (Array.isArray(mesh.material)) {
+      if (prev.groups.length) {
+        const baked = bakeGroupedGeometry(prev, mesh.material)
+        if (baked) {
+          mesh.geometry = baked
           replaced.add(prev)
         }
-      } finally {
-        if (front !== prev) front.dispose()
-        back.dispose()
       }
+      mesh.material = mesh.material.map(toFrontSide)
+    } else {
+      const baked = bakeGroupGeometry(prev, mesh.material.side)
+      if (baked) {
+        mesh.geometry = baked
+        replaced.add(prev)
+      }
+      mesh.material = toFrontSide(mesh.material)
     }
   }
   disposeUnusedGeometries(root, replaced)
-  for (const mesh of sided) mesh.material.side = THREE.FrontSide
 }
 
 /**

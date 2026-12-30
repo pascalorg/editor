@@ -120,3 +120,23 @@ test('copies of endlessly varied sizes stay a bounded number of draws near one U
   for (const { metresPerUv } of copiesOf(mesh))
     for (const metres of metresPerUv) expect(Math.abs(metres - 1)).toBeLessThan(0.11)
 })
+
+test('storage-constrained grouping assigns each copy to its closest final representative', () => {
+  // 125,000-triangle plane: under the 300k storage cap, auto-UV can keep at most 2 draws.
+  const mesh = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(1, 1, 250, 250).deleteAttribute('uv'),
+    new THREE.MeshStandardMaterial(),
+    3,
+  )
+  for (const [i, scale] of [1, 1.49, 1.88].entries()) {
+    mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(scale, scale, scale).setPosition(i * 4, 0, 0))
+  }
+  runAutoUvPass(mesh)
+  const drawn = instancedIn(mesh)
+  expect(drawn.length).toBe(2)
+  // Representatives are 1 and 1.88; 1.49 is closer to 1.88 (ratio 1.26) than to 1 (ratio 1.49).
+  const copies = copiesOf(mesh)
+  expect(copies[0]!.metresPerUv[0]).toBeCloseTo(1, 4)
+  expect(copies[1]!.metresPerUv[0]).toBeCloseTo(1.49 / 1.88, 4)
+  expect(copies[2]!.metresPerUv[0]).toBeCloseTo(1, 4)
+})
