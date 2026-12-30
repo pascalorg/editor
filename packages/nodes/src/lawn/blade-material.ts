@@ -1,4 +1,4 @@
-import type { LawnNode } from '@pascal-app/core'
+import { LAWN_TINT, type LawnNode } from '@pascal-app/core'
 import { DoubleSide, type Material } from 'three'
 import {
   attribute,
@@ -154,7 +154,7 @@ export function lawnBladeMaterial(
   )
   const ripe = row.mul(smoothstep(0.36, 1, progress)).mul(smoothstep(0.88, 1.14, traits.z))
   material.colorNode = color(node.color)
-    .rgb.mul(mix(vec3(0.64, 0.81, 1.22), vec3(1.12, 0.98, 1.08), ripe))
+    .rgb.mul(mix(vec3(...LAWN_TINT.blade), vec3(...LAWN_TINT.ripe), ripe))
     .mul(traits.z)
     .mul(leaf.r.mul(1.48).add(0.22))
   return material

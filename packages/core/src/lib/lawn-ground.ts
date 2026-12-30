@@ -1,5 +1,5 @@
 import type { LawnNode } from '../schema/nodes/lawn'
-import { LAWN_LIMITS } from '../schema/nodes/lawn'
+import { LAWN_LIMITS, LAWN_TINT } from '../schema/nodes/lawn'
 import { linearColor, type Rgb } from './color-rgb'
 import { triangulatePlanPolygon } from './earcut'
 import { type LawnCoverage, lawnCoverage } from './lawn-coverage'
@@ -346,7 +346,7 @@ export function lawnGroundMesh(
   const feathered = Boolean(coverage && node.edgeFade > 0.15)
   const edgeAlpha = feathered ? new Float32Array(indices.length) : undefined
   const [r, g, b] = linearColor(node.color)
-  const grass: Rgb = [r * 0.5, g * 0.63, b * 0.98],
+  const grass: Rgb = [r * LAWN_TINT.ground[0], g * LAWN_TINT.ground[1], b * LAWN_TINT.ground[2]],
     soil = linearColor('#66513a')
   for (let index = 0; index < triangles.length; index++) {
     const triangle = triangles[index]
