@@ -15,19 +15,11 @@ export function bumpLegacyGeometryRevision(): void {
   legacyGeometryRevision++
 }
 
-let nodeRebuildRevision = 0
-
-/** Advances with each notice below. A door that has swung is one, and no `geometryRevision`. */
-export function getNodeRebuildRevision(): number {
-  return nodeRebuildRevision
-}
-
 export function notifyNodeGeometryRebuilt(
   nodeId: string,
   roomShape = true,
   poseOnly = false,
 ): void {
-  nodeRebuildRevision++
   for (const listener of listeners) listener(nodeId, roomShape, poseOnly)
 }
 

@@ -3,8 +3,16 @@ import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { ABORTED, buildInStages, enterBeauty, supportsTwins, within } from './prewarm-beauty'
 import { createProxy, type DrawSource, drawSignature, isSupported } from './prewarm-proxy'
 import { DerivedDraws, meshDraws, type SceneMesh, sceneLights, sceneMeshes } from './prewarm-scene'
+import { RainNewcomers } from './rain-newcomers'
 import type { RainPrewarm, RainPrewarmStats } from './rain-prewarm-types'
-import { hasMoved, isIndoors, isShown, lookAround, splitAfter } from './rain-prewarm-view'
+import {
+  hasMoved,
+  isShown,
+  lookAround,
+  PANE_REACH_M,
+  reachOf,
+  splitAfter,
+} from './rain-prewarm-view'
 import { type BeautyScenePass, hasVisibleRoomShadowSpots } from './room-shadow-lighting'
 import { enterRainProgram, type RainProgram, rainFinish, withRainProgram } from './weather-rain'
 
@@ -38,10 +46,6 @@ const FIRST_MATERIALS = 6
 const FEW_MATERIALS = 24
 /** Materials of one view that change. A tower shows a thousand, most of them smaller than a hand. */
 const MAX_MATERIALS = 48
-/** How far a pane shows its drops, in metres. See `applyGlassRain`. */
-const PANE_REACH_M = 40
-/** How far the room that a pane belongs to may run past it, in the wall that it stands in. */
-const PANE_WALL_M = 0.6
 /** What is not drawn yet, nearest first, from a turn of the head away, and for how long. */
 const UNDRAWN_BUDGET_MS = 2500
 const MAX_UNDRAWN = 16
@@ -114,8 +118,8 @@ export function startRainPipelinePrewarm({
     return !stopped()
   }
 
-  /** What the pass draws with now. The lights cannot come from a live draw, see `lights`. */
-  const openWork = () => {
+  /** The lighting that the pass has now, and which draws it draws with it. */
+  const openPass = () => {
     const lighting = scenePass.hasDualRoomLighting()
       ? scenePass.getLightingProfile(hasVisibleRoomShadowSpots(scene) ? 'indoor' : 'exterior')
       : scenePass.lighting
@@ -123,17 +127,23 @@ export function startRainPipelinePrewarm({
     const { renderTarget } = scenePass
     const mrt = scenePass.getMRT()
     const liveLights = live.getNode(scene)
-    const draws = [...(objects._renderObjects as Set<RenderObject>)].filter(
-      (draw) =>
-        draw.lightsNode === liveLights &&
-        draw.scene === scene &&
-        draw.context.renderTarget === renderTarget &&
-        draw.context.mrt === mrt &&
-        draw._sourceMaterial === null &&
-        // It has been drawn: its layout is known.
-        draw._nodeBuilderState !== null &&
-        draw.attributes !== null,
-    )
+    const layers = scenePass.getLayers() ?? camera.layers
+    const isLive = (draw: RenderObject) =>
+      draw.lightsNode === liveLights &&
+      draw.scene === scene &&
+      draw.context.renderTarget === renderTarget &&
+      draw.context.mrt === mrt &&
+      draw._sourceMaterial === null &&
+      // It has been drawn: its layout is known.
+      draw._nodeBuilderState !== null &&
+      draw.attributes !== null
+    return { live, layers, isLive }
+  }
+
+  /** What the pass draws with now. The lights cannot come from a live draw, see `lights`. */
+  const openWork = () => {
+    const { live, layers, isLive } = openPass()
+    const draws = [...(objects._renderObjects as Set<RenderObject>)].filter(isLive)
     const context: Loose | undefined = draws[0]?.context
     if (!context) return null
     const world = new Scene()
@@ -142,7 +152,6 @@ export function startRainPipelinePrewarm({
     Object.assign(world, { environment, environmentIntensity, environmentNode, fog, fogNode })
     // `Lighting.finishRender` takes its lights back from the node of the live draws, so between two
     // frames that node is empty and whatever is built with it has no shadows.
-    const layers = scenePass.getLayers() ?? camera.layers
     const lights = live.createNode(sceneLights(scene, layers, new Set()))
     const key = within(enterBeauty(r, scenePass, context, live), () => {
       const { id, version } = r.contextNode
@@ -198,10 +207,9 @@ export function startRainPipelinePrewarm({
       const { object, geometry, material, clippingContext } = draw
       const group = groups.get(material) ?? (wanted(material) ? { rank: 9, candidates: [] } : null)
       groups.set(material, group)
-      if (!group || !object.layers.test(layers)) continue
-      const { inView, away, radius } = look(object, geometry)
-      if (!inView || (material.transparent && away > PANE_REACH_M)) continue
-      if (program && isIndoors(object, geometry, material.transparent ? PANE_WALL_M : 0)) continue
+      const at = group && reachOf(draw, layers, look, program !== '')
+      if (!at) continue
+      const { away, radius } = at
       const filled = Math.round(Math.log2(Math.max(1e-3, radius / Math.max(away, 0.1))) / -3)
       const pane = away - (material.userData.isOpeningGlass ? 2 : 1) * 2 * PANE_REACH_M
       group.rank = Math.min(group.rank, material.transparent ? pane : filled)
@@ -471,18 +479,27 @@ export function startRainPipelinePrewarm({
   /** Where the view was when it was last listed. */
   const listedAt = new Matrix4()
   let left = MAX_MATERIALS
-  /** The materials there were when a view was listed. Most of them stay dry. */
-  const listed = new WeakSet<Material>()
-  const list = ({ draws }: Work) => {
-    for (const { material } of draws) listed.add(material)
-  }
+  const newcomers = program
+    ? new RainNewcomers(
+        objects,
+        nodes.nodeFrame,
+        scene,
+        () => scenePass.renderTarget,
+        (material) => known.has(material),
+      )
+    : null
+  /** Those that this view has taken in, which may be gone again. */
+  let late = new WeakSet<Material>()
   const compileDrawn = async () => {
     for (let scan = 0; scan < MAX_SCANS && !stopped(); scan++) {
       const work = openWork()
       if (!work) return
-      if (hasMoved(camera, listedAt)) [scan, left, firstDone] = [0, MAX_MATERIALS, false]
+      if (hasMoved(camera, listedAt)) {
+        ;[scan, left, firstDone] = [0, MAX_MATERIALS, false]
+        late = new WeakSet()
+      }
       listedAt.copy(camera.matrixWorld)
-      if (!scan) list(work)
+      if (!scan) newcomers?.list(work.draws)
       // Out of the rain nothing is seen to change, and none may be left behind.
       const drawn = drawnCandidates(work)
       const [chosen, later] = program ? splitAfter(drawn, left) : [drawn, []]
@@ -512,15 +529,29 @@ export function startRainPipelinePrewarm({
     // The camera may have gone somewhere else meanwhile.
     await compileDrawn()
   }
-  /** A door that is built again has a new pane. What stayed dry in the same view still does. */
-  const compileNew = async () => {
-    const work = openWork()
-    if (!work) return
-    const drawn = drawnCandidates(work, (material) => !listed.has(material) && rains(material))
-    list(work)
-    await compileAll(fresh(splitAfter(drawn, MAX_MATERIALS)[0], work), work)
+  /** Whether the rain comes to a draw now, or null where it never does. */
+  const isReady = () => {
+    const { layers, isLive } = openPass()
+    const look = lookAround(camera)
+    return (draw: RenderObject) =>
+      rains(draw.material) ? isLive(draw) && reachOf(draw, layers, look, true) !== null : null
   }
-  let sought = false
+  const compileNew = async () => {
+    const work = newcomers && openWork()
+    if (!work) return
+    const waiting = newcomers.materials()
+    const isTaken = (material: Material) => late.has(material) && !waiting.has(material)
+    const taken = new Set(work.draws.flatMap(({ material }) => (isTaken(material) ? material : [])))
+    const drawn = drawnCandidates(work, (material) => waiting.has(material) && rains(material))
+    const [chosen, later] = splitAfter(drawn, Math.max(0, MAX_MATERIALS - taken.size))
+    if (later.length) newcomers.stop()
+    for (const { material } of chosen) late.add(material)
+    const candidates = fresh(chosen, work)
+    // Nothing can be compiled for the others. These wait on if the camera goes from them meanwhile.
+    const kept = new Set(candidates.map(({ material }) => material))
+    newcomers.settle(({ material }) => late.has(material) && !kept.has(material))
+    await compileAll(candidates, work)
+  }
   let busy = true
   const start = (task = run) => {
     busy = true
@@ -547,8 +578,7 @@ export function startRainPipelinePrewarm({
     take() {
       if (program && !busy && !stopped()) {
         if (hasMoved(camera, listedAt)) void start()
-        else if (sought) void start(compileNew)
-        sought = false
+        else if (newcomers?.isDue(camera, isReady)) void start(compileNew)
       }
       if (busy && !due) return []
       due = false
@@ -556,11 +586,9 @@ export function startRainPipelinePrewarm({
       compiled = []
       return taken
     },
-    look() {
-      sought = true
-    },
     release() {
       released = true
+      newcomers?.release()
       if (host.__pascalRainPrewarm === stats) delete host.__pascalRainPrewarm
       for (const twin of [...owned]) twin.dispose()
     },

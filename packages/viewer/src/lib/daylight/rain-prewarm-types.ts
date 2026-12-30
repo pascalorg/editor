@@ -28,13 +28,11 @@ export type RainPrewarm = {
   ready: Promise<void>
   /**
    * The materials that can change now, each of them once: the first ones, then all others. To be
-   * called in every frame, which also keeps up with a camera that moves on. A tower has a thousand:
-   * changed at once, they stop the picture for over a minute, and one by one, each of them has the
-   * bundles, the culling and the shadows of the scene start over.
+   * called in every frame, which also keeps up with a camera that moves on and with what is built
+   * meanwhile. A tower has a thousand: changed at once, they stop the picture for over a minute, and
+   * one by one, each of them has the bundles, the culling and the shadows of the scene start over.
    */
   take(): Material[]
-  /** Something was built. Looks once, in the next frames, for the materials that came with it. */
-  look(): void
   /** Resolves when nothing is left to compile in the view it started with. */
   done: Promise<void>
   /** Stops, and lets go of the pipelines that no live draw uses. */

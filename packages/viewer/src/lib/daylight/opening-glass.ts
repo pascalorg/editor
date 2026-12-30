@@ -22,10 +22,6 @@ type OpeningGlassEntry = {
 const openingGlassMeshes = new Map<Mesh, OpeningGlassEntry>()
 const openingGlassClones = new Map<Material, Material>()
 const fritGlassClones = new Map<Material, Material>()
-let clonesMade = 0
-
-/** Grows with each pane that gets a material of its own: no geometry is published with it. */
-export const openingGlassRevision = () => clonesMade
 
 // A material override can replace the GLB name while retaining the facade slot.
 const FRIT = /(?:^|[ _-])frit(?:ted)?(?:$|[ _-])/i
@@ -51,7 +47,6 @@ function getOpeningGlassClone(source: Material, frit: boolean): Material {
   }
   clone.needsUpdate = true
   clones.set(source, clone)
-  clonesMade++
   return clone
 }
 
