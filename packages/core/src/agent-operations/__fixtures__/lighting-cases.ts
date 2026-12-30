@@ -119,11 +119,11 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
     input: {},
     readOnly: true,
     expect: {
-      result: { lamps: { authored: 2, drawn: 4, wide: 1, narrow: 1 } },
+      result: { lamps: { authored: 2, projected: 4, wide: 1, narrow: 1 } },
       contains: {
         rooms: [
           { id: 'zone_hall', lamps: 0, storeys: 2, concerns: ['unlit'] },
-          { id: 'zone_lounge', lamps: 1, lampsDrawn: 2, enclosed: true, concerns: [] },
+          { id: 'zone_lounge', lamps: 1, lampsProjected: 2, enclosed: true, concerns: [] },
           {
             id: 'zone_gallery',
             // Up to the 50 mm floor of the storey above.

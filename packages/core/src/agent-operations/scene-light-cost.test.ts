@@ -59,7 +59,7 @@ function lamp(id: string, parentId: string, shadows: readonly boolean[]) {
   })
 }
 
-test('a linked storey draws its prototype lamps again, as lighting_facts counts them', () => {
+test('a linked storey projects its prototype lamps again, as lighting_facts counts them', () => {
   const nodes = graph(
     ...tower(9),
     lamp('item_lobby', 'level_lobby', [true]),
@@ -72,7 +72,7 @@ test('a linked storey draws its prototype lamps again, as lighting_facts counts 
     shadowNodeIds: ['item_a', 'item_lobby'],
   })
   expect(lightingFacts(nodes, {}, { activeLevelId: null }).result).toMatchObject({
-    lamps: { authored: 4, drawn: 31 },
+    lamps: { authored: 4, projected: 31 },
   })
 
   const budget = geometryPerformanceBudget(nodes)
@@ -84,7 +84,7 @@ test('a linked storey draws its prototype lamps again, as lighting_facts counts 
     tier: 'red',
     nodeIds: ['item_a', 'item_lobby'],
     message:
-      '11 visible lights request shadows (2 authored, repeated on linked storeys). Reserve castShadow = true for hero lights.',
+      '11 visible lights request shadows (2 authored, the rest projected on linked storeys). Reserve castShadow = true for hero lights.',
   })
 })
 

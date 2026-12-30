@@ -16,7 +16,8 @@ const IDS_SHOWN = 12
 export type LightingConcern = 'unlit' | 'narrow_beams' | 'dark_ceiling' | 'dark_walls'
 
 const round = (value: number, to = 100) => Math.round(value * to) / to
-const drawn = (lamps: readonly Lamp[]) => lamps.reduce((sum, lamp) => sum + lamp.storeys, 0)
+/** Lamps once each linked storey repeats its own: what a detach makes; the view draws them once. */
+const projected = (lamps: readonly Lamp[]) => lamps.reduce((sum, lamp) => sum + lamp.storeys, 0)
 
 /** What is wrong with a room's artificial light, worst first. */
 export function lightingConcerns({ lamps, reached }: LitRoom): LightingConcern[] {
@@ -47,7 +48,7 @@ function roomRow(lit: LitRoom) {
     /** Walls all round and something overhead; else part of an open hall or under the sky. */
     enclosed: lit.walled >= ENCLOSED && lit.heightM !== null,
     lamps: lamps.length,
-    ...(lit.storeys > 1 ? { lampsDrawn: drawn(lamps) } : {}),
+    ...(lit.storeys > 1 ? { lampsProjected: projected(lamps) } : {}),
     beams: {
       wide: lamps.filter((lamp) => !lamp.narrow).length,
       narrow: lamps.filter((lamp) => lamp.narrow).length,
@@ -151,10 +152,10 @@ export const lightingFacts: AgentOperation<{ room?: string; levelId?: string }> 
   const { on, off } = switchedLights(nodes)
   return {
     result: {
-      summary: `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lamps'}${drawn(lamps) > lamps.length ? `, ${drawn(lamps)} drawn with the linked storeys` : ''}. ${unlit} of ${rows.length} indoor ${rows.length === 1 ? 'room has' : 'rooms have'} no lamp.`,
+      summary: `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lamps'}${projected(lamps) > lamps.length ? ` drawn, ${projected(lamps)} projected with the linked storeys, which stay empty in the view until detached` : ''}. ${unlit} of ${rows.length} indoor ${rows.length === 1 ? 'room has' : 'rooms have'} no lamp.`,
       lamps: {
         authored: lamps.length,
-        drawn: drawn(lamps),
+        projected: projected(lamps),
         wide: count((lamp) => !lamp.narrow),
         narrow: count((lamp) => lamp.narrow),
       },

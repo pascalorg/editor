@@ -449,7 +449,7 @@ export function objectCost(manifest: GeometryArtifactManifest) {
  * What the visible scene draws, by kind: each node's `perfCost` (registered kinds), else what a
  * scripted artifact measured (post-merge meshes). Catalog models without either are counted as
  * unestimated. Linked storeys are not multiplied: draws count authored nodes (`sceneLightCost`
- * counts the lights as drawn).
+ * projects the lights on them).
  */
 function frameCost(nodes: SceneNodes, costOf: PerfCostResolver) {
   const byKind = new Map<string, { draws: number; nodes: number }>()
@@ -635,7 +635,7 @@ function inventory(nodes: SceneNodes, costOf: PerfCostResolver = registryPerfCos
         topKinds: frame.topKinds,
         unestimatedNodes: frame.unestimated,
       },
-      /** As drawn, linked storeys included; `authored` only where they repeat a light. */
+      /** Projected, linked storeys included; `authored` only where they repeat a light. */
       lights: { ...expanded, ...(expanded.total > authored.total ? { authored } : {}) },
       waterSurfaces,
       instancedCopies,
@@ -802,7 +802,7 @@ export function geometryPerfCheckIssues(nodes: SceneNodes): GeometryPerfIssue[] 
     const scripted = shadowNodeIds.every((id) => isScriptedNode(nodes[id])) ? 'scripted ' : ''
     const repeated =
       expanded.shadowed > authored.shadowed
-        ? ` (${authored.shadowed} authored, repeated on linked storeys)`
+        ? ` (${authored.shadowed} authored, the rest projected on linked storeys)`
         : ''
     issues.push({
       type: 'scene_excessive_shadow_lights',

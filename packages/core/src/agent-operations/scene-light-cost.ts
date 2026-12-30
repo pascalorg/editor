@@ -45,7 +45,8 @@ type LightCount = { total: number; shadowed: number }
 export type SceneLightCost = {
   /** Lights as the scene holds them, each once. */
   authored: LightCount
-  /** Lights as drawn: a prototype storey's repeat on every visible storey linked to it. */
+  /** Lights projected: a prototype storey's repeat on every visible storey linked to it, as a
+   * detach makes them. The view draws none of the repeats yet. */
   expanded: LightCount
   /** The nodes with a light that casts shadows, by id. */
   shadowNodeIds: string[]
@@ -61,7 +62,7 @@ function nodeLights(node: AnyNode): NodeLights | undefined {
 }
 
 /**
- * The lights the visible scene draws, repeated on linked storeys as `lighting_facts` counts them:
+ * The lights of the visible scene, projected on linked storeys as `lighting_facts` counts them:
  * what a kind's `perfCost` declares, else an item's own lamps and a procedural item's recipe lamps.
  */
 export function sceneLightCost(

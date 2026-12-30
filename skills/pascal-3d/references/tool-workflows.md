@@ -41,6 +41,21 @@ Use `checkpoint` only at a meaningful milestone. A browser-visible draft and a d
 
 A building's levels stand on a ground line: the level at grade (`set_ground_level` names it and seats the building with its floor on grade; until then it is the lowest level whose floor is not under the ground), the levels with a lower floor index below grade. `list_levels` reads `groundLevels` and each level's `gradeStanding`. A new wall on a level below grade is an 8 in CMU foundation wall with 2x4 pressure-treated furring laid flat inside (0.241 m); a wall given a thickness keeps it, and the result of `add_level`, `add_wall` and `create_room` says so. A basement added with `add_level` goes under the lowest floor and every existing floor keeps its place.
 
+### Repeated storeys
+
+`duplicate_level` repeats a storey in one of two ways:
+
+- `mode: "copy"` (default, at most 12 at a time) makes storeys with nodes of their own, drawn and editable at once.
+- `mode: "linked"` (at most 200) makes storeys that follow the original's edits and hold no nodes, with an optional `rotationStepDeg` (degrees, or a value with its unit such as `"0.1 rad"`) and mirror per floor.
+
+The view does not draw a linked storey yet: it stands empty in the editor, `view_scene` and exports. Tell the person so when you make one, and never report it as visible.
+
+1. Finish the original storey first; the linked ones follow it.
+2. Call `detach_level_instance({ levelId })` on each linked storey that must be seen, exported or changed by itself. It copies the original's nodes with fresh ids, applies the storey's turn and mirror, and stops following the original. The other linked storeys stay linked.
+3. Look at the result with `view_scene`.
+
+Placing something on a linked storey is refused (detach it, or edit the original), and so is removing an original that linked storeys still show (`level_has_linked_instances`). `lighting_facts` counts lamps as `authored`, which the view draws, and as `projected`, with every linked storey detached; `lampsProjected` is a room's share. Report the authored count as what is there.
+
 ## Make a bounded edit
 
 1. Read the target and its surrounding level.
