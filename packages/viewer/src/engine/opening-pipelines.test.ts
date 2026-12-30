@@ -104,8 +104,9 @@ const onSubmit = (submitted: (mesh: Mesh) => void) =>
     submit: () => () => void,
   ) => {
     expect(objects.size).toBe(1)
+    const withdraw = submit()
     for (const mesh of objects) submitted(mesh)
-    submit()()
+    withdraw()
     return render()
   }) as never)
 
@@ -113,7 +114,11 @@ test('the view at rest submits every kind of draw that a swing and a landing add
   const t = compiledWorld()
   const ids = [...t.compiler.identity.nodes.keys()].filter((id) => id.startsWith('door'))
   const submitted = new Set<string>()
-  const build = onSubmit((mesh) => submitted.add(kind(mesh)))
+  const build = onSubmit((mesh) => {
+    submitted.add(kind(mesh))
+    // After all that the frame draws: before it, the picture lost its opaque pages for two frames.
+    expect(t.scene.children.at(-1)!.renderOrder).toBe(Number.MAX_SAFE_INTEGER)
+  })
   let asked = 0
   const openings = new OpeningPipelines(() => asked++)
   const rest = () => {
