@@ -291,6 +291,27 @@ for (const [hostKind, nodes, expected] of [
     expect(placed(canopy)).toMatchObject([{ hostKind, ...expected }])
   })
 
+/** The pointer on the near wall's own mesh, with the floor behind it at the same pixel. */
+function meshHit(v: DrawnView) {
+  const object = new Group()
+  object.position.set(-3, 0, 0)
+  const point = new Vector3(-1, 1.2, 0.1)
+  const origin = new Vector3(0, 13, 10)
+  const ray = new Ray(origin, point.clone().sub(origin).normalize())
+  const floor = ray.at(-origin.y / ray.direction.y, new Vector3())
+  const event = {
+    point,
+    object,
+    ray,
+    face: { normal: new Vector3(0, 0, 1) },
+    button: 0,
+    stopPropagation() {},
+    nativeEvent: { ...v.canvas!.screen([floor.x, floor.z]), stopPropagation() {} },
+  } as never
+  const handlers = useNodeEvents(near, near.type)
+  return { event, handlers }
+}
+
 test('a finished canopy side leaves the plan to the next drafting click', async () => {
   const v = await open(canopy, '2d', [], true)
   await v.click([-3, -2])
@@ -316,24 +337,28 @@ test('a peer deleting the pointed wall in plan shows the free canopy before it c
   expect(placed(canopy)).toMatchObject([{ position: positionOf(shown) }])
 })
 
+for (const layout of ['3d', 'split'] as const)
+  test(`${layout} stays drawn when a peer deletes the wall a canopy is aimed at`, async () => {
+    const v = await open(canopy, layout, [near, far])
+    const { event, handlers } = meshHit(v)
+    await act(async () => handlers.onPointerMove(event))
+    await act(async () => paintFrame())
+    expect(preview()?.nodes[0]?.parentId).toBe(near.id)
+    // The view can draw again after the delete and before the tool has read it.
+    const aimed = preview()
+    await remove(near)
+    await act(async () => useDrawingFamilyPreview.setState({ preview: { ...aimed! } }))
+    const at: At = [1, 2]
+    await v.hover(at)
+    const shown = preview()?.nodes[0]
+    expect(shown).toMatchObject({ hostKind: 'freestanding' })
+    await v.pressHere(at)
+    expect(placed(canopy)).toMatchObject([{ position: positionOf(shown) }])
+  })
+
 test('a still wall hit survives a peer rename and a mesh leave and enter', async () => {
   const v = await open(canopy, '3d', [near, far])
-  const object = new Group()
-  object.position.set(-3, 0, 0)
-  const point = new Vector3(-1, 1.2, 0.1)
-  const origin = new Vector3(0, 13, 10)
-  const ray = new Ray(origin, point.clone().sub(origin).normalize())
-  const floor = ray.at(-origin.y / ray.direction.y, new Vector3())
-  const event = {
-    point,
-    object,
-    ray,
-    face: { normal: new Vector3(0, 0, 1) },
-    button: 0,
-    stopPropagation() {},
-    nativeEvent: { ...v.canvas!.screen([floor.x, floor.z]), stopPropagation() {} },
-  } as never
-  const handlers = useNodeEvents(near, near.type)
+  const { event, handlers } = meshHit(v)
   await act(async () => handlers.onPointerMove(event))
   await act(async () => paintFrame())
   expect(preview()?.nodes[0]?.parentId).toBe(near.id)

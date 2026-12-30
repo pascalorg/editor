@@ -1137,6 +1137,10 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   const closed = definition?.placement?.family === 'draw-area'
   const nodes = useScene.getState().nodes
   const parentId = drawingParent(preview) ?? levelId!
+  // Someone else can take away what a draft hangs from before the next preview is worked out.
+  const drafts = [...preview.nodes, ...preview.drafts]
+  const stands = (id?: string | null) => !id || !!nodes[id] || drafts.some((n) => n.id === id)
+  if (!stands(parentId) || !drafts.every((n) => stands(n.parentId))) return null
   const placed = Picture
     ? worldPoses(nodes, { explicitParents: true })
     : previewPoses(preview, nodes)
@@ -1161,7 +1165,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   return (
     <>
       <Suspense fallback={null}>
-        {[...preview.nodes, ...preview.drafts].map((n) => (
+        {drafts.map((n) => (
           <group
             key={n.id}
             matrix={frameOf('position' in n ? n.id : (n.parentId ?? parentId))}
