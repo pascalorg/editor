@@ -21,6 +21,7 @@ import {
   daylightAdaptationAlpha,
 } from '../../lib/daylight/adaptation'
 import { driveHorizon, horizonHeading } from '../../lib/daylight/atmospheric-horizon'
+import { dayNightClock } from '../../lib/daylight/day-night-clock'
 import { applyDaylightBalance, daylightBalance } from '../../lib/daylight/daylight-balance'
 import { lampMood, openDimRoom } from '../../lib/daylight/dim-room'
 import { invalidateHistory } from '../../lib/daylight/frame-history'
@@ -69,6 +70,8 @@ const EON: Record<LightingQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
 /** What a flash of lightning adds to the light of the sky: irradiance on screen, and the most of it. */
 const FLASH_LIGHT = 1
 const FLASH_MOST = 40
+/** Mirrors and water draw the scene again for each new exposure. The running day skips what no eye sees. */
+const CYCLE_EV_HOLD = 0.03
 const luminance = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
 /**
@@ -184,6 +187,7 @@ export function DaylightAtmosphere() {
   )
 
   const solar = useRef<SolarLight | null>(null)
+  const drawnSun = useRef<SolarLight | undefined>(undefined)
   const meter = useRef({
     ev: 0,
     keyE: 0,
@@ -329,8 +333,8 @@ export function DaylightAtmosphere() {
 
     // Re-capture the sky environment.
     environment.capture()
-    // The day/night cycle moves the sun a hair at every frame. Restarted at each, the temporal
-    // anti-aliasing would never have a history to resolve from.
+    // The day/night cycle moves the sun a few times a second. Restarted at each, the temporal
+    // anti-aliasing would hardly have a history to resolve from.
     if (!useViewer.getState().dayNightCycle) invalidateHistory(getThree().camera, 'lighting')
     skyRevision.current++
   }, [
@@ -373,6 +377,13 @@ export function DaylightAtmosphere() {
 
   useFrame(({ camera, invalidate }, delta) => {
     const dt = Math.min(delta, 0.1)
+    // The running day publishes its sun in steps. The sky itself costs nothing to draw in between.
+    if (dayNightClock.minutes !== null && !transparent) {
+      const when = solarClockInstant(new Date(), location.lng, dayNightClock.minutes)
+      const { lat, lng } = location
+      drawnSun.current = solarLight(when, lat, lng, northRotation, drawnSun.current)
+      sky.update(drawnSun.current, WEATHER_COVER[weather], WEATHER_LIGHT[weather].sky)
+    }
     // The ground must be fully fogged before the far plane clips it (no hard horizon line).
     Object.assign(source, driveHorizon(camera.position, camera.far, isUltra))
     const { nodes } = useScene.getState()
@@ -423,7 +434,10 @@ export function DaylightAtmosphere() {
       outdoorE: meter.current.keyE + skyE,
       delta,
     })
-    const ev = roomEv + eye.stops
+    const metered = roomEv + eye.stops
+    const last = Math.log2(source.exposure)
+    const holds = dayNightClock.minutes !== null && Math.abs(metered - last) < CYCLE_EV_HOLD
+    const ev = holds ? last : metered
     source.exposure = 2 ** ev
     // Lightning lights the surfaces through the sky's own light: no lamp, no shader of its own. The
     // meter does not see it, so it stays a flash.
