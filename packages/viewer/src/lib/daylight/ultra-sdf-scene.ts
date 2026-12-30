@@ -5,13 +5,11 @@ import {
   resolveWallExteriorSide,
   sceneRegistry,
 } from '@pascal-app/core'
-import { Box3, Color, type Object3D, Vector3 } from 'three'
-import { CompilerStandIn } from '../../engine/compiler/stand-in'
+import { Color, type Object3D, Vector3 } from 'three'
 import { type NodePart, visitNodeParts } from './node-parts'
 import type { RoomLamp, RoomLighting } from './rooms'
 import { meshAlbedo, partsAlbedo } from './surface-albedo'
 import {
-  BOX_CATEGORY_PROP,
   BOX_CATEGORY_STAIR,
   BOX_CATEGORY_STRUCTURAL,
   BOX_FLAG_POOL,
@@ -19,6 +17,7 @@ import {
   RAW_BOX_STRIDE,
   type RawBoxBatch,
 } from './ultra-sdf-extract'
+import { appendMissingBoxes, boxColor } from './ultra-sdf-missing'
 
 /** Cascade 0 (Near): ~12.5 cm voxels over 12 m × 6 m × 12 m for bathroom/interior detail. */
 export const CELL_NEAR = 0.125
@@ -185,13 +184,6 @@ export function clipCenterFar(
   return target.divideScalar(CELL_FAR).round().multiplyScalar(CELL_FAR)
 }
 
-function boxColor(albedo: Color | null, solid: boolean): Color {
-  return (
-    albedo?.multiplyScalar(0.8) ??
-    (solid ? new Color(0.58, 0.55, 0.49) : new Color(0.36, 0.29, 0.22))
-  )
-}
-
 function surfaceColor(object: Object3D | undefined, solid: boolean, node?: AnyNode): Color {
   const parts: NodePart[] = []
   if (object) visitNodeParts(object, (part) => parts.push(part), true)
@@ -255,46 +247,7 @@ export function hydrateRawBoxes(
     })
   }
 
-  // Fallback for missing catalogue bodies and published scenes without document nodes.
-  const bounds = new Box3()
-  function partBox(part: NodePart, id: string) {
-    const { geometry, matrixWorld, mesh } = part
-    if (
-      mesh &&
-      ('isBatchedMesh' in mesh ||
-        'isInstancedMesh' in mesh ||
-        mesh.userData.compilerPage ||
-        !mesh.layers.isEnabled(0))
-    ) {
-      return
-    }
-    if (!geometry.boundingBox) geometry.computeBoundingBox()
-    if (!geometry.boundingBox) return
-    bounds.copy(geometry.boundingBox).applyMatrix4(matrixWorld)
-    const extent = bounds.getSize(new Vector3()).multiplyScalar(0.5)
-    if (extent.x * extent.y * extent.z < 0.001 || extent.length() > 22) return
-    boxes.push({
-      id,
-      center: bounds.getCenter(new Vector3()),
-      extent,
-      cos: 1,
-      sin: 0,
-      solid: false,
-      category: BOX_CATEGORY_PROP,
-      color: boxColor(meshAlbedo(part), false),
-    })
-  }
-
-  const whole = boxCount === 0 && scene
-  if (whole) visitNodeParts(scene, (part) => partBox(part, part.mesh!.uuid), true)
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'item' || node.visible === false || shaped.has(node.id)) continue
-    const object = sceneRegistry.nodes.get(node.id)
-    // The walk of the scene has met every item but the compiled ones, whose frames hang nowhere.
-    if (object && (!whole || object instanceof CompilerStandIn))
-      visitNodeParts(object, (part) => partBox(part, node.id), true)
-  }
-
+  appendMissingBoxes(boxes, nodes, shaped, boxCount === 0 ? scene : undefined)
   return { boxes, rawStripCount: batch.rawStripCount }
 }
 
