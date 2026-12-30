@@ -1,6 +1,7 @@
 import type { Camera, Material, Mesh, Object3D, Scene } from 'three'
 import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
+import { LiveMaterials } from './live-materials'
 import { type RainScenePass, startRainPipelinePrewarm } from './rain-pipeline-prewarm'
 import type { RainPrewarm } from './rain-prewarm-types'
 import {
@@ -47,7 +48,9 @@ export class RainSurfaces {
   private wanted: RainProgram = getRainProgram()
   private ready = false
   /** The materials that have changed on their own. */
-  private readonly wet = new Set<Material>()
+  private readonly wet = new LiveMaterials((material) => this.gone.add(new WeakRef(material)))
+  /** Those that were disposed of since. One that is drawn again has to dry with the others. */
+  private readonly gone = new Set<WeakRef<Material>>()
 
   constructor(
     private readonly scene: Scene,
@@ -100,9 +103,14 @@ export class RainSurfaces {
   /** What never got wet has nothing to dry: a tower would compile again, and draw all its shadows. */
   private changeAll(active: boolean) {
     const some = !active && isRainOnlyInSome()
-    if (!setRainProgram(active)) return
-    if (some) for (const material of this.wet) material.needsUpdate = true
-    else rekeyMaterials(this.scene)
+    if (setRainProgram(active)) {
+      if (some)
+        for (const material of [...this.wet, ...[...this.gone].map((gone) => gone.deref())]) {
+          if (material) material.needsUpdate = true
+        }
+      else rekeyMaterials(this.scene)
+    }
     this.wet.clear()
+    this.gone.clear()
   }
 }

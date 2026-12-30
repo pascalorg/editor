@@ -1,5 +1,6 @@
 import { type Camera, type Layers, type Material, Matrix4, type Mesh, Scene } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
+import { LiveMaterials } from './live-materials'
 import { ABORTED, buildInStages, enterBeauty, supportsTwins, within } from './prewarm-beauty'
 import { createProxy, type DrawSource, drawSignature, isSupported } from './prewarm-proxy'
 import { DerivedDraws, meshDraws, type SceneMesh, sceneLights, sceneMeshes } from './prewarm-scene'
@@ -189,7 +190,10 @@ export function startRainPipelinePrewarm({
 
   /** For another time: once they are in view, or in view again. */
   const leave = (candidates: Fresh[]) => {
-    for (const { signature } of candidates) warmed.delete(signature)
+    for (const { signature, material } of candidates) {
+      warmed.delete(signature)
+      if (!known.has(material)) live.delete(material)
+    }
   }
 
   /**
@@ -427,16 +431,26 @@ export function startRainPipelinePrewarm({
    * stays dry: with it, it would not be drawn at all.
    */
   let compiled: Material[] = []
+  /** From the start of their compile on. One that is gone is as a new one if it is drawn again. */
+  const live = new LiveMaterials((material) => {
+    known.delete(material)
+    newcomers?.forget(material)
+    material.needsUpdate = true
+  })
   /**
    * The candidates come one material after the other. Nobody waits for what is left of a view that
    * the camera has gone from: it has its turn once it is seen again.
    */
   const compileAll = async (candidates: Fresh[], work: Work, until = Number.POSITIVE_INFINITY) => {
+    if (stopped()) return
+    for (const { material } of candidates) live.add(material)
     const jobs: unknown[] = []
     let own: unknown[] = []
     for (const [i, candidate] of candidates.entries()) {
       if (!(await step())) break
       const { material } = candidate
+      if (candidates[i - 1]?.material !== material) own = []
+      if (!live.has(material)) continue
       const over = performance.now() >= until || (program && hasMoved(camera, listedAt))
       if (over && candidates[i - 1]?.material !== material) {
         leave(candidates.slice(i))
@@ -445,18 +459,20 @@ export function startRainPipelinePrewarm({
       try {
         own.push(...(await compile(candidate, work)))
       } catch (error) {
-        if (error === ABORTED) return
-        stats.failed++
-        console.warn('[viewer/rain-prewarm] Skipped a pipeline after an error.', error)
+        if (stopped()) return
+        if (error !== ABORTED) {
+          stats.failed++
+          console.warn('[viewer/rain-prewarm] Skipped a pipeline after an error.', error)
+        }
       }
-      if (candidates[i + 1]?.material === material) continue
+      if (candidates[i + 1]?.material === material || !live.has(material)) continue
       known.add(material)
       jobs.push(
         Promise.all(own).then((works) => {
           if (!program || !works.includes(false)) compiled.push(material)
+          else live.delete(material)
         }),
       )
-      own = []
     }
     await Promise.all(jobs)
   }
@@ -480,26 +496,16 @@ export function startRainPipelinePrewarm({
   const listedAt = new Matrix4()
   let left = MAX_MATERIALS
   const newcomers = program
-    ? new RainNewcomers(
-        objects,
-        nodes.nodeFrame,
-        scene,
-        () => scenePass.renderTarget,
-        (material) => known.has(material),
-      )
+    ? new RainNewcomers(objects, nodes.nodeFrame, scene, scenePass, known)
     : null
-  /** Those that this view has taken in, which may be gone again. */
-  let late = new WeakSet<Material>()
   const compileDrawn = async () => {
     for (let scan = 0; scan < MAX_SCANS && !stopped(); scan++) {
       const work = openWork()
       if (!work) return
-      if (hasMoved(camera, listedAt)) {
-        ;[scan, left, firstDone] = [0, MAX_MATERIALS, false]
-        late = new WeakSet()
-      }
+      const moved = hasMoved(camera, listedAt)
+      if (moved) [scan, left, firstDone] = [0, MAX_MATERIALS, false]
       listedAt.copy(camera.matrixWorld)
-      if (!scan) newcomers?.list(work.draws)
+      if (!scan) newcomers?.list(work.draws, moved)
       // Out of the rain nothing is seen to change, and none may be left behind.
       const drawn = drawnCandidates(work)
       const [chosen, later] = program ? splitAfter(drawn, left) : [drawn, []]
@@ -540,16 +546,9 @@ export function startRainPipelinePrewarm({
     const work = newcomers && openWork()
     if (!work) return
     const waiting = newcomers.materials()
-    const isTaken = (material: Material) => late.has(material) && !waiting.has(material)
-    const taken = new Set(work.draws.flatMap(({ material }) => (isTaken(material) ? material : [])))
     const drawn = drawnCandidates(work, (material) => waiting.has(material) && rains(material))
-    const [chosen, later] = splitAfter(drawn, Math.max(0, MAX_MATERIALS - taken.size))
-    if (later.length) newcomers.stop()
-    for (const { material } of chosen) late.add(material)
-    const candidates = fresh(chosen, work)
-    // Nothing can be compiled for the others. These wait on if the camera goes from them meanwhile.
-    const kept = new Set(candidates.map(({ material }) => material))
-    newcomers.settle(({ material }) => late.has(material) && !kept.has(material))
+    const candidates = fresh(newcomers.pick(drawn, work.draws, MAX_MATERIALS), work)
+    newcomers.settle(candidates)
     await compileAll(candidates, work)
   }
   let busy = true
@@ -564,6 +563,8 @@ export function startRainPipelinePrewarm({
       .finally(() => {
         clearInterval(limit)
         busy = false
+        // Whatever dries does so at once now, with or without `take`.
+        if (!program) live.clear()
       })
   }
   const done = start().finally(markReady)
@@ -582,13 +583,14 @@ export function startRainPipelinePrewarm({
       }
       if (busy && !due) return []
       due = false
-      const taken = compiled
+      const taken = compiled.filter((material) => live.has(material))
       compiled = []
       return taken
     },
     release() {
       released = true
       newcomers?.release()
+      live.clear()
       if (host.__pascalRainPrewarm === stats) delete host.__pascalRainPrewarm
       for (const twin of [...owned]) twin.dispose()
     },
