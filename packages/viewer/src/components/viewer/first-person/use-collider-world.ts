@@ -6,11 +6,13 @@ import {
   buildFirstPersonColliderWorldFromRegistry,
   type FirstPersonColliderWorld,
 } from './build-collider-world'
-import { watchColliderEdits } from './collider-edits'
+import { ColliderEdits, watchColliderEdits } from './collider-edits'
 import { watchScriptedDoors } from './mechanism-targets'
 
 const PENDING_BUILD_STALL_MS = 1000
 const PENDING_BUILD_MAX_WAIT_MS = 3000
+/** The builds of an edit may be asked for a frame after it. */
+const EDIT_QUIET_FRAMES = 2
 
 /**
  * What a walk collides with, kept up to date with the scene. Drone has no gravity, no floor and no
@@ -26,7 +28,7 @@ export function useColliderWorld(
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   // Scene builds since the world was last read: whether any were pending then, whether only the
   // openings were read, the pending count and whether the scene root had mounted, whether either
-  // has changed since, and when first and last.
+  // has changed since, when first and last, and for how many frames none has to be pending.
   const pendingBuildsRef = useRef({
     waiting: false,
     openingsOnly: false,
@@ -35,19 +37,22 @@ export function useColliderWorld(
     moved: false,
     movedAt: 0,
     changedAt: 0,
+    quiet: 0,
   })
+  const editsRef = useRef<ColliderEdits | null>(null)
 
-  const waitForBuilds = useCallback((openingsOnly: boolean) => {
+  const waitForBuilds = useCallback((openingsOnly: boolean, edited = false) => {
     const pending = pendingSceneBuildCount()
     const now = performance.now()
     pendingBuildsRef.current = {
-      waiting: pending > 0,
+      waiting: edited || pending > 0,
       openingsOnly,
       last: pending,
       rooted: hasCommittedSceneRoot(),
-      moved: false,
+      moved: edited,
       movedAt: now,
       changedAt: now,
+      quiet: edited ? EDIT_QUIET_FRAMES : 1,
     }
   }, [])
 
@@ -70,6 +75,7 @@ export function useColliderWorld(
 
   useEffect(() => {
     if (!active) return
+    editsRef.current = new ColliderEdits(useScene.getState().nodes)
     rebuild()
     const stop = watchColliderEdits(pendingBuildsAfterEdit, rebuild, onTimeout)
     return () => {
@@ -111,9 +117,11 @@ export function useColliderWorld(
   // move. While the count keeps moving (models loading one after another), rebuild a few seconds
   // after it started to, so what has built already blocks the player.
   useFrame(() => {
+    if (!active) return
+    const edits = editsRef.current?.look(useScene.getState().nodes)
+    if (edits?.openings) refreshOpenings()
     const builds = pendingBuildsRef.current
     if (
-      !active ||
       !builds.waiting ||
       (worldRef.current && worldRef.current.revision !== useScene.document.revision())
     )
@@ -130,7 +138,7 @@ export function useColliderWorld(
     }
     const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
     const overdue = builds.moved && now - builds.movedAt >= PENDING_BUILD_MAX_WAIT_MS
-    if (pending !== 0 && !stalled && !overdue) return
+    if (pending === 0 ? --builds.quiet > 0 : !stalled && !overdue) return
     if (builds.openingsOnly) refreshOpenings()
     else rebuild()
   })
