@@ -117,11 +117,16 @@ export const doorEncloses: EnclosesCapability = (node) => {
   return {
     part: 'opening',
     open: door.openingKind === 'opening' || Math.abs(amount) > 0 || glazed,
+    portal: 'door',
   }
 }
 
 /** Even a closed pane transmits 3–5% at the distant daylight target. */
-export const windowEncloses: EnclosesCapability = () => ({ part: 'opening', open: true })
+export const windowEncloses: EnclosesCapability = () => ({
+  part: 'opening',
+  open: true,
+  portal: 'glass',
+})
 
 export const roofEncloses: EnclosesCapability = (node) => {
   const { polygon, holes } = node as { polygon?: unknown; holes?: unknown }

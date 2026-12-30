@@ -5,11 +5,17 @@ import { resolveIsolatedRoom } from '@pascal-app/core/agent-operations'
 import { useViewer } from '@pascal-app/viewer'
 import { displayRoomName } from '@pascal-app/viewer/ui'
 import { X } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 
 export function RoomIsolationHud() {
   const i18n = usePascalI18n()
   const isolatedZoneId = useViewer((s) => s.isolatedZoneId)
-  const room = useScene((s) => resolveIsolatedRoom(s.nodes, isolatedZoneId))
+  const room = useScene(
+    useShallow((s) => {
+      const resolved = resolveIsolatedRoom(s.nodes, isolatedZoneId)
+      return resolved ? { name: resolved.name ?? '', color: resolved.color ?? '' } : null
+    }),
+  )
 
   if (!room) return null
 

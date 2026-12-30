@@ -116,25 +116,28 @@ export function addLevelCells(
       const wall = nodes[wallId]
       const owners = adjacent.get(wallId)!
       const mounted = sceneRegistry.nodes.get(wallId)
+      let hasGlassOpening = false
+      let hasDoorOpening = false
+      let conservativeOpening = false
+      if (isNativeWall(wall) && wall.children) {
+        for (const childId of wall.children) {
+          const childNode = nodes[childId]
+          if (!childNode) continue
+          const enc = enclosureOf(childNode, nodes)
+          if (enc?.part !== 'opening') continue
+          if (enc.portal === 'glass') hasGlassOpening = true
+          else if (enc.portal === 'door') hasDoorOpening = true
+          else if (enc.open) conservativeOpening = true
+        }
+      }
       const glass =
         isNativeWall(wall) &&
-        (wall.wallType === 'curtain' ||
-          wall.children?.some((child) => nodes[child]?.type === 'window') ||
-          (mounted && objectHasGlass(mounted)))
-      const door =
-        isNativeWall(wall) && wall.children?.some((child) => nodes[child]?.type === 'door')
-      const contributedOpening =
-        isNativeWall(wall) &&
-        wall.children?.some((child) => {
-          const childNode = nodes[child]
-          if (!childNode || childNode.type === 'window' || childNode.type === 'door') return false
-          const enc = enclosureOf(childNode, nodes)
-          return enc?.part === 'opening' && enc.open
-        })
+        (wall.wallType === 'curtain' || hasGlassOpening || (mounted && objectHasGlass(mounted)))
+      const door = isNativeWall(wall) && hasDoorOpening
       const aperture =
         glass ||
         door ||
-        contributedOpening ||
+        conservativeOpening ||
         !isNativeWall(wall) ||
         !isNodeTreeVisible(wall, nodes) ||
         wall.wallType === 'railing' ||
@@ -146,12 +149,12 @@ export function addLevelCells(
         live.has(wallId)
       if (!aperture) continue
       const portal: Omit<Aperture, 'to'> = {
-        kind: contributedOpening ? 'opening' : glass ? 'glass' : door ? 'door' : 'opening',
+        kind: conservativeOpening ? 'opening' : glass ? 'glass' : door ? 'door' : 'opening',
         from: id,
         ...(isNativeWall(wall) && {
           bounds: wallPortalBounds(wall, levelId, nodes, viewer.levelMode),
           openings:
-            !contributedOpening && isNodeTreeVisible(wall, nodes) && !live.has(wallId)
+            !conservativeOpening && isNodeTreeVisible(wall, nodes) && !live.has(wallId)
               ? wallOpenings(wall, nodes, meta.heights.get(levelId) ?? Infinity)
               : undefined,
         }),
