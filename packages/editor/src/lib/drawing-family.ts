@@ -38,6 +38,7 @@ import {
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
 import { worldRayOf } from './family-surface-point'
 import { same, samePointer } from './gesture-changes'
+import { getGridEventScreenProjection } from './grid-event-presentation'
 import { nodeWith } from './node-with'
 import { type PlacePointer, poseOf } from './placement-scene'
 import { quantize } from './placement-snap'
@@ -145,7 +146,7 @@ type DrawingSeed =
         defaults: (patch: Record<string, unknown>) => void
         parentId: string
         options: () => LegInput<unknown>['options']
-        placed: (selection: readonly string[], leave: boolean) => void
+        placed: (selection: readonly string[] | undefined, leave: boolean) => void
       }
     }
 
@@ -268,8 +269,9 @@ export function createDrawingFamilyController(
     preview = null
     args.onPreview(null)
     if (leg && armed) {
+      // An inspector can already have handed the next draft a different socket.
+      if (leg.options().continuation === armed) clearDrawingContinuation(leg.kind)
       armed = undefined
-      clearDrawingContinuation(leg.kind)
     }
   }
   const nodesFor = (vertices: DrawingPoint[]): AnyNode[] => {
@@ -636,7 +638,29 @@ export function createDrawingFamilyController(
     const asked = ask(next, 'hover')
     shown = asked
     const { reply, sample, guide } = asked
-    cursor = (reply.accepted && reply.next?.start.point) || sample?.point || next.point
+    const aim = reply.accepted ? reply.next?.start : undefined
+    cursor = aim?.point ?? sample?.point ?? next.point
+    // A recipe can resolve a body at another depth, or leave a nearby end free.
+    const resolved = aim && aim !== draft.next?.start && aim.connection !== sample?.connection
+    const missed = !reply.accepted && !reply.refusal
+    if (guide?.screen && sample && (resolved || missed)) {
+      const body = aim?.connection?.body
+      const plan = body && next.event && getGridEventScreenProjection(next.event)
+      if (body && plan) {
+        const [a, b, c, d, e, f] = plan.localToScreen
+        const [x, y, z] = body.point
+        guide.mode = 'snap'
+        guide.port = null
+        guide.body = true
+        guide.snap = { x: a * x + c * z + e, y: b * x + d * z + f, depth: -y }
+      } else if (guide.body || (guide.port && !same(sample.point, cursor))) {
+        if (missed) cursor = sample.raw
+        guide.port = null
+        guide.snap = undefined
+        guide.body = false
+        guide.mode = forced || next.angleSnap ? 'angle' : 'free'
+      }
+    }
     const checked: DrawingPreview = {
       points: [...points],
       cursor,
@@ -677,7 +701,14 @@ export function createDrawingFamilyController(
     commit(tx) {
       if (writing) {
         const changes = placementEditChanges(writing)
-        tx.applyNodeChanges(withPortPlacementLinks(useScene.getState().nodes, changes))
+        // A recipe with its own connection references detaches those ends itself.
+        const kind = nodeRegistry.get(leg!.kind)
+        const ownsConnections =
+          !kind?.schema.shape.links &&
+          kind?.capabilities.refs?.some((ref) => ref.role === 'connection')
+        tx.applyNodeChanges(
+          ownsConnections ? changes : withPortPlacementLinks(useScene.getState().nodes, changes),
+        )
       } else if (definition?.family === 'draw-along-path' && definition.options.ends === 'ports') {
         for (const plan of pending) {
           tx.applyNodeChanges(
@@ -829,7 +860,7 @@ export function createDrawingFamilyController(
     resting = guide && reply.next ? pointed(next) : undefined
     if (reply.defaults) leg!.defaults(reply.defaults)
     if (!reply.leave) move({ ...next, length: null, heading: null })
-    if (proposed || reply.leave) placed(proposed?.selection ?? [], !!reply.leave)
+    if (proposed || reply.leave) placed(proposed?.selection, !!reply.leave)
     return []
   }
   const finish = () => {

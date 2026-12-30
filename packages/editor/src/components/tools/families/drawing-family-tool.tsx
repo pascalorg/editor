@@ -316,6 +316,17 @@ export function draftFrame(
   )
 }
 
+const idleRun: DrawingPreview = {
+  points: [],
+  cursor: null,
+  nodes: [],
+  drafts: [],
+  overrides: {},
+  parentId: null,
+  area: false,
+  valid: true,
+}
+
 function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   const tool = useEditor((s) => s.tool)
   const levelId = useViewer((s) => s.selection.levelId)
@@ -336,10 +347,12 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   // One leg or a chain of them, changed while drawing, goes on with what is drawn.
   const source =
     outline === 'line' && tool && !drawingOutlineJoins(tool) ? ('polygon' as const) : outline
-  const preview = useDrawingFamilyPreview((s) => s.preview)
   const extension = !holeId && tool ? legExtension(tool) : undefined
   const recipe = extension?.recipe
   const Picture = extension?.Preview
+  const preview =
+    useDrawingFamilyPreview((s) => s.preview) ??
+    (recipe?.section && Picture && levelId ? idleRun : null)
   // The canvas stays mounted behind the plan. A recipe keeps its anchor there across layouts.
   const ownsInput = recipe ? !headless : headless === (scene === '2d')
   useEffect(() => {
@@ -537,6 +550,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
             placed(ids, leave) {
               usePlacementTyping.getState().clear()
               if (leave) finishTool()
+              if (!ids) return
               if (ids.length === 1) selectPlacedNode(ids[0] as AnyNodeId)
               else if (ids.length || useViewer.getState().selection.selectedIds.length)
                 useViewer.getState().setSelection({ selectedIds: [...ids] })
@@ -1032,6 +1046,13 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (holeId || state.tool !== tool) return
       if (recipe) {
         if (visibleScene(state) !== visibleScene(before)) pointerGone()
+        const seed = state.toolDefaults[tool!]?.continuation
+        if (section && seed && seed !== before.toolDefaults[tool!]?.continuation) {
+          drop()
+          last = null
+          controller = make()
+          return
+        }
         const restart =
           context && state.continuationByContext[context] !== before.continuationByContext[context]
         if (restart) controller.cancel()

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { snapRunValue } from '@pascal-app/editor/distribution'
 import { OrthographicCamera, PerspectiveCamera, Raycaster, Vector2, Vector3 } from 'three'
 import { quantize } from '../placement-snap'
 import { runHorizontalDirectionCandidates } from './run-direction-feedback'
@@ -154,6 +155,11 @@ describe('distribution run drafting helpers', () => {
   test('snaps values only when the step is active', () => {
     expect(quantize(1.13, 0.25)).toBe(1.25)
     expect(quantize(1.13, 0)).toBe(1.13)
+    expect(snapRunValue(1.13, 0.25)).toBe(1.25)
+    expect(snapRunValue(-1.13, 0.25)).toBe(-1.25)
+    expect(snapRunValue(1.13, 0)).toBe(1.13)
+    expect(snapRunValue(1.13, -1)).toBe(1.13)
+    expect(snapRunValue(1.13, Number.NaN)).toBeNaN()
   })
 
   test('projects a cursor onto the nearest 45 degree ray', () => {
