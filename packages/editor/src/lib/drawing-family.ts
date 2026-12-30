@@ -621,6 +621,9 @@ export function createDrawingFamilyController(
       s[id] && surfacesOf(s[id], (key) => s[key]).map((face) => [face.frame(0, 0), face.boundary()])
     return !same(shape(from), shape(nodes))
   }
+  /** What a shown leg stands on. A surface it only ends in front of does not carry it. */
+  const carrier = ({ sample, reply }: ReturnType<typeof ask>) =>
+    sample?.surface?.hostId ?? reply.preview?.().node?.parentId
   let resting: Aim | undefined
   const showLeg = (next: DrawingInput) => {
     if (resting && !samePointer(resting, pointed(next))) resting = undefined
@@ -743,8 +746,7 @@ export function createDrawingFamilyController(
     if (leg && !input?.event)
       return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
     if (!input) return
-    const target = shown?.reply.preview?.().node?.parentId
-    if (!hostMoved(input.sample?.host?.id ?? target)) return running?.preview(input)
+    if (!hostMoved(shown && carrier(shown))) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }
@@ -763,8 +765,8 @@ export function createDrawingFamilyController(
       const removed =
         proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
       const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
-      const { sample, reply } = pointer.shown
-      const moved = hostMoved(sample?.surface?.hostId ?? reply.preview?.().node?.parentId)
+      const { sample } = pointer.shown
+      const moved = hostMoved(carrier(pointer.shown))
       const tolerance =
         !draft.next && sample?.surface?.hostId && !sample.connection ? SAME + 1e-9 : undefined
       const matches = !moved && same(proposal(pointer.shown), proposal(live), tolerance)
