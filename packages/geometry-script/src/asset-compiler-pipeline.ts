@@ -10,26 +10,11 @@ import {
 } from './auto-lod'
 import { assetMeshes, runAutoUvPass } from './auto-uv'
 import { dropUndrawnInstances } from './instances'
+import { GEOMETRY_SCRIPT_LIMITS } from './limits'
 import { encodeVisualLods } from './visual-lod-encode'
 import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
-/**
- * Bounds against a runaway script, not against big objects: a stadium roof or a
- * 200 m facade is a legitimate build. The host stops a script that runs too long
- * (it compiles in a worker it can kill); these bound what a finished build may
- * hold in memory and ask the GPU to draw. Mesh and emissive-mesh counts are not
- * bounded: published items draw 155 meshes or 56 emissive ones, so the manifest
- * reports them in `stats` instead.
- */
-export const GEOMETRY_SCRIPT_LIMITS = {
-  /** Triangles stored: an InstancedMesh's geometry counts once, however many copies it draws. */
-  triangles: 300_000,
-  /** Copies drawn by InstancedMeshes, over the whole build. */
-  instances: 200_000,
-  /** Triangles drawn: every copy of an InstancedMesh counts. */
-  drawnTriangles: 10_000_000,
-  materials: 32,
-} as const
+export { GEOMETRY_SCRIPT_LIMITS }
 
 export type AssetCompilerPipelineOptions = {
   autoUv?: boolean
@@ -157,14 +142,15 @@ function drawsLinesOrPoints(root: THREE.Object3D) {
 export async function prepareAssetPipeline(
   root: THREE.Object3D,
   options: AssetCompilerPipelineOptions = {},
-  scene: { eligible: boolean; meshes: THREE.Mesh[]; bounds: THREE.Box3 },
+  scene: { eligible: boolean; bounds: THREE.Box3 },
 ) {
   const policy = resolveLodPolicy(options.lodPolicy)
   // GLTFExporter uses onlyVisible: false for assets with animated visibility.
   const heal = (tree: THREE.Object3D, derived?: boolean) =>
     options.autoUv === false ? undefined : runAutoUvPass(tree, true, derived)
+  // Counted as authored: synthesizing UVs can split a repeat into one InstancedMesh per scale.
+  const repeatCount = effectiveRepeatCount(assetMeshes(root), options.repeatCount)
   const uvReport = heal(root)
-  const repeatCount = effectiveRepeatCount(scene.meshes, options.repeatCount)
   // The tiers never cost a build its base: whatever they cannot take leaves it without them.
   const failures: AssetCompilerDiagnostic[] = []
   const failed = (error: unknown) => {
@@ -181,7 +167,7 @@ export async function prepareAssetPipeline(
   let candidates: Candidates = scene.eligible ? [null, null] : []
   if (scene.eligible && auto) {
     try {
-      candidates = await makeVisualCandidates(scene.meshes, scene.bounds)
+      candidates = await makeVisualCandidates(assetMeshes(root), scene.bounds)
     } catch (error) {
       auto = false
       failed(error)
@@ -196,6 +182,7 @@ export async function prepareAssetPipeline(
   }
   return {
     uvReport,
+    heal,
     candidates,
     diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1) => [
       ...failures,
@@ -294,7 +281,7 @@ async function prepareReplay(source: THREE.Object3D, options: AssetCompilerPipel
       (m) =>
         (m as THREE.SkinnedMesh).isSkinnedMesh || Object.keys(m.geometry.morphAttributes).length,
     )
-  const passes = await prepareAssetPipeline(root, options, { meshes, bounds, eligible })
+  const passes = await prepareAssetPipeline(root, options, { bounds, eligible })
   return { passes, drawnTriangles }
 }
 

@@ -37,6 +37,18 @@ import {
   isFiniteAttribute,
   isolateProxy,
 } from './authored-proxy'
+import { hasDegenerateUvs } from './auto-uv'
+import {
+  applyDrawRanges,
+  bakeBackFaces,
+  disposeUnusedGeometries,
+  expandedCopy,
+  expandInstances,
+  isCutter,
+  isHelper,
+  visibleMeshes,
+  weldVertices,
+} from './build-geometry'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
@@ -46,7 +58,6 @@ import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
 import { readUsageShape } from './usage-shape'
 import { inspectGeometryUvs, type UvDiagnostic } from './uv-report'
-import { compactDrawRange } from './visual-lods'
 
 export type { GeometryScriptMount }
 
@@ -185,9 +196,6 @@ const slugify = (value: string) =>
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
 
-const isCutter = (name: string) => /^(cutout|cut:(wall|ceiling|slab))$/.test(name)
-const isHelper = (object: THREE.Object3D) => isCutter(object.name) || object.name === 'collider'
-
 function triangleCount(geometry: THREE.BufferGeometry): number {
   const index = geometry.getIndex()
   return Math.floor((index ? index.count : (geometry.getAttribute('position')?.count ?? 0)) / 3)
@@ -252,77 +260,6 @@ function unmeasurable(root: THREE.Object3D): Error {
   return new Error('The object cannot be measured: its size is not a finite number.')
 }
 
-/**
- * Every InstancedMesh as a group of plain meshes, one per drawn instance, for the steps that read
- * each copy's own geometry and matrixWorld: the cut to a host's floor or face (which clips each copy
- * on its own), and the plan and surface readings, which run on an expanded copy of the build so the
- * exported build keeps its instancing. The group takes its place with its uuid, name, transform, userData and children, so part names and
- * clip targets hold; `instanceColor` becomes a vertex colour, on a vertex-coloured copy of the
- * material (times the geometry's own vertex colours when the material already drew them).
- */
-function expandInstances(root: THREE.Object3D) {
-  const instanced: THREE.InstancedMesh[] = []
-  root.traverse((object) => {
-    if ((object as THREE.InstancedMesh).isInstancedMesh)
-      instanced.push(object as THREE.InstancedMesh)
-  })
-  const matrix = new THREE.Matrix4()
-  const color = new THREE.Color()
-  for (const source of instanced) {
-    const group = THREE.Object3D.prototype.copy.call(
-      new THREE.Group(),
-      source,
-      false,
-    ) as THREE.Group
-    group.uuid = source.uuid
-    for (const child of [...source.children]) group.add(child)
-    const authored = Array.isArray(source.material) ? source.material : [source.material]
-    const tint = source.instanceColor
-    const own = authored.some((m) => m.vertexColors) ? source.geometry.getAttribute('color') : null
-    const materials = tint
-      ? authored.map((m) => Object.assign(m.clone(), { vertexColors: true }))
-      : authored
-    const material = materials.length === 1 ? materials[0]! : materials
-    for (let i = 0; i < source.count; i++) {
-      let geometry = source.geometry
-      if (tint) {
-        source.getColorAt(i, color)
-        geometry = source.geometry.clone()
-        const count = geometry.getAttribute('position').count
-        const size = own?.itemSize ?? 3
-        const values = new Float32Array(count * size)
-        for (let v = 0; v < count; v++) {
-          values[v * size] = color.r * (own ? own.getX(v) : 1)
-          values[v * size + 1] = color.g * (own ? own.getY(v) : 1)
-          values[v * size + 2] = color.b * (own ? own.getZ(v) : 1)
-          if (own && size === 4) values[v * 4 + 3] = own.getW(v)
-        }
-        geometry.setAttribute('color', new THREE.BufferAttribute(values, size))
-      }
-      const mesh = new THREE.Mesh(geometry, material)
-      // A helper stays one: each copy of an instanced cutout or collider is one too.
-      if (isHelper(source)) mesh.name = source.name
-      source.getMatrixAt(i, matrix)
-      matrix.decompose(mesh.position, mesh.quaternion, mesh.scale)
-      group.add(mesh)
-    }
-    source.parent?.add(group).remove(source)
-  }
-}
-
-/** The meshes that draw: helpers (cutout, collider), and anything under one, do not. */
-function visibleMeshes(root: THREE.Object3D, skipHidden = false): THREE.Mesh[] {
-  const meshes: THREE.Mesh[] = []
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || isHelper(mesh)) return
-    for (let p: THREE.Object3D | null = mesh; p; p = p.parent)
-      if (isHelper(p) || (skipHidden && !p.visible)) return
-    meshes.push(mesh)
-  })
-  return meshes
-}
-
 /** Bounds of the visible geometry: helpers (cutout, collider) and lights do not count. */
 function visibleBounds(root: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3()
@@ -341,29 +278,6 @@ function visibleBounds(root: THREE.Object3D): THREE.Box3 {
     box.union(meshBox.applyMatrix4(mesh.matrixWorld))
   }
   return box
-}
-
-/** Compact restricted geometry drawRanges into owned buffers before bounds, cuts, and GLB export. */
-function applyDrawRanges(root: THREE.Object3D): void {
-  for (const mesh of visibleMeshes(root)) {
-    const compacted = compactDrawRange(mesh.geometry)
-    if (compacted) {
-      mesh.geometry = compacted
-    }
-  }
-}
-
-/** The build with every InstancedMesh expanded, for readings that need each copy; shares geometry. */
-function expandedCopy(root: THREE.Object3D): THREE.Object3D {
-  let instanced = false
-  root.traverse((object) => {
-    instanced ||= (object as THREE.InstancedMesh).isInstancedMesh === true
-  })
-  if (!instanced) return root
-  const copy = root.clone()
-  expandInstances(copy)
-  copy.updateWorldMatrix(true, true)
-  return copy
 }
 
 function originFor(box: THREE.Box3, mount: GeometryScriptMount): THREE.Vector3 {
@@ -731,97 +645,6 @@ function analyseGeometry(root: THREE.Object3D, parts: GeometryArtifactManifest['
         ] as [number, number, number, number],
       })),
   }
-}
-
-function flipWinding(source: THREE.BufferGeometry): THREE.BufferGeometry {
-  const geometry = source.index ? source.toNonIndexed() : source.clone()
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    const { itemSize, array } = attribute as THREE.BufferAttribute
-    for (let vertex = 0; vertex + 2 < attribute.count; vertex += 3) {
-      for (let k = 0; k < itemSize; k++) {
-        const b = (vertex + 1) * itemSize + k
-        const c = (vertex + 2) * itemSize + k
-        const swapped = array[b]!
-        array[b] = array[c]!
-        array[c] = swapped
-      }
-    }
-    if (name === 'normal') for (let i = 0; i < array.length; i++) array[i] = -array[i]!
-  }
-  return geometry
-}
-
-function disposeUnusedGeometries(root: THREE.Object3D, replaced: Set<THREE.BufferGeometry>) {
-  if (!replaced.size) return
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (mesh.isMesh) replaced.delete(mesh.geometry)
-  })
-  for (const geometry of replaced) geometry.dispose()
-}
-
-/**
- * The viewer draws every material front side only (its WebGPU MRT workaround),
- * so a double-sided plane shows nothing from behind. The back face is baked into
- * the geometry instead: the triangles again, wound the other way with their
- * normals negated; a back-side material keeps only that copy. Runs before the
- * triangle count and the merge, so both see what is exported. Materials turn
- * front-side only once every mesh is baked: a material shared by several
- * meshes (a pair of curtains) must still read as double-sided on the last one.
- */
-function bakeBackFaces(root: THREE.Object3D) {
-  const sided: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] = []
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || isHelper(mesh) || Array.isArray(mesh.material)) return
-    if (mesh.material.side !== THREE.FrontSide)
-      sided.push(mesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material>)
-  })
-  const replaced = new Set<THREE.BufferGeometry>()
-  for (const mesh of sided) {
-    const prev = mesh.geometry
-    const back = flipWinding(prev)
-    if (mesh.material.side === THREE.BackSide) {
-      mesh.geometry = back
-      replaced.add(prev)
-    } else {
-      const front = prev.index ? prev.toNonIndexed() : prev
-      try {
-        const merged = BufferGeometryUtils.mergeGeometries([front, back])
-        if (merged) {
-          mesh.geometry = merged
-          replaced.add(prev)
-        }
-      } finally {
-        if (front !== prev) front.dispose()
-        back.dispose()
-      }
-    }
-  }
-  disposeUnusedGeometries(root, replaced)
-  for (const mesh of sided) mesh.material.side = THREE.FrontSide
-}
-
-/**
- * The bake and the merge leave every triangle with its own three vertices, three
- * times what a smooth surface needs: an 82k-triangle bed was a 6 MB GLB.
- * Vertices equal in every attribute are shared again, so hard edges (their
- * normals differ) stay split and the exported shape is the same.
- */
-function weldVertices(root: THREE.Object3D) {
-  const replaced = new Set<THREE.BufferGeometry>()
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index) {
-      const prev = mesh.geometry
-      const welded = BufferGeometryUtils.mergeVertices(prev)
-      if (welded !== prev) {
-        mesh.geometry = welded
-        replaced.add(prev)
-      }
-    }
-  })
-  disposeUnusedGeometries(root, replaced)
 }
 
 function inAnimatedSubtree(
@@ -1333,7 +1156,6 @@ export async function finishBuild({
   recordCanonical(root)
   const passes = await prepareAssetPipeline(root, pipeline, {
     eligible,
-    meshes,
     bounds: visibleBounds(root),
   })
   const { candidates } = passes
@@ -1363,26 +1185,38 @@ export async function finishBuild({
     }
     for (const level of [1, 2] as const) {
       try {
-        const proxy = isolateProxy(await buildLod(level), canonicalObjects)
-        if (!proxy) continue
+        const isolated = isolateProxy(await buildLod(level), canonicalObjects)
+        if (!isolated) continue
+        // The same steps as the base, in its order. The group stands in for the base's root: a
+        // tier that is itself one mesh can then be expanded, or dropped by the cut.
+        const proxy = new THREE.Group().add(isolated)
+        if (!inputs) proxy.position.sub(originFor(box, mount))
+        proxy.updateWorldMatrix(true, true)
+        const authored = visibleMeshes(proxy, true) as THREE.InstancedMesh[]
+        if (!authored.length || !authored.every(hasFiniteMeshData)) continue
+        const copies = authored.reduce((n, mesh) => n + (mesh.isInstancedMesh ? mesh.count : 0), 0)
+        if (copies > GEOMETRY_SCRIPT_LIMITS.instances) continue
+        // A far tier is one draw, so copies that need UVs made for their own scale share a mesh.
+        const flat =
+          region ||
+          (level === 2 &&
+            authored.some((mesh) => mesh.isInstancedMesh && hasDegenerateUvs(mesh.geometry)))
+        if (flat) expandInstances(proxy)
+        applyDrawRanges(proxy)
+        proxy.updateWorldMatrix(true, true)
+        if (region) cutToRegion(visibleMeshes(proxy), region, box)
+        bakeBackFaces(proxy)
         const limits = readConventions(proxy)
         if (
-          limits.instances > GEOMETRY_SCRIPT_LIMITS.instances ||
           limits.triangles > GEOMETRY_SCRIPT_LIMITS.triangles ||
           limits.drawnTriangles > GEOMETRY_SCRIPT_LIMITS.drawnTriangles ||
           limits.materialCount > GEOMETRY_SCRIPT_LIMITS.materials ||
           limits.lights.length
         )
           continue
-        if (!inputs) proxy.position.sub(originFor(box, mount))
-        proxy.updateWorldMatrix(true, true)
-        const preCutMeshes = visibleMeshes(proxy, true)
-        if (!preCutMeshes.length || !preCutMeshes.every(hasFiniteMeshData)) continue
-        applyDrawRanges(proxy)
-        if (region) {
-          cutToRegion(visibleMeshes(proxy), region, box)
-          proxy.updateWorldMatrix(true, true)
-        }
+        passes.heal(proxy)
+        if (flat) mergeByPartAndMaterial(proxy, new Set())
+        weldVertices(proxy)
         const b = visibleBounds(proxy)
         const tolerance = Math.max(0.001, bounds.getSize(new THREE.Vector3()).length() * 0.04)
         if (

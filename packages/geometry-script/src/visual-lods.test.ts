@@ -93,7 +93,8 @@ test('hook uses original mount frame, invalid slot falls back', async () => {
 })
 
 test('storage compression can rename both sidecars, and reused bytes upload once', async () => {
-  const { publishVisualLods, storedVisualCosts } = await import('@pascal-app/core/schema')
+  const { publishVisualLods } = await import('@pascal-app/core')
+  const { storedVisualCosts } = await import('@pascal-app/core/schema')
   const result = await compileGeometryScript({
     code: 'export function build({THREE:T}){return new T.Mesh(new T.SphereGeometry(1,64,32),new T.MeshStandardMaterial())}',
   })

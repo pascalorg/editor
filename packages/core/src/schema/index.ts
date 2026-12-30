@@ -101,7 +101,6 @@ export {
   LightGlow,
   LightSpot,
   ManifestLodsV1,
-  publishVisualLods,
   storedVisualCosts,
   TierCost,
   VisualTier,

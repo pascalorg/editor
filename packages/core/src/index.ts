@@ -831,6 +831,7 @@ export {
   porchFramingSettings,
 } from './lib/porch-framing'
 export { type PorchPartMetadata, porchPartOf } from './lib/porch-framing-sync'
+export { publishVisualLods } from './lib/publish-visual-lods'
 export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'
 export { rockHolesIn, rockSlabHoles, rocksOf } from './lib/rock-cuts'

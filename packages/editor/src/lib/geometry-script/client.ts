@@ -169,7 +169,7 @@ export async function withOwnHashes(
     sha256Hex(output.glb),
     sha256Hex(new TextEncoder().encode(code)),
   ])
-  // Without crypto.subtle in the frame its tiers arrive as `pending-lod-1`, which no node may store.
+  // Without crypto.subtle in the frame its tiers arrive under a placeholder as long as a hash, which no node may store.
   const sidecars: Record<string, ArrayBuffer> = {}
   for (const tier of [output.manifest.lods?.lod1, output.manifest.lods?.lod2]) {
     if (tier?.kind !== 'mesh') continue

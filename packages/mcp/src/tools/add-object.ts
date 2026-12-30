@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { isScriptedNode, scriptedObjectMeta } from '@pascal-app/core'
+import { isScriptedNode, publishVisualLods, scriptedObjectMeta } from '@pascal-app/core'
 import {
   type AddObjectInput,
   achievedChanges,
@@ -35,7 +35,6 @@ import {
   type GeometryScriptLanguage,
   type GeometryScriptParamValue,
   generateId,
-  publishVisualLods,
   storedVisualCosts,
 } from '@pascal-app/core/schema'
 import { z } from 'zod'

@@ -24,6 +24,13 @@ type Encode = (root: THREE.Object3D) => Promise<ArrayBuffer>
 type Hash = (bytes: ArrayBuffer) => Promise<string>
 type StaticScene = { meshes: THREE.Mesh[]; bounds: THREE.Box3 }
 
+/**
+ * Names a tier until the host hashes it, where the compiler has no WebCrypto. As long as the hash
+ * that replaces it, so a manifest compacted to its byte limit still fits, and never a valid one, so
+ * no node stores it.
+ */
+const pendingArtifact = (level: 1 | 2) => `pending-lod-${level}`.padEnd(64, '-')
+
 async function decodeStatic(
   base: ArrayBuffer,
   doc: GlbStats,
@@ -119,7 +126,7 @@ async function encodeTiers(
       for (const reason of reasons) rejections.push({ level, reason, target, cost })
       return
     }
-    const artifact = (await options.hash(data)) || `pending-lod-${mid ? 1 : 2}`
+    const artifact = (await options.hash(data)) || pendingArtifact(mid ? 1 : 2)
     const tier: MeshTier = { kind: 'mesh', artifact, slotIds: option.slots, cost }
     sidecars[artifact] = data
     return tier

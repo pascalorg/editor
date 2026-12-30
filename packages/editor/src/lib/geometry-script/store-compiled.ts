@@ -3,8 +3,9 @@ import {
   type CompiledGeometryScript,
   GEOMETRY_SCRIPT_MIME_TYPES,
   type GeometryArtifactMetadata,
+  publishVisualLods,
 } from '@pascal-app/core'
-import { publishVisualLods, storedVisualCosts } from '@pascal-app/core/schema'
+import { storedVisualCosts } from '@pascal-app/core/schema'
 import type { GeometryScriptCompileOutput } from '@pascal-app/geometry-script'
 
 /**

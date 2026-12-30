@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { MAX_SCALE_GROUPS, scaleGroups, splitInstances } from './instance-scales'
+import { GEOMETRY_SCRIPT_LIMITS } from './limits'
 
 export type AutoUvReport = {
   meshesChecked: number
@@ -76,24 +78,6 @@ function copyLayout(source: THREE.BufferGeometry) {
   geometry.morphTargetsRelative = source.morphTargetsRelative
   geometry.setDrawRange(source.drawRange.start, source.drawRange.count)
   return geometry
-}
-
-// One instanced draw has one UV stream. Use a common instance scale when there is
-// one, otherwise retain the asset's own scale instead of privileging one copy.
-function metricScale(mesh: THREE.Mesh) {
-  const scale = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld)
-  const instanced = mesh as THREE.InstancedMesh
-  if (!instanced.isInstancedMesh || !instanced.count) return scale
-  const transform = new THREE.Matrix4()
-  const current = new THREE.Vector3()
-  const common = new THREE.Vector3()
-  for (let i = 0; i < instanced.count; i++) {
-    instanced.getMatrixAt(i, transform)
-    current.setFromMatrixScale(transform.premultiply(mesh.matrixWorld))
-    if (i === 0) common.copy(current)
-    else if (common.distanceToSquared(current) > 1e-12) return scale
-  }
-  return common
 }
 
 /** The same geometry with UVs in meters, seen along the axis each triangle faces most. */
@@ -227,8 +211,34 @@ export function runAutoUvPass(
   root.updateWorldMatrix(true, true)
   const results = new Map<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>()
   const skipped = new Set<THREE.BufferGeometry>()
-  for (const mesh of assetMeshes(root, { skipped, includeHidden })) {
-    report.meshesChecked++
+  const meshes = assetMeshes(root, { skipped, includeHidden })
+  const triangles = ({ geometry: g }: THREE.Mesh) =>
+    (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3
+  let spare = meshes.reduce<number>(
+    (left, m) => left - triangles(m),
+    GEOMETRY_SCRIPT_LIMITS.triangles,
+  )
+  const scales = new Map<THREE.Mesh, THREE.Vector3>()
+  /** One draw has one UV stream: copies drawn at another scale move to a draw of their own. */
+  const metricScale = (mesh: THREE.Mesh) => {
+    const known = scales.get(mesh)
+    if (known) return known
+    const instanced = mesh as THREE.InstancedMesh
+    if (!instanced.isInstancedMesh || !instanced.count)
+      return new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld)
+    const stored = Math.max(1, triangles(mesh))
+    const affordable = 1 + Math.max(0, Math.floor(spare / stored))
+    const groups = scaleGroups(instanced, Math.min(MAX_SCALE_GROUPS, affordable))
+    spare -= stored * (groups.length - 1)
+    for (const [i, part] of splitInstances(instanced, groups).entries()) {
+      scales.set(part, groups[i]!.scale)
+      if (i) meshes.push(part)
+    }
+    return groups[0]!.scale
+  }
+  // Grows while it is read: a split appends the draws it adds.
+  for (const mesh of meshes) {
+    if (!scales.has(mesh)) report.meshesChecked++
     const source = mesh.geometry
     const cache = results.get(source) ?? new Map<string, THREE.BufferGeometry>()
     const valid = cache.size ? cache.has('authored') : !hasDegenerateUvs(source, 'uv', derived)
