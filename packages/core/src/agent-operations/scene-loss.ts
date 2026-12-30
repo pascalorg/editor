@@ -1,6 +1,7 @@
 import type { Guard, LossGuard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
 import { lightsOf, linkedCopies, switchedLight } from '../lib/light-sources'
+import { queryNodes } from '../runtime/node-queries'
 import { untracked } from '../runtime/reader'
 import { registerMeasureFamily } from './scene-measure'
 import { levelIdOf } from './scene-queries'
@@ -54,14 +55,61 @@ export function sceneLoss(before: SceneNodes, after: SceneNodes): SceneLoss | nu
   }
 }
 
+function readSubtreeLightContributors(nodes: SceneNodes, rootId: string): void {
+  const stack = [rootId]
+  const seen = new Set<string>(stack)
+  while (stack.length) {
+    const parentId = stack.pop()!
+    for (const child of queryNodes(nodes, { parentId })) {
+      lightsOf(child)
+      if (!seen.has(child.id)) {
+        seen.add(child.id)
+        stack.push(child.id)
+      }
+    }
+  }
+}
+
+/**
+ * Containers whose subtree light count could retroactively cross the refusal threshold if lights
+ * are added concurrently: prototypes that lost a linked copy, and container nodes hidden or removed.
+ */
+function affectedLightContainers(
+  before: SceneNodes,
+  after: SceneNodes,
+): { prototypes: Set<string>; containers: Set<string> } {
+  const prototypes = new Set<string>()
+  const containers = new Set<string>()
+  const copiesBefore = linkedCopies(before)
+  const copiesAfter = linkedCopies(after)
+  for (const [prototypeId, countBefore] of copiesBefore) {
+    if ((copiesAfter.get(prototypeId) ?? 0) < countBefore) {
+      prototypes.add(prototypeId)
+      containers.add(prototypeId)
+    }
+  }
+  for (const [id, node] of Object.entries(before)) {
+    if (node.visible === false || !('children' in node && Array.isArray(node.children))) continue
+    const now = after[id]
+    if (!now || now.visible === false) containers.add(id)
+  }
+  return { prototypes, containers }
+}
+
 /**
  * Reads, through `nodes`, what an accepted edit's loss was judged on, so an edit that lands
- * meanwhile and could turn it into a refused one invalidates it: how many storeys show each level
- * and, once the loss is no small one, every light its share was measured against. An edit that
- * takes no light depends on none.
+ * meanwhile and could turn it into a refused one invalidates it: how many storeys show each level,
+ * the light membership of any prototype or container whose visibility/multiplicity dropped, and
+ * once the loss is no small one, every light its share was measured against. An edit that takes no
+ * light and removes no storey depends on none.
  */
-function readJudgedLights(nodes: SceneNodes, lost: number): void {
-  linkedCopies(nodes)
+function readJudgedLights(
+  nodes: SceneNodes,
+  lost: number,
+  affected: { prototypes: ReadonlySet<string>; containers: ReadonlySet<string> },
+): void {
+  if (lost > 0 || affected.prototypes.size > 0) linkedCopies(nodes)
+  for (const containerId of affected.containers) readSubtreeLightContributors(nodes, containerId)
   if (lost < FEW_LIGHTS) return
   for (const id of Object.keys(untracked(nodes)))
     if (lightsOf(untracked(nodes)[id]!)) {
@@ -82,8 +130,15 @@ export function guardSceneLoss(
   acknowledge: readonly Guard[] = [],
 ): void {
   const before = untracked(nodes)
-  const lost = sceneLoss(before, edit(before))
-  if (!lost) return
+  const after = edit(before)
+  const lost = sceneLoss(before, after)
+  const affected = acknowledge.includes('light_sources_cut')
+    ? { prototypes: new Set<string>(), containers: new Set<string>() }
+    : affectedLightContainers(before, after)
+  if (!lost) {
+    if (affected.containers.size) readJudgedLights(nodes, 0, affected)
+    return
+  }
   const { lights, switchedOff } = lost
   const losses: [LossGuard, string][] = []
   if (lights && cutsLights(lights.before, lights.after))
@@ -96,8 +151,8 @@ export function guardSceneLoss(
       'lights_switched_off',
       `switches off ${switchedOff.length} ${switchedOff.length === 1 ? 'light' : 'lights'} that were on (${switchedOff.slice(0, 5).join(', ')}${switchedOff.length > 5 ? ', …' : ''})`,
     ])
-  if (lights && !acknowledge.includes('light_sources_cut'))
-    readJudgedLights(nodes, lights.before - lights.after)
+  if (!acknowledge.includes('light_sources_cut') && (lights || affected.containers.size > 0))
+    readJudgedLights(nodes, lights ? lights.before - lights.after : 0, affected)
   const unsaid = losses.filter(([code]) => !acknowledge.includes(code))
   if (!unsaid.length) return
   refuse(

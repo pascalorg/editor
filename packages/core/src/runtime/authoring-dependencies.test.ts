@@ -234,4 +234,47 @@ describe('an edit that takes lights beside other edits', () => {
     )
     expect(applied).toMatchObject({ ok: true })
   })
+
+  test.each([0, 1, 4])(
+    'hiding a linked storey with %i initial prototype lights conflicts when lights are added to its prototype',
+    (initialLights) => {
+      const protoItems = initialLights > 0 ? [item('item_init', 1, initialLights)] : []
+      for (const node of protoItems) node.parentId = 'level_proto'
+      const nodes: AnyNode[] = [
+        BuildingNode.parse({
+          id: 'building_a',
+          children: ['level_proto', 'level_copy', 'level_other'],
+        }),
+        LevelNode.parse({
+          id: 'level_proto',
+          level: 0,
+          parentId: 'building_a',
+          children: protoItems.map((n) => n.id),
+        }),
+        LevelNode.parse({
+          id: 'level_copy',
+          level: 1,
+          parentId: 'building_a',
+          instanceOf: { prototypeLevelId: 'level_proto', rotationDeg: 0, mirrorAxis: 'none' },
+        }),
+        LevelNode.parse({ id: 'level_other', level: 2, parentId: 'building_a' }),
+        ...protoItems,
+      ]
+      const base = snapshotOf({
+        nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+        rootNodeIds: ['building_a'],
+      })
+      const planned = plan(base, 'update_node', { id: 'level_copy', data: { visible: false } })
+      const concurrent = planned.after((store) =>
+        store.getState().createNode(item('item_added', 2, 10), 'level_proto' as AnyNodeId),
+      )
+      expect(concurrent.ok).toBe(false)
+
+      // An unrelated edit on another storey still lands cleanly beside hiding the linked copy.
+      const unrelated = planned.after((store) =>
+        store.getState().createNode(item('item_chair_up', 3, 0), 'level_other' as AnyNodeId),
+      )
+      expect(unrelated).toMatchObject({ ok: true })
+    },
+  )
 })
