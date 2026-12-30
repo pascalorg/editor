@@ -844,3 +844,22 @@ for (const tool of ['pipe-segment', 'duct-segment']) {
     expect(placed(tool)).toHaveLength(1)
   })
 }
+
+for (const tool of ['wall', 'pipe-segment', 'duct-segment'])
+  for (const mode of ['2d', '3d'] as const)
+    test(`a short right click ends a ${tool} being drawn in ${mode} and puts the tool away`, async () => {
+      const v = await open(tool, mode)
+      await v.click([-3, 2])
+      await v.move([0, 2])
+      expect(preview()?.points).toHaveLength(1)
+      await act(async () => {
+        const at = { button: 2, clientX: 5, clientY: 5 }
+        // The plan has a window of its own, the 3D view only the global one.
+        const PressEvent = window.Event ?? Event
+        window.dispatchEvent(Object.assign(new PressEvent('pointerdown'), at, { buttons: 2 }))
+        window.dispatchEvent(Object.assign(new PressEvent('pointerup'), at))
+      })
+      expect(placed(tool)).toHaveLength(0)
+      expect(preview()?.points ?? []).toHaveLength(0)
+      expect(useEditor.getState().tool).toBeNull()
+    })
