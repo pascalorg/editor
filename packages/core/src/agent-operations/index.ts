@@ -147,9 +147,11 @@ export * from './room-ceiling-script'
 export { ROOM_CHECK_CODES } from './room-checks'
 export * from './room-floor-script'
 export {
+  type IsolatedRoomInfo,
   isolatedZoneHiddenIds,
   ROOM_ISOLATION_MARGIN_M,
   resolveContainingZoneId,
+  resolveIsolatedRoom,
 } from './room-isolation'
 export {
   PBR_CHECK_CODES,

@@ -5,6 +5,7 @@ import {
   BuildingNode,
   ItemNode,
   LevelNode,
+  nodeRegistry,
   sceneRegistry,
   useScene,
   WallNode,
@@ -13,7 +14,7 @@ import {
 import { isolatedZoneHiddenIds } from '@pascal-app/core/agent-operations'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
-import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
+import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { SCENE_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
@@ -346,6 +347,70 @@ describe('RoomIsolationSystem & useViewer.isolatedZoneId', () => {
       delete env.IS_REACT_ACT_ENVIRONMENT
       useViewer.setState(viewer, true)
       useScene.setState(scene, true)
+    }
+  })
+
+  it('isolates a custom-outline plugin room without clearing isolatedZoneId', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const viewerBefore = useViewer.getState()
+    const customRoom = {
+      id: 'plugin_room_a',
+      object: 'node',
+      type: 'custom:room',
+      name: 'Studio',
+      parentId: 'level_0',
+      visible: true,
+      outline: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+    } as unknown as AnyNode
+    const base = twoRoomScene()
+    const nodes: Record<string, AnyNode> = {
+      ...base,
+      [customRoom.id]: customRoom,
+    }
+    const levelObj = new Group()
+    const roomObj = new Group()
+    const itemA = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    const itemB = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    const level1Obj = new Group()
+    sceneRegistry.nodes.set('level_0', levelObj)
+    sceneRegistry.nodes.set(customRoom.id, roomObj)
+    sceneRegistry.nodes.set('item_in_a', itemA)
+    sceneRegistry.nodes.set('item_in_b', itemB)
+    sceneRegistry.nodes.set('level_1', level1Obj)
+
+    const controller = createRoomIsolationController()
+    try {
+      nodeRegistry._register({
+        kind: 'custom:room',
+        schemaVersion: 1,
+        capabilities: {
+          encloses: (node: AnyNode) => ({
+            part: 'room',
+            polygon: (node as unknown as { outline: [number, number][] }).outline,
+            holes: [],
+            open: false,
+            floored: true,
+          }),
+        },
+      } as never)
+      useViewer.setState({ isolatedZoneId: customRoom.id as ZoneNode['id'] })
+      expect(controller.reconcile(customRoom.id, nodes)).toBe(true)
+      expect(useViewer.getState().isolatedZoneId).toBe(customRoom.id as ZoneNode['id'])
+      expect(itemA.layers.isEnabled(SCENE_LAYER)).toBe(true)
+      expect(itemB.layers.isEnabled(SCENE_LAYER)).toBe(false)
+      expect(level1Obj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    } finally {
+      controller.restoreAll()
+      restoreRegistry()
+      useViewer.setState(viewerBefore, true)
+      for (const id of ['level_0', customRoom.id, 'item_in_a', 'item_in_b', 'level_1']) {
+        sceneRegistry.nodes.delete(id)
+      }
     }
   })
 })

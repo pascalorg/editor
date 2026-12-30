@@ -6,6 +6,7 @@ import {
   LevelNode,
   RoofNode,
   sceneRegistry,
+  WallNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import type { StructuralRecord } from '../../../engine/portal-graph'
@@ -209,4 +210,40 @@ test('an atrium that only hints at being outdoors is still a public space of its
   expect(spaces('Lobby', { enclosureStatus: 'open' })).toEqual([1, 0, 0, 0])
   expect(spaces('Lobby', { occupancy: 'Balcony' })).toEqual([0, 1, 0, 0])
   expect(spaces('Suite', {})).toEqual([0, 0, 1, 0])
+})
+
+test('a plugin opening declaring open: true emits a conservative exterior aperture on its wall', () => {
+  declare('lot:arch', {
+    encloses: () => ({ part: 'opening', open: true }),
+  })
+  const wallN = {
+    ...WallNode.parse({
+      id: 'wall_n',
+      parentId: level.id,
+      start: [0, 0],
+      end: [4, 0],
+    }),
+    children: ['arch_1' as never],
+  }
+  const wallE = WallNode.parse({ id: 'wall_e', parentId: level.id, start: [4, 0], end: [4, 4] })
+  const wallS = WallNode.parse({ id: 'wall_s', parentId: level.id, start: [4, 4], end: [0, 4] })
+  const wallW = WallNode.parse({ id: 'wall_w', parentId: level.id, start: [0, 4], end: [0, 0] })
+  const arch = pluginNode('arch_1', 'lot:arch', wallN.id, {})
+  const room = makeRoom('zone_room', level.id, square(4), {
+    boundaryWallIds: [wallN.id, wallE.id, wallS.id, wallW.id],
+  })
+  const nodes = storey(wallN, wallE, wallS, wallW, arch, room)
+  const records: StructuralRecord[] = []
+  addLevelCells(
+    records,
+    level.id,
+    nodes,
+    useViewer.getState(),
+    getLevelCullMetadata(nodes),
+    false,
+    false,
+  )
+  const portals = records.filter((record) => record.kind !== 'cell')
+  expect(portals).toHaveLength(1)
+  expect(portals[0]).toMatchObject({ kind: 'opening', from: room.id, openings: undefined })
 })

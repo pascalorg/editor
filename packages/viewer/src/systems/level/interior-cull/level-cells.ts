@@ -1,4 +1,10 @@
-import { type AnyNode, isNativeWall, sceneRegistry, useDrawnOverrides } from '@pascal-app/core'
+import {
+  type AnyNode,
+  enclosureOf,
+  isNativeWall,
+  sceneRegistry,
+  useDrawnOverrides,
+} from '@pascal-app/core'
 import * as THREE from 'three'
 import { type Aperture, EXTERIOR, type StructuralRecord } from '../../../engine/portal-graph'
 import { wallPortalBounds } from '../portal-door-closure'
@@ -117,9 +123,18 @@ export function addLevelCells(
           (mounted && objectHasGlass(mounted)))
       const door =
         isNativeWall(wall) && wall.children?.some((child) => nodes[child]?.type === 'door')
+      const contributedOpening =
+        isNativeWall(wall) &&
+        wall.children?.some((child) => {
+          const childNode = nodes[child]
+          if (!childNode || childNode.type === 'window' || childNode.type === 'door') return false
+          const enc = enclosureOf(childNode, nodes)
+          return enc?.part === 'opening' && enc.open
+        })
       const aperture =
         glass ||
         door ||
+        contributedOpening ||
         !isNativeWall(wall) ||
         !isNodeTreeVisible(wall, nodes) ||
         wall.wallType === 'railing' ||
@@ -131,12 +146,12 @@ export function addLevelCells(
         live.has(wallId)
       if (!aperture) continue
       const portal: Omit<Aperture, 'to'> = {
-        kind: glass ? 'glass' : door ? 'door' : 'opening',
+        kind: contributedOpening ? 'opening' : glass ? 'glass' : door ? 'door' : 'opening',
         from: id,
         ...(isNativeWall(wall) && {
           bounds: wallPortalBounds(wall, levelId, nodes, viewer.levelMode),
           openings:
-            isNodeTreeVisible(wall, nodes) && !live.has(wallId)
+            !contributedOpening && isNodeTreeVisible(wall, nodes) && !live.has(wallId)
               ? wallOpenings(wall, nodes, meta.heights.get(levelId) ?? Infinity)
               : undefined,
         }),

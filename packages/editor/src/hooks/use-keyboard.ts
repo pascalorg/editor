@@ -11,7 +11,7 @@ import {
   useScene,
   type ZoneNode,
 } from '@pascal-app/core'
-import { resolveContainingZoneId } from '@pascal-app/core/agent-operations'
+import { resolveContainingZoneId, resolveIsolatedRoom } from '@pascal-app/core/agent-operations'
 import { cancelPerfAction, isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import { duplicateNodeAndPickUp } from '../components/editor/duplicate-node'
@@ -197,11 +197,8 @@ export function resolveRoomIsolationTarget({
   }
   editorRoom: { zoneId?: string | null; levelId?: string | null } | null
 }): ZoneNode['id'] | null {
-  const isValidZone = (id: string | null | undefined): id is ZoneNode['id'] => {
-    if (!id) return false
-    const candidate = nodes[id]
-    return candidate?.type === 'zone' && candidate.polygon.length >= 3
-  }
+  const isValidZone = (id: string | null | undefined): id is ZoneNode['id'] =>
+    resolveIsolatedRoom(nodes, id) !== null
 
   // 1. Directly selected zone first.
   if (isValidZone(selection.zoneId)) return selection.zoneId
@@ -221,11 +218,9 @@ export function resolveRoomIsolationTarget({
   }
 
   // 3. Fallback to active room selection when consistent with active level.
-  if (isValidZone(editorRoom?.zoneId)) {
-    const zone = nodes[editorRoom!.zoneId] as ZoneNode
-    if (!selection.levelId || zone.parentId === selection.levelId) {
-      return zone.id
-    }
+  const fallbackRoom = resolveIsolatedRoom(nodes, editorRoom?.zoneId)
+  if (fallbackRoom && (!selection.levelId || fallbackRoom.levelId === selection.levelId)) {
+    return fallbackRoom.id as ZoneNode['id']
   }
   return null
 }
