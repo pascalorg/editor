@@ -1270,6 +1270,7 @@ export {
   isRestoringSceneHistory,
   pauseSceneHistory,
   readSceneSnapshot,
+  remoteSceneChanges,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
   runAsSceneCommitAuthor,

@@ -18,6 +18,7 @@ type GesturePauseHolder = { release: (() => void) | null; ended: boolean }
 type HistoryControlState = {
   restoreDepth: number
   remoteOrigin?: 'host' | 'load'
+  remoteChanges: number
   pauseDepth: number
   pauseLeases: Set<symbol>
   commitListeners: Set<SceneCommitListener>
@@ -35,6 +36,7 @@ const HISTORY_CONTROL = Symbol('scene-history-control')
 function controlOf(environment: SceneEnvironment): HistoryControlState {
   return environment.slot(HISTORY_CONTROL, () => ({
     restoreDepth: 0,
+    remoteChanges: 0,
     pauseDepth: 0,
     pauseLeases: new Set(),
     commitListeners: new Set(),
@@ -77,10 +79,14 @@ export function isApplyingRemoteSceneChange(origin?: 'host' | 'load'): boolean {
   return origin ? remoteOrigin === origin : !!remoteOrigin
 }
 
+/** Counts the changes that came from elsewhere, so a gesture can tell them from its person's own. */
+export const remoteSceneChanges = (): number => current().remoteChanges
+
 export function runAsRemoteSceneChange<T>(run: () => T, origin: 'host' | 'load' = 'host'): T {
   const control = current()
   const previous = control.remoteOrigin
   if (previous !== 'load') control.remoteOrigin = origin
+  control.remoteChanges += 1
   try {
     return run()
   } finally {

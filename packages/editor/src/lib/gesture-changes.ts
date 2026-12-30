@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   authoredProjection,
   type GridEvent,
+  remoteSceneChanges,
   useScene,
 } from '@pascal-app/core'
 import { nodeWith } from './node-with'
@@ -20,20 +21,23 @@ type Pointer = { screen?: readonly number[]; ray?: GridEvent['localRay'] | null 
 export const samePointer = (a: Pointer, b: Pointer) =>
   (a.screen != null && same(a.screen, b.screen)) || (a.ray != null && same(a.ray, b.ray))
 
-/** Only a click after a scene change needs to compare what was shown with the live proposal. */
+/**
+ * Only a click after a scene change needs to compare what was shown with the live proposal. Says
+ * whether the change that holds it back can be someone else's or is the person's own.
+ */
 export function checkedProposal() {
   type Place = [number, number, number]
-  let last: { nodes: object; key: () => unknown; place?: Place } | undefined
-  return (key: () => unknown, click = false, place?: Place) => {
+  let last: { nodes: object; changes: number; key: () => unknown; place?: Place } | undefined
+  return (key: () => unknown, click = false, place?: Place): false | 'theirs' | 'own' => {
     const { nodes } = useScene.getState()
+    const changes = remoteSceneChanges()
     const before = last
-    last = { nodes, key, place }
+    last = { nodes, changes, key, place }
     if (!click || !before || before.nodes === nodes) return false
     const was = before.place
-    return (
-      !same(before.key(), key()) ||
-      !!(was && place && Math.hypot(place[0] - was[0], place[2] - was[2]) > 0.01 + NOISE)
-    )
+    const moved = was && place && Math.hypot(place[0] - was[0], place[2] - was[2]) > 0.01 + NOISE
+    if (!moved && same(before.key(), key())) return false
+    return before.changes === changes ? 'own' : 'theirs'
   }
 }
 

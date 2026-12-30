@@ -131,10 +131,10 @@ test('a 1 cm slide and a new finish still take the canopy shown on the wall', as
   expect(placed(canopy)).toMatchObject([{ parentId: near.id }])
 })
 
-function wallHit(x: number) {
+function wallHit(x: number, z = 0) {
   const nativeEvent = { clientX: 500 + x * 50, clientY: 400 }
   const localRay = { origin: [x, 3, 2.1], direction: [0, -0.6, -0.8] }
-  const position = [x, 1.5, 0.1]
+  const position = [x, 1.5, z + 0.1]
   const face = {
     nativeEvent,
     localRay,
@@ -715,4 +715,36 @@ test('a vertical drag can cross the horizon', async () => {
   expect(end?.[1]).toBeGreaterThan(3)
   await v.pressHere([0, 0], above)
   expect(placed('pipe-segment')).toMatchObject([{ path: [[0, 0.0254, 0], end] }])
+})
+
+for (const own of [true, false])
+  test(`a column held back by ${own ? 'an own' : 'a peer'} edit names someone else only for the peer's`, async () => {
+    const v = await open('column', '2d', [slab])
+    const at: At = [0, -2]
+    await v.hover(at)
+    useFloorplanMode.getState().dismissNotice()
+    if (own) await act(async () => useScene.getState().deleteNode(slab.id))
+    else await remove(slab)
+    await act(async () => paintFrame())
+    await v.pressHere(at)
+    if (own) expect(notice()).toBeUndefined()
+    else expect(notice()).toContain('Someone else')
+    await v.pressHere(at)
+    expect(placed('column')).toHaveLength(1)
+  })
+
+test('small steps of a wall add up until a locked run lets go of it', async () => {
+  await open('pipe-segment', '3d', [near])
+  await wallHit(-2).press(true)
+  const end = wallHit(1)
+  await end.hover()
+  const attached = () =>
+    (preview()?.nodes[0] as { wallAttachment?: { wallId: string } } | undefined)?.wallAttachment
+  expect(attached()?.wallId).toBe(near.id)
+  for (let step = 1; step <= 5; step++) {
+    await changeWall({ start: [-3, step * -0.008], end: [3, step * -0.008] })
+    await wallHit(1, step * -0.008).hover()
+  }
+  expect(preview()?.points).toHaveLength(1)
+  expect(attached()).toBeFalsy()
 })

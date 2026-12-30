@@ -612,7 +612,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // What is shown must be true of the scene as it is now, before anything is written.
       if (aimed?.nodes !== useScene.getState().nodes) again(false)
       if (lost) return
-      if (controller.changed(true)) return sayChanged()
+      const changed = controller.changed(true)
+      if (changed === 'theirs') sayChanged()
+      if (changed) return
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
       const written = commitOrSay(() => running?.commit())
       // Someone else's edit since the last preview refuses it: still in hand, with the reason.

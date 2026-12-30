@@ -186,6 +186,7 @@ export function createDrawingFamilyController(
   const draft = legDraft()
   let forced: DrawingPoint | undefined
   let snapshot = useScene.getState().nodes
+  let locked: { surface?: LegSample['surface']; nodes: typeof snapshot } = { nodes: snapshot }
   // Only the initial handle may supply a synthetic collar. Escape and a successful
   // leg both retire it, even while the same tool stays mounted.
   let armed = leg?.recipe.section && leg.options().continuation
@@ -514,7 +515,9 @@ export function createDrawingFamilyController(
     const id = (port ?? body)?.nodeId ?? start.surface?.hostId ?? committed.at(-1)
     const before = id && snapshot[id],
       now = id && nodes[id]
-    if (start.surface?.hostId && hostMoved(start.surface.hostId, snapshot))
+    // Measured from where the surface was taken up, so small steps add up.
+    if (start.surface !== locked.surface) locked = { surface: start.surface, nodes: snapshot }
+    if (start.surface?.hostId && hostMoved(start.surface.hostId, locked.nodes))
       draft.next = { ...draft.next!, start: { ...start, surface: null } }
     snapshot = nodes
     if (!id || (!armed && before === now)) return true
