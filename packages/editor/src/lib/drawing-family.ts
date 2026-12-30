@@ -746,7 +746,9 @@ export function createDrawingFamilyController(
     if (leg && !input?.event)
       return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
     if (!input) return
-    if (!hostMoved(shown && carrier(shown))) return running?.preview(input)
+    const host = input.sample?.host?.id
+    const gone = host && !useScene.getState().nodes[host]
+    if (!gone && !hostMoved(shown && carrier(shown))) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }

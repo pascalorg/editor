@@ -786,3 +786,18 @@ test('a wall sliding behind the end of a leg leaves the leg shown and taken', as
   await emit('grid:click', end)
   expect(placed('pipe-segment')).toMatchObject([{ path: (shown as { path: number[][] }).path }])
 })
+
+test('a leg whose end wall is deleted goes, and the click says so before it takes the floor', async () => {
+  const v = await open('pipe-segment', '3d', [near])
+  await v.click([0, 4])
+  const end = faceHit(v, 0, 1.2, 0.1)
+  await emit('grid:move', end)
+  useFloorplanMode.getState().dismissNotice()
+  await remove(near)
+  expect(preview()).toBeNull()
+  const { surfaceHit: _, ...floor } = end
+  await emit('grid:click', floor)
+  expect(placed('pipe-segment')).toHaveLength(0)
+  expect(notice()).toContain('Someone else')
+  expect(preview()?.nodes[0]).toMatchObject({ type: 'pipe-segment' })
+})
