@@ -8,12 +8,15 @@ import { ActionButton } from '@pascal-app/viewer/ui'
 import { FollowPascalToggle } from '@pascal-app/viewer/ui'
 import { cn } from '../../../lib/utils'
 import { DOCK_BUTTON, DOCK_ICON, DOCK_ICON_IDLE } from './dock-styles'
+import { usePointAsk } from '../../../store/use-point-ask'
 
 export function CameraActions({ hideOrbit = false }: { hideOrbit?: boolean }) {
   const i18n = usePascalI18n()
   // Orbit stays useful in 2D-only (it spins the synced floorplan view), but
   // top view only tilts the hidden 3D camera — pointless without the canvas.
   const is2dOnly = useEditor((s) => visibleScene(s) === '2d')
+
+  const turnRuns = usePointAsk((state) => state.busy)
 
   const goToTopView = () => {
     emitter.emit('camera-controls:top-view')
@@ -67,10 +70,13 @@ export function CameraActions({ hideOrbit = false }: { hideOrbit?: boolean }) {
         </>
       )}
 
-      {/* Follow Pascal */}
-      {!is2dOnly && (
-        <FollowPascalToggle className={cn('rounded-full', DOCK_BUTTON)} />
-      )}
+      {/* Follow the build; the same button is the way back once the person has taken the camera.
+          Plan-only has no camera to follow with, so there it shows for that way back alone. */}
+      <FollowPascalToggle
+        className={cn('rounded-full', DOCK_BUTTON)}
+        onlyToResume={is2dOnly}
+        turnRuns={turnRuns}
+      />
 
       {/* Top View */}
       {!is2dOnly && (

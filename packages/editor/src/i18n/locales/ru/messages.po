@@ -1405,23 +1405,25 @@ msgstr "Выбрать"
 # Source-Hash: d9a257653600d5a7
 # Review: human
 # English: "Resume following"
-#: packages/editor/src/components/ui/action-menu/follow-pascal-pill.tsx
+#: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
 msgid "editor.actionMenu.followPascalPill.resumeFollowing"
 msgstr "Снова следовать"
 
-# Source-Hash: 4f073f8051cca3ef
-# Review: human
-# English: "Follow Pascal: Off"
+# Source-Hash: b4a6bd9d11d89a85
+# Review: required
+# English: "Follow the build: Off"
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
+#, fuzzy
 msgid "editor.actionMenu.followPascalToggle.off"
-msgstr "Следовать за Pascal: выкл."
+msgstr "Следовать за постройкой: выкл."
 
-# Source-Hash: 328ea04bb8cd12f4
-# Review: human
-# English: "Follow Pascal: On"
+# Source-Hash: 0572ffc531b01086
+# Review: required
+# English: "Follow the build: On"
 #: packages/viewer/src/ui/components/follow-pascal-toggle.tsx
+#, fuzzy
 msgid "editor.actionMenu.followPascalToggle.on"
-msgstr "Следовать за Pascal: вкл."
+msgstr "Следовать за постройкой: вкл."
 
 # Source-Hash: 7f4dcb90defe1ac2
 # Review: human

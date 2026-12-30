@@ -48,3 +48,14 @@ export const useFollowPascal = create<FollowPascalState>()(
     },
   ),
 )
+
+/**
+ * The person has the camera and there is something to go back to: a build plays, or the turn
+ * still runs (a pause holds across the gaps between a turn's builds).
+ */
+export function followResumable(
+  state: Pick<FollowPascalState, 'on' | 'paused' | 'building'>,
+  turnRuns = false,
+): boolean {
+  return state.on && state.paused && (state.building || turnRuns)
+}

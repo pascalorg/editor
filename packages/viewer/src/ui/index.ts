@@ -220,4 +220,8 @@ export {
   publishNavigationSyncPose,
   subscribeNavigationSyncPose,
 } from './store/navigation-sync-pose-store'
-export { FOLLOW_PASCAL_STORAGE_KEY, useFollowPascal } from './store/use-follow-pascal'
+export {
+  FOLLOW_PASCAL_STORAGE_KEY,
+  followResumable,
+  useFollowPascal,
+} from './store/use-follow-pascal'
