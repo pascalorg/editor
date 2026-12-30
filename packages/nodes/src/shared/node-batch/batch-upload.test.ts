@@ -21,6 +21,7 @@ function uploader() {
       writes.push(Math.min(data.byteLength, layout.bytesPerRow * size.height))
       uploaded.set(to.texture, data.slice())
     },
+    onSubmittedWorkDone: undefined as (() => Promise<void>) | undefined,
   }
   const backend = {
     isWebGPUBackend: true,
@@ -64,25 +65,24 @@ function fixture(guard: boolean) {
   camera.updateMatrixWorld()
   const gpu = uploader()
   const internals = batch as any
-  const draw = (view = camera) => {
+  const draw = (view = camera, duringRender?: () => void) => {
+    const renderer = {
+      backend: gpu.backend,
+      isWebGPURenderer: true,
+      _nodes: { __pascalSharedBatch: true },
+    } as any
     const previousVersion = internals._indirectTexture.version
-    batch.onBeforeRender(
-      {
-        backend: gpu.backend,
-        isWebGPURenderer: true,
-        _nodes: { __pascalSharedBatch: true },
-      } as any,
-      null as any,
-      view,
-      batch.geometry,
-      batch.material,
-      null as any,
-    )
+    batch.onBeforeRender(renderer, null as any, view, batch.geometry, batch.material, null as any)
     // Bumping the version makes three refresh object bindings; culling changes without transforms.
     expect(internals._indirectTexture.version).toBeGreaterThan(previousVersion)
+    duringRender?.()
     internals._updateDrawParameters(view, batch.geometry, batch.material, 'merged')
     gpu.upload(internals._indirectTexture)
-    return Array.from(gpu.data(internals._indirectTexture).slice(0, internals._multiDrawCount))
+    const drawn = Array.from(
+      gpu.data(internals._indirectTexture).slice(0, internals._multiDrawCount),
+    )
+    batch.onAfterRender(renderer, null as any, view, batch.geometry, batch.material, null as any)
+    return drawn
   }
   return { batch, camera, gpu, draw }
 }
@@ -158,7 +158,7 @@ test('camera, visibility, transform, instance reuse and resize preserve the actu
   guarded.batch.dispose()
 })
 
-test('a mirror drawn inside the main view leaves the main view its own draw indices', () => {
+test('a mirror drawn inside the main view leaves the main view its own draw indices', async () => {
   const { batch, gpu, draw } = fixture(true)
   const table = () => (batch as any)._indirectTexture as DataTexture
   const main = draw()
@@ -194,7 +194,68 @@ test('a mirror drawn inside the main view leaves the main view its own draw indi
     draw(mirror.clone())
     track()
   }
+  await new Promise((resolve) => setTimeout(resolve, 10))
   expect(live.size).toBeLessThanOrEqual(32)
   batch.dispose()
   expect(live.size).toBe(0)
+})
+
+test('a nested shadow render inside updateBefore restores the outer camera table', () => {
+  const { batch, gpu, draw } = fixture(true)
+  const table = () => (batch as any)._indirectTexture as DataTexture
+  const shadow = new PerspectiveCamera(60, 1, 0.1, 500)
+  shadow.position.set(0, 0, 50)
+  shadow.rotation.y = Math.PI
+  shadow.updateMatrixWorld()
+  const expectedMain = draw()
+  const mainTable = table()
+  let shadowTable: DataTexture | undefined
+  let restoredTable: DataTexture | undefined
+  const actualMain = draw(undefined, () => {
+    // Nested shadow pass runs between outer onBeforeRender and outer _updateDrawParameters.
+    const shadowIndices = draw(shadow, () => {
+      shadowTable = table()
+    })
+    expect(shadowIndices.length).toBe(0)
+    // Outer table must be restored immediately after the nested pass exits.
+    restoredTable = table()
+  })
+  expect(restoredTable).toBe(mainTable)
+  expect(shadowTable).not.toBe(mainTable)
+  expect(actualMain).toEqual(expectedMain)
+  expect(Array.from(gpu.data(mainTable).slice(0, expectedMain.length))).toEqual(expectedMain)
+  batch.dispose()
+})
+
+test('LRU eviction defers GPU texture disposal until pending submissions finish', async () => {
+  const { batch, gpu, draw } = fixture(true)
+  const table = () => (batch as any)._indirectTexture as DataTexture
+  let resolveSubmit!: () => void
+  const submitted = new Promise<void>((resolve) => {
+    resolveSubmit = resolve
+  })
+  gpu.backend.device.queue.onSubmittedWorkDone = () => submitted
+
+  draw()
+  const mainTable = table()
+  let disposed = false
+  mainTable.addEventListener('dispose', () => {
+    disposed = true
+  })
+
+  // 32 other cameras render before the main pass finishes submitting.
+  const other = new PerspectiveCamera(60, 1, 0.1, 500)
+  other.updateMatrixWorld()
+  for (let i = 0; i < 36; i++) draw(other.clone())
+
+  // Still alive during the same turn AND while the GPU queue work is in flight.
+  expect(disposed).toBe(false)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(disposed).toBe(false)
+
+  // Once the submitted GPU work completes, the retired texture is disposed.
+  resolveSubmit()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(disposed).toBe(true)
+  batch.dispose()
 })
