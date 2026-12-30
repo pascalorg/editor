@@ -3,7 +3,7 @@ import { plantingArea, plantingSimple } from '../../lib/planting-outline'
 import { BaseNode, nodeType, objectId } from '../base'
 import { LAWN_LIMITS, LAWN_STROKE_BUDGET_MESSAGE, lawnStrokePointCount } from './lawn-limits'
 
-export { LAWN_LIMITS } from './lawn-limits'
+export { LAWN_LIMITS, LAWN_TINT } from './lawn-limits'
 
 const coordinate = z
   .number()

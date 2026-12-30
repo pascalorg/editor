@@ -355,7 +355,7 @@ export {
   TRANSVERSAL_HOSTS,
   TRANSVERSAL_KINDS,
 } from './nodes/item'
-export { LAWN_LIMITS, LawnFlower, LawnNode, LawnStroke } from './nodes/lawn'
+export { LAWN_LIMITS, LAWN_TINT, LawnFlower, LawnNode, LawnStroke } from './nodes/lawn'
 export {
   LeanToCanopyForm,
   LeanToConnectionMode,
