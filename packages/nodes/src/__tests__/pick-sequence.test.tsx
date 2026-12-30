@@ -1,6 +1,18 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { type ConstructionDimensionNode, useScene, WallNode } from '@pascal-app/core'
-import { useEditor, useFloorplanMode, useInteractionScope } from '@pascal-app/editor'
+import {
+  type ConstructionDimensionNode,
+  createI18n,
+  nodeRegistry,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
+import {
+  DRAWING_PICK_EXTENSION_KEY,
+  type DrawingPickExtension,
+  useEditor,
+  useFloorplanMode,
+  useInteractionScope,
+} from '@pascal-app/editor'
 import { act } from '@react-three/test-renderer'
 import { createRoot } from 'react-dom/client'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
@@ -275,3 +287,89 @@ test('losing the active level drops the draft and a pending repick without a wri
   expect(useInteractionScope.getState().scope.kind).toBe('idle')
   expect(view.plan!.dom.document.querySelectorAll('circle[fill="#06b6d4"]')).toHaveLength(0)
 })
+
+test('choosing the default dimension settings explicitly keeps the witnesses', async () => {
+  await start()
+  await act(async () => useEditor.getState().setToolDefaults(tool, null))
+  await view.click([1, 2])
+  await act(async () => useEditor.getState().setToolDefaults(tool, { mode: 'linear' }))
+  expect(witnesses()).toHaveLength(1)
+})
+
+for (const exit of ['Escape', 'switch', 'level deletion'])
+  test(`rearming after ${exit} before the plan unmounts starts a live sequence`, async () => {
+    await start()
+    if (exit !== 'Escape') await view.click([3, 2])
+    await act(async () => {
+      if (exit === 'Escape') view.plan!.press(view.plan!.keyEvent('keydown', 'Escape', {}))
+      else if (exit === 'switch') useEditor.getState().setTool(null)
+      else {
+        useScene.getState().deleteNode(level.id)
+        await Promise.resolve()
+        useScene.temporal.getState().undo()
+      }
+      expect(useEditor.getState().tool).toBeNull()
+      useEditor.getState().armToolMode({ mode: 'build', tool })
+    })
+    await view.click([1, 2])
+    expect(witnesses()).toHaveLength(1)
+    expect(witnesses()[0]?.getAttribute('cx')).toBe('1')
+  })
+
+const picks = () =>
+  nodeRegistry.get(tool)!.extensions![DRAWING_PICK_EXTENSION_KEY] as DrawingPickExtension<unknown>
+
+test('a refusal is spoken in the plan provider’s language', async () => {
+  storey()
+  useFloorplanMode.setState({ mode: 'expert' })
+  useEditor.getState().armToolMode({ mode: 'build', tool })
+  const i18n = createI18n({ locale: 'fr' })
+  const extension = picks()
+  const recipe = extension.recipe
+  const answer = spyOn(extension, 'recipe').mockImplementation((input) =>
+    input.action === 'click'
+      ? { accepted: false, refusal: (scope) => scope.getLocale() }
+      : recipe(input),
+  )
+  try {
+    view = await openView('2d', { i18n })
+    await view.click([1, 2])
+    expect(useFloorplanMode.getState().notice?.message).toBe('fr')
+  } finally {
+    answer.mockRestore()
+    i18n.destroy()
+  }
+})
+
+for (const change of ['mode', 'tool'])
+  test(`a ${change} switch never renders the previous draft, even in the second plan`, async () => {
+    await start()
+    const other = createRoot(document.body.appendChild(document.createElement('div')))
+    const frames: unknown[] = []
+    const extension = picks()
+    const preview = spyOn(extension, 'Preview').mockImplementation(({ draft }) => {
+      frames.push(draft?.anchors)
+      return null
+    })
+    try {
+      await act(async () =>
+        other.render(
+          <svg>
+            <FloorplanRegisteredToolLayer />
+          </svg>,
+        ),
+      )
+      if (change === 'tool') await act(async () => useEditor.getState().setTool('measurement'))
+      await view.click([1, 2])
+      frames.length = 0
+      await act(async () => {
+        if (change === 'tool') useEditor.getState().setTool(tool)
+        else useEditor.getState().setToolDefaults(tool, { mode: 'radius' })
+      })
+      expect(frames.length).toBeGreaterThan(0)
+      expect(frames.every((anchors) => Array.isArray(anchors) && !anchors.length)).toBe(true)
+    } finally {
+      preview.mockRestore()
+      await act(async () => other.unmount())
+    }
+  })

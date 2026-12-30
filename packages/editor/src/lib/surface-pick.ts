@@ -937,7 +937,8 @@ export function createCanvasPicker(
         ? Math.round(height / step) * step
         : height
     },
-    inspect(event: MouseEvent) {
+    inspect(event: MouseEvent, refresh: boolean) {
+      if (refresh) inspection?.invalidate()
       const levelObject = sceneRegistry.nodes.get(levelId)
       if (!levelObject) return null
       inspection ??= createMeasurementSurfaceQuerySession(scene, { includeZoneLayer: true })
@@ -957,7 +958,9 @@ export function createCanvasPicker(
       anchorOrAnchors: MeasurementPoint[],
       lockedGuide: MeasurementAxisGuide | null,
       surfacePreference: MeasurementSurfacePreference | null,
+      refresh: boolean,
     ) {
+      if (refresh) query.invalidate()
       const levelObject = sceneRegistry.nodes.get(levelId)
       if (!levelObject) return null
       const now = performance.now()

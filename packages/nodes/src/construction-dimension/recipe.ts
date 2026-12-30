@@ -37,6 +37,11 @@ export const normalizeConstructionDimensionMode = (value: unknown) =>
   ConstructionDimensionMode.safeParse(value).data ?? 'linear'
 export const normalizeConstructionDimensionChainMode = (value: unknown) =>
   ConstructionDimensionChainMode.safeParse(value).data ?? 'point-to-point'
+export const dimensionOptions = (options: Record<string, unknown>) => ({
+  mode: normalizeConstructionDimensionMode(options.mode),
+  chainMode: normalizeConstructionDimensionChainMode(options.chainMode),
+  drawingType: options.drawingType ?? 'floor-plan',
+})
 export const constructionDimensionUsesBaseline = (mode: ConstructionDimensionMode) =>
   ['linear', 'chord', 'arc-length', 'angular'].includes(mode)
 
@@ -103,8 +108,7 @@ export const dimensionRecipe: PickRecipe<Stage> = (input) => {
     anchors = anchors.slice(0, -1)
     return keep()
   }
-  const mode = normalizeConstructionDimensionMode(options.mode)
-  const chainMode = normalizeConstructionDimensionChainMode(options.chainMode)
+  const { mode, chainMode, drawingType } = dimensionOptions(options)
   const continuous = mode === 'linear' && chainMode === 'continuous'
   const many = continuous || mode === 'coordinate'
   const required = constructionDimensionRequiredAnchorCount(mode)
@@ -141,7 +145,7 @@ export const dimensionRecipe: PickRecipe<Stage> = (input) => {
     mode,
     chainMode,
     anchors,
-    drawingType: options.drawingType,
+    drawingType,
     name: continuous ? 'Continuous Dimension' : `${mode.replaceAll('-', ' ')} Dimension`,
     baseline: { origin: [origin[0], origin[2]], direction },
   })

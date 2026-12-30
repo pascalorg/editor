@@ -99,6 +99,11 @@ export function resolveQuickMeasurementReport(
   return quickMeasure ? quickMeasure(node, quickMeasurementContext(node, nodes)) : null
 }
 
+// The document can arrive before the SVG or the mesh is drawn.
+export function afterPickPaint(repick: () => void) {
+  requestAnimationFrame(() => requestAnimationFrame(repick))
+}
+
 /** A pin survives leave. A removed target must never come back as the result of a later click. */
 export function createInspection(
   view: QuickMeasurementHudSource,
@@ -138,7 +143,11 @@ export function createInspection(
       state.pinned = null
       repaint()
     }
-    if (last) sample(last, true)
+    const at = last
+    if (at) {
+      sample(at, true)
+      afterPickPaint(() => last === at && sample(at, true))
+    }
   }
   return {
     state,
@@ -161,7 +170,10 @@ export function createInspection(
       last = undefined
       show(null)
     },
-    dispose: scheduler.clear,
+    dispose() {
+      last = undefined
+      scheduler.clear()
+    },
   }
 }
 export type Inspection = {

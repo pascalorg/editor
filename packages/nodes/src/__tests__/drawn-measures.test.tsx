@@ -1112,3 +1112,74 @@ test('switching kind cancels a held grip and remembers the new mode on exit', as
   expect(useEditor.getState().tool).toBeNull()
   expect(useEditor.getState().toolDefaults[tool]).toEqual({ kind: 'angle' })
 })
+
+test('Smart finds a new object after the plan paints under a still pointer', async () => {
+  await open('2d', 'smart')
+  const plan = view.plan!
+  let drawn = false
+  Object.assign(plan.dom.document, {
+    elementsFromPoint: () =>
+      !drawn ? [] : [...plan.root().querySelectorAll(`[data-node-id="${wall.id}"]`)],
+  })
+  await view.move([2, 0])
+  expect(useQuickMeasurementHud.getState().sources['2d']).toBeNull()
+  await peerEdit(({ nodes }) => {
+    nodes[wall.id] = wall
+    Object.assign(nodes[level.id]!, { children: [wall.id] })
+  })
+  drawn = true
+  await frame()
+  expect(useQuickMeasurementHud.getState().sources['2d']?.report.metrics[0]?.value).toBe(4)
+})
+
+test('a newly drawn mesh under a still pointer replaces the floor hit', async () => {
+  await open('3d')
+  const at = onSurface([3, 3, 0.05])
+  await view.move(at, { altKey: true })
+  expect(draft().hover?.point[1]).toBeCloseTo(0)
+  await peerEdit(({ nodes }) => {
+    nodes[wall.id] = wall
+    Object.assign(nodes[level.id]!, { children: [wall.id] })
+  })
+  const mesh = wallBox()
+  mesh.visible = false
+  await act(async () => Promise.resolve())
+  mesh.visible = true
+  await frame()
+  expect(draft().hover?.targetNodeId).toBe(wall.id)
+})
+
+test('choosing distance explicitly keeps the first point of a default measurement', async () => {
+  await open('2d')
+  await act(async () => useEditor.getState().setToolDefaults(tool, null))
+  await view.click([0, 0])
+  await act(async () => useEditor.getState().setToolDefaults(tool, { kind: 'distance' }))
+  await view.click([4, 0])
+  placed({ kind: 'distance', points: base.slice(0, 2) })
+})
+
+test('a new plan edge is picked as soon as its SVG geometry is drawn', async () => {
+  await open('2d')
+  await view.move([2, 0.04])
+  expect(draft().hover?.targetNodeId).toBeNull()
+  await peerEdit(({ nodes }) => {
+    nodes[slab.id] = slab
+    Object.assign(nodes[level.id]!, { children: [slab.id] })
+  })
+  const entry = view
+    .plan!.root()
+    .querySelector(`.floorplan-registry-base [data-node-id="${slab.id}"]`)!
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  line.setAttribute('x2', '4')
+  entry.appendChild(line as never)
+  await frame()
+  expect(draft().hover?.targetNodeId).toBe(slab.id)
+})
+
+test('leaving before the first point clears the measurement hover', async () => {
+  await open('2d')
+  await view.move([1, 2])
+  expect(draft().hover?.point).toEqual([1, 0, 2])
+  await view.key('Escape')
+  expect(draft().hover).toBeNull()
+})

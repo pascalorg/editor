@@ -1,12 +1,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  defaultI18n,
   generateId,
   type MeasurementAnchor,
   type MeasurementPoint,
   measurementAnchorFallback,
   nodeRegistry,
+  type PascalI18n,
   placementEditChanges,
   sceneRegistry,
   useScene,
@@ -27,7 +27,7 @@ import {
   measurementVertexSnapAnchors,
   projectPointToPlane,
 } from './measurement-draft'
-import type { Inspection } from './quick-measurement'
+import { afterPickPaint, type Inspection } from './quick-measurement'
 import { runGesture } from './run-gesture'
 import { triggerSFX } from './sfx-bus'
 import type { MeasurementSurfacePreference, MeasurementSurfaceQuerySession } from './surface-pick'
@@ -77,6 +77,7 @@ export type PickControls = {
   inspect?: Inspection
 }
 export type DrawingPickExtension<S> = {
+  normalize: (options: Record<string, unknown>) => Record<string, unknown>
   recipe: PickRecipe<S>
   Preview: ComponentType<PickFrame<S> & FloorplanToolContext & PickControls>
   CanvasPreview?: ComponentType<
@@ -100,7 +101,10 @@ export type PickPointer = {
     locked: MeasurementAxisGuide | null,
   ) => { hit?: Hit; guide?: MeasurementAxisGuide | null; height?: number | null } | null
 }
-const materialHit = (hit: Hit) => hit && [hit.point, hit.normal, hit.targetNodeId, hit.anchor]
+function materialHit({ draft, hover: hit }: PickFrame<unknown>) {
+  if (draft?.need === 'pull') return draft.state.extrusionHeight
+  return hit && [hit.point, hit.normal, hit.targetNodeId, hit.anchor]
+}
 
 function materialDraft(draft: Draft<unknown> | null) {
   if (draft?.need === 'pull') return [draft.anchors, draft.point, draft.normal]
@@ -115,11 +119,13 @@ export function createPickSequence<S>(
   options: Readonly<Record<string, unknown>>,
   show: (frame: PickFrame<S>) => void,
   { selectNode, finishTool }: Pick<FloorplanToolContext, 'selectNode' | 'finishTool'>,
+  i18n: PascalI18n,
 ) {
   let frame: PickFrame<S> = { draft: null, hover: null, guide: null, view: '2d' }
   let painted = frame
   let pointer: PickPointer | undefined
   let pending = false
+  let sceneChanged = false
   let writing = false
   let closed = false
   let canFinishDoubleClick = false
@@ -137,6 +143,11 @@ export function createPickSequence<S>(
     })
   const surface = () =>
     frame.draft?.need === 'surface' || frame.draft?.need === 'pull' ? frame.draft : null
+  function gripState() {
+    const local = surface()!.state
+    const shared = useMeasurementDraft.getState()
+    return shared.levelId === parentId && shared.kind === local.kind ? shared : local
+  }
   function publish() {
     const draft = surface()
     if (draft) {
@@ -147,6 +158,7 @@ export function createPickSequence<S>(
         axisGuide: frame.guide,
       }
       frame = { ...frame, draft: { ...draft, state } }
+      published = state
       useMeasurementDraft.setState(state)
     }
     show(frame)
@@ -157,9 +169,10 @@ export function createPickSequence<S>(
     if (reply.accepted) frame = { ...frame, draft: reply.next }
   }
   replan()
-  const drawingSurface = surface()
-  if (drawingSurface) useMeasurementDraft.setState(drawingSurface.state)
+  let published = surface()?.state
+  if (published) useMeasurementDraft.setState(published)
   function sample(at?: PickPointer, refresh = false) {
+    if (refresh) sceneChanged = true
     const { draft } = frame
     const locked = at?.source === pointer?.source && !refresh ? frame.guide : null
     pointer = at
@@ -190,6 +203,9 @@ export function createPickSequence<S>(
   function refresh() {
     if (pending || closed) return
     pending = true
+    sceneChanged = true
+    const at = pointer
+    if (at) afterPickPaint(() => !closed && pointer === at && sample(at, true))
     queueMicrotask(() => {
       if (!pending || closed) return
       if (!useScene.document.get(parentId)) return leave()
@@ -221,7 +237,8 @@ export function createPickSequence<S>(
     stop()
     unmount()
     held?.cancel('unmount')
-    if (drawingSurface) useMeasurementDraft.getState().reset()
+    const draft = useMeasurementDraft.getState()
+    if (draft.points === published?.points) draft.reset()
   }
   function leave() {
     dispose()
@@ -238,20 +255,13 @@ export function createPickSequence<S>(
     const changed = !same(materialDraft(painted.draft), materialDraft(frame.draft))
     if (action === 'release' && changed) action = 'cancel'
     if (action === 'click' || action === 'finish' || (action === 'escape' && surface())) {
-      if (
-        changed ||
-        (still &&
-          frame.draft?.need === 'pull' &&
-          painted.draft?.need === 'pull' &&
-          !same(frame.draft.state.extrusionHeight, painted.draft.state.extrusionHeight)) ||
-        (still && !same(materialHit(painted.hover), materialHit(frame.hover)))
-      )
+      if (sceneChanged && (changed || (still && !same(materialHit(painted), materialHit(frame)))))
         return true
       if (at && !frame.hover && frame.draft?.need !== 'pull') return true
     }
     const reply = ask(action)
     const message = reply.accepted ? reply.notice : reply.refusal
-    if (message) useFloorplanMode.getState().showNotice(message(defaultI18n))
+    if (message) useFloorplanMode.getState().showNotice(message(i18n))
     canFinishDoubleClick =
       action === 'click' && !(reply.accepted && (reply.edit || reply.next?.need === 'pull'))
     if (!reply.accepted) return false
@@ -289,6 +299,9 @@ export function createPickSequence<S>(
     return true
   }
   return {
+    get closed() {
+      return closed
+    },
     get frame() {
       return frame
     },
@@ -308,9 +321,10 @@ export function createPickSequence<S>(
       held = undefined
       gripTargets.clear()
     },
+    gripState,
     grip(view: View, index: number, insert: boolean) {
-      const state = useMeasurementDraft.getState()
       if (frame.draft?.need !== 'surface') return false
+      const state = gripState()
       frame = {
         ...frame,
         view,
@@ -319,6 +333,8 @@ export function createPickSequence<S>(
       return act({ index, insert })
     },
     painted(value: PickFrame<S>) {
+      if (!pending && value.draft === frame.draft && value.hover === frame.hover)
+        sceneChanged = false
       painted = value
     },
     hover(at: PickPointer) {

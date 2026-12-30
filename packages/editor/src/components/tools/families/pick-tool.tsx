@@ -12,13 +12,13 @@ import {
   parseLinearMeasurementInput,
   TUNING,
   useLocale,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import type { ReactNode, SyntheticEvent } from 'react'
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import type { FloorplanToolContext } from '../../../lib/floorplan/floorplan-extension'
 import { same } from '../../../lib/gesture-changes'
@@ -64,6 +64,7 @@ function mount(
   level: AnyNodeId,
   options: Record<string, unknown>,
   context: Pick<FloorplanToolContext, 'selectNode' | 'finishTool'>,
+  i18n: ReturnType<typeof usePascalI18n>,
 ) {
   const roots = new Map<Root, Layer[]>()
   const height: PickControls['height'] = (height, finish) => {
@@ -74,14 +75,8 @@ function mount(
   const show = (frame: Frame) => {
     for (const layers of roots.values()) layers[0]?.paint({ ...frame, height })
   }
-  const sequence = createPickSequence(
-    kind,
-    level,
-    pickExtension(kind)!.recipe,
-    options,
-    show,
-    context,
-  )
+  const { recipe } = pickExtension(kind)!
+  const sequence = createPickSequence(kind, level, recipe, options, show, context, i18n)
   const initial = sequence.frame.draft
   if (initial?.need === 'surface') useViewer.getState().setSelection({ selectedIds: [] })
   const actions = { Escape: 'escape', Backspace: 'back', Enter: 'finish' } as const
@@ -103,7 +98,7 @@ function mount(
   document.addEventListener('keydown', key, true)
   window.addEventListener('blur', clearSurfacePlanSnapFeedback)
   emitter.on('tool:cancel', cancel)
-  return {
+  const session = {
     kind,
     level,
     options,
@@ -111,23 +106,32 @@ function mount(
     roots,
     sequence,
     close() {
+      if (!sessions.delete(session)) return
+      stop()
       sequence.dispose()
       window.removeEventListener('keydown', key, true)
       document.removeEventListener('keydown', key, true)
       window.removeEventListener('blur', clearSurfacePlanSnapFeedback)
       emitter.off('tool:cancel', cancel)
+      if (sessions.size) return
       clearSurfacePlanSnapFeedback()
       useInteractionScope.getState().endIf((s) => s.kind === 'drafting' && s.tool === kind)
     },
   }
+  const stop = useEditor.subscribe((s) => {
+    if (s.tool !== kind) session.close()
+  })
+  sessions.add(session)
+  return session
 }
 
-let active: ReturnType<typeof mount> | undefined
+type Session = ReturnType<typeof mount>
+const sessions = new Set<Session>()
 
 function attach(
-  session: ReturnType<typeof mount>,
+  session: Session,
   root: Root,
-  paint: Paint,
+  paint: (value: { session: Session; frame: Frame & PickControls }) => void,
   group?: SVGGElement,
   canvas?: ReturnType<typeof createCanvasPicker>,
 ) {
@@ -142,28 +146,15 @@ function attach(
               ? inspectPlan(group, event, refresh)
               : useViewer.getState().cameraDragging
                 ? null
-                : canvas!.inspect(event),
+                : canvas!.inspect(event, refresh),
           () => render({ ...sequence.frame, height: session.height }),
         )
       : undefined
-  const render: Paint = (frame) => paint({ ...frame, inspect: inspect?.state })
+  const render: Paint = (frame) => paint({ session, frame: { ...frame, inspect: inspect?.state } })
   const layers = roots.get(root) ?? []
   roots.set(root, layers)
-  const plan =
-    !inspect &&
-    group &&
-    createPlanPicker(
-      group,
-      level,
-      sequence.frame.draft?.need === 'plan'
-        ? {
-            fallback: 'grid',
-            get gridStep() {
-              return useEditor.getState().gridSnapStep
-            },
-          }
-        : { fallback: 'projected' },
-    )
+  const fallback = sequence.frame.draft?.need === 'plan' ? 'grid' : 'projected'
+  const plan = !inspect && group && createPlanPicker(group, level, fallback)
   const standingRing = (draft: Frame['draft']) =>
     group &&
     draft?.need === 'surface' &&
@@ -185,6 +176,7 @@ function attach(
           anchors,
           locked,
           event.altKey && preference?.kind === 'horizontal' ? null : (preference ?? null),
+          refresh,
         )
       if (!plan || standingRing(draft)) {
         clearSurfacePlanSnapFeedback()
@@ -198,6 +190,7 @@ function attach(
         useScene.getState().nodes,
         anchors,
         locked,
+        refresh,
       )
       if (result) showPlanWallSnap(result.surface)
       return result
@@ -210,7 +203,7 @@ function attach(
   const grip = (event: MouseEvent, press?: PointerEvent) => {
     const draft = sequence.frame.draft
     if (draft?.need !== 'surface' || !draft.grips) return null
-    const points = useMeasurementDraft.getState().points
+    const points = sequence.gripState().points
     const touch = press?.pointerType === 'touch'
     const vertex = closest(event, points, touch ? 22 : TUNING.measure.pointPx)
     if (vertex !== null) return { index: vertex, insert: false }
@@ -342,18 +335,12 @@ function attach(
     drag?.cancel('unmount')
     const index = layers.indexOf(layer)
     layers.splice(index, 1)
-    if (active !== session || index !== 0) return
+    if (!sessions.has(session) || index !== 0) return
     if (!layers.length) roots.delete(root)
     if (sequence.clear(root)) clearSurfacePlanSnapFeedback()
     layers[0]?.listen()
-    if (!roots.size) {
-      // A layout switch can detach the last visible pane before attaching its replacement.
-      queueMicrotask(() => {
-        if (active !== session || roots.size) return
-        session.close()
-        active = undefined
-      })
-    }
+    // A layout switch can detach the last visible pane before attaching its replacement.
+    if (!roots.size) queueMicrotask(() => !roots.size && session.close())
   }
 }
 const canvasContext = {
@@ -370,28 +357,37 @@ function usePick(
   canvas?: { root: HTMLCanvasElement; picker: ReturnType<typeof createCanvasPicker> },
 ) {
   const kind = useEditor((s) => s.tool)!
-  const level = useViewer((s) => s.selection.levelId)
+  const armed = useEditor((s) => s.toolMode)
+  const level = useViewer((s) => (context ? context.activeLevelId : s.selection.levelId))
   const visible = useEditor((s) => isViewVisible(s, group ? VIEW_2D : VIEW_3D))
-  const drawingType = pickExtension(kind)?.CanvasPreview ? undefined : context?.drawingType
-  const options = useEditor(useShallow((s) => ({ ...s.toolDefaults[kind], drawingType })))
+  const normalize = pickExtension(kind)!.normalize
+  const defaults = useEditor((s) => (context ? context.toolDefaults : s.toolDefaults[kind]))
+  const drawingType = context?.drawingType
+  const options = useMemo(
+    () => normalize({ ...defaults, drawingType }),
+    [normalize, defaults, drawingType],
+  )
+  const i18n = usePascalI18n()
   const { finishTool, selectNode } = context ?? canvasContext
-  const [frame, paint] = useState<(Frame & PickControls) | null>(null)
+  const [painted, paint] = useState<{ session: Session; frame: Frame & PickControls }>()
+  const matches = useMemo(
+    () => (s: Session) =>
+      !s.sequence.closed && s.kind === kind && s.level === level && same(s.options, options),
+    [kind, level, options],
+  )
   useLayoutEffect(() => {
     const element = group?.current
     const root = element?.ownerSVGElement ?? canvas?.root
-    if (!visible || !root || !level) return
-    if (active?.kind !== kind || active.level !== level || !same(active.options, options)) {
-      active?.close()
-      active = mount(kind, level, options, { finishTool, selectNode })
-    }
-    return attach(active, root, paint, element ?? undefined, canvas?.picker)
-  }, [kind, level, visible, options, finishTool, selectNode, group, canvas])
-  const current =
-    active?.kind === kind && active.level === level && same(active.options, options) ? frame : null
+    if (!visible || !root || !level || armed !== useEditor.getState().toolMode) return
+    const session =
+      [...sessions].find(matches) ?? mount(kind, level, options, { finishTool, selectNode }, i18n)
+    return attach(session, root, paint, element ?? undefined, canvas?.picker)
+  }, [armed, matches, kind, level, visible, options, finishTool, selectNode, group, canvas, i18n])
+  const current = visible && painted && matches(painted.session) ? painted : null
   useLayoutEffect(() => {
-    if (current) active?.sequence.painted(current)
+    current?.session.sequence.painted(current.frame)
   }, [current])
-  return visible && level ? current : null
+  return current?.frame
 }
 
 /** Leaving a painted line or grip is still inside the plan. Only its SVG ends a hover. */
@@ -408,9 +404,10 @@ export function PlanPickBoundary({
     const svg = ref.current?.ownerSVGElement
     if (!svg) return
     const leave = (event: PointerEvent) => {
-      if (event.target !== svg || active?.sequence.held) return
-      if (active) {
-        if (active.sequence.clear(svg)) clearSurfacePlanSnapFeedback()
+      if (event.target !== svg) return
+      if (sessions.size) {
+        for (const { sequence } of sessions)
+          if (!sequence.held && sequence.clear(svg)) clearSurfacePlanSnapFeedback()
       } else {
         const draft = useMeasurementDraft.getState()
         if (draft.hoverOwner === '2d') draft.setHover('2d', null)

@@ -6,7 +6,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { snapPointToGrid } from '../components/tools/wall/wall-drafting'
-import { isGridSnapActive, isMagneticSnapActive } from '../store/use-editor'
+import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../store/use-editor'
 import { clientToPlan } from './floorplan/plan-coords'
 import type { MeasurementAxisGuide, MeasurementPoint } from './measurement-draft'
 import {
@@ -367,7 +367,7 @@ function projectedGeometry(group: SVGGElement, levelId: string | null, nodes: No
 export function createPlanPicker(
   group: SVGGElement,
   levelId: string | null,
-  policy: { fallback: 'grid'; gridStep: number } | { fallback: 'projected' },
+  fallback: 'grid' | 'projected',
 ) {
   let geometry: ReturnType<typeof projectedGeometry> | undefined
   let sampledAt = Number.NEGATIVE_INFINITY
@@ -378,16 +378,18 @@ export function createPlanPicker(
     nodes: Nodes,
     anchors: readonly MeasurementPoint[] = [],
     locked: MeasurementAxisGuide | null = null,
+    refresh = false,
   ) => {
     const raw = clientToPlan(event.clientX, event.clientY, group)
     if (!raw) return null
-    const magnetic = !event.altKey && (policy.fallback === 'projected' || isMagneticSnapActive())
+    const magnetic = !event.altKey && (fallback === 'projected' || isMagneticSnapActive())
     let fallbackPoint = raw
     let projected: ProjectedFloorplanSnap | null = null
-    if (policy.fallback === 'projected') {
+    if (fallback === 'projected') {
       const now = performance.now()
       const m = group.getScreenCTM()
       const key = m ? [m.a, m.b, m.c, m.d, m.e, m.f].join(',') : ''
+      if (refresh) geometry = undefined
       if (!geometry || nodes !== sampledNodes || transform !== key || now - sampledAt > 120) {
         sampledNodes = nodes
         transform = key
@@ -402,8 +404,8 @@ export function createPlanPicker(
       if (projected && magnetic) {
         fallbackPoint = clientToPlan(projected.point.x, projected.point.z, group) ?? raw
       }
-    } else if (!event.altKey && isGridSnapActive() && policy.gridStep > 0) {
-      fallbackPoint = snapPointToGrid(raw, policy.gridStep)
+    } else if (!event.altKey && isGridSnapActive()) {
+      fallbackPoint = snapPointToGrid(raw, useEditor.getState().gridSnapStep)
     }
     const surface = queryPlanWallSnap({ rawPoint: raw, fallbackPoint, levelId, magnetic, nodes })
     const targetNodeId =

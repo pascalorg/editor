@@ -83,17 +83,21 @@ function resolveDraft(state: MeasurementDraft, { nodes, view }: Input) {
   return { ...base, extrusionHeight: base.stage === 'extruding' ? state.extrusionHeight : 0 }
 }
 
+export const measurementOptions = ({ kind }: Record<string, unknown>) => ({
+  kind: kind === 'smart' ? ('smart' as const) : normalizeCreatableMeasurementKind(kind),
+})
+
 export const measurementRecipe: Recipe = (input) => {
   const { options, draft, hover, guide, action, view, parentId, nodes, id } = input
   const refuse = { accepted: false } as const
   const leave = { accepted: true, leave: true, next: null } as const
-  if (options.kind === 'smart')
+  const { kind } = measurementOptions(options)
+  if (kind === 'smart')
     return action === 'escape'
       ? leave
       : action === 'replan'
         ? { accepted: true, next: { need: 'inspect', anchors: [], state: null } }
         : refuse
-  const kind = normalizeCreatableMeasurementKind(options.kind)
   const empty = () => emptyMeasurement(kind)
   const current = draft?.state ?? empty()
   let next = current

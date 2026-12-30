@@ -605,3 +605,30 @@ test('the site plan owns its dimension on a lot with setbacks', async () => {
   await click([1, 2])
   placed(pair, [1, 2], { drawingType: 'site-plan' })
 })
+
+for (const key of ['Alt', 'Shift', 'Control', 'Meta'])
+  test(`a still click takes the point after ${key} changes snapping`, async () => {
+    await open({ mode: 'diameter', snap: key === 'Shift' ? 'lines' : 'grid' })
+    await view.click([1, 2])
+    await view.move([3.19, 2])
+    await view.key(key)
+    if (key !== 'Alt')
+      await act(async () => view.plan!.press(view.plan!.keyEvent('keyup', key, {})))
+    await view.pressHere([3.19, 2], { altKey: key === 'Alt' })
+    expect(saved()[0]?.anchors[1]).toEqual([
+      key === 'Alt' ? 3.19 : key === 'Shift' ? 3 : 3.25,
+      0,
+      2,
+    ])
+  })
+
+test('Alt on the last double click adds the free point and finishes the chain', async () => {
+  await open({ mode: 'coordinate', chain: 'continuous', snap: 'grid' })
+  await view.click([1, 2])
+  await view.move([3.19, 2])
+  await view.doubleClick([3.19, 2], { altKey: true })
+  expect(saved()[0]?.anchors).toEqual([
+    [1, 0, 2],
+    [3.19, 0, 2],
+  ])
+})

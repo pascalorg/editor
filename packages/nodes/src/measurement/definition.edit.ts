@@ -9,7 +9,7 @@ import {
 import type { NodeEditContribution } from '../definition-contributions'
 import { measurementMoveVertexAffordance } from './floorplan-affordance'
 import { CanvasMeasurementPreview, MeasurementPreview } from './preview'
-import { measurementRecipe } from './recipe'
+import { measurementOptions, measurementRecipe } from './recipe'
 import type { MeasurementNode } from './schema'
 
 export const measurementEditContribution: NodeEditContribution<typeof MeasurementNode> = {
@@ -17,6 +17,7 @@ export const measurementEditContribution: NodeEditContribution<typeof Measuremen
   floorplanDependencies: (node) => measurementReferenceNodeIds(node.measurement),
   extensions: {
     [DRAWING_PICK_EXTENSION_KEY]: {
+      normalize: measurementOptions,
       recipe: measurementRecipe,
       Preview: MeasurementPreview,
       CanvasPreview: CanvasMeasurementPreview,

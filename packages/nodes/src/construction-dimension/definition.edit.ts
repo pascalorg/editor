@@ -13,7 +13,7 @@ import {
 } from './floorplan-affordances'
 import { constructionDimensionParametrics } from './parametrics'
 import { DimensionPreview } from './preview'
-import { dimensionRecipe, type Stage } from './recipe'
+import { dimensionOptions, dimensionRecipe, type Stage } from './recipe'
 import type { ConstructionDimensionNode } from './schema'
 
 export const constructionDimensionEditContribution: NodeEditContribution<
@@ -21,6 +21,7 @@ export const constructionDimensionEditContribution: NodeEditContribution<
 > = {
   extensions: {
     [DRAWING_PICK_EXTENSION_KEY]: {
+      normalize: dimensionOptions,
       recipe: dimensionRecipe,
       Preview: DimensionPreview,
     } satisfies DrawingPickExtension<Stage>,
