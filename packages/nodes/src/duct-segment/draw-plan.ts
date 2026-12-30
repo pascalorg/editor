@@ -21,8 +21,9 @@ import {
 import { createDuctRunEndCap } from '../shared/automatic-run-end-cap'
 import { ductProfilesMatch, planDuctAdapter } from '../shared/duct-adapter'
 import { isPortKind, linkedScenePorts } from '../shared/linked-port'
-import { runSectionHalfSizeM } from '../shared/port-systems'
+import { DUCT_PORT_SYSTEMS, runSectionHalfSizeM } from '../shared/port-systems'
 import {
+  alongCollar,
   attachment,
   finishRun,
   junctions,
@@ -30,9 +31,11 @@ import {
   type RunPlan,
   refusal,
   runCaps,
+  runRecipe,
   trimBend,
 } from '../shared/run-leg'
-import { ductSegmentDefinition } from './definition'
+import { resolveDuctContinuationSeed } from './continuation'
+import { ductSegmentRenderDefinition } from './definition.render'
 import { rectSectionAxes, rollToContinueAcrossElbow } from './profile'
 
 const DUCT_WALL_STANDOFF_M = 0.01
@@ -146,7 +149,7 @@ export function inheritProfile(
     }
   }
   if (fixedDuctCollar(owner)) {
-    const defaults = ductSegmentDefinition.defaults() as DraftProfile
+    const defaults = ductSegmentRenderDefinition.defaults() as DraftProfile
     // Adopt the collar's cross-section so the run leaves a rect / oval
     // plenum as rect / oval (rolled to match in `continuityRollFrom`),
     // falling back to round at the advertised diameter.
@@ -270,7 +273,7 @@ export function planDuctLeg(
       : (continuityRollFrom(startPort, dir, nodes) ?? continuityRollFrom(endPort, dir, nodes) ?? 0)
   const runs = spans.map(([from, to], i) =>
     DuctSegmentNode.parse({
-      ...ductSegmentDefinition.defaults(),
+      ...ductSegmentRenderDefinition.defaults(),
       ...profile,
       system,
       roll,
@@ -310,3 +313,38 @@ export function planDuctLeg(
     !!a.fixed,
   )
 }
+
+function profile(settings: Readonly<Record<string, unknown>>): Options {
+  const { shape, diameter, width, height } = ductSegmentRenderDefinition.defaults() as DraftProfile
+  return { shape, diameter, width, height, ...settings }
+}
+export const drawDuct = runRecipe(
+  {
+    systems: DUCT_PORT_SYSTEMS,
+    sizes: [4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20].map((n) => n * 0.0254),
+    radius: TUNING.run.ductSide,
+    minimum: 0.08,
+    clearance: (settings, wall) => ductSurfaceClearanceM(profile(settings), wall),
+    freeEnd: (start, end, port, nodes) =>
+      port && fixedDuctCollar(nodes[port.nodeId]) ? alongCollar(start, end, port) : end,
+  },
+  (settings, nodes) => {
+    const seed = resolveDuctContinuationSeed(settings, nodes)
+    if (!seed) return null
+    const { shape, width, height, diameter, autoHangers, hangerStyle } = seed.duct
+    return {
+      ...seed,
+      defaults: {
+        shape,
+        width,
+        height,
+        diameter,
+        autoHangers: settings.autoHangers ?? autoHangers,
+        hangerStyle: settings.hangerStyle ?? hangerStyle,
+      },
+    }
+  },
+  ({ port }, nodes) => (port ? (inheritProfile(port, nodes) ?? undefined) : undefined),
+  profile,
+  planDuctLeg,
+)

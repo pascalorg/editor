@@ -52,6 +52,28 @@ function candidates(nodes: Readonly<Record<AnyNodeId, AnyNode>>): Candidates {
   return result
 }
 
+export function atRunJunction(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  parent: string | null,
+  kind: string,
+  point: readonly number[],
+) {
+  return candidates(nodes).owners.some((node) => {
+    if (
+      node.parentId !== parent ||
+      nodeRegistry.forNode(node)?.kind !== kind ||
+      !('position' in node)
+    )
+      return false
+    const [x, y, z] = node.position
+    return (
+      z != null &&
+      Math.hypot(x - point[0]!, y - point[1]!, z - point[2]!) < 1e-4 &&
+      (nodeRegistry.forNode(node)?.ports?.(node)?.length ?? 0) >= 3
+    )
+  })
+}
+
 /**
  * Gather every typed port in the scene by asking each node's registered
  * `def.ports`. Positions are level-local meters (the kind applies its own

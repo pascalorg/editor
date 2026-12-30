@@ -6,7 +6,6 @@ import {
   linkPorts,
   type NodePort,
   portTaken,
-  useScene,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
@@ -186,11 +185,4 @@ export function activateDuctCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('duct-segment')
-}
-
-export function currentDuctContinuationSeed(): DuctContinuationSeed | null {
-  return resolveDuctContinuationSeed(
-    useEditor.getState().toolDefaults['duct-segment'],
-    useScene.getState().nodes,
-  )
 }

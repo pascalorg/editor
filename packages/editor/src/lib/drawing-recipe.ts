@@ -15,6 +15,8 @@ import useFenceCurveDraft from '../store/use-fence-curve-draft'
 import usePlacementPreview from '../store/use-placement-preview'
 import type { BrushConsumer, BrushPress } from './brush-gesture'
 import type { DrawingPoint } from './drawing-family'
+import type { RunConnection, RunSurfaceTarget } from './run/distribution-public'
+import type { RunSection } from './run/run-pick'
 import { triggerSFX } from './sfx-bus'
 
 type Point = [number, number]
@@ -47,15 +49,20 @@ export type DrawingRecipeInput<S> = {
 type Message = (i18n: PascalI18n) => string
 type StrokeNext<S> = { state: S; points?: readonly Point[] }
 
-type Anchor = { point: DrawingPoint }
+export type Anchor = {
+  point: DrawingPoint
+  connection?: RunConnection
+  surface?: RunSurfaceTarget | null
+}
 export type LegSample = Anchor & {
   raw: DrawingPoint
-  view: '2d' | '3d'
+  /** No pointer view for a riser aimed solely by its target elevation. */
+  view?: '2d' | '3d'
   host?: { id: AnyNodeId; local: DrawingPoint; normal?: DrawingPoint }
 }
 
 export type LegInput<S> = Pick<DrawingRecipeInput<S>, 'parentId' | 'nodes' | 'state'> & {
-  action: 'hover' | 'click' | 'finish' | 'replan'
+  action: 'arm' | 'hover' | 'click' | 'finish' | 'replan'
   start: Anchor | null
   points: readonly DrawingPoint[]
   sample: LegSample | null
@@ -68,7 +75,10 @@ export type LegInput<S> = Pick<DrawingRecipeInput<S>, 'parentId' | 'nodes' | 'st
 export type LegNext<S> = { state: S; start: Anchor; points: readonly DrawingPoint[] }
 export type LegRecipe<S> = {
   takesLength: boolean
+  section?: RunSection
   plan: (input: LegInput<S>) => DrawingRecipeReply<S, LegNext<S>> & {
+    /** Settings inherited once, when this start or leg is accepted. */
+    defaults?: Record<string, unknown>
     /** Only the current proposal can paint. It can be accepted even before its first frame. */
     preview?: () => DrawingEdit
   }

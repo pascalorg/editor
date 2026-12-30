@@ -7,7 +7,9 @@ import {
 } from '../shared/auto-fitting'
 import { createPipeRunEndCap } from '../shared/automatic-run-end-cap'
 import { isPortKind } from '../shared/linked-port'
+import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import {
+  alongCollar,
   attachment,
   finishRun,
   junctions,
@@ -15,11 +17,13 @@ import {
   type RunPlan,
   refusal,
   runCaps,
+  runRecipe,
   trimBend,
 } from '../shared/run-leg'
 import { planPipeCollarConnection } from './collar-connection'
-import { pipeSegmentDefinition } from './definition'
-import { pipeGrade } from './slope'
+import { resolvePipeContinuationSeed } from './continuation'
+import { pipeSegmentRenderDefinition } from './definition.render'
+import { applyPipeGrade, pipeGrade } from './slope'
 
 type Options = Partial<PipeSegmentNode> &
   Pick<PipeSegmentNode, 'diameter' | 'system' | 'pipeMaterial'> & {
@@ -105,7 +109,7 @@ export function planPipeLeg(
     )
   const runs = spans.map(([from, to], i) =>
     PipeSegmentNode.parse({
-      ...pipeSegmentDefinition.defaults(),
+      ...pipeSegmentRenderDefinition.defaults(),
       ...options,
       id: id('pipe-segment', i ? 'outgoing' : 'leg'),
       name: system === 'vent' ? 'Vent' : 'Drain',
@@ -136,3 +140,74 @@ export function planPipeLeg(
     !!a.collar,
   )
 }
+
+type Settings = Readonly<Record<string, unknown>>
+function profile(settings: Settings): Options {
+  const { diameter, system, pipeMaterial } =
+    pipeSegmentRenderDefinition.defaults() as PipeSegmentNode
+  const options = { diameter, system, pipeMaterial, ...settings }
+  const grade =
+    settings.fall === 'sloped' && options.system === 'waste'
+      ? (Number(settings.gradePercent ?? 100 / 48) *
+          (settings.flowDirection === 'reverse' ? -1 : 1)) /
+        100
+      : null
+  return { ...options, grade }
+}
+export const drawPipe = runRecipe(
+  {
+    systems: DWV_PORT_SYSTEMS,
+    sizes: [1.25, 1.5, 2, 3, 4, 6].map((n) => n * 0.0254),
+    radius: TUNING.run.pipeSide,
+    minimum: 0.05,
+    clearance: (settings) => profile(settings).diameter / 2,
+    freeEnd(start, end, port, nodes, settings) {
+      if (
+        port &&
+        !isPortKind(nodes[port.nodeId], 'pipe-segment') &&
+        port.nodeId !== (settings.continuation as { fittingId?: string } | undefined)?.fittingId
+      )
+        return alongCollar(start, end, port)
+      const { grade } = profile(settings)
+      return grade === null ? end : applyPipeGrade(start, end, grade)
+    },
+  },
+  (settings, nodes) => {
+    const seed = resolvePipeContinuationSeed(settings, nodes)
+    if (!seed) return null
+    const { diameter, system, pipeMaterial, autoHangers, hangerStyle } = seed.pipe
+    return {
+      ...seed,
+      defaults: {
+        diameter,
+        system,
+        pipeMaterial,
+        autoHangers: settings.autoHangers ?? autoHangers,
+        hangerStyle: settings.hangerStyle ?? hangerStyle,
+      },
+    }
+  },
+  ({ port, body }, nodes) => {
+    const id = port?.nodeId ?? body?.nodeId
+    const owner = id ? nodes[id] : undefined
+    const run = isPortKind(owner, 'pipe-segment') ? owner : null
+    const size = run ?? port
+    if (!size) return
+    const index = body?.segmentIndex ?? 0
+    const grade = port
+      ? pipeGrade([0, 0, 0], port.direction)
+      : run && pipeGrade(run.path[index]!, run.path[index + 1]!)
+    return {
+      system: size.system,
+      diameter: size.diameter,
+      ...(owner && 'pipeMaterial' in owner && { pipeMaterial: owner.pipeMaterial }),
+      ...(grade !== null && {
+        fall: Math.abs(grade) > 1e-6 ? 'sloped' : 'level',
+        gradePercent: Math.abs(grade) * 100,
+        flowDirection: grade < 0 ? 'reverse' : 'forward',
+      }),
+    }
+  },
+  profile,
+  planPipeLeg,
+)

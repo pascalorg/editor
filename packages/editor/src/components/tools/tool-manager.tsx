@@ -13,7 +13,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
-import { placementOf } from '../../lib/drawing-outline-extension'
+import { legExtension, placementOf } from '../../lib/drawing-outline-extension'
 import type { ReshapeKind } from '../../lib/interaction/scope'
 import { selectPlacedNode } from '../../lib/level-selection'
 import { paintRegionTargets, usePaintRegionMode } from '../../lib/paint-region-mode'
@@ -79,7 +79,7 @@ export function preloadRegistryToolModules(tool: string | null): Promise<void> {
 function getRegistryTool(tool: Tool | null): ComponentType | null {
   if (!tool) return null
   const def = nodeRegistry.get(tool)
-  if (placementOf(def)) return PlacementFamilyTool
+  if (placementOf(def) || legExtension(tool)?.recipe) return PlacementFamilyTool
   if (!def?.tool) return null
   const cached = lazyToolCache.get(def.tool)
   if (cached) return cached

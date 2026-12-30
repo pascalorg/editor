@@ -1,6 +1,7 @@
 'use client'
 
-import { alignFloorplanDraftPoint, useAlignmentGuides } from '@pascal-app/editor'
+import useAlignmentGuides from '../../store/use-alignment-guides'
+import { alignFloorplanDraftPoint } from '../floorplan/apply-alignment'
 
 type Vec3 = [number, number, number]
 

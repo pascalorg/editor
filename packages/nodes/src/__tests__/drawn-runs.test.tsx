@@ -15,16 +15,21 @@ import {
   getSavedSceneDocument,
   useDrawingFamilyPreview,
   useEditor,
+  useFloorplanMode,
   usePathDraftPreview,
+  usePlacementPreview,
+  usePlacementTyping,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
+import { type RootState, useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
 import { planDuctLeg } from '../duct-segment/draw-plan'
 import { planPipeLeg } from '../pipe-segment/draw-plan'
 import { createDuctRunEndCap, createPipeRunEndCap } from '../shared/automatic-run-end-cap'
 import { type DrawnView, openView, storey } from './drawn-views'
-import { installEditorScene, level } from './editor-scene'
+import { installEditorScene, level, showsHtml } from './editor-scene'
+import { paintFrame } from './harness'
 import { linkedPortFixture } from './linked-ports'
 
 type At = [number, number]
@@ -59,6 +64,7 @@ const saved = (value: unknown) =>
     }),
   )
 
+let camera: RootState['camera']
 let view: DrawnView | null = null
 afterEach(async () => {
   await view?.close()
@@ -203,15 +209,17 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         expect(saved(anchors())).toEqual(saved(point ? [point] : []))
         expect(useViewer.getState().selection.selectedIds).toEqual([])
       }
-      async function open(entries: AnyNode[] = [], route = 'horizontal') {
+      async function open(entries: AnyNode[] = [], route = 'horizontal', continuation?: Fields) {
         storey(entries, layout)
         useEditor.getState().setSnappingMode('wall', 'grid')
         useEditor.getState().setGridSnapStep(0.1)
         useEditor.getState().armToolMode({ mode: 'build', tool: kind })
+        if (continuation) useEditor.getState().setToolDefaults(kind, { continuation })
         // openView mounts the family. Supply only the registry fallback while one exists.
         const def = nodeRegistry.get(kind)!
         const Tool = def.placement ? null : (await def.tool?.())?.default
         function Registered() {
+          camera = useThree((s) => s.camera)
           const armed = useEditor((s) => s.tool === kind)
           return armed && Tool ? <Tool /> : null
         }
@@ -225,8 +233,18 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
           await event('pointerdown', p, { buttons: 1, ...extra })
           await event('pointerup', p, extra)
           await event('click', p, { detail: 1, ...extra })
+          await frame()
         }
-        return { click, move, key: view.key, send, ...recorder(entries) }
+        return {
+          click,
+          move,
+          key: async (...args: Parameters<DrawnView['key']>) => {
+            await view!.key(...args)
+            await frame()
+          },
+          send,
+          ...recorder(entries),
+        }
       }
       function leg(role: string, from: Point, to: Point, fields: Fields = {}): Part {
         return {
@@ -438,13 +456,16 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         )
       })
 
-      test('first Escape drops the typed draft, second leaves drawing, neither removes the leg', async () => {
+      test('Escape takes back typing, then the run, then the tool, keeping the leg', async () => {
         const v = await open()
         await v.click([0, 2])
         await v.click([2, 2])
         const placed = v.graph(straight(), both)
         await v.move([2, 4])
         await v.key('3')
+        await v.key('Escape')
+        next(center)
+        expect(usePlacementTyping.getState().isActive).toBe(false)
         await v.key('Escape')
         next(null)
         expect(nodes()).toEqual(placed)
@@ -540,6 +561,384 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         end.parentId = level.id
         end.containedIn = level.id
         return { run, end }
+      }
+
+      const frame = () => act(async () => paintFrame())
+      const preview = () => useDrawingFamilyPreview.getState().preview
+      const cursor = () => preview()?.cursor ?? usePathDraftPreview.getState().cursor
+      const legs = () => Object.values(nodes()).filter((n) => n.type === kind)
+      const peer = async (id: AnyNodeId, fields: Fields) =>
+        act(async () => {
+          useScene.getState().updateNode(id, fields)
+        })
+
+      function handle(shape: 'end' | 'elbow' | 'tee') {
+        const joint =
+          shape === 'end' ? null : shape === 'tee' ? tee().node : bend('joint', center).node
+        const source = main(origin, joint ? [2 - trim, 0, 2] : center)
+        return {
+          source,
+          joint,
+          start: () =>
+            open(joint ? [source, joint] : [source], 'horizontal', {
+              nodeId: source.id,
+              endpoint: 'end',
+              fittingId: joint?.id,
+            }),
+        }
+      }
+      for (const shape of ['end', 'elbow', 'tee'] as const)
+        test(`a peer rename during ${shape} continuation still allows the next click`, async () => {
+          const { start, source, joint } = handle(shape)
+          const v = await start()
+          const aim: At = shape === 'tee' ? [2, 0] : [4, 2]
+          await v.move(aim, { altKey: true })
+          await frame()
+          const from = anchors()[0]!
+          expect(from).toBeDefined()
+          await peer((joint ?? source).id, { name: 'Renamed' })
+          await v.click(aim, { altKey: true })
+          expect(legs()).toHaveLength(2)
+          expect(saved(legs().find((n) => n.id !== source.id)?.path)).toEqual(
+            saved([from, shape === 'tee' ? near : right]),
+          )
+          expect(nodes()[(joint ?? source).id]?.name).toBe('Renamed')
+        })
+
+      test('one click after aiming again at a peer-shortened leg places the bend', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        await v.move([2, 4])
+        await peer(legs()[0]!.id, { path: [origin, [1, 0, 2]] })
+        await v.move([1, 4])
+        await frame()
+        next([1, 0, 2])
+        expect(saved(cursor())).toEqual([1, 0, 4])
+        await v.click([1, 4])
+        next([1, 0, 4])
+        expect(legs()).toHaveLength(2)
+      })
+
+      if (pipe)
+        test('Escape drops a promotion before the same fitting starts a fixed collar', async () => {
+          const { start } = handle('elbow')
+          const v = await start()
+          await v.key('Escape')
+          next(null)
+          await v.click([2, 2 + trim])
+          next([2, 0, 2 + trim])
+          await v.click([3, 4], { altKey: true })
+          expect(legs()).toHaveLength(2)
+          next(far)
+        })
+
+      for (const change of ['crossing', 'target', 'profile', 'roll']) {
+        const turns = change === 'profile' || change === 'roll'
+        if (pipe && turns) continue
+        test(`Enter cannot accept an unseen change to the ${change}`, async () => {
+          const trunk = main()
+          const v = await open(turns ? [] : [trunk])
+          if (turns) {
+            await v.click([0, 2])
+            await v.click([2, 2])
+            await v.move([4, 2])
+          } else {
+            await v.click(change === 'target' ? [-2, 2] : [2, 0])
+            await v.move(change === 'target' ? [0, 2] : [2, 4])
+          }
+          await frame()
+          if (turns)
+            await peer(
+              legs()[0]!.id,
+              change === 'roll' ? { roll: half } : { width: 8 * 0.0254, height: 14 * 0.0254 },
+            )
+          else if (change === 'crossing')
+            await peer(trunk.id, {
+              path: [
+                [0, 0, 6],
+                [4, 0, 6],
+              ],
+            })
+          else await act(async () => useScene.getState().deleteNode(trunk.id))
+          const before = structuredClone(nodes())
+          await v.key('Enter')
+          expect(nodes()).toEqual(before)
+          await frame()
+          expect(anchors()).toHaveLength(1)
+          await v.key('Enter')
+          expect(legs().length).toBe(change === 'target' ? 1 : 2)
+        })
+      }
+
+      test('F while aiming the first leg cannot silently abandon the run', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([2, 2])
+        await frame()
+        await v.key('f')
+        next(origin)
+        await v.key('Enter')
+        v.graph(straight(), both)
+      })
+
+      test('a double click ends the run without a second leg', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        await v.click([2, 2], { detail: 2 })
+        await v.send('dblclick', [2, 2], { detail: 2 })
+        await frame()
+        next(null)
+        v.graph(straight(), both)
+      })
+
+      test('idle V selects', async () => {
+        const v = await open()
+        await v.key('v')
+        expect(useEditor.getState()).toMatchObject({ mode: 'select', tool: null })
+      })
+
+      test('several moves in one frame publish only the latest picture', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await frame()
+        const seen: unknown[] = []
+        const record = () => seen.push(saved(cursor()))
+        const stops = [
+          useDrawingFamilyPreview.subscribe(record),
+          usePathDraftPreview.subscribe(record),
+        ]
+        try {
+          for (const x of [1, 2, 3]) await v.move([x, 2])
+          expect(seen).toEqual([])
+          await frame()
+          expect(seen).toEqual([[3, 0, 2]])
+        } finally {
+          for (const stop of stops) stop()
+        }
+      })
+
+      for (const crossing of [false, true])
+        test(`a 135 degree return via the same run's ${crossing ? 'crossing' : 'side'} refuses`, async () => {
+          const { run, end } = capped([origin, right, [4, 0, 4]])
+          const v = await open(Object.values(linkedPortFixture({ [run.id]: run, [end.id]: end })))
+          const before = structuredClone(nodes())
+          await v.click(crossing ? [0, 0] : [4, 4])
+          await v.click(crossing ? [4, 4] : [2, 2])
+          expect(nodes()).toEqual(before)
+          expect(steps()).toBe(0)
+          expect(usePlacementPreview.getState().reason).toBeTruthy()
+        })
+
+      test('ending at a tee from its free side refuses with a reason', async () => {
+        const v = await open([main()])
+        await v.click([2, 0])
+        await v.click([2, 2])
+        next(null)
+        const before = structuredClone(nodes())
+        await v.click([2, 4])
+        await v.click([2, 2])
+        await frame()
+        expect(nodes()).toEqual(before)
+        next(far)
+        expect(usePlacementPreview.getState().reason).toBeTruthy()
+      })
+
+      test('a peer deleting the last of two legs stops the draft and clears typing', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        await v.click([2, 4])
+        await v.move([4, 4])
+        await v.key('3')
+        expect(usePlacementTyping.getState().isActive).toBe(true)
+        await act(async () => useScene.getState().deleteNode(legs().at(-1)!.id))
+        await frame()
+        next(null)
+        expect(usePlacementTyping.getState().isActive).toBe(false)
+        await v.click([4, 4])
+        next([4, 0, 4])
+        expect(legs()).toHaveLength(1)
+      })
+
+      test('V then click on the same fractional pixel places the displayed height', async () => {
+        const v = await open()
+        await v.click([2, 2])
+        await v.move([2, 2], { clientY: 212.7 })
+        await v.key('v')
+        await frame()
+        expect(saved(cursor())).toEqual([2, 3, 2])
+        for (const type of ['pointerdown', 'pointerup', 'click'])
+          await v.send(type, [2, 2], {
+            clientY: type === 'click' ? 212 : 212.7,
+            buttons: type === 'pointerdown' ? 1 : 0,
+          })
+        await frame()
+        next([2, 3, 2])
+        expect(steps()).toBe(1)
+      })
+
+      test('a refused write from a valid preview says why and the same click can retry', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([2, 2])
+        await frame()
+        expect(saved(cursor())).toEqual(center)
+        expect(usePlacementPreview.getState().reason).toBeNull()
+        useFloorplanMode.getState().dismissNotice()
+        const write = spyOn(useScene.document, 'transact').mockImplementationOnce(() => {
+          throw new Error('Write refused')
+        })
+        try {
+          await v.click([2, 2])
+          expect(write).toHaveBeenCalledTimes(1)
+          expect(useFloorplanMode.getState().notice?.message).toBeTruthy()
+          next(origin)
+          v.graph([])
+          expect(steps()).toBe(0)
+        } finally {
+          write.mockRestore()
+        }
+        await v.click([2, 2])
+        next(center)
+        v.graph(straight(), both)
+        expect(steps()).toBe(1)
+      })
+
+      test('an invalid click has a reason, and a retry places the displayed leg', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([0, 2])
+        await frame()
+        expect(usePlacementPreview.getState().reason).toBeTruthy()
+        await v.move([2, 2])
+        await frame()
+        expect(saved(cursor())).toEqual(center)
+        expect(usePlacementPreview.getState().reason).toBeNull()
+        await v.click([2, 2])
+        next(center)
+        v.graph(straight(), both)
+      })
+
+      test('Backspace takes back a typed digit on the measurement, Tab still changes direction', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([2, 2])
+        await v.key('3')
+        await v.key('5')
+        await v.key('Backspace')
+        await frame()
+        expect(usePlacementTyping.getState().fields[0]).toBe('3')
+        expect(saved(cursor())).toEqual([3, 0, 2])
+        await v.key('Tab')
+        await frame()
+        expect(saved(cursor())).not.toEqual([3, 0, 2])
+        await v.key('Tab', { shiftKey: true })
+        await v.key('Enter')
+        next([3, 0, 2])
+        expect(steps()).toBe(1)
+      })
+
+      if (layout === 'split')
+        test('typing with a focused tile keeps the run and Enter leaves the tile alone', async () => {
+          const v = await open()
+          await v.click([0, 2])
+          await v.move([1, 2])
+          const tile = document.body.appendChild(document.createElement('button'))
+          tile.focus()
+          for (const key of ['2', 'Enter']) {
+            const event = view!.plan!.keyEvent('keydown', key, {})
+            await act(async () => {
+              tile.dispatchEvent(event)
+            })
+            expect(event.defaultPrevented).toBe(true)
+          }
+          await frame()
+          next(center)
+          v.graph(straight(), both)
+        })
+
+      if (pane === 'canvas') {
+        if (!pipe)
+          test('a one metre turn seen at an angle stays on the floor', async () => {
+            const v = await open([], 'surface')
+            await v.click([1, 2])
+            await v.click([2, 2])
+            camera.up.set(0, 1, 0)
+            camera.position.set(2 - 8 * Math.sin(pi / 9), 4, 2 + 8 * Math.cos(pi / 9))
+            camera.lookAt(2, 0, 2)
+            camera.updateMatrixWorld()
+            await v.move([2, 3])
+            await frame()
+            expect(cursor()?.[1]).toBeCloseTo(floor)
+            await v.click([2, 3])
+            expect(legs()).toHaveLength(2)
+            expect(legs().at(-1)!.path.at(-1)![1]).toBeCloseTo(floor)
+          })
+
+        test('a wall size change previews the same crossing and attachment as the edit', async () => {
+          const wall = WallNode.parse({
+            parentId: level.id,
+            start: [-1, 0],
+            end: [6, 0],
+            thickness: 0.2,
+            height: 3,
+          })
+          const offset = pipe ? 0.0254 : 0.1878
+          const trunk = main([3, 0, 0.1 + offset], [3, 3, 0.1 + offset])
+          const v = await open([wall, trunk], 'surface')
+          const mesh = new Mesh(new BoxGeometry(7, 3, 0.2), new MeshBasicMaterial())
+          mesh.position.set(2.5, 1.5, 0)
+          mesh.updateMatrixWorld()
+          sceneRegistry.nodes.set(wall.id, mesh)
+          try {
+            await v.click([2, 0])
+            await panel(pipe ? { diameter: '3' } : { width: '16' })
+            await v.move([4, 0])
+            await frame()
+            const shown = preview()
+            const parts = [...(shown?.nodes ?? []), ...(shown?.drafts ?? [])]
+            const signature = (list: AnyNode[]) =>
+              list
+                .filter((n) => n.type === kind || ('fittingType' in n && n.fittingType === 'cross'))
+                .map((n) =>
+                  'wallAttachment' in n
+                    ? (n.wallAttachment ?? null)
+                    : 'fittingType' in n
+                      ? n.fittingType
+                      : null,
+                )
+            await v.click([4, 0])
+            expect(steps()).toBe(1)
+            expect(saved(signature(parts))).toEqual(
+              saved(signature(Object.values(nodes()).filter((n) => n.id !== trunk.id))),
+            )
+          } finally {
+            sceneRegistry.nodes.delete(wall.id)
+            mesh.geometry.dispose()
+            mesh.material.dispose()
+          }
+        })
+
+        test('Space drag stays available to the camera without a focused Length box', async () => {
+          const v = await open()
+          await v.click([0, 2])
+          await frame()
+          expect(showsHtml('input')).toBe(false)
+          const target = (view!.plan ?? view!.canvas)!
+          const down = target.keyEvent('keydown', ' ', {})
+          await act(async () => target.press(down))
+          expect(down.defaultPrevented).toBe(false)
+          await v.send('pointerdown', [1, 2], { buttons: 1 })
+          await v.move([2, 2], { buttons: 1 })
+          await v.send('pointerup', [2, 2])
+          await act(async () => target.press(target.keyEvent('keyup', ' ', {})))
+          await v.send('click', [2, 2])
+          await frame()
+          next(origin)
+          expect(steps()).toBe(0)
+        })
       }
 
       for (const square of [false, true])
@@ -721,7 +1120,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         test(
           restart
             ? 'restarting at a capped port and turning into a tee ends the run'
-            : 'joining the side ends the run and V leaves the tee connected',
+            : 'joining the side ends the run and a fresh start leaves the tee connected',
           async () => {
             const trunk = main()
             const v = await open([trunk])
@@ -767,7 +1166,6 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
               )
             else common.push(capLink('approach', 'start'))
             const joined = v.graph(approach(z), [...common, ['hub', 'branch', 'approach', 'end']])
-            await v.key('v')
             next(null)
             expect(nodes()).toEqual(joined)
             await v.click([5, 2])
@@ -1011,6 +1409,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         // No move between the peer edit and acceptance. Show the new start before writing.
         await v.send('pointerup', [2, 4])
         await v.send('click', [2, 4], { detail: 1 })
+        await frame()
         next([1, 0, 2])
         v.graph(changed, both)
         await v.click([1, 4])
@@ -1269,10 +1668,21 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
               else window.dispatchEvent(new Event('blur'))
             })
           } else await v.send(loss, [1, 2], first)
+          // The fake canvas only forwards events whose names start with "pointer".
+          if (loss === 'lostpointercapture' && pane === 'canvas') {
+            const Kind = view!.plan?.dom.Event ?? Event
+            await act(async () => {
+              window.dispatchEvent(Object.assign(new Kind(loss), first))
+            })
+          }
           if (loss !== 'pointercancel') await v.send('pointerup', [1, 2], { ...first, buttons: 0 })
           v.graph([])
           next(origin)
           expect(steps()).toBe(0)
+          await v.send('click', [1, 2], { ...first, buttons: 0 })
+          await frame()
+          v.graph([])
+          next(origin)
           await v.click([2, 2])
           next(center)
           v.graph(straight(), both)

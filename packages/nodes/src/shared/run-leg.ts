@@ -5,7 +5,9 @@ import {
   type PlacementEditPlan,
   type WallNode,
 } from '@pascal-app/core'
+import type { LegRecipe, LegSample } from '@pascal-app/editor'
 import {
+  atRunJunction,
   createRunWallAttachment,
   findRunBodyCrossingSurface,
   type RunBodyHit,
@@ -16,7 +18,7 @@ import {
 } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
 import { MAX_TURN_RAD } from './auto-fitting'
-import { runEndCapEdits } from './automatic-run-end-cap'
+import { isRunEndCapPort, runEndCapEdits } from './automatic-run-end-cap'
 import { FITTING_CLEARANCE_MESSAGE, hasFittingClearance } from './fitting-clearance'
 
 type Anchor = RunConnection & { point: RunPoint }
@@ -103,8 +105,8 @@ export function junctions<F extends AnyNode>(
   const a = start.body,
     b = sample.body?.nodeId === a?.nodeId ? null : sample.body
   const end = sample.port
-  if (end && a?.nodeId === end.nodeId && back.angleTo(new Vector3(...end.direction)) > MAX_TURN_RAD)
-    return null
+  // A junction centre is not an open collar. Never cap a new leg inside it.
+  if (!end && !b && atRunJunction(nodes, input.parentId, fitting, sample.point)) return null
   const first = a && tap(a, dir, ids('start-tee'))
   const last = b && tap(b, reverse, ids('end-tee'))
   const hit =
@@ -121,6 +123,14 @@ export function junctions<F extends AnyNode>(
           nodes,
         )
       : null
+  // Neither end can fold back beyond a bend on a piece split by this same leg.
+  for (const [port, body, toward] of [
+    [start.port, b, dir],
+    [end, a, reverse],
+  ] as const) {
+    if (!port || (port.nodeId !== body?.nodeId && port.nodeId !== hit?.nodeId)) continue
+    if (new Vector3(...toward).angleTo(new Vector3(...port.direction)) > MAX_TURN_RAD) return null
+  }
   const cross = hit && through(hit, dir, ids('cross'))
   if ((a && !first) || (b && !last) || (hit && !cross)) return null
   const splits = [first, last, cross].flatMap((split) => {
@@ -229,5 +239,118 @@ export function finishRun<R extends AnyNode, F extends AnyNode>(
           port: { ...port, nodeId: outgoing.id },
           body: null,
         },
+  }
+}
+
+type Settings = Readonly<Record<string, unknown>>
+type Nodes = RunInput['nodes']
+type Section = NonNullable<LegRecipe<unknown>['section']>
+const free = { port: null, body: null }
+const connect = ({ point, connection }: Pick<LegSample, 'point' | 'connection'>) => ({
+  point,
+  ...(connection ?? free),
+})
+
+/** Picks are already in the parent frame. Only a successful start adopts the connected profile. */
+export function runRecipe<R extends AnyNode, F extends AnyNode, O>(
+  section: Omit<Section, 'accepts'>,
+  seed: (
+    settings: Settings,
+    nodes: Nodes,
+  ) => (RunConnection & { promotedFitting?: F; defaults: Settings }) | null,
+  inherit: (connection: RunConnection, nodes: Nodes) => Settings | undefined,
+  options: (settings: Settings) => O,
+  plan: (input: RunInput<O, F>) => RunPlan<R, F>,
+): LegRecipe<{ promotion: F; name?: string } | null> {
+  const empty = () => ({})
+  return {
+    takesLength: true,
+    section: { ...section, accepts: (port, nodes) => !isRunEndCapPort(port, nodes) },
+    plan(input) {
+      const { sample, start, nodes, action, options: settings, state } = input
+      if (action === 'arm') {
+        const held = seed(settings, nodes)
+        const position = held?.port?.position ?? held?.body?.point
+        if (!held || !position) return { accepted: false }
+        const point: RunPoint = [...position]
+        const { port, body, promotedFitting } = held
+        return {
+          accepted: true,
+          next: {
+            state: promotedFitting
+              ? {
+                  promotion: promotedFitting,
+                  name: state ? state.name : nodes[promotedFitting.id]?.name,
+                }
+              : null,
+            start: { point, connection: { port, body } },
+            points: [point],
+          },
+          defaults: held.defaults,
+        }
+      }
+      if (!sample) return { accepted: false }
+      if (!start) {
+        if (action === 'finish') return { accepted: false }
+        const { point, connection, surface } = sample
+        const locked = !connection && surface && 'bounds' in surface ? surface : null
+        return {
+          accepted: true,
+          preview: empty,
+          next: { state: null, start: { point, connection, surface: locked }, points: [point] },
+          defaults: connection && inherit(connection, nodes),
+        }
+      }
+      const distance = new Vector3(...sample.point).distanceTo(new Vector3(...start.point))
+      if (input.length === 0 || distance < section.minimum - 1e-8)
+        return {
+          accepted: false,
+          preview: empty,
+          refusal: () =>
+            input.length === 0
+              ? 'Enter a positive length'
+              : `Run must be at least ${section.minimum.toFixed(2)} m`,
+        }
+      // A promotion normally renames the fitting. A concurrent user name wins at write time.
+      let promotion = state?.promotion
+      if (promotion && (action === 'click' || action === 'finish')) {
+        const name = nodes[promotion.id]?.name
+        if (name !== state?.name) promotion = { ...promotion, name }
+      }
+      const result = plan({
+        ...input,
+        options: options(settings),
+        start: connect(start),
+        sample: connect(sample),
+        promotion,
+        surface: sample.surface ?? null,
+      })
+      if (result.validationMessage)
+        return { accepted: false, refusal: () => result.validationMessage!, preview: empty }
+      const { next } = result
+      const surface = sample.surface && 'bounds' in sample.surface ? sample.surface : null
+      return {
+        accepted: true,
+        get edit() {
+          return result.edit
+        },
+        preview: () => result.edit!,
+        next: next
+          ? {
+              state: null,
+              start: {
+                point: next.point,
+                connection: { port: next.port, body: next.body },
+                surface,
+              },
+              points: [next.point],
+            }
+          : null,
+        defaults:
+          result.fixedStart && settings.routingMode === 'vertical'
+            ? { routingMode: 'horizontal' }
+            : undefined,
+      }
+    },
   }
 }

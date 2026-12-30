@@ -8,7 +8,9 @@ import {
   type PlacedDefinition,
   type placementEditPreview,
 } from '@pascal-app/core'
+import type { ComponentType } from 'react'
 import type { ContinuationContext } from './continuation'
+import type { DrawingPreview } from './drawing-family'
 import type { LegRecipe } from './drawing-recipe'
 
 export type OutlineSource = DrawnOutline['source']
@@ -63,7 +65,11 @@ export type LegMove<N = AnyNode> = Omit<PlacedDefinition<N>, 'fit'> & {
     },
   ) => Fitted<N> & LegPicture
 }
-export type DrawingLegExtension = { recipe: LegRecipe<any>; move: LegMove<any> }
+export type DrawingLegExtension = {
+  recipe: LegRecipe<any>
+  move?: LegMove<any>
+  Preview?: ComponentType<{ preview: DrawingPreview }>
+}
 
 export function legExtension(kind: string): DrawingLegExtension | undefined {
   return nodeRegistry.get(kind)?.extensions?.[DRAWING_LEG_EXTENSION_KEY] as

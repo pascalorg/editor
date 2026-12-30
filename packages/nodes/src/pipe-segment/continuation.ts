@@ -1,4 +1,4 @@
-import { type AnyNode, type AnyNodeId, type NodePort, useScene } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, NodePort } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
 import { useViewer } from '@pascal-app/viewer'
@@ -169,11 +169,4 @@ export function activatePipeCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('pipe-segment')
-}
-
-export function currentPipeContinuationSeed(): PipeContinuationSeed | null {
-  return resolvePipeContinuationSeed(
-    useEditor.getState().toolDefaults['pipe-segment'],
-    useScene.getState().nodes,
-  )
 }

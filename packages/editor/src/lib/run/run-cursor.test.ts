@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { AnyNodeId } from '@pascal-app/core'
+import { intersectRunPlane, resolveRunCursorPlane } from './run-cursor'
 import {
   createRunSurfaceFrame,
   isSameRunWallSurface,
   shouldLockRunWallSurface,
-} from './distribution-run-tool'
-import { intersectRunPlane, resolveRunCursorPlane } from './run-cursor'
+} from './run-geometry'
 
 describe('surface-first run cursor', () => {
   test('matches only the wall host and face that started the draft', () => {

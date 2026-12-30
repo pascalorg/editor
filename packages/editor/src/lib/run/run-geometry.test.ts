@@ -14,7 +14,7 @@ import {
   snapRunPointToSurface,
   snapRunValue,
   stepNominalRunSize,
-} from './distribution-run-tool'
+} from './run-geometry'
 
 describe('distribution run drafting helpers', () => {
   test('grid length preserves a diagonal from an off-grid socket', () => {

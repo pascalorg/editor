@@ -34,12 +34,24 @@ test('drawing outlines are plain data over six outlines and six fields', () => {
     const leg = extensions?.[DRAWING_LEG_EXTENSION_KEY] as DrawingLegExtension | undefined
     return leg ? [[kind, leg] as const] : []
   })
-  expect(recipes.map(([kind]) => kind)).toEqual(['lean-to-extension'])
-  for (const [, leg] of recipes) {
+  expect(recipes.map(([kind]) => kind)).toEqual([
+    'lean-to-extension',
+    'duct-segment',
+    'pipe-segment',
+  ])
+  for (const [kind, leg] of recipes) {
+    if (kind !== 'lean-to-extension') {
+      expect(Object.keys(leg).sort()).toEqual(['Preview', 'recipe'])
+      expect(typeof leg.recipe.plan).toBe('function')
+      expect(leg.recipe.takesLength).toBe(true)
+      expect(leg.recipe.section).toBeDefined()
+      expect(typeof leg.Preview).toBe('function')
+      continue
+    }
     expect(Object.keys(leg).sort()).toEqual(['move', 'recipe'])
     expect(typeof leg.recipe.plan).toBe('function')
     expect(leg.recipe.takesLength).toBe(false)
-    expect(typeof leg.move.fit).toBe('function')
+    expect(typeof leg.move!.fit).toBe('function')
   }
   const outlines = declared
   expect(outlines.map(([kind]) => kind).sort()).toEqual([

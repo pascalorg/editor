@@ -1,10 +1,10 @@
 'use client'
 
-import { EDITOR_LAYER } from '@pascal-app/editor'
 import { useThree } from '@react-three/fiber'
 import { useMemo } from 'react'
 import { OrthographicCamera, Quaternion, Vector3 } from 'three'
-import type { RunPoint } from './distribution-run-tool'
+import { EDITOR_LAYER } from '../constants'
+import type { RunPoint } from './run-geometry'
 
 export type RunDirectionMode = 'free' | 'angle' | 'snap' | 'vertical'
 
@@ -48,23 +48,12 @@ export function run3DDirectionCandidates(sourceDirection: RunVector): RunPoint[]
   const candidates: RunPoint[] = [source]
   for (const perpendicular of [upright, lateral]) {
     for (const sign of [1, -1] as const) {
-      const turn: RunPoint = [
-        perpendicular[0] * sign,
-        perpendicular[1] * sign,
-        perpendicular[2] * sign,
-      ].map((component) => (Math.abs(component) < 1e-12 ? 0 : component)) as RunPoint
-      candidates.push(turn)
-      const diagonal = normalizedDirection([
-        source[0] + turn[0],
-        source[1] + turn[1],
-        source[2] + turn[2],
-      ])
-      if (diagonal) candidates.push(diagonal)
-      for (const increment of [1, 2, 4, 5]) {
+      // Preserve the order in which Tab visits square, diagonal and intermediate turns.
+      for (const increment of [6, 3, 1, 2, 4, 5]) {
         const radians = (increment * Math.PI) / 12
         const direction = normalizedDirection(
           source.map(
-            (axis, i) => axis * Math.cos(radians) + turn[i]! * Math.sin(radians),
+            (axis, i) => axis * Math.cos(radians) + perpendicular[i]! * sign * Math.sin(radians),
           ) as RunPoint,
         )
         if (direction) candidates.push(direction)
@@ -205,66 +194,41 @@ function DirectionRay({
 }) {
   const { camera } = useThree()
   const zoomScale = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const placement = useMemo(() => {
-    const axis = new Vector3(direction[0], direction[1], direction[2]).normalize()
-    const start = new Vector3(origin[0], origin[1] + 0.015, origin[2])
-    const end = start.clone().addScaledVector(axis, length)
-    return {
-      midpoint: start.clone().add(end).multiplyScalar(0.5).toArray() as RunPoint,
-      tip: end.toArray() as RunPoint,
-      rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), axis),
-    }
-  }, [direction, length, origin])
+  const rotation = new Quaternion().setFromUnitVectors(
+    new Vector3(0, 1, 0),
+    new Vector3(...direction).normalize(),
+  )
   const radius = (active ? 0.012 : 0.006) * zoomScale
   const arrowLength = (active ? 0.1 : 0.07) * zoomScale
   const arrowRadius = (active ? 0.04 : 0.025) * zoomScale
-  const opacity = active ? 0.9 : 0.18
-
+  const shared = { layers: EDITOR_LAYER, renderOrder: active ? 4 : 2 }
+  const material = (
+    <meshBasicMaterial
+      color={color}
+      depthTest={false}
+      depthWrite={false}
+      opacity={active ? 0.9 : 0.18}
+      transparent
+    />
+  )
   return (
-    <group>
-      <mesh
-        layers={EDITOR_LAYER}
-        position={placement.midpoint}
-        quaternion={placement.rotation}
-        scale={[radius, length, radius]}
-        renderOrder={active ? 4 : 2}
-        onPointerDown={(event) => {
-          if (!onDirectionSelect) return
-          event.stopPropagation()
-          event.nativeEvent.stopImmediatePropagation()
-          onDirectionSelect([...direction])
-        }}
-      >
+    <group
+      position={[origin[0], origin[1] + 0.015, origin[2]]}
+      quaternion={rotation}
+      onPointerDown={(event) => {
+        if (!onDirectionSelect) return
+        event.stopPropagation()
+        event.nativeEvent.stopImmediatePropagation()
+        onDirectionSelect([...direction])
+      }}
+    >
+      <mesh {...shared} position-y={length / 2} scale={[radius, length, radius]}>
         <cylinderGeometry args={[1, 1, 1, 8]} />
-        <meshBasicMaterial
-          color={color}
-          depthTest={false}
-          depthWrite={false}
-          opacity={opacity}
-          transparent
-        />
+        {material}
       </mesh>
-      <mesh
-        layers={EDITOR_LAYER}
-        position={placement.tip}
-        quaternion={placement.rotation}
-        scale={[arrowRadius, arrowLength, arrowRadius]}
-        renderOrder={active ? 4 : 2}
-        onPointerDown={(event) => {
-          if (!onDirectionSelect) return
-          event.stopPropagation()
-          event.nativeEvent.stopImmediatePropagation()
-          onDirectionSelect([...direction])
-        }}
-      >
+      <mesh {...shared} position-y={length} scale={[arrowRadius, arrowLength, arrowRadius]}>
         <coneGeometry args={[1, 1, 10]} />
-        <meshBasicMaterial
-          color={color}
-          depthTest={false}
-          depthWrite={false}
-          opacity={opacity}
-          transparent
-        />
+        {material}
       </mesh>
     </group>
   )
