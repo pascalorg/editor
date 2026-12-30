@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { FOLLOW_PASCAL_STORAGE_KEY, useFollowPascal } from './use-follow-pascal'
+import { FOLLOW_PASCAL_STORAGE_KEY, followResumable, useFollowPascal } from './use-follow-pascal'
 
 // Follow Pascal's switch and its pause: touching the camera pauses it and offers "Resume following";
 // a new build starts it again; the switch itself is the person's, kept across sessions.
@@ -58,5 +58,28 @@ describe('Follow Pascal', () => {
     expect(shows()).toBe(true)
     useFollowPascal.getState().endBuild()
     expect(shows()).toBe(false)
+  })
+})
+
+describe('going back to following', () => {
+  const offered = (state: { on?: boolean; paused: boolean; building: boolean; busy: boolean }) =>
+    followResumable(
+      { on: state.on ?? true, paused: state.paused, building: state.building },
+      state.busy,
+    )
+
+  test('a held pause can be resumed in the gap between builds of a turn that is still running', () => {
+    expect(offered({ paused: true, building: false, busy: true })).toBe(true)
+  })
+
+  test('a pause can be resumed while the build plays, during the turn or after it', () => {
+    expect(offered({ paused: true, building: true, busy: true })).toBe(true)
+    expect(offered({ paused: true, building: true, busy: false })).toBe(true)
+  })
+
+  test('nothing is offered once the turn and its reveal are over, when following, or with Follow off', () => {
+    expect(offered({ paused: true, building: false, busy: false })).toBe(false)
+    expect(offered({ paused: false, building: true, busy: true })).toBe(false)
+    expect(offered({ on: false, paused: true, building: true, busy: true })).toBe(false)
   })
 })
