@@ -4,9 +4,10 @@ import {
   CABINET_METRIC_DEFAULTS,
   type CabinetModuleNode,
   type CabinetNode,
-  calculateWallMiters,
   cloneNodesInto,
+  getCachedLevelMiters,
   getWallPlanFootprint,
+  isCurvedWall,
   nodeRegistry,
   queryNodes,
   queryWalls,
@@ -1475,6 +1476,23 @@ function overlappingPolygonXRangeWithinStrip(
   }
 }
 
+const footprints = new WeakMap<object, ReturnType<typeof getWallPlanFootprint>[]>()
+
+function wallPlans(
+  source: CabinetNode | CabinetModuleNode,
+  nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
+) {
+  const level = resolveCabinetHostLevelId(source, nodes)
+  if (!level) return []
+  const walls = queryWalls(nodes).filter(
+    (wall) => resolveLevelId(wall, nodes as Record<string, AnyNode>) === level,
+  )
+  const miters = getCachedLevelMiters(level, walls)
+  const shapes = footprints.get(miters) ?? walls.map((wall) => getWallPlanFootprint(wall, miters))
+  footprints.set(miters, shapes)
+  return walls.map((wall, i) => ({ wall, footprint: shapes[i]! }))
+}
+
 function resolveWallLimitedWidth({
   direction,
   backLeft,
@@ -1494,30 +1512,20 @@ function resolveWallLimitedWidth({
   rotation: number
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(sourceNode, nodes)
-  if (!hostLevelId) return desiredWidth
-
-  const walls = queryWalls(nodes).filter(
-    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
   const candidateRun = {
     position: [backLeft[0], 0, backLeft[1]] as [number, number, number],
     rotation,
   }
   const runAxis: readonly [number, number] = [Math.cos(rotation), -Math.sin(rotation)]
-  const miterData = calculateWallMiters(walls)
   let blockingDistance = Number.POSITIVE_INFINITY
 
-  for (const wall of walls) {
+  for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     const wallDx = wall.end[0] - wall.start[0]
     const wallDz = wall.end[1] - wall.start[1]
     const wallLength = Math.hypot(wallDx, wallDz)
     if (wallLength <= WALL_CLEARANCE_EPSILON) continue
     const axisDot = (wallDx * runAxis[0] + wallDz * runAxis[1]) / wallLength
     if (Math.abs(axisDot) > 0.2) continue
-    const footprint = getWallPlanFootprint(wall, miterData)
     if (footprint.length < 3) continue
 
     const localFootprint = footprint.map((point) => {
@@ -1567,25 +1575,13 @@ export function resolveSideAddedModuleWidth({
   side: 'left' | 'right'
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(sourceNode, nodes)
-  if (!hostLevelId) {
-    return desiredWidth
-  }
-
-  const walls = queryWalls(nodes).filter(
-    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateWallMiters(walls)
   const minZ = centerZ - depth / 2
   const maxZ = centerZ + depth / 2
   const anchorEdge = side === 'right' ? centerX - desiredWidth / 2 : centerX + desiredWidth / 2
   let cappedWidth = desiredWidth
 
-  for (const wall of walls) {
-    const footprint = getWallPlanFootprint(wall, miterData)
+  for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     if (footprint.length < 3) continue
 
     const overlap = overlappingPolygonXRangeWithinStrip(
@@ -1597,7 +1593,8 @@ export function resolveSideAddedModuleWidth({
       maxZ - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0),
     )
     if (!overlap) continue
-    // A wall across the open edge leaves no room, even when its near face is behind us.
+    // A free start can overlap a parallel wall along its back. Only a wall
+    // crossing the open edge cuts off the leg there.
     if (
       clip &&
       (side === 'right'
@@ -1605,8 +1602,13 @@ export function resolveSideAddedModuleWidth({
         : overlap.minX < anchorEdge - WALL_CLEARANCE_EPSILON) &&
       overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON &&
       overlap.maxX >= anchorEdge - WALL_CLEARANCE_EPSILON
-    )
+    ) {
+      const dx = wall.end[0] - wall.start[0]
+      const dz = wall.end[1] - wall.start[1]
+      const across = dx * Math.sin(runWorld.rotation) + dz * Math.cos(runWorld.rotation)
+      if (!isCurvedWall(wall) && Math.abs(across) < WALL_CLEARANCE_EPSILON) continue
       return 0
+    }
 
     if (side === 'right') {
       if (overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON) continue
@@ -1634,24 +1636,14 @@ function resolveCornerSourceSideWallLimitedWidth({
   run: CabinetNode
   side: CornerSide
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(module, nodes)
-  if (!hostLevelId) return desiredWidth
-
-  const walls = queryWalls(nodes).filter(
-    (node) => resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateWallMiters(walls)
   const minZ = module.position[2] - module.depth / 2
   const maxZ = module.position[2] + module.depth / 2
   const centerZ = module.position[2]
   const fixedEdge = side === 'right' ? moduleMinX(module) : moduleMaxX(module)
   let cappedWidth = desiredWidth
 
-  for (const wall of walls) {
-    const footprint = getWallPlanFootprint(wall, miterData)
+  for (const { footprint } of wallPlans(module, nodes)) {
     if (footprint.length < 3) continue
 
     const localFootprint = footprint.map((point) => {

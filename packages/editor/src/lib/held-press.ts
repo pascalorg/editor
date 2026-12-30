@@ -298,7 +298,7 @@ export function holdPress({
       drives: !context.kind,
       keepSelection: !context.kind,
       // A press on a panel is for the view being worked in.
-      view: press ? (viewOf(press.target) ?? activeView()) : undefined,
+      view: press ? (press.pane ?? viewOf(press.target) ?? activeView()) : undefined,
       ...context,
       onCancel: (reason) => {
         if (reason === 'blur') down = false

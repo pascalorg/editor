@@ -23,6 +23,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { act } from '@react-three/test-renderer'
 import { Group, type Mesh, type Object3D, Vector3 } from 'three'
+import * as tops from '../cabinet/countertop-layout'
 import { buildCabinetGeometry } from '../cabinet/geometry'
 import { beginKitchenPlacement } from '../cabinet/kitchen-placement'
 import { cabinetInHand } from '../cabinet/placement'
@@ -1925,5 +1926,58 @@ test('lengthening a plan leg redraws only its changed outline and tail', async (
   } finally {
     draw.mockRestore()
     render.mockRestore()
+  }
+})
+
+for (const layout of layouts) {
+  test(`a free start along a wall leaves room to grow in ${layout}`, async () => {
+    const v = await open(layout, [back, wall([3.1, 0], [3.1, 2])])
+    useEditor.getState().setSnappingMode('item', 'off')
+    const at: [number, number] = [0.75, 0.31]
+    await v.move(at, { ctrlKey: true })
+    expect(preview().valid).toBe(true)
+    expect(ghost()?.position[2]).toBeCloseTo(at[1])
+    await v.press(at)
+    await v.move([4, at[1]])
+    expect(preview()).toMatchObject({ valid: true, reason: null })
+    expect(ghost()?.width).toBeCloseTo(2.5)
+    await v.press([4, at[1]])
+    expect(parts()).toHaveLength(5)
+    expect(runs()[0]?.position[2]).toBeCloseTo(at[1])
+  })
+}
+
+test('a standing worktop stays solid when its outline changes in both panes', async () => {
+  const v = await open('split', [back])
+  await line(v)
+  const run = runs()[0]!
+  for (const at of [[5, 0.4], turn] as const) {
+    await v.move([...at])
+    const opacity = new Set<number>()
+    v.canvas!.scene().traverseVisible((o) => {
+      const m = (o as Mesh).material
+      if (o.userData.nodeId === run.id && m && !Array.isArray(m)) opacity.add(m.opacity)
+    })
+    expect([...opacity]).toEqual([1])
+    const plan = v.plan!.root().querySelector('[data-floorplan-placement-preview]')!
+    const top = plan.querySelector('rect[stroke-width="0.022"]')!
+    expect(top.getAttribute('fill')).toBe('none')
+    expect(top.closest('g[opacity="0.5"]')).toBeNull()
+    expect(plan.querySelector('g[opacity="0.5"]')).toBeTruthy()
+  }
+})
+
+test('hovering over successive returns reuses the standing worktop layout', async () => {
+  const v = await open('split', [back])
+  await line(v)
+  const run = runs()[0]!
+  await v.move(turn)
+  const layout = spyOn(tops, 'getCabinetCountertopLayout')
+  try {
+    await v.move([3.3, 3.2])
+    expect(preview().valid).toBe(true)
+    expect(layout.mock.calls.filter(([node]) => node === run)).toHaveLength(0)
+  } finally {
+    layout.mockRestore()
   }
 })

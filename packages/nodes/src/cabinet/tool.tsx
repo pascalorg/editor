@@ -98,6 +98,7 @@ import useCabinetPlacementStatus from './placement-status'
 import useCabinetPlacementType from './placement-type'
 import { runLocalToPlan } from './run-layout'
 import { type CabinetProposal, cabinetStart, planCabinetLeg, type Start } from './run-plan'
+import { isHoodCompartmentType } from './stack'
 
 type Hit = GridEvent | NodeEvent
 type Point = [number, number, number]
@@ -959,13 +960,6 @@ function Ghosts({
   const ghost = usePreviewObject3D(() => Object.assign(new Group(), { base }), [base])
   useLayoutEffect(() => {
     if (!ghost || ghost.base !== base) return
-    const resolve = (id: AnyNodeId) => {
-      const current = scene[id]
-      // The recipe only consults the storey for its walls (hood heights).
-      return current && current.id === levelId
-        ? { ...(current as LevelNode), children: queryWalls(scene, levelId).map((w) => w.id) }
-        : current
-    }
     for (const shape of ghost.children) shape.userData.used = 0
     for (const { node, ctx, key, pose, trimOnly } of drafts) {
       let shape = ghost.children.find((child) => child.name === key)
@@ -973,12 +967,24 @@ function Ghosts({
         shape = new Group()
         shape.name = key
         const mesh = trimOnly ? { ...node, showPlinth: false, withFinishedBack: false } : node
-        const group = buildCabinetGeometry(mesh, {
+        const resolve = (id: AnyNodeId) => {
+          if (id !== levelId) return scene[id]
+          // Only a hood needs the storey's walls to find its duct height.
+          if (!node.stack?.some(({ type }) => isHoodCompartmentType(type))) return
+          return { ...(scene[id] as LevelNode), children: queryWalls(scene, id).map((w) => w.id) }
+        }
+        const context = {
           ...ctx,
+          materials: useScene.getState().materials,
           parent: node.parentId ? (resolve(node.parentId) ?? null) : null,
           resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
-        })
-        prepareTranslucentPreview(group, { opacity: 0.55 })
+        }
+        const standing = base?.[node.id] && isCabinetRun(node)
+        const { shading, textures, colorPreset, sceneTheme } = useViewer.getState()
+        const group = standing
+          ? buildCabinetGeometry(mesh, context, shading, textures, colorPreset, sceneTheme)
+          : buildCabinetGeometry(mesh, context)
+        if (!standing) prepareTranslucentPreview(group, { opacity: 0.55 })
         shape.userData.used = 0
         shape.add(group)
         ghost.add(shape)

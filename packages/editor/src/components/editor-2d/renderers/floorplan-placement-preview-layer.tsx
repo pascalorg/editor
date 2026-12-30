@@ -177,14 +177,12 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       : null
 
   return (
-    <g className={className} opacity={opacity} pointerEvents="none">
+    <g className={className} opacity={parts ? undefined : opacity} pointerEvents="none">
       {parts ? (
         parts.map((part) => (
-          <FloorplanGeometryRenderer
-            key={part.partId}
-            geometry={part}
-            pointerEventsOverride="none"
-          />
+          <g key={part.partId} opacity={nodes[part.partId as AnyNodeId] ? 1 : opacity}>
+            <FloorplanGeometryRenderer geometry={part} pointerEventsOverride="none" />
+          </g>
         ))
       ) : (
         <FloorplanGeometryRenderer

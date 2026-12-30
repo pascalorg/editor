@@ -3,7 +3,7 @@ import {
   type AnyNodeId,
   type CabinetModuleNode,
   type CabinetNode,
-  calculateWallMiters,
+  getCachedLevelMiters,
   getWallArcData,
   getWallCurveFrameAt,
   getWallLocalFaceZ,
@@ -308,7 +308,7 @@ function resolveCabinetWallUsableSpan({
   if (isCurvedWall(hit.wall)) return { start: 0, end: hit.wallLength }
 
   const walls = queryWalls(nodes, parentLevelId)
-  const miterData = calculateWallMiters(walls)
+  const miterData = getCachedLevelMiters(parentLevelId, walls)
   const excluded = new Set(excludeIds)
   const frontNormal = [-hit.dirY, hit.dirX] as const
   const normalScale = hit.side === 'front' ? 1 : -1
@@ -390,7 +390,7 @@ export function resolveCabinetWallFaceOffset({
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
   }
 
-  const miterData = calculateWallMiters(walls)
+  const miterData = getCachedLevelMiters(parentLevelId, walls)
   const footprint = getWallPlanFootprint(hit.wall, miterData)
   if (footprint.length < 3) {
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')

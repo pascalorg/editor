@@ -11,6 +11,7 @@ import {
   composeCabinetDuplicatePose,
   floorplanGeometryMetadata,
   isCabinetDuplicableNode,
+  nodeRecordVersion,
   nodeRegistry,
   queryNodes,
   readFloorplanContext,
@@ -81,26 +82,33 @@ function previewPart(node: Part, scene: Scene) {
   const key = JSON.stringify([body, trim])
   const picture = key + JSON.stringify([node.id, pose])
   const solid = layout && JSON.stringify([body, pose])
-  return { node, ctx, key, pose, picture, solid, trimOnly: false }
+  return { node, ctx, key, pose, picture, solid, layout, trimOnly: false }
 }
+
+// A stored worktop depends on its neighbors. Reuse it only within one document snapshot.
+const storedParts = new WeakMap<Scene, Map<Part, ReturnType<typeof previewPart>>>()
 
 export function cabinetPreviewParts(scene: Scene) {
   const base = recordBase(scene)
   const parts: ReturnType<typeof previewPart>[] = []
-  if (base)
-    for (const id of changedNodeKeys(base, scene)) {
-      const node = scene[id as AnyNodeId]
-      if (!isCabinetDuplicableNode(node)) continue
-      const old = base[node.id]
-      const part = previewPart(node, scene)
-      const previous = isCabinetDuplicableNode(old) && previewPart(old, base)
-      if (previous && part.picture === previous.picture) continue
-      if (previous && part.solid && previous.solid === part.solid) {
-        part.trimOnly = true
-        part.key += '/trim'
-      }
-      parts.push(part)
+  if (!base) return parts
+  const stored = storedParts.get(base) ?? new Map<Part, ReturnType<typeof previewPart>>()
+  if (!recordBase(base) && nodeRecordVersion(base) === 0) storedParts.set(base, stored)
+  for (const id of changedNodeKeys(base, scene)) {
+    const node = scene[id as AnyNodeId]
+    if (!isCabinetDuplicableNode(node)) continue
+    const old = base[node.id]
+    const part = previewPart(node, scene)
+    const previous = isCabinetDuplicableNode(old) && (stored.get(old) ?? previewPart(old, base))
+    if (previous) stored.set(previous.node, previous)
+    if (previous && part.picture === previous.picture) continue
+    if (previous && part.solid) part.key += '/standing'
+    if (previous && part.solid && previous.solid === part.solid) {
+      part.trimOnly = true
+      part.key += '/trim'
     }
+    parts.push(part)
+  }
   return parts
 }
 
@@ -126,11 +134,13 @@ export function buildCabinetFloorplan(
       a.pose.position[1] - b.pose.position[1] ||
       Number('runTier' in b.node) - Number('runTier' in a.node),
   )
-  for (const { node, ctx: local, picture } of parts) {
+  for (const { node, ctx: local, picture, layout } of parts) {
     const context = { ...local, ...style }
     const shape =
       previous?.get(picture) ??
-      ('runTier' in node ? runOutline(node, context) : buildCabinetModuleFloorplan(node, context))
+      ('runTier' in node
+        ? runOutline(node, context, !!base[node.id], layout)
+        : buildCabinetModuleFloorplan(node, context))
     if (shape) {
       if (shape.kind === 'group') shape.partId = node.id
       next.set(picture, shape)
@@ -141,7 +151,12 @@ export function buildCabinetFloorplan(
   return { kind: 'group', children }
 }
 
-function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry | null {
+function runOutline(
+  node: CabinetNode,
+  ctx: GeometryContext,
+  standing = false,
+  layout?: ReturnType<typeof getCabinetCountertopLayout> | null,
+) {
   const modules = ctx.children.filter(
     (child): child is CabinetModuleNode => child.type === 'cabinet-module',
   )
@@ -154,7 +169,7 @@ function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry 
 
   const spans =
     modules.length > 0
-      ? getRunSpans(modules, { runTier: node.runTier })
+      ? (layout?.map(({ span }) => span) ?? getRunSpans(modules, { runTier: node.runTier }))
       : [
           {
             minX: -node.width / 2,
@@ -172,14 +187,13 @@ function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry 
   const overhang = node.withCountertop ? node.countertopOverhang : 0
   const barEdge = node.barLedge?.edge
   const backOverhang = node.withCountertop && barEdge !== 'back' ? node.countertopBackOverhang : 0
-  const spanEnds = getRunSpanEnds(node, ctx, spans)
+  const spanEnds = layout?.length ? layout.map((s) => s.ends) : getRunSpanEnds(node, ctx, spans)
   const children: FloorplanGeometry[] = []
   const drafting = readFloorplanContext(ctx).drafting
   const runStroke = drafting ? DRAFT_STROKE : stroke
   const runStrokeWidth = drafting ? 0.014 : showSelectedChrome ? 0.03 : 0.022
 
-  for (const span of spans) {
-    const spanIndex = spans.indexOf(span)
+  for (const [spanIndex, span] of spans.entries()) {
     const ends = spanEnds[spanIndex]!
     const hasSlab = node.withCountertop && span.hasCountertop
     // Countertop slab outline — the heavier line a kitchen plan reads first.
@@ -201,7 +215,7 @@ function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry 
       y: back,
       width: Math.max(0.01, right - left),
       height: Math.max(0.01, front - back),
-      fill: node.runTier === 'wall' ? 'none' : BODY_FILL,
+      fill: standing || node.runTier === 'wall' ? 'none' : BODY_FILL,
       stroke: runStroke,
       strokeWidth: runStrokeWidth,
       strokeDasharray: node.runTier === 'wall' ? ABOVE_CUT_DASH : undefined,

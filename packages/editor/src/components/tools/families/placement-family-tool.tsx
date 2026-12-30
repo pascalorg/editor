@@ -344,12 +344,13 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const pressDrag = !!moving && useEditor.getState().placementDragMode
     // What was taken by a grip or by itself goes from where it stands as far as the pointer goes.
     const taken = useEditor.getState().placementDragPointer
+    const pane = taken?.pane ?? viewOf(taken?.target)
     /** It stands in the scene: a draft, from a preset or as a copy, goes where a new one does. */
     const stands = !!stored && !isUnplaced(stored.id)
     const grabbed =
       stands &&
       (pressDrag || !!taken) &&
-      (!pressDrag || !taken || !!taken.ray || scene === '2d' || viewOf(taken.target) === VIEW_2D)
+      (!pressDrag || !taken || !!taken.ray || scene === '2d' || pane === VIEW_2D)
     const pulled = pressTravel(taken ?? {})
     // Picked up by a click no button is held that a hand could shake: the first pixel carries it.
     // A browser gives a click in whole pixels, and a move in parts of one.
@@ -407,8 +408,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const pressed = grabbed ? taken : null
       let start: Pointer | null = first
       // Picked up in the other view, it is taken by its middle.
-      if (first && pressed && viewOf(pressed.target) === (first.plan ? VIEW_3D : VIEW_2D))
-        start = null
+      if (first && pressed && pane === (first.plan ? VIEW_3D : VIEW_2D)) start = null
       else if (first && pressed?.ray && !first.plan) start = { ...first, ray: pressed.ray }
       else if (first?.plan && pressed?.clientX !== undefined)
         start = { ...first, world: planPoint(pressed as PointerEvent) ?? first.world }

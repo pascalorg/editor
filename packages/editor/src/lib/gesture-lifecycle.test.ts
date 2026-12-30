@@ -29,6 +29,7 @@ import useEditor from '../store/use-editor'
 import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
 import { withSelectionHarness } from '../test-utils/selection-harness'
+import { createEditorApi } from './editor-api'
 import {
   FLOOR_PAINT_REGION_HANDLE,
   pressFloorRegion,
@@ -44,6 +45,7 @@ import {
 } from './gesture-lifecycle'
 import { runUndo } from './history'
 import { usePaintRegionMode } from './paint-region-mode'
+import { onPlacementDragEnd } from './placement-drag-release'
 import { startRoomDivide } from './room-divide-session'
 import {
   getActiveRoomHandleDrag,
@@ -702,4 +704,28 @@ describe('field telemetry', () => {
       }
     },
   )
+})
+
+test('Escape reaches the mover started by a 3D grip before release', () => {
+  const node = nodes()[wallId as AnyNodeId]!
+  startHandleDrag(
+    { kind: 'tap', onTap: (event) => createEditorApi(event).engageMoveDrag(node) },
+    pointerDown(),
+    three(),
+    { current: null },
+  )
+  const ended: string[] = []
+  const leave = onPlacementDragEnd(
+    () => ended.push('placed'),
+    () => ended.push('cancelled'),
+  )
+  try {
+    const key = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    for (const listener of [...(listeners.get('keydown') ?? [])]) listener(key)
+    fire('pointerup', { pointerId: 7, button: 0 })
+    expect(ended).toEqual(['cancelled'])
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
 })

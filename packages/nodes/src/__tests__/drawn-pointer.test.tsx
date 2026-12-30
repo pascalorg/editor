@@ -3,6 +3,7 @@ import {
   type AnyNode,
   applySceneSnapshot,
   beginScenePreview,
+  ColumnNode,
   emitter,
   getSceneDocument,
   nodeRegistry,
@@ -863,3 +864,25 @@ for (const tool of ['wall', 'pipe-segment', 'duct-segment'])
       expect(preview()?.points ?? []).toHaveLength(0)
       expect(useEditor.getState().tool).toBeNull()
     })
+
+test('the plan grip keeps the point picked up in split view', async () => {
+  const node = ColumnNode.parse({ parentId: level.id, position: [2, 0, 2] })
+  storey([node], 'split')
+  useViewer.getState().setSelection({ selectedIds: [node.id] })
+  view = await openView('split')
+  const plan = view.plan!
+  const grip = plan.root().querySelector('[data-floorplan-handle-layer] [style*="cursor: move"]')!
+  expect(grip).toBeTruthy()
+  const saved = globalThis.PointerEvent
+  try {
+    globalThis.PointerEvent = plan.dom.PointerEvent as never
+    await plan.event('pointerdown', [2, 2.6], { buttons: 1 }, grip)
+    await act(async () => paintFrame())
+    await plan.event('pointermove', [3, 2.6], { buttons: 1 })
+    await act(async () => paintFrame())
+    await plan.event('pointerup', [3, 2.6])
+    expect(positionOf(useScene.document.get(node.id))).toEqual([3, 0, 2])
+  } finally {
+    globalThis.PointerEvent = saved
+  }
+})
