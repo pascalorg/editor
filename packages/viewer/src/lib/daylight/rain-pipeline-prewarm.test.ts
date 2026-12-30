@@ -21,12 +21,8 @@ import {
 } from '../../engine/__tests__/retained-arms'
 import { type RetainedWorld, retainedWorld } from '../../engine/__tests__/retained-world'
 import { installDaylightMaterialHooks } from './material-hooks'
-import {
-  type RainPrewarm,
-  type RainPrewarmStats,
-  type RainScenePass,
-  startRainPipelinePrewarm,
-} from './rain-pipeline-prewarm'
+import { type RainScenePass, startRainPipelinePrewarm } from './rain-pipeline-prewarm'
+import type { RainPrewarm, RainPrewarmStats } from './rain-prewarm-types'
 import { RainSurfaces, rekeyMaterials } from './rain-surfaces'
 import { setDaylightRenderer } from './runtime'
 import {

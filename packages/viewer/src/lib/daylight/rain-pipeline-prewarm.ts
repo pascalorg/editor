@@ -1,17 +1,10 @@
-import {
-  type Camera,
-  type Layers,
-  type Material,
-  Matrix4,
-  type Mesh,
-  type Object3D,
-  Scene,
-} from 'three'
+import { type Camera, type Layers, type Material, Matrix4, type Mesh, Scene } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { ABORTED, buildInStages, enterBeauty, supportsTwins, within } from './prewarm-beauty'
 import { createProxy, type DrawSource, drawSignature, isSupported } from './prewarm-proxy'
 import { DerivedDraws, meshDraws, type SceneMesh, sceneLights, sceneMeshes } from './prewarm-scene'
-import { hasMoved, isIndoors, lookAround } from './rain-prewarm-view'
+import type { RainPrewarm, RainPrewarmStats } from './rain-prewarm-types'
+import { hasMoved, isIndoors, isShown, lookAround, splitAfter } from './rain-prewarm-view'
 import { type BeautyScenePass, hasVisibleRoomShadowSpots } from './room-shadow-lighting'
 import { enterRainProgram, type RainProgram, rainFinish, withRainProgram } from './weather-rain'
 
@@ -54,52 +47,11 @@ const UNDRAWN_BUDGET_MS = 2500
 const MAX_UNDRAWN = 16
 export const UNDRAWN_REACH_M = 30
 
-export type RainPrewarmStats = {
-  program: RainProgram
-  /** Pipelines created ahead of time. */
-  compiled: number
-  /** Those of them for a mesh that is not on screen. */
-  undrawn: number
-  /** The proxy does not get the program key of its draw: nothing would find what it compiles. */
-  mismatched: number
-  /** Skinned and morphed draws. */
-  unsupported: number
-  failed: number
-  /** Draws that were neither on screen nor close enough to it to be worth a wait. */
-  skipped: number
-  /** From the start to the moment the materials may change, or null before. */
-  readyMs: number | null
-}
-
-export type RainPrewarm = {
-  readonly stats: RainPrewarmStats
-  /**
-   * Resolves once the first materials can change program without a compile, or have waited long
-   * enough. Out of the rain it is all of them. Never rejects: what is not compiled ahead is
-   * compiled by its draw, as it would have been anyway.
-   */
-  ready: Promise<void>
-  /**
-   * The materials that can change now, each of them once: the first ones, then all others. To be
-   * called in every frame, which also keeps up with a camera that moves on. A tower has a thousand:
-   * changed at once, they stop the picture for over a minute, and one by one, each of them has the
-   * bundles, the culling and the shadows of the scene start over.
-   */
-  take(): Material[]
-  /** Resolves when nothing is left to compile in the view it started with. */
-  done: Promise<void>
-  /** Stops, and lets go of the pipelines that no live draw uses. */
-  release(): void
-}
-
 export type RainScenePass = BeautyScenePass & {
   getLayers(): Layers | null
   /** The fog is added behind the pass, which takes it off the scene while it draws. */
   compositeFog?: boolean
 }
-
-const isShown = (object: Object3D | null): boolean =>
-  !object || (object.visible && isShown(object.parent))
 
 /**
  * Compiles what the beauty pass will want in `program`. Null where the renderer has no such
@@ -236,12 +188,15 @@ export function startRainPipelinePrewarm({
    * nearest on, and then what fills most of the view, in steps of eight times as much. Three keeps
    * a draw for as long as its mesh lives, and most were last on screen some time ago.
    */
-  const drawnCandidates = ({ draws, layers }: Work): Candidate[] => {
+  const drawnCandidates = (
+    { draws, layers }: Work,
+    wanted: (material: Material) => boolean = rains,
+  ): Candidate[] => {
     const look = lookAround(camera)
     const groups = new Map<Material, { rank: number; candidates: Candidate[] } | null>()
     for (const draw of draws) {
       const { object, geometry, material, clippingContext } = draw
-      const group = groups.get(material) ?? (rains(material) ? { rank: 9, candidates: [] } : null)
+      const group = groups.get(material) ?? (wanted(material) ? { rank: 9, candidates: [] } : null)
       groups.set(material, group)
       if (!group || !object.layers.test(layers)) continue
       const { inView, away, radius } = look(object, geometry)
@@ -516,11 +471,10 @@ export function startRainPipelinePrewarm({
   /** Where the view was when it was last listed. */
   const listedAt = new Matrix4()
   let left = MAX_MATERIALS
-  /** Splits what comes first off a list, after so many materials. */
-  const splitAfter = <T extends Candidate>(candidates: T[], materials: number) => {
-    const seen = new Set<Material>()
-    const end = candidates.findIndex(({ material }) => seen.add(material).size > materials)
-    return end < 0 ? [candidates, []] : [candidates.slice(0, end), candidates.slice(end)]
+  /** The materials there were when a view was listed. Most of them stay dry. */
+  const listed = new WeakSet<Material>()
+  const list = ({ draws }: Work) => {
+    for (const { material } of draws) listed.add(material)
   }
   const compileDrawn = async () => {
     for (let scan = 0; scan < MAX_SCANS && !stopped(); scan++) {
@@ -528,19 +482,20 @@ export function startRainPipelinePrewarm({
       if (!work) return
       if (hasMoved(camera, listedAt)) [scan, left, firstDone] = [0, MAX_MATERIALS, false]
       listedAt.copy(camera.matrixWorld)
+      if (!scan) list(work)
       // Out of the rain nothing is seen to change, and none may be left behind.
       const drawn = drawnCandidates(work)
       const [chosen, later] = program ? splitAfter(drawn, left) : [drawn, []]
-      const candidates = fresh(chosen!, work)
-      stats.skipped += later!.length
+      const candidates = fresh(chosen, work)
+      stats.skipped += later.length
       if (!candidates.length) return
       const panes = new Set(candidates.flatMap((c) => (c.material.transparent ? c.material : [])))
       const [first, others] = splitAfter(candidates, panes.size + FIRST_MATERIALS)
       left -= new Set(candidates.map(({ material }) => material)).size
-      await compileAll(first!, work)
+      await compileAll(first, work)
       firstDone = true
       if (program) hand()
-      await compileAll(others!, work)
+      await compileAll(others, work)
     }
   }
   const run = async () => {
@@ -557,11 +512,20 @@ export function startRainPipelinePrewarm({
     // The camera may have gone somewhere else meanwhile.
     await compileDrawn()
   }
+  /** A door that is built again has a new pane. What stayed dry in the same view still does. */
+  const compileNew = async () => {
+    const work = openWork()
+    if (!work) return
+    const drawn = drawnCandidates(work, (material) => !listed.has(material) && rains(material))
+    list(work)
+    await compileAll(fresh(splitAfter(drawn, MAX_MATERIALS)[0], work), work)
+  }
+  let sought = false
   let busy = true
-  const start = () => {
+  const start = (task = run) => {
     busy = true
     const limit = program ? setInterval(hand, limitMs) : undefined
-    return run()
+    return task()
       .catch((error) => {
         stats.failed++
         console.warn('[viewer/rain-prewarm] Stopped after an error.', error)
@@ -581,12 +545,19 @@ export function startRainPipelinePrewarm({
     ready,
     done,
     take() {
-      if (program && !busy && hasMoved(camera, listedAt) && !stopped()) void start()
+      if (program && !busy && !stopped()) {
+        if (hasMoved(camera, listedAt)) void start()
+        else if (sought) void start(compileNew)
+        sought = false
+      }
       if (busy && !due) return []
       due = false
       const taken = compiled
       compiled = []
       return taken
+    },
+    look() {
+      sought = true
     },
     release() {
       released = true
