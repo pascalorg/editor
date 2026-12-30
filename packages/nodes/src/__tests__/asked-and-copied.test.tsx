@@ -366,6 +366,7 @@ const SHAPES = /\b(curveOffset|roomBoundary)\b/
 /** Files that write to the scene and know both walls and what shapes them, and do not ask. */
 const NOT_ASKED: Record<string, string> = {
   'editor/src/components/editor/floorplan-panel.tsx': 'writes units, guides and the site',
+  'nodes/src/cabinet/run-plan.ts': 'plans cabinets on a copy of the scene',
   'nodes/src/wall/curtain-fields.ts': 'writes the grid of a glass wall',
 }
 
