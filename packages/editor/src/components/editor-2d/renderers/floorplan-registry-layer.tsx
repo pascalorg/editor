@@ -2401,8 +2401,12 @@ export function buildFloorplanEntryGeometry({
     siblingEpoch: dependsOnSiblingInputs ? siblingEpoch : 0,
     // Sibling-dependent kinds (wall miters, opening cuts) read other nodes'
     // committed state via `ctx`, so committed sibling edits still invalidate.
+    // A Site-scoped kind that declares its dependencies is held to them; one that declares
+    // nothing still follows every committed change.
     committedNodes:
-      dependsOnSiblingInputs || ctxOverrides?.trackAllNodes || def.computeFloorplanLevelData
+      dependsOnSiblingInputs ||
+      (ctxOverrides?.trackAllNodes && !def.floorplanDependencies) ||
+      def.computeFloorplanLevelData
         ? nodes
         : null,
     dependencyNodes,
@@ -3681,9 +3685,34 @@ function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
     'interactiveElevators',
   ]
   for (const key of keys) {
-    if (!depsValueEqual(a[key], b[key])) return false
+    if (
+      key === 'ctxOverrides'
+        ? !sameContextOverrides(a.ctxOverrides, b.ctxOverrides)
+        : !depsValueEqual(a[key], b[key])
+    )
+      return false
   }
   return true
+}
+
+// A node is mounted once per pass (base, overlay, handles) and each mount makes its own context
+// object, so the passes share a cached entry only if the contexts are compared by what they hold.
+function sameContextOverrides(
+  a: FloorplanContextOverrides | undefined,
+  b: FloorplanContextOverrides | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const from = a.outputTransform
+  const to = b.outputTransform
+  return (
+    a.parent === b.parent &&
+    a.trackAllNodes === b.trackAllNodes &&
+    depsValueEqual(a.children, b.children) &&
+    depsValueEqual(a.siblings, b.siblings) &&
+    (from === to ||
+      (!!from && !!to && from.rotate === to.rotate && depsValueEqual(from.translate, to.translate)))
+  )
 }
 
 function depsValueEqual(a: unknown, b: unknown): boolean {

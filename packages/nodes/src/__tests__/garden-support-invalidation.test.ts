@@ -8,6 +8,7 @@ import {
   LevelNode,
   PLANTING_SCENE_DEPENDENCY_TYPES,
   PlantingNode,
+  RockNode,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
@@ -16,7 +17,10 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { builtinPlugin } from '@pascal-app/nodes'
-import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
+import {
+  siteFloorplanDependencies,
+  siteKindsOnChangedGround,
+} from '../shared/site-ground-invalidation'
 
 const hedgesOnChangedGround = (
   nodes: Record<AnyNodeId, AnyNode>,
@@ -210,4 +214,30 @@ test('moving a ground-sampling anchor dirties that tree without rebuilding its n
       initial.parts,
     ).dirty,
   ).toEqual([])
+})
+
+test('a rock, which cuts the slabs it stands on, dirties the garden and is a declared plan dependency', () => {
+  const rock = RockNode.parse({
+    id: 'rock_support_cut',
+    parentId: site.id,
+    polygon: [
+      [2, 2],
+      [3, 2],
+      [3, 3],
+    ],
+    height: 0.4,
+  })
+  const withRock = {
+    ...nodes,
+    [site.id]: { ...site, children: [...site.children, rock.id] },
+    [rock.id]: rock,
+  } as Record<AnyNodeId, AnyNode>
+  const initial = plantingsOnChangedScene(withRock, new Map())
+  const grown = { ...withRock, [rock.id]: { ...rock, height: 1.2 } } as typeof withRock
+  expect(plantingsOnChangedScene(grown, initial.parts).dirty).toContain(planting.id)
+  for (const node of [planting, hedge, tree])
+    expect(siteFloorplanDependencies(node, withRock, SITE_GROUND_DEPENDENCY_TYPES)).toContain(
+      rock.id,
+    )
+  expect(SITE_GROUND_DEPENDENCY_TYPES).toContain('element')
 })

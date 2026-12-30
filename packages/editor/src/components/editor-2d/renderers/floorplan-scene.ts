@@ -313,7 +313,9 @@ export function useFloorplanEntryNodes(
           if (parent && 'children' in parent)
             for (const sibling of parent.children as AnyNodeId[]) dependencies.push(nodes[sibling])
         }
-        if (context?.trackAllNodes) dependencies.push(...Object.values(nodes))
+        // Declared dependencies, collected above, replace "every node".
+        if (context?.trackAllNodes && !definition?.floorplanDependencies)
+          dependencies.push(...Object.values(nodes))
         return dependencies
       },
       [id, visibilityRootId, context],
