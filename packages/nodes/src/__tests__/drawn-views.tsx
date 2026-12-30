@@ -297,7 +297,7 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
     scene: () => state.scene,
     camera,
     /** R3F bubbles the first intersection through its parents, then reports the site behind it. */
-    pointAt(node: AnyNode, point: Vector3): At {
+    pointAt(node: AnyNode, point: Vector3, top = node === site): At {
       const object = new Group()
       if ('start' in node && Array.isArray(node.start))
         object.position.set(node.start[0], 0, node.start[1])
@@ -311,7 +311,7 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
           .sub(camera.position)
           .normalize()
         const ray = new Ray(camera.position, direction)
-        const axis = node === site ? 'y' : 'z'
+        const axis = top ? 'y' : 'z'
         const hit = ray.at((point[axis] - camera.position[axis]) / direction[axis], new Vector3())
         let stopped = false
         for (const target of targets) {
@@ -322,7 +322,7 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
             object,
             ray,
             button: 0,
-            face: { normal: node === site ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1) },
+            face: { normal: top ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1) },
             stopPropagation() {
               stopped = true
             },

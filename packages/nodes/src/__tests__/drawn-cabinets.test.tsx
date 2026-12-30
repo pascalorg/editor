@@ -4,9 +4,11 @@ import {
   CabinetNode,
   ItemNode,
   LevelNode,
+  nodeRegistry,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import { sceneLayout, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
@@ -892,3 +894,209 @@ test('plan labels select width or depth, Tab also reaches height', async () => {
   await v.key('Escape')
   expect(saved()).toEqual(v.before)
 })
+
+const islandChip = () => nodeRegistry.get('cabinet')!.toolHints!.find((h) => h.key === 'I')!.chip!
+
+for (const layout of layouts)
+  describe(layout, () => {
+    for (const via of ['key', 'chip'])
+      for (const mode of ['free', 'snapped', 'typing'])
+        test(`I via ${via} while ${mode}`, async () => {
+          const v = await open(layout, mode === 'free' ? [] : [back], false)
+          const at: [number, number] =
+            mode === 'free'
+              ? free
+              : layout === '2d'
+                ? [1.75, 0.4]
+                : v.canvas!.pointAt(back, new Vector3(1.75, 1, 0.1))
+          await v.move(at)
+          if (mode !== 'free') expect(ghost()?.position).toEqual([1.75, 0, 0.4])
+          if (mode === 'typing') {
+            await v.keys('2', '4')
+            expect(typing().isActive).toBe(true)
+          }
+          const chip = islandChip()
+          if (via === 'key') await v.key('i')
+          else await act(async () => chip.cycle())
+          if (mode === 'typing' && via === 'key') {
+            expect(chip.value()).toBe('cabinet')
+            expect(typing().fields).toEqual(['24i', ''])
+            await v.keys('n', 'Enter')
+            expectSave('typedInches')
+            expect(clean(runs()[0]?.position)).toEqual([0.8596, 0, 0.4])
+          } else {
+            expect(chip.value()).toBe('island')
+            expect(typing().isActive).toBe(false)
+            expect(dims()).toEqual([])
+            // On a face the chip uses the live pose. Plan keeps the original pointer.
+            const typedFace = mode === 'typing' && layout !== '2d'
+            const position = mode === 'free' ? [1.77, 0, 2.1] : [typedFace ? 2.27 : 1.77, 0, 0.6]
+            expect(clean(ghost()?.position)).toEqual(position)
+            await v.press(at)
+            expectSave(mode === 'free' ? 'freeIsland' : typedFace ? 'typedIsland' : 'wallIsland')
+            expect(clean(runs()[0]?.position)).toEqual(position)
+          }
+          selected()
+        })
+
+    test('R and T accumulate against the wall and turn the next free cabinet', async () => {
+      const v = await open(layout, [back], false)
+      await v.move(start)
+      for (const key of ['r', 'r', 'r', 't']) {
+        await v.key(key)
+        expect(ghost()!.rotation).toBeCloseTo(0)
+      }
+      await v.move(free)
+      expect(ghost()!.rotation).toBeCloseTo(Math.PI / 2)
+      await v.press(free)
+      expectSave('turned')
+    })
+
+    for (const [input, width, recording] of [
+      [`2' 6"`, 0.762, 'thirtyInches'],
+      ['24in', 0.6096, 'twoFeet'],
+      ['2ft', 0.6096, 'twoFeet'],
+    ] as const)
+      test(`width accepts ${input} as text including spaces and unit letters`, async () => {
+        const v = await open(layout, [], false)
+        await v.move(free)
+        await v.keys('Tab', ...input)
+        expect(preview()).toMatchObject({
+          activeDimensionId: 'cabinet-width',
+          dimensionInput: input,
+        })
+        expect(islandChip().value()).toBe('cabinet')
+        await v.key('Enter')
+        expect(ghost()!.width).toBeCloseTo(width)
+        await v.press(free)
+        expectSave(recording)
+        expect(parts()[0]!.width).toBeCloseTo(width)
+      })
+
+    for (const loss of ['blur', 'leave'])
+      test(`a partial dimension and a stretch survive ${loss}`, async () => {
+        const v = await open(layout, [back])
+        const lose = (at: [number, number]) =>
+          loss === 'blur' ? blur(v) : v.event(layout === '2d' ? 'pointerout' : 'pointerleave', at)
+        await v.move(start)
+        await v.keys('Tab', 'Tab', '5')
+        await lose(start)
+        expect(preview()).toMatchObject({ activeDimensionId: 'cabinet-width', dimensionInput: '5' })
+        await v.keys('0', 'c', 'm', 'Enter')
+        expect(ghost()?.width).toBe(0.5)
+        await v.press(start)
+        await v.move(end)
+        const shown = ghost()
+        expect(shown!.width).toBeCloseTo(2.5)
+        await lose(end)
+        expect(ghost()).toEqual(shown)
+        expect(saved()).toEqual(v.before)
+        await v.press(end)
+        expectSave('line')
+      })
+
+    test('the last modules reach a higher support than the first', async () => {
+      const high = slab(0.6)
+      high.polygon = [
+        [3, 0],
+        [6, 0],
+        [6, 6],
+        [3, 6],
+      ]
+      const v = await open(layout, [slab(0.2), high])
+      await v.click(free)
+      await v.click([4, 2])
+      expect(runs()[0]?.supportSlabId).toBe(high.id)
+      expectSave(layout === '2d' ? 'supportPlan' : 'supportCanvas')
+    })
+
+    for (const island of [true, false])
+      test(`fault: six upper parts appear only on saving an ${island ? 'island' : 'along-wall'} corner`, async () => {
+        const v = await open(layout, island ? [] : [back])
+        if (island) await v.key('i')
+        await line(v)
+        expectSave(island ? 'islandLine' : 'line')
+        await v.move(turn)
+        expect(preview().valid).toBe(true)
+        expect(ghost()!.width).toBeCloseTo(island ? 2.38 : 2.6)
+        expect(preview().contextNodes.map((n) => n.id)).toEqual(ghost()!.children)
+        expect(preview().contextNodes.every((n) => 'depth' in n && n.depth === 0.6)).toBe(true)
+        await v.press(turn)
+        expectSave(island ? 'islandCorner' : 'L')
+        const uppers = runs().filter((r) => r.runTier === 'wall')
+        expect(uppers.map((r) => r.name)).toEqual(['Corner Wall Bridge', 'Corner Wall Run'])
+        expect(uppers.flatMap((r) => r.children)).toHaveLength(2)
+        expect(parts().filter((m) => m.name === 'Wall Cabinet')).toHaveLength(2)
+      })
+
+    test('fault: a corner shown 0.8 m deep saves a 0.6 m return', async () => {
+      const v = await open(layout, [back])
+      await v.move(start)
+      await v.keys('Tab', 'Tab', 'Tab', ...'.8', 'Enter')
+      await line(v)
+      expectSave('deepLine')
+      await v.move(turn)
+      expect(preview().valid).toBe(true)
+      expect(ghost()?.depth).toBe(0.8)
+      await v.press(turn)
+      expectSave('deepCorner')
+      expect(
+        runs()
+          .slice(0, 2)
+          .map((r) => r.depth),
+      ).toEqual([0.8, 0.6])
+    })
+    for (const [preset, width, recording] of [
+      ['wall-cabinet', 2.5, 'upperRun'],
+      ['tall-pantry', 2.6, 'pantryRun'],
+    ] as const)
+      test(`fault: a valid ${preset} corner saves nothing`, async () => {
+        const v = await open(layout, [back], true, preset)
+        await line(v)
+        expectSave(recording)
+        const before = saved()
+        await v.move(turn)
+        expect(preview()).toMatchObject({ valid: true, reason: null })
+        expect(ghost()!.width).toBeCloseTo(width)
+        await v.press(turn)
+        expect(saved()).toEqual(before)
+        expect(steps()).toBe(1)
+      })
+  })
+
+for (const layout of ['3d', 'split'] as const)
+  for (const hit of ['other storey', 'wall top', 'item with snap off', 'item with Alt'] as const)
+    test(`${layout} hit on ${hit} places on the active floor`, async () => {
+      const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+      const other = WallNode.parse({
+        parentId: upper.id,
+        start: back.start,
+        end: back.end,
+        thickness: 0.2,
+        height: 3,
+      })
+      const item = ItemNode.parse({
+        parentId: level.id,
+        position: [1.75, 1.2, -5.05],
+        asset: boxAsset,
+      })
+      const target = hit === 'other storey' ? other : hit === 'wall top' ? back : item
+      const v = await open(layout, target === other ? [upper, other] : [target], false)
+      const altKey = hit === 'item with Alt'
+      if (!altKey) await v.tap('Shift')
+      const point = new Vector3(
+        1.75,
+        target === other ? 4 : target === back ? 3 : 1.3,
+        target === item ? -5 : 0.1,
+      )
+      const at = v.canvas!.pointAt(target, point, target === back)
+      // The top keeps the wall hit's X/Z. Other hits follow the ray to the floor.
+      const position = target === back ? [point.x, 0, point.z] : [at[0], 0, at[1]]
+      await v.move(at, { altKey })
+      expect(clean(ghost()?.position)).toEqual(clean(position))
+      await v.press(at, { altKey })
+      expectSave(target === other ? 'otherStorey' : target === back ? 'wallTop' : 'itemHit')
+      expect(runs()[0]?.parentId).toBe(level.id)
+      expect(clean(runs()[0]?.position)).toEqual(clean(position))
+      selected()
+    })
