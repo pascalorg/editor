@@ -1,7 +1,12 @@
+import { runAsRemoteSceneChange } from './history-control'
 import { currentSceneEnvironment, type SceneEnvironment } from './scene-environment'
 
 type Hydration = { pending: number; publish: () => void }
-type HydrationState = { pending: Hydration | null; normalizing: Hydration | null }
+type HydrationState = {
+  pending: Hydration | null
+  normalizing: Hydration | null
+  tasks?: (() => void)[]
+}
 
 const HYDRATION = Symbol('scene-hydration')
 
@@ -43,6 +48,24 @@ export function runSceneHydration(normalize: () => void, publish: () => void) {
   }
 }
 
+// A local import must publish the settled document before another edit can start.
+// Run its normalizers after the load leaves the document's read-only notification phase.
+export function settleImportedScene(load: () => void) {
+  const state = stateOf()
+  const previous = state.tasks
+  const tasks: (() => void)[] = []
+  state.tasks = tasks
+  try {
+    load()
+    // As on a host load, derived writes belong to the snapshot, not separate local edits.
+    runAsRemoteSceneChange(() => {
+      for (const task of tasks) task()
+    })
+  } finally {
+    state.tasks = previous
+  }
+}
+
 // Only normalization queued by this hydration may extend its boundary. A
 // subsequent edit cancels publication even if these microtasks are still queued.
 export function queueSceneNormalization(normalize: () => void) {
@@ -50,7 +73,7 @@ export function queueSceneNormalization(normalize: () => void) {
   const state = stateOf(environment)
   const hydration = state.pending
   if (hydration) hydration.pending++
-  queueMicrotask(() => {
+  const run = () => {
     // A disposed scene's queued work reaches nothing.
     if (environment.disposed) return
     environment.run(() => {
@@ -66,5 +89,7 @@ export function queueSceneNormalization(normalize: () => void) {
         if (hydration) finishNormalization(state, hydration)
       }
     })
-  })
+  }
+  if (hydration && state.tasks) state.tasks.push(run)
+  else queueMicrotask(run)
 }
