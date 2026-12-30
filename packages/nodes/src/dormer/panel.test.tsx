@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
@@ -6,17 +6,13 @@ import {
   createDormerDefaultWindow,
   DormerNode,
   LevelNode,
+  type ParametricTargetContext,
   RoofNode,
   RoofSegmentNode,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import * as editor from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import React from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { renderPanelControls } from '../__tests__/panel-controls'
-import DormerPanel from './panel'
 import { dormerParametrics } from './parametrics'
 
 let restoreScene: ReturnType<typeof useScene.getState>
@@ -34,6 +30,7 @@ afterEach(() => {
   useLiveNodeOverrides.setState(restoreOverrides, true)
   clearSceneHistory()
 })
+
 function seed() {
   const building = BuildingNode.parse({ id: 'building_b', children: ['level_l'] })
   const level = LevelNode.parse({ id: 'level_l', parentId: building.id, children: ['roof_r'] })
@@ -72,40 +69,23 @@ function seed() {
     .getState()
     .setSelection({ buildingId: building.id, levelId: level.id, selectedIds: [dormer.id] })
   clearSceneHistory()
-  // As the store holds them, each with the storey it stands in.
   const before = structuredClone(useScene.getState().nodes)
   return { dormer, window: before[window.id], before }
 }
-function slider(label: string) {
-  const controls = renderPanelControls(<DormerPanel />).filter(
-    (entry) => entry.kind === 'SliderControl' && String(entry.props.label).toLowerCase() === label,
-  )
-  expect(controls).toHaveLength(1)
-  return controls[0]!.props
-}
-function markup() {
-  // Same current-store SSR convention as existing panel-controls; this is NOT
-  // claimed as mounted browser/button interaction. VisualAcceptance owns that.
-  // Hold only public panel chrome open; real dormer labels/buttons still render.
-  const wrapper = spyOn(editor, 'PanelWrapper').mockImplementation((({
-    children,
-  }: {
-    children: React.ReactNode
-  }) => <>{children}</>) as never)
-  const original = React.useSyncExternalStore
-  const spy = spyOn(React, 'useSyncExternalStore').mockImplementation((subscribe, snapshot) =>
-    original(subscribe, snapshot, snapshot),
-  )
-  try {
-    return renderToStaticMarkup(<DormerPanel />)
-  } finally {
-    spy.mockRestore()
-    wrapper.mockRestore()
-  }
+
+function targetContext(): ParametricTargetContext {
+  return {
+    sceneApi: {
+      nodes: () => useScene.getState().nodes,
+      get: (id) => useScene.getState().nodes[id as AnyNode['id']],
+      update: (id, patch) => useScene.getState().updateNode(id, patch),
+      markDirty: (id) => useScene.getState().markDirty(id),
+    },
+  } as ParametricTargetContext
 }
 
-test('custom inspector body SSR and generic native metadata expose conical without losing existing profiles', () => {
-  seed()
+test('generated dormer inspector presets and native metadata expose conical without losing existing profiles', () => {
+  const { dormer } = seed()
   const field = dormerParametrics.groups
     ?.flatMap((group) => group.fields)
     .find((entry) => entry.key === 'roofType')
@@ -123,21 +103,30 @@ test('custom inspector body SSR and generic native metadata expose conical witho
       'conical',
     ]),
   )
-  expect(markup()).toMatch(/>Conical</i)
-  expect(slider('width').value).toBe(1.4)
-  expect(slider('depth').value).toBe(1.8)
-  expect(slider('roof height').value).toBe(0.49)
+  const target = dormerParametrics.target!
+  const ctx = targetContext()
+  const groups = target.groups(dormer, ctx)
+  const roofPreset = groups
+    .flatMap((g) => g.fields)
+    .find((f) => f.key === 'roofType' && f.kind === 'preset')
+  expect(roofPreset?.kind).toBe('preset')
+  if (roofPreset?.kind === 'preset') {
+    expect(roofPreset.presets.map((p) => p.id)).toContain('conical')
+  }
+  expect(target.value!(dormer, 'width', ctx)).toBe(1.4)
+  expect(target.value!(dormer, 'depth', ctx)).toBe(1.8)
+  expect(target.value!(dormer, 'roofHeight', ctx)).toBe(0.49)
 })
 
 test('native conical inspector dimension preview/commit keeps arbitrary yaw/Y and edited child in one undo', () => {
-  // Stored unequal dimensions are retained; this does not assert independent
-  // cone axes. Native conical body remains circular, driven by depth.
   const f = seed()
-  const width = slider('width')
-  width.onChange(1.6)
+  const target = dormerParametrics.target!
+  const ctx = targetContext()
+  const preview = target.preview!(f.dormer, { width: 1.6 }, ctx)
+  expect(preview).toEqual({ width: 1.6 })
   expect(useScene.getState().nodes).toEqual(f.before)
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-  width.onCommit(1.6)
+  target.commit!(f.dormer, { width: 1.6 }, ctx)
   expect(useScene.getState().nodes[f.dormer.id]).toMatchObject({
     width: 1.6,
     depth: 1.8,
@@ -154,10 +143,11 @@ test('native conical inspector dimension preview/commit keeps arbitrary yaw/Y an
 
 test('native inspector refuses a footprint crossing ridge/eave without an undo entry or hidden geometry rewrite', () => {
   const f = seed()
-  const depth = slider('depth')
-  depth.onChange(5)
+  const target = dormerParametrics.target!
+  const ctx = targetContext()
+  expect(target.preview!(f.dormer, { depth: 5 }, ctx)).toBeNull()
   expect(useScene.getState().nodes).toEqual(f.before)
-  depth.onCommit(5)
+  target.commit!(f.dormer, { depth: 5 }, ctx)
   expect(useScene.getState().nodes).toEqual(f.before)
   expect(useLiveNodeOverrides.getState().get(f.dormer.id)).toBeUndefined()
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)

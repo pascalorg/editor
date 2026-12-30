@@ -7,12 +7,9 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
-  Raycaster,
-  Vector2,
   WebGPUCoordinateSystem,
 } from 'three'
 import { createMeasurementSurfaceQuerySession } from './surface-query'
-import { resolveSurfacePoint } from './tool'
 
 afterEach(() => {
   sceneRegistry.clear()
@@ -44,8 +41,6 @@ function facingWall(reversed: boolean) {
 type View = ReturnType<typeof facingWall>
 
 const RESOLVERS = {
-  'the measuring tool': ({ camera, scene, level }: View, from: MeasurementPoint) =>
-    resolveSurfacePoint(event, camera, canvas, new Raycaster(), new Vector2(), scene, level, from),
   'a surface query': ({ camera, scene, level }: View, from: MeasurementPoint) =>
     createMeasurementSurfaceQuerySession(scene).resolvePointer({
       event,

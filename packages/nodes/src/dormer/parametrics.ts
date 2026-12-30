@@ -11,6 +11,7 @@ import {
   type RoofSegmentNode,
   relativeSurfaceFrame,
   resolveNodeSurfacePose,
+  validateDormerPlacement,
   worldPoses,
 } from '@pascal-app/core'
 import { surfaceBindingAt } from '../shared/roof-vent-parametrics'
@@ -222,26 +223,46 @@ function dormerPatch(
   land: boolean,
 ): Partial<DormerNode> | null {
   const [key, value] = Object.entries(patch)[0] ?? []
-  if (key !== 'x' && key !== 'z' && key !== 'turn') return patch as Partial<DormerNode>
-  const { host, over } = planes(context)
-  const own = host(dormer)
-  if (!own) return null
-  if (key === 'turn') return { rotation: within(Number(value) - own.turn) }
-  const [x, z] = own.out(dormer.position)
-  const at = key === 'x' ? ([Number(value), z] as const) : ([x, Number(value)] as const)
-  const next = land ? over(...at) : null
-  if (next && next.plane.id !== own.plane.id) {
-    // The height was over the plane it leaves: the new one sets its own.
-    const [localX, localZ] = next.into(...at)
-    return {
-      roofSegmentId: next.plane.id,
-      parentId: next.plane.id,
-      ...placedOn(dormer, next.plane, [localX, 0, localZ], context),
-      rotation: within(dormer.rotation + own.turn - next.turn),
+  let fields: Partial<DormerNode> | null
+  if (key !== 'x' && key !== 'z' && key !== 'turn') {
+    fields = patch as Partial<DormerNode>
+  } else {
+    const { host, over } = planes(context)
+    const own = host(dormer)
+    if (!own) return null
+    if (key === 'turn') {
+      fields = { rotation: within(Number(value) - own.turn) }
+    } else {
+      const [x, z] = own.out(dormer.position)
+      const at = key === 'x' ? ([Number(value), z] as const) : ([x, Number(value)] as const)
+      const next = land ? over(...at) : null
+      if (next && next.plane.id !== own.plane.id) {
+        // The height was over the plane it leaves: the new one sets its own.
+        const [localX, localZ] = next.into(...at)
+        fields = {
+          roofSegmentId: next.plane.id,
+          parentId: next.plane.id,
+          ...placedOn(dormer, next.plane, [localX, 0, localZ], context),
+          rotation: within(dormer.rotation + own.turn - next.turn),
+        }
+      } else {
+        const [localX, localZ] = own.into(...at)
+        fields = placedOn(dormer, own.plane, [localX, dormer.position[1], localZ], context)
+      }
     }
   }
-  const [localX, localZ] = own.into(...at)
-  return placedOn(dormer, own.plane, [localX, dormer.position[1], localZ], context)
+  const nodes = context.sceneApi.nodes()
+  const candidate = { ...dormer, ...fields } as DormerNode
+  const host = candidate.roofSegmentId ? nodes[candidate.roofSegmentId as AnyNodeId] : undefined
+  if (
+    (key === 'width' || key === 'depth' || key === 'height') &&
+    host?.type === 'roof-segment' &&
+    validateDormerPlacement(nodes, host, dormer).ok &&
+    !validateDormerPlacement(nodes, host, candidate).ok
+  ) {
+    return null
+  }
+  return fields
 }
 
 const dormerTarget: ParametricTarget<DormerNode> = {

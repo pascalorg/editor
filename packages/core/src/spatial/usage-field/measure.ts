@@ -397,25 +397,6 @@ export function* measureUsageSteps(
   for (const group of allGroups) {
     const floor = floors.find((f) => f.id === group.levelId)
     if (!floor) continue
-    const cachedFeet = stairFeet(nodes, group)
-    const indoorZones: { zone: (typeof floor.zones)[number]; probe: [number, number] }[] = []
-    for (const zone of floor.zones) {
-      if (zone.outdoor) continue
-      const probe = polygonInteriorPoint({ polygon: zone.polygon, holes: zone.holes }, true)
-      if (group.regions.some((region) => inRegion(probe[0], probe[1], region))) {
-        indoorZones.push({ zone, probe })
-      }
-    }
-    if (!indoorZones.length && !cachedFeet.length) {
-      groups.push({
-        levelId: group.levelId,
-        y: group.y,
-        source: { kind: 'none', doorId: null },
-        rooms: [],
-      })
-      yield
-      continue
-    }
     const domainArea = (group.domain[2] - group.domain[0]) * (group.domain[3] - group.domain[1])
     const groupCell =
       options.cell ??
@@ -442,6 +423,25 @@ export function* measureUsageSteps(
           ],
         },
       })
+      continue
+    }
+    const cachedFeet = stairFeet(nodes, group)
+    const indoorZones: { zone: (typeof floor.zones)[number]; probe: [number, number] }[] = []
+    for (const zone of floor.zones) {
+      if (zone.outdoor) continue
+      const probe = polygonInteriorPoint({ polygon: zone.polygon, holes: zone.holes }, true)
+      if (group.regions.some((region) => inRegion(probe[0], probe[1], region))) {
+        indoorZones.push({ zone, probe })
+      }
+    }
+    if (!indoorZones.length && !cachedFeet.length) {
+      groups.push({
+        levelId: group.levelId,
+        y: group.y,
+        source: { kind: 'none', doorId: null },
+        rooms: [],
+      })
+      yield
       continue
     }
     cellsLeft.set(building, left - size.W * size.H)
