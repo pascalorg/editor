@@ -15,6 +15,7 @@ import { resetViewMotion, updateViewMotion } from '../../engine/view-motion'
 import { subscribeViewerFrameRequests } from '../frame-demand'
 import { markCachedShadows, requestShadowUpdate } from '../shadow-cache'
 import { markDerivedGeometryRevision } from '../shadow-urgency'
+import { DayNightClock, SUN_STEP_S } from './day-night-clock'
 import { attachUltraCsm, ULTRA_CSM_MAX_FAR, ULTRA_CSM_SPLITS_M } from './ultra-csm'
 
 beforeEach(resetViewMotion)
@@ -276,4 +277,28 @@ test('a dark key draws nothing, and misses nothing once it shines', () => {
   }
   t.sun.intensity = 3
   expect(t.draw()).toEqual([0, 1, 2])
+})
+
+test('the running day draws the cascades for each sun it publishes, and none in between', () => {
+  const { inputs, draw, rest } = view(walk)
+  const clock = new DayNightClock()
+  let shown = 600
+  let published = 0
+  const frames = 120
+  for (let i = 0; i < frames; i++) {
+    const minutes = clock.advance(shown, 1 / 60)
+    if (minutes !== null) {
+      published++
+      shown = minutes
+      inputs.sunDirection.copy(TO_SUN).applyAxisAngle(new Vector3(0, 1, 0), (minutes - 600) / 230)
+    }
+    expect(draw(0)).toEqual(minutes === null ? [] : [0, 1, 2])
+  }
+  expect(published).toBeLessThanOrEqual(frames / 60 / SUN_STEP_S + 1)
+  // Paused, the maps are drawn for the exact time, once.
+  inputs.sunDirection
+    .copy(TO_SUN)
+    .applyAxisAngle(new Vector3(0, 1, 0), (clock.stop()! + 0.5 - 600) / 230)
+  expect(draw(0)).toEqual([0, 1, 2])
+  expect(rest()).toEqual([[], [], [], []])
 })
