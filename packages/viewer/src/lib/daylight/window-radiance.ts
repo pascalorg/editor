@@ -45,11 +45,15 @@ export const windowGainNode = () =>
  * spreads the angle, so each tilted tile shows its own piece of sky. It keeps the order of heights
  * (no cloud shows twice) and leaves the zenith in place.
  */
-export function indoorSkyDirection(direction: Vec3): Vec3 {
-  const share = smoothstep(0, 1, direction.y.abs())
-    .oneMinus()
-    .mul(daylightUniforms.ultraSkySpread)
-    .mul(daylightUniforms.cameraOutside.oneMinus())
+export const indoorSkyDirection = (direction: Vec3): Vec3 =>
+  raisedSkyDirection(
+    direction,
+    daylightUniforms.ultraSkySpread.mul(daylightUniforms.cameraOutside.oneMinus()),
+  )
+
+/** That lookup at a `spread` of 0 to 1, for any glass that mirrors the haze of the horizon. */
+export function raisedSkyDirection(direction: Vec3, spread: Float): Vec3 {
+  const share = smoothstep(0, 1, direction.y.abs()).oneMinus().mul(spread)
   const y = direction.y.add(direction.y.mul(0.8).add(0.28).mul(share))
   return vec3(direction.x, y, direction.z).normalize()
 }

@@ -7,6 +7,7 @@ import { BackSide, Color, MathUtils, Mesh, Scene, SphereGeometry, Vector3 } from
 import { Fn, float, pmremTexture, positionWorldDirection, vec3 } from 'three/tsl'
 import {
   MeshBasicNodeMaterial,
+  type NodeBuilder,
   PMREMGenerator,
   type RenderTarget,
   type WebGPURenderer,
@@ -29,6 +30,7 @@ import { restoreLampEmitters } from '../../lib/daylight/lamp-emitters'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { installDaylightMaterialHooks } from '../../lib/daylight/material-hooks'
 import { restoreOpeningGlassMaterials } from '../../lib/daylight/opening-glass'
+import { skyEnvironmentNode } from '../../lib/daylight/pane-sky'
 import { ENV_INTENSITY, indoorEV, meterEV, skyIrradiance } from '../../lib/daylight/photometry'
 import { daylightRooms } from '../../lib/daylight/rooms'
 import {
@@ -158,12 +160,8 @@ export function DaylightAtmosphere() {
       reflectionRadiance: (dir) => daylightReflectionRadiance(environment.target, sky, dir),
       // Just above the horizon in the view's heading: what the ground fog and the backdrop meet at.
       fogRadiance: (dir) => sky.horizonRadiance(horizonHeading(dir)),
-      environmentNode: Fn(() =>
-        environment.target
-          ? pmremTexture(environment.target.texture)
-              .mul(ENV_INTENSITY)
-              .mul(daylightUniforms.ultraSkyScale)
-          : vec3(0),
+      environmentNode: Fn((builder: NodeBuilder) =>
+        environment.target ? skyEnvironmentNode(environment.target.texture, builder) : vec3(0),
       )(),
       sunDirection: new Vector3(0, 1, 0),
       sunColor: new Color(1, 1, 1),
