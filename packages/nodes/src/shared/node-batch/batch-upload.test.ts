@@ -67,7 +67,11 @@ function fixture(guard: boolean) {
   const draw = (view = camera) => {
     const previousVersion = internals._indirectTexture.version
     batch.onBeforeRender(
-      { backend: gpu.backend, isWebGPURenderer: true } as any,
+      {
+        backend: gpu.backend,
+        isWebGPURenderer: true,
+        _nodes: { __pascalSharedBatch: true },
+      } as any,
       null as any,
       view,
       batch.geometry,
@@ -152,4 +156,45 @@ test('camera, visibility, transform, instance reuse and resize preserve the actu
   expect(guarded.gpu.writes.length).toBeGreaterThan(1)
   baseline.batch.dispose()
   guarded.batch.dispose()
+})
+
+test('a mirror drawn inside the main view leaves the main view its own draw indices', () => {
+  const { batch, gpu, draw } = fixture(true)
+  const table = () => (batch as any)._indirectTexture as DataTexture
+  const main = draw()
+  const bound = table()
+  // The water mirror renders and submits while the main pass is still being encoded.
+  const mirror = new PerspectiveCamera(60, 1, 0.1, 500)
+  mirror.position.set(0, 0, -110)
+  mirror.rotation.y = Math.PI
+  mirror.updateMatrixWorld()
+  const mirrored = draw(mirror)
+  expect(mirrored.length).toBeGreaterThan(100)
+  expect(mirrored).not.toEqual(main)
+  // What the main pass reads once it is submitted.
+  expect(Array.from(gpu.data(bound).slice(0, main.length))).toEqual(main)
+
+  // Three compares texture versions to refresh a bind group: two tables never share one.
+  const versions = [table().version]
+  for (const view of [undefined, mirror, undefined]) {
+    draw(view)
+    versions.push(table().version)
+  }
+  expect(new Set(versions).size).toBe(versions.length)
+
+  // A pass that clones its camera each time does not pile up tables, and none outlives the batch.
+  const live = new Set<DataTexture>()
+  const track = () => {
+    const each = table()
+    if (live.has(each)) return
+    live.add(each)
+    each.addEventListener('dispose', () => live.delete(each))
+  }
+  for (let i = 0; i < 100; i++) {
+    draw(mirror.clone())
+    track()
+  }
+  expect(live.size).toBeLessThanOrEqual(32)
+  batch.dispose()
+  expect(live.size).toBe(0)
 })
