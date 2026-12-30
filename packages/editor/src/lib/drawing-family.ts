@@ -624,6 +624,12 @@ export function createDrawingFamilyController(
       s[id] && surfacesOf(s[id], (key) => s[key]).map((face) => [face.frame(0, 0), face.boundary()])
     return !same(shape(from), shape(nodes))
   }
+  const standsElsewhere = ({ sample, reply }: ReturnType<typeof ask>, at: DrawingInput) =>
+    [
+      sample?.surface?.hostId,
+      sample?.host?.id ?? at.sample?.host?.id,
+      reply.preview?.().node?.parentId,
+    ].some((id) => hostMoved(id))
   let resting: Aim | undefined
   const showLeg = (next: DrawingInput) => {
     if (resting && !samePointer(resting, pointed(next))) resting = undefined
@@ -752,14 +758,16 @@ export function createDrawingFamilyController(
     if (leg && !input?.event)
       return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
     if (!input) return
-    const target = shown?.reply.preview?.().node?.parentId
-    if (!hostMoved(input.sample?.host?.id ?? target)) return running?.preview(input)
+    if (!shown || !standsElsewhere(shown, input)) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }
   const accept = (next: DrawingInput, action: 'click' | 'finish') => {
     if (writing || useScene.getState().readOnly) return []
     const { placed, recipe } = leg!
+    // After a leg nothing is drawn until the pointer aims again.
+    const drawn = shown?.reply
+    if (action === 'finish' && drawn?.accepted && drawn.next === draft.next) return []
     resting = undefined
     const { nodes } = useScene.getState()
     const asked = ask(next, action)
@@ -772,8 +780,8 @@ export function createDrawingFamilyController(
       const removed =
         proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
       const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
-      const { sample, reply } = pointer.shown
-      const moved = hostMoved(sample?.surface?.hostId ?? reply.preview?.().node?.parentId)
+      const { sample } = pointer.shown
+      const moved = standsElsewhere(pointer.shown, next)
       const tolerance =
         !draft.next && sample?.surface?.hostId && !sample.connection ? SAME + 1e-9 : undefined
       // What went from view is shown again before it is placed.
@@ -781,12 +789,15 @@ export function createDrawingFamilyController(
       if (!matches || gone(pointer.nodes) !== gone(nodes)) {
         if (pointer.changes !== remoteSceneChanges()) sayChanged()
         if (moved) preview = null
-        move(next)
+        // Enter brings no new hit: what stood on the old place waits for the pointer.
+        if (moved && action === 'finish') leave()
+        else move(next)
         return []
       }
     }
     if (!reply.accepted) {
-      if (preview?.valid && !reply.refusal && action === 'click') sayChanged()
+      const theirs = pointer?.changes !== remoteSceneChanges()
+      if (theirs && preview?.valid && !reply.refusal && action === 'click') sayChanged()
       if (action === 'click' || reply.refusal) move(next)
       return []
     }

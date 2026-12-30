@@ -817,3 +817,30 @@ test('a leg whose end wall is deleted goes, and the click says so before it take
   expect(notice()).toContain('Someone else')
   expect(preview()?.nodes[0]).toMatchObject({ type: 'pipe-segment' })
 })
+
+for (const tool of ['pipe-segment', 'duct-segment']) {
+  test(`Enter right after a ${tool} leg lays nothing until the pointer aims again`, async () => {
+    const v = await open(tool, '2d')
+    await v.click([-3, 2])
+    await v.click([0, 2])
+    expect(placed(tool)).toHaveLength(1)
+    await v.key('Enter')
+    expect(placed(tool)).toHaveLength(1)
+    await v.move([2, 2])
+    await v.key('Enter')
+    expect(placed(tool)).toHaveLength(2)
+  })
+
+  test(`Enter never lays a ${tool} leg against a wall that moved away`, async () => {
+    const v = await open(tool, '3d', [near])
+    await v.click([0, 4])
+    await emit('grid:move', faceHit(v, 0, 1.2, 0.1))
+    await changeWall({ start: [-3, -5], end: [3, -5] })
+    await v.key('Enter')
+    await v.key('Enter')
+    expect(placed(tool)).toHaveLength(0)
+    await emit('grid:move', faceHit(v, 0, 1.2, -4.9))
+    await v.key('Enter')
+    expect(placed(tool)).toHaveLength(1)
+  })
+}
