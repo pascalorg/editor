@@ -27,6 +27,7 @@ import { scenePendingWork } from '../perf-pending-work'
 import { sectionActive, sectionSignature } from '../section'
 import { projectionChanged } from './frame-history'
 import type { DaylightAtmosphereSource } from './look'
+import { openingsSwinging } from './opening-swing'
 import { daylightRooms } from './rooms'
 import {
   makeAirLightKernel,
@@ -383,8 +384,10 @@ export function createSdfVolume(pass: PassNode, source: KeyLight, options: SdfVo
     const interaction = useInteractive.getState()
     const nextClip = sectionActive(viewer) ? sectionSignature(viewer) : ''
     const lens = velocity.projectionMatrix ?? camera.projectionMatrix
+    // The portals follow a door once, when it lands.
+    const shownDoors = openingsSwinging(interaction) ? doors : interaction.doors
     const visibilityChanged =
-      doors !== interaction.doors || clip !== nextClip || projectionChanged(lastLens, lens)
+      doors !== shownDoors || clip !== nextClip || projectionChanged(lastLens, lens)
     const snapshotChanged = snapshot !== appliedSnapshot
     const lightingChanged = lighting !== daylightRooms.lightingRevision
     const sunState = source.sunIntensity < 0.05 ? 0 : 1
@@ -475,7 +478,7 @@ export function createSdfVolume(pass: PassNode, source: KeyLight, options: SdfVo
     lighting = daylightRooms.lightingRevision
     skyVersion = daylightRooms.skyVersion
     lastSunState = sunState
-    doors = interaction.doors
+    doors = shownDoors
     clip = nextClip
     lastLens.copy(lens)
 

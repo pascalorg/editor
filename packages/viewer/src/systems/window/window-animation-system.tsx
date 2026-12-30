@@ -45,8 +45,9 @@ export function advanceWindowAnimations(now: number): void {
     }
 
     for (const animation of Object.values(animations)) {
-      const startedAt = animation.startedAt ?? now
-      if (animation.startedAt === null) {
+      // A canvas that is mounted again has a new clock, and the run starts over on it.
+      const startedAt = Math.min(animation.startedAt ?? now, now)
+      if (animation.startedAt !== startedAt) {
         interactive.startWindowAnimation(typedWindowId, { ...animation, startedAt })
       }
 

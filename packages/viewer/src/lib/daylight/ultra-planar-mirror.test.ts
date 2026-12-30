@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { sceneRegistry, useLiveTransforms } from '@pascal-app/core'
+import { type AnyNodeId, sceneRegistry, useInteractive, useLiveTransforms } from '@pascal-app/core'
 import {
   Box3,
   BoxGeometry,
@@ -19,6 +19,7 @@ import { MeshStandardNodeMaterial, type Node, NodeFrame, WebGPURenderer } from '
 import useViewer from '../../store/use-viewer'
 import { carryNode, putDownNode } from '../live-edits'
 import { createMaterial } from '../materials'
+import { swingDoor } from './__tests__/swing-door'
 import { roomProbeBindings } from './room-pmrem'
 import { type MirrorSite, pickMirrors } from './ultra-mirror-picker'
 import { createPlanarMirrorMaterial } from './ultra-planar-mirror'
@@ -327,4 +328,85 @@ test('the nearest two mirrors in view get the passes, without taking turns', () 
   }
   eye.position.set(0.6, 1.5, -2.5)
   expect(pickMirrors([left, right], new Set([left]), eye, 1)).toEqual([right])
+})
+
+const pool = () => {
+  const mesh = new Mesh(new BoxGeometry(3, 0.02, 3), new MeshStandardNodeMaterial())
+  mesh.position.z = -1.5
+  mesh.updateMatrixWorld(true)
+  return { mesh, ...createWaterReflectorMaterial({ source: mesh.material, mesh, topLocalY: 0.01 }) }
+}
+
+test('a door that swings leaves a mirror a few small pictures, then one sharp one of where it landed', () => {
+  const frame = reflections([mirror(glass(0, -2))])
+  expect(frame()).toBe(1)
+  for (let i = 0; i < 6; i++) expect(frame()).toBe(0)
+  frame.widths.length = 0
+  const passes = swingDoor(frame)
+  expect(passes).toHaveLength(32)
+  expect(passes.reduce((sum, n) => sum + n)).toBeLessThanOrEqual(7)
+  expect(new Set(frame.widths)).toEqual(new Set([400]))
+  frame.widths.length = 0
+  expect(frame()).toBe(1)
+  expect(frame.widths).toEqual([800])
+  for (let i = 0; i < 8; i++) expect(frame()).toBe(0)
+})
+
+test('a pool holds its picture while a door swings, then takes one of where it landed', () => {
+  const frame = reflections([pool()])
+  expect(frame()).toBe(1)
+  expect(swingDoor(frame)).toEqual(Array(32).fill(0))
+  expect(frame()).toBe(1)
+  for (let i = 0; i < 8; i++) expect(frame()).toBe(0)
+})
+
+test('a leaf that is rebuilt on each frame of its run costs the reflections no more', () => {
+  const { geometryRevision } = useViewer.getState()
+  const rebuild = () =>
+    useViewer.setState({ geometryRevision: useViewer.getState().geometryRevision + 1 })
+  try {
+    const water = reflections([pool()])
+    water()
+    expect(swingDoor(water, rebuild)).toEqual(Array(32).fill(0))
+    expect([water(), water()]).toEqual([1, 0])
+    const glazed = reflections([mirror(glass(0, -2))])
+    glazed()
+    expect(swingDoor(glazed, rebuild).reduce((sum, n) => sum + n)).toBeLessThanOrEqual(7)
+    expect([glazed(), glazed()]).toEqual([1, 0])
+  } finally {
+    useViewer.setState({ geometryRevision })
+  }
+})
+
+test('an eye that walks past a swinging door still sees one last picture of where it landed', () => {
+  const { x } = camera.position
+  try {
+    const frame = reflections([pool()])
+    frame()
+    const passes = swingDoor(frame, () => {
+      camera.position.x += 0.02
+      camera.updateMatrixWorld()
+    })
+    expect(passes.reduce((sum, n) => sum + n)).toBeLessThanOrEqual(9)
+    expect(frame()).toBe(1)
+    for (let i = 0; i < 8; i++) expect(frame()).toBe(0)
+  } finally {
+    camera.position.x = x
+    camera.updateMatrixWorld()
+  }
+})
+
+test('a door that is set down without a run refreshes both reflections at once', () => {
+  const { doors } = useInteractive.getState()
+  try {
+    for (const surface of [mirror(glass(0, -2)), pool()]) {
+      const frame = reflections([surface])
+      frame()
+      expect(frame()).toBe(0)
+      useInteractive.getState().setDoorOpenState('door_set' as AnyNodeId, { swingAngle: 1 })
+      expect([frame(), frame()]).toEqual([1, 0])
+    }
+  } finally {
+    useInteractive.setState({ doors })
+  }
 })

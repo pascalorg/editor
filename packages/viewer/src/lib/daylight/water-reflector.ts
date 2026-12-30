@@ -58,6 +58,7 @@ import { scenePassLayers } from '../layers'
 import { liveTransformEdits } from '../live-edits'
 import { ambianceNow, earthNow } from '../underground-ambiance'
 import { viewerShadowSignature } from '../xray'
+import { DrawnPoses, openingsSwinging } from './opening-swing'
 import {
   captureReflection,
   clipAtMirror,
@@ -198,6 +199,7 @@ export function createWaterReflectorMaterial({
   let capturedExposure = 0
   let capturedRoomVersion = -1
   let capturedInputs: unknown[] = []
+  const drawnPoses = new DrawnPoses()
   let capturedLayout = -1
   /** Nothing was left out of it, waiting for its program. */
   let captureComplete = true
@@ -211,9 +213,10 @@ export function createWaterReflectorMaterial({
     const viewer = useViewer.getState()
     refl.reflector.resolutionScale = scaleFor(viewer.renderQuality)
     const revision = viewer.geometryRevision
+    const interaction = useInteractive.getState()
     mesh.updateWorldMatrix(true, false)
     const boundsChanged =
-      boundsRevision !== revision ||
+      (boundsRevision !== revision && !openingsSwinging(interaction)) ||
       boundsGeometry !== mesh.geometry ||
       !boundsMatrix.equals(mesh.matrixWorld)
     if (boundsChanged) {
@@ -238,7 +241,6 @@ export function createWaterReflectorMaterial({
     const moving = camera === lastCamera && !previousView.equals(camera.matrixWorld)
     previousView.copy(camera.matrixWorld)
     lastCamera = camera
-    const interaction = useInteractive.getState()
     const live = liveTransformEdits() > 0 || useDrawnOverrides.getState().overrides.size > 0
     const atmosphere = getActiveDaylightAtmosphere() as Partial<SceneAtmosphereSource> | null
     const sun = atmosphere?.sunDirection
@@ -259,7 +261,6 @@ export function createWaterReflectorMaterial({
       refl.reflector.resolutionScale,
       drawSize.x,
       drawSize.y,
-      revision,
       viewerShadowSignature(viewer),
       useScene.getState().nodes,
       frame.scene,
@@ -273,9 +274,6 @@ export function createWaterReflectorMaterial({
       earthNow(),
       interaction.lampDefault,
       interaction.items,
-      interaction.doors,
-      interaction.doorAnimations,
-      interaction.windowAnimations,
       interaction.elevators,
       interaction.procedural,
       activeItemAnimationCount(),
@@ -297,11 +295,14 @@ export function createWaterReflectorMaterial({
       camera === capturedCamera &&
       Math.abs(renderer.toneMappingExposure - capturedExposure) <= 0.001 * capturedExposure &&
       (capturedRoomVersion === daylightRooms.dataVersion || daylightRooms.gi.blend.value < 1) &&
+      // The sheet cannot drop its resolution as a mirror does: it holds its picture for the run.
+      drawnPoses.current(interaction, revision) &&
       inputs.every((value, i) => value === capturedInputs[i])
     ) {
       const age = frame.frameId - lastCaptureFrame
       // An eye that moves changes the detail and the set of the models drawn most frames.
-      const current = captureComplete && capturedLayout === layout
+      const current =
+        captureComplete && (capturedLayout === layout || openingsSwinging(interaction))
       if (current && captureView.equals(camera.matrixWorld)) {
         if (!activeItemAnimationCount() || age < 5) return
       } else if ((moving || !captureComplete) && age > 0 && age < 4 && eye.y > target.position.y) {
@@ -344,6 +345,7 @@ export function createWaterReflectorMaterial({
           capturedExposure = renderer.toneMappingExposure
           capturedRoomVersion = daylightRooms.gi.blend.value < 1 ? -1 : daylightRooms.dataVersion
           capturedInputs = inputs
+          drawnPoses.take(interaction, revision)
           capturedLayout = layout
         }
         return rendered

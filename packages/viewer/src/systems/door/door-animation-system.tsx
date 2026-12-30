@@ -31,8 +31,9 @@ export const DoorAnimationSystem = () => {
         continue
       }
 
-      const startedAt = animation.startedAt ?? now
-      if (animation.startedAt === null) {
+      // A canvas that is mounted again has a new clock, and the run starts over on it.
+      const startedAt = Math.min(animation.startedAt ?? now, now)
+      if (animation.startedAt !== startedAt) {
         interactive.startDoorAnimation(typedDoorId, { ...animation, startedAt })
       }
 
