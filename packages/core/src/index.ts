@@ -1865,7 +1865,7 @@ export {
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
 export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
-export { areSemanticValuesEqual } from './utils/semantic-equal'
+export { areSemanticValuesEqual, areStoredValuesEqual } from './utils/semantic-equal'
 export { isObject } from './utils/types'
 export {
   checkOpeningWithinWall,

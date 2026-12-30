@@ -23,3 +23,21 @@ export function areSemanticValuesEqual(left: unknown, right: unknown): boolean {
   }
   return true
 }
+
+/** Equal once saved: a field without a value is not written, so it equals a missing one. */
+export function areStoredValuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => areStoredValuesEqual(value, right[index]))
+    )
+  const a = left as Record<string, unknown>
+  const b = right as Record<string, unknown>
+  for (const key in a) if (!areStoredValuesEqual(a[key], b[key])) return false
+  for (const key in b) if (b[key] !== undefined && a[key] === undefined) return false
+  return true
+}
