@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from 'bun:test'
-import { BuildingNode, LevelNode, RoofNode, RoofSegmentNode, useScene } from '@pascal-app/core'
+import { BuildingNode, LevelNode, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { Vector3 } from 'three'
+import { onlyKinds } from '../../lib/__tests__/viewer-kinds'
 import { drawRainShelter, isUnderRainRoof } from '../../lib/daylight/rain-shelter'
 import { useRain } from '../../lib/daylight/weather-rain'
 import useViewer from '../../store/use-viewer'
@@ -27,15 +28,20 @@ test('a rain that is mounted again reads its roofs anew, and holds none of the l
         id: 'level_a',
         parentId: 'building_a',
         level: 0,
-        children: ['roof_a'],
-      }),
-      RoofNode.parse({ id: 'roof_a', parentId: 'level_a', children: ['rseg_a'] }),
-      RoofSegmentNode.parse({
-        ...{ id: 'rseg_a', parentId: 'roof_a', roofType: 'gable', pitch: 45 },
-        ...{ width: 12, depth: 10, wallHeight: 3 },
-      }),
+        children: ['canopy_a'],
+      } as never),
+      { id: 'canopy_a', type: 'plugin:canopy', parentId: 'level_a' },
     ].map((node) => [node.id, node]),
   )
+  const corners = [
+    [-6, 3, -5],
+    [6, 3, -5],
+    [6, 3, 5],
+    [-6, 3, 5],
+  ] as const
+  const restoreKinds = onlyKinds({
+    'plugin:canopy': { rainCover: () => [0, 1, 2, 0, 2, 3].map((i) => corners[i]!) },
+  })
   useScene.setState({ nodes: nodes as never })
   useViewer.setState({ renderQuality: 'ultra', renderContext: 'viewer', weather: 'overcast' })
   const [indoors, eye] = [new Vector3(0, 1, 0), new Vector3(0, 0, 5)]
@@ -57,6 +63,7 @@ test('a rain that is mounted again reads its roofs anew, and holds none of the l
     expect(isUnderRainRoof(indoors)).toBe(true)
     await act(async () => second.unmount())
   } finally {
+    restoreKinds()
     await act(async () => useRain.getState().setLevel(null))
     useViewer.setState(viewer, true)
     useScene.setState(scene, true)

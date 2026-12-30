@@ -1,7 +1,7 @@
 import type { Object3D } from 'three'
 import type { SdfWorkerRequest, SdfWorkerResponse } from './ultra-sdf.worker'
 import { extractRawBoxes, type NodesRecord, type RawBoxBatch } from './ultra-sdf-extract'
-import { foliageIds } from './ultra-sdf-foliage'
+import { readKinds } from './ultra-sdf-kinds'
 import {
   buildSdfSpatialIndex,
   hydrateRawBoxes,
@@ -131,11 +131,11 @@ export class AsyncSdfProducer {
     this.activeNodes = nodes
     this.activeScene = scene
 
-    const foliage = foliageIds(nodes)
+    const kinds = readKinds(nodes)
     const worker = this.ensureWorker()
     if (worker) {
       try {
-        const req: SdfWorkerRequest = { kind: 'ultra-sdf-extract', revision, nodes, foliage }
+        const req: SdfWorkerRequest = { kind: 'ultra-sdf-extract', revision, nodes, kinds }
         worker.postMessage(req)
         return
       } catch {
@@ -151,7 +151,7 @@ export class AsyncSdfProducer {
         const t0 = performance.now()
         let batch: RawBoxBatch | null = null
         try {
-          batch = extractRawBoxes(nodes, foliage)
+          batch = extractRawBoxes(nodes, kinds)
         } catch {
           batch = null
         }

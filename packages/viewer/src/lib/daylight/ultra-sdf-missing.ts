@@ -2,6 +2,7 @@ import { type AnyNode, type AnyNodeId, sceneRegistry } from '@pascal-app/core'
 import { Box3, Color, type Mesh, type Object3D, Vector3 } from 'three'
 import { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { SCENE_LAYER } from '../layers'
+import { viewerContribution } from '../viewer-contribution'
 import { type NodePart, visitNodeParts } from './node-parts'
 import { meshAlbedo } from './surface-albedo'
 import { BOX_CATEGORY_PROP } from './ultra-sdf-extract'
@@ -46,8 +47,8 @@ function foliageMeshes(nodes: Record<string, AnyNode>): (mesh: Mesh) => boolean 
 }
 
 /**
- * Boxes for what the worker has no shape of: the meshes of catalogue items whose body is missing,
- * and all of `scene`, for a published one without document nodes. Those of a plant are not missing:
+ * Boxes for what the worker has no shape of: the meshes of kinds that are their own solid
+ * (`solidMeshes`) where a node's body is missing, and all of `scene`, for a published one without document nodes. Those of a plant are not missing:
  * it has none, see `isSparseFoliage`.
  */
 export function appendMissingBoxes(
@@ -88,10 +89,10 @@ export function appendMissingBoxes(
 
   if (scene) visitNodeParts(scene, (part) => add(part, part.mesh!.uuid), true)
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'item' || node.visible === false || shaped.has(node.id)) continue
-    if (isSparseFoliage(node)) continue
+    if (node.visible === false || shaped.has(node.id)) continue
+    if (!viewerContribution(node)?.solidMeshes || isSparseFoliage(node)) continue
     const object = sceneRegistry.nodes.get(node.id)
-    // The walk of the scene has met every item but the compiled ones, whose frames hang nowhere.
+    // The walk of the scene has met every one but the compiled, whose frames hang nowhere.
     if (object && (!scene || object instanceof CompilerStandIn))
       visitNodeParts(object, (part) => add(part, node.id), true)
   }

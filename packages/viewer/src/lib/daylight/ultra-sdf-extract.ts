@@ -1,14 +1,28 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  getLevelElevations,
-  isNativeSlab,
-  resolveCeilingHeight,
-} from '@pascal-app/core'
-import { type Prism, usageShapes } from '@pascal-app/core/usage-field'
+import { type AnyNode, type AnyNodeId, getLevelElevations } from '@pascal-app/core'
+import { usageShapes } from '@pascal-app/core/usage-field'
 
 export type NodesRecord = Record<AnyNodeId, AnyNode>
-type Ring = Prism['outer']
+type Ring = readonly (readonly [number, number])[]
+
+/** A flat solid (`SolidPlate`) as a message: over the floor of its level, and thick enough to see. */
+export type SdfPlate = {
+  id: string
+  levelId: string
+  outer: Ring
+  holes: readonly Ring[]
+  low: number
+  high: number
+  /** Its outline is that of the floor, less what goes through it. */
+  floor: boolean
+  pool: boolean
+}
+
+/** What `readKinds` read of the kinds of a scene. */
+export type KindReadings = {
+  /** The plants, which leave no box. */
+  foliage: readonly string[]
+  plates: readonly SdfPlate[]
+}
 
 /** Structural occluder vs movable/furniture prop vs stair tread (quota-capped). */
 export const BOX_CATEGORY_STRUCTURAL = 0
@@ -40,7 +54,7 @@ type LocalStrip = {
 // adjacent collinear strips so walls/slabs/ceilings stay compact within box quotas.
 function extractLocalStrips(
   outer: Ring,
-  holes: Ring[],
+  holes: readonly Ring[],
   minWidth: number,
   minArea: number,
 ): { cos: number; sin: number; strips: LocalStrip[]; rawCount: number } | null {
@@ -136,10 +150,10 @@ function extractLocalStrips(
 /**
  * Pure, DOM/Three-free extraction of SDF oriented boxes from the scene document.
  * Designed to execute inside `ultra-sdf.worker.ts` (zero main-thread blocking). No kind is
- * registered there: `foliage` holds the ids that `foliageIds` read on the main thread.
+ * registered there: `kinds` holds what `readKinds` read on the main thread.
  */
-export function extractRawBoxes(nodes: NodesRecord, foliage: readonly string[]): RawBoxBatch {
-  const plants = new Set(foliage)
+export function extractRawBoxes(nodes: NodesRecord, kinds: KindReadings): RawBoxBatch {
+  const plants = new Set(kinds.foliage)
   const floats: number[] = []
   const nodeIds: string[] = []
   let rawStripCount = 0
@@ -147,14 +161,16 @@ export function extractRawBoxes(nodes: NodesRecord, foliage: readonly string[]):
   const elevations = getLevelElevations(nodes)
   const { levels } = usageShapes(nodes)
 
-  const extras = new Map<string, AnyNode[]>()
-  for (const node of Object.values(nodes)) {
-    if (!node.parentId || !(node.type === 'ceiling' || (isNativeSlab(node) && node.recessed))) {
+  const floorPlates = new Map<string, SdfPlate>()
+  const plates = new Map<string, SdfPlate[]>()
+  for (const plate of kinds.plates) {
+    if (plate.floor) {
+      floorPlates.set(plate.id, plate)
       continue
     }
-    const list = extras.get(node.parentId) ?? []
-    list.push(node)
-    extras.set(node.parentId, list)
+    const list = plates.get(plate.levelId) ?? []
+    list.push(plate)
+    plates.set(plate.levelId, list)
   }
 
   for (const { levelId, floors, prisms } of levels) {
@@ -171,7 +187,7 @@ export function extractRawBoxes(nodes: NodesRecord, foliage: readonly string[]):
     const add = (
       id: string,
       outer: Ring,
-      holes: Ring[],
+      holes: readonly Ring[],
       lo: number,
       hi: number,
       category: number,
@@ -223,19 +239,22 @@ export function extractRawBoxes(nodes: NodesRecord, foliage: readonly string[]):
       add(p.nodeId, p.outer, p.holes, p.z0, p.z1, category)
     }
     for (const f of floors) {
-      add(f.nodeId, f.outer, f.holes, f.y - 0.18, f.y, BOX_CATEGORY_STRUCTURAL)
+      const plate = floorPlates.get(f.nodeId)
+      if (!plate) continue
+      const thickness = plate.high - plate.low
+      add(f.nodeId, f.outer, f.holes, f.y - thickness, f.y, BOX_CATEGORY_STRUCTURAL)
     }
     const base = elevations.get(levelId)?.baseY ?? 0
-    for (const node of extras.get(levelId) ?? []) {
-      if (node.visible === false) continue
-      if (node.type === 'ceiling') {
-        const y = base + resolveCeilingHeight(node, nodes)
-        add(node.id, node.polygon, node.holes, y, y + 0.12, BOX_CATEGORY_STRUCTURAL)
-      } else if (isNativeSlab(node)) {
-        const y = base + node.elevation
-        add(node.id, node.polygon, node.holes, y - 0.16, y, BOX_CATEGORY_STRUCTURAL, BOX_FLAG_POOL)
-      }
-    }
+    for (const { id, outer, holes, low, high, pool } of plates.get(levelId) ?? [])
+      add(
+        id,
+        outer,
+        holes,
+        base + low,
+        base + high,
+        BOX_CATEGORY_STRUCTURAL,
+        pool ? BOX_FLAG_POOL : 0,
+      )
   }
 
   return {

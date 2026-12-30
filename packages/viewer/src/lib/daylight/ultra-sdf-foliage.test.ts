@@ -1,16 +1,19 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type AnyNode, BuildingNode, ItemNode, LevelNode, nodeRegistry } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
-// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
-import { builtinPlugin } from '@pascal-app/nodes'
+import { onlyKinds } from '../__tests__/viewer-kinds'
+import type { ThingLabels } from '../viewer-contribution'
 import { BOX_CATEGORY_PROP, extractRawBoxes, RAW_BOX_STRIDE } from './ultra-sdf-extract'
-import { foliageIds, isSparseFoliage } from './ultra-sdf-foliage'
+import { isSparseFoliage } from './ultra-sdf-foliage'
+import { readKinds } from './ultra-sdf-kinds'
+
+/** A thing with a body that is told by labels of its own. */
+const labelled = (node: AnyNode, labels: ThingLabels) => ({ ...node, labels }) as AnyNode
+const thingLabels = (node: AnyNode) => (node as unknown as { labels: ThingLabels }).labels
 
 let restoreKinds = () => {}
 beforeAll(() => {
-  restoreKinds = nodeRegistry._snapshot()
-  nodeRegistry._reset()
-  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+  restoreKinds = onlyKinds({ item: { thingLabels }, 'procedural-item': { thingLabels } })
 })
 afterAll(() => restoreKinds())
 
@@ -22,23 +25,23 @@ type Filed = {
   as?: string
 }
 
-const item = ({ as, name, category = 'furniture', tags, functionTags }: Filed) =>
-  ItemNode.parse({
-    id: 'item_thing',
-    parentId: 'level_1',
-    name: as,
-    position: [2, 0, 2],
-    asset: {
-      id: 'thing',
-      name,
-      category,
-      tags,
-      functionTags,
-      thumbnail: '',
-      src: 'https://example.com/thing.glb',
-      dimensions: [0.69, 1.63, 0.83],
-    },
-  })
+const item = ({ as, name, category = 'furniture', tags = [], functionTags = [] }: Filed) =>
+  labelled(
+    ItemNode.parse({
+      id: 'item_thing',
+      parentId: 'level_1',
+      position: [2, 0, 2],
+      asset: {
+        id: 'thing',
+        name: 'Thing',
+        category: 'furniture',
+        thumbnail: '',
+        src: 'https://example.com/thing.glb',
+        dimensions: [0.69, 1.63, 0.83],
+      },
+    }),
+    { names: [as, name], category, tags: [...tags, ...functionTags] },
+  )
 
 /** The solid boxes that a node puts in the distance field, by category. */
 function boxesOf(node: AnyNode): number[] {
@@ -50,10 +53,10 @@ function boxesOf(node: AnyNode): number[] {
     ].map((each) => [each.id, each]),
   )
   // As the worker gets it: by message, and with no kind registered there.
-  const message = structuredClone({ nodes, foliage: foliageIds(nodes) })
+  const message = structuredClone({ nodes, kinds: readKinds(nodes) })
   const restore = nodeRegistry._snapshot()
   nodeRegistry._reset()
-  const { data, nodeIds } = extractRawBoxes(message.nodes, message.foliage)
+  const { data, nodeIds } = extractRawBoxes(message.nodes, message.kinds)
   restore()
   return nodeIds.flatMap((id, i) => (id === node.id ? [data[i * RAW_BOX_STRIDE + 8]!] : []))
 }
@@ -163,15 +166,18 @@ const RECIPE = {
   constraints: [],
 }
 
-const recipe = (name: string, classification?: object) =>
-  ProceduralItemNode.parse({
-    id: 'procedural-item_thing',
-    parentId: 'level_1',
-    recipe: parseRecipe({ ...RECIPE, name, ...(classification && { classification }) }),
-  })
+const recipe = (name: string, filed?: Omit<ThingLabels, 'names'>) =>
+  labelled(
+    ProceduralItemNode.parse({
+      id: 'procedural-item_thing',
+      parentId: 'level_1',
+      recipe: parseRecipe({ ...RECIPE, name }),
+    }),
+    { names: [name], parts: RECIPE.parts, ...filed },
+  )
 
 test('a procedural plant leaves no box, whether its name or its classification tells', () => {
-  const filed = { category: 'decor', functionTags: ['indoor-plants'], tags: [] }
+  const filed = { category: 'decor', tags: ['indoor-plants'] }
   expect(isSparseFoliage(recipe('Lyrata', filed))).toBe(true)
   expect(boxesOf(recipe('Lyrata', filed))).toEqual([])
   expect(boxesOf(recipe('Potted olive'))).toEqual([])
@@ -179,22 +185,22 @@ test('a procedural plant leaves no box, whether its name or its classification t
 })
 
 /** A recipe with a box for each of these parts, each standing on the one before. */
-const grown = (name: string, parts: string[]) =>
-  ProceduralItemNode.parse({
-    id: 'procedural-item_thing',
-    parentId: 'level_1',
-    recipe: parseRecipe({
-      ...RECIPE,
-      version: 2,
-      name,
-      parts: parts.map((label, i) => ({
-        ...RECIPE.parts[0],
-        id: `part_${i}`,
-        label,
-        ...(i && { parent: `part_${i - 1}` }),
-      })),
+const grown = (name: string, labels: string[]) => {
+  const parts = labels.map((label, i) => ({
+    ...RECIPE.parts[0],
+    id: `part_${i}`,
+    label,
+    ...(i && { parent: `part_${i - 1}` }),
+  }))
+  return labelled(
+    ProceduralItemNode.parse({
+      id: 'procedural-item_thing',
+      parentId: 'level_1',
+      recipe: parseRecipe({ ...RECIPE, version: 2, name, parts }),
     }),
-  })
+    { names: [name], parts: parts.map(({ id, label }) => ({ id, label })) },
+  )
+}
 
 test.each([
   ['Corner piece', ['Pot', 'Foliage']],

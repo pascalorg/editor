@@ -1,8 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { nodeRegistry, RoofNode, RoofSegmentNode, sceneRegistry, useScene } from '@pascal-app/core'
-// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
-import { builtinPlugin } from '@pascal-app/nodes'
+import {
+  buildRoofSegmentCoveringTriangles,
+  nodeRegistry,
+  RoofNode,
+  RoofSegmentNode,
+  roofSegmentFrame,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import { Vector3 } from 'three'
+import { onlyKinds } from '../../lib/__tests__/viewer-kinds'
 import { isUnderRainRoof } from '../../lib/daylight/rain-shelter'
 import {
   collectSegmentRainRoofs,
@@ -14,9 +21,17 @@ import {
 
 let restoreKinds = () => {}
 beforeAll(() => {
-  restoreKinds = nodeRegistry._snapshot()
-  nodeRegistry._reset()
-  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+  // A flat lid, 3.6 m over the floor of its level.
+  const lid = ({ polygon }: any) => ({ outline: polygon, low: 3.6, high: 3.6 })
+  // A pitched piece that covers what core builds of it.
+  const rainCover = (segment: any, nodes: any) => {
+    const roof = nodes[segment.parentId]
+    const { localToLevel } = roofSegmentFrame(roof, segment)
+    return buildRoofSegmentCoveringTriangles(roof, segment, nodes).flatMap(({ vertices }) =>
+      vertices.map(localToLevel),
+    )
+  }
+  restoreKinds = onlyKinds({ ceiling: { rainShelter: lid }, 'roof-segment': { rainCover } })
 })
 afterAll(() => restoreKinds())
 
@@ -168,21 +183,6 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
     [-5, 5],
   ]
 
-  test('a ceiling keeps the rain off from where it hangs, not from the top of its storey', () => {
-    const ceiling = { id: 'c0', type: 'ceiling', polygon: square }
-    const [low] = collectStructuralRainRoofs(storey([{ ...ceiling, height: 2.2 }]))
-    expect(low!.min.y).toBeCloseTo(12.2, 6)
-    // The plenum over it is open to the rain: nothing covers the 1.4 m up to the next floor.
-    expect(low!.max.y).toBeCloseTo(12.2, 6)
-    // A build-up lifts its upper face by what it is made of.
-    const buildUp = { finish: { thickness: 0.0125 }, decking: { thickness: 0.018 } }
-    const [built] = collectStructuralRainRoofs(storey([{ ...ceiling, height: 2.2, buildUp }]))
-    expect([built!.min.y, built!.max.y - low!.max.y]).toEqual([
-      expect.closeTo(12.2, 6),
-      expect.closeTo(0.0305, 6),
-    ])
-  })
-
   test('a kind that registers late is a roof from then on, over the very same document', () => {
     const nodes = storey([{ id: 'a0', type: 'plugin:awning' }])
     const before = useScene.getState()
@@ -223,6 +223,46 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
     const at = (px: number) => heights[(0 - z) * width + Math.floor(px * 2) - x]!
     expect(at(-4)).toBeLessThan(at(4))
     for (const px of [-4, 0, 4]) expect(Math.abs(at(px) - (15 + px * 0.4))).toBeLessThan(0.6)
+  })
+
+  test('a face stands where the roof that holds it does, and a cover in the metres of its level', () => {
+    const turn = 0.5
+    const wing = [
+      [2, -1],
+      [8, -1],
+      [8, 1],
+      [2, 1],
+    ]
+    const level = [
+      [2, 5, -1],
+      [8, 5, -1],
+      [8, 5, 1],
+    ] as const
+    const restore = onlyKinds(
+      { 'plugin:roof-face': {}, 'plugin:canopy': { rainCover: () => level } },
+      { 'plugin:roof-face': { roofs: { outline: () => wing, heightAt: () => 1 } } },
+    )
+    const collect = (roof: object) =>
+      collectSegmentRainRoofs(
+        storey([
+          {
+            ...{ id: 'roof_a', type: 'roof', children: ['f0', 'k0'] },
+            ...{ position: [1, 4, -2], rotation: turn, ...roof },
+          },
+          { id: 'f0', type: 'plugin:roof-face', parentId: 'roof_a' },
+          { id: 'k0', type: 'plugin:canopy', parentId: 'roof_a' },
+        ]),
+      )
+    const [face, cover, ...more] = collect({})
+    const hidden = collect({ visible: false })
+    restore()
+    expect(more).toHaveLength(0)
+    expect(hidden).toHaveLength(0)
+    const at = ({ x, z, width, heights }: typeof face & object, px: number, pz: number) =>
+      heights[(Math.floor(pz * 2) - z) * width + Math.floor(px * 2) - x]
+    // The middle of the wing, 5 m out along the roof, which is turned about its own place.
+    expect(at(face!, 1 + 5 * Math.cos(turn), -2 - 5 * Math.sin(turn))).toBeCloseTo(15, 5)
+    expect(at(cover!, 6, -0.5)).toBeCloseTo(15, 5)
   })
 })
 

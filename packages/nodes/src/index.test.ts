@@ -304,7 +304,17 @@ test.each([
         const { family, ...more } = viewer ?? {}
         expect(family).toBe(expected.get(kind) ?? null)
         for (const key of Object.keys(more))
-          expect(['opens', 'rainShelter', 'thingLabels', 'framing']).toContain(key)
+          expect([
+            'opens',
+            'rainShelter',
+            'rainCover',
+            'solidPlate',
+            'solidMeshes',
+            'furniture',
+            'lot',
+            'thingLabels',
+            'framing',
+          ]).toContain(key)
         expect(familyForNode({ type: kind } as never)).toBe(expected.get(kind))
       }
     } finally {

@@ -12,12 +12,17 @@ import { buildSlabGeometry } from './geometry'
 import { slabQuickMeasurement } from './quick-measurement'
 import { slabRainPlate } from './rain-plate'
 import { SlabNode } from './schema'
+import { slabSolidPlate } from './solid-plate'
 import { slabSupportHeightAt } from './support-height'
 
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
   extensions: {
-    'pascal:viewer': { family: 'floors', rainShelter: slabRainPlate } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'floors',
+      rainShelter: slabRainPlate,
+      solidPlate: slabSolidPlate,
+    } satisfies ViewerContribution,
   },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['slab'],

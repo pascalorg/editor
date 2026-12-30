@@ -9,6 +9,7 @@ import { authoredItemFaceHost } from './authored-face-host'
 import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { itemFurnishes } from './furnishes'
+import { itemFurniture } from './furniture'
 import { itemLabels } from './labels'
 import { ItemNode } from './schema'
 import { itemLoadSphere, itemTiers } from './visual-tiers'
@@ -58,6 +59,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
       family: 'items',
       rainShelter: 'model',
       thingLabels: itemLabels,
+      furniture: itemFurniture,
+      solidMeshes: true,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['item'],
