@@ -1,4 +1,14 @@
-import { Box3, type BufferGeometry, type Camera, Frustum, Matrix4, Sphere, Vector3 } from 'three'
+import {
+  Box3,
+  type BufferGeometry,
+  type Camera,
+  Frustum,
+  type Material,
+  Matrix4,
+  type Object3D,
+  Sphere,
+  Vector3,
+} from 'three'
 import { daylightRooms } from './rooms'
 
 type Loose = Record<string, any>
@@ -6,6 +16,19 @@ type Loose = Record<string, any>
 /** The view is looked at again once it has moved by so many metres, or turned by such a cosine. */
 const VIEW_STEP_M = 3
 const VIEW_TURN = 0.94
+
+export const isShown = (object: Object3D | null): boolean =>
+  !object || (object.visible && isShown(object.parent))
+
+/** Splits what comes first off a list, after so many materials. */
+export function splitAfter<T extends { material: Material }>(
+  candidates: T[],
+  materials: number,
+): [T[], T[]] {
+  const seen = new Set<Material>()
+  const end = candidates.findIndex(({ material }) => seen.add(material).size > materials)
+  return end < 0 ? [candidates, []] : [candidates.slice(0, end), candidates.slice(end)]
+}
 
 /** Tells of an object whether the camera sees its bounds, and how far they are from the eye. */
 export function lookAround(camera: Camera) {

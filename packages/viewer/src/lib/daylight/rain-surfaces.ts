@@ -1,11 +1,11 @@
 import type { Camera, Material, Mesh, Object3D, Scene } from 'three'
 import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
-import {
-  type RainPrewarm,
-  type RainScenePass,
-  startRainPipelinePrewarm,
-} from './rain-pipeline-prewarm'
+import useViewer from '../../store/use-viewer'
+import { getNodeRebuildRevision } from '../../systems/geometry/geometry-rebuild-notifications'
+import { openingGlassRevision } from './opening-glass'
+import { type RainScenePass, startRainPipelinePrewarm } from './rain-pipeline-prewarm'
+import type { RainPrewarm } from './rain-prewarm-types'
 import {
   aimRainProgram,
   getRainProgram,
@@ -40,6 +40,17 @@ export function rekeyMaterials(root: Object3D) {
 }
 
 /**
+ * How often the rain looks for what was built since, in frames, and how many times: a new draw may
+ * have to wait for its program, and a stream of models publishes in every frame.
+ */
+const LOOK_EVERY = 12
+const LOOKS = 5
+
+/** A door that lands from its swing is published as a pose, which leaves `geometryRevision` alone. */
+const builtRevision = () =>
+  useViewer.getState().geometryRevision + getNodeRebuildRevision() + openingGlassRevision()
+
+/**
  * Moves the materials of a scene into the rain and out of it. Each of them changes program in the
  * first frame that finds its pipelines of the new one compiled, those in view first. All of them
  * change at once where nothing can be compiled ahead, and out of the rain once none in view is left.
@@ -51,6 +62,9 @@ export class RainSurfaces {
   private ready = false
   /** The materials that have changed on their own. */
   private readonly wet = new Set<Material>()
+  private built = builtRevision()
+  private looksLeft = 0
+  private sinceLook = LOOK_EVERY
 
   constructor(
     private readonly scene: Scene,
@@ -78,6 +92,7 @@ export class RainSurfaces {
       })
     }
     const { prewarm } = this
+    if (program && prewarm) this.lookForNew(prewarm)
     const taken = prewarm?.take() ?? []
     if (program && prewarm) {
       // What the rain does not come to stays as it is, and costs nothing.
@@ -89,6 +104,17 @@ export class RainSurfaces {
         this.wet.add(material)
       }
     return getRainProgram() === program
+  }
+
+  /** A material that comes into the rain is dry, as the ones that the rain never reaches. */
+  private lookForNew(prewarm: RainPrewarm) {
+    const built = builtRevision()
+    if (built !== this.built) this.looksLeft = LOOKS
+    this.built = built
+    if (++this.sinceLook < LOOK_EVERY || !this.looksLeft) return
+    this.looksLeft--
+    this.sinceLook = 0
+    prewarm.look()
   }
 
   /** Leaves the materials dry. */
