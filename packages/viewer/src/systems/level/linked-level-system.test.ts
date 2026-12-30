@@ -2110,3 +2110,124 @@ test('registry capability removal invalidates cached linked prototype snapshots 
     material.dispose()
   }
 })
+
+test('registry capability removal bypasses publication pacing for multiple sliced pools during camera motion', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const state = createLinkedLevelSyncState()
+  state.templates = true
+  state.sliced = true
+
+  const bldg = BuildingNode.parse({
+    id: 'building_slice',
+    children: ['level_p1', 'level_l1', 'level_p2', 'level_l2'],
+  })
+  const p1 = LevelNode.parse({ id: 'level_p1', parentId: bldg.id, level: 0, children: ['trim_1'] })
+  const l1 = LevelNode.parse({
+    id: 'level_l1',
+    parentId: bldg.id,
+    level: 1,
+    instanceOf: { prototypeLevelId: p1.id, rotationDeg: 0, mirrorAxis: 'none' },
+  })
+  const p2 = LevelNode.parse({ id: 'level_p2', parentId: bldg.id, level: 2, children: ['trim_2'] })
+  const l2 = LevelNode.parse({
+    id: 'level_l2',
+    parentId: bldg.id,
+    level: 3,
+    instanceOf: { prototypeLevelId: p2.id, rotationDeg: 0, mirrorAxis: 'none' },
+  })
+  const trim1 = {
+    id: 'trim_1',
+    object: 'node',
+    type: 'custom:slice-trim',
+    parentId: p1.id,
+    visible: true,
+  } as unknown as AnyNode
+  const trim2 = {
+    id: 'trim_2',
+    object: 'node',
+    type: 'custom:slice-trim',
+    parentId: p2.id,
+    visible: true,
+  } as unknown as AnyNode
+
+  const bldgGroup = new THREE.Group()
+  const gP1 = new THREE.Group()
+  const gL1 = new THREE.Group()
+  gL1.position.y = 3
+  const gP2 = new THREE.Group()
+  gP2.position.y = 6
+  const gL2 = new THREE.Group()
+  gL2.position.y = 9
+
+  const geometry = new THREE.BoxGeometry(0.1, 0.1, 0.1)
+  const material = new THREE.MeshStandardMaterial()
+  const m1 = new THREE.Mesh(geometry, material)
+  m1.castShadow = false
+  m1.userData.nodeId = trim1.id
+  gP1.add(m1)
+  const m2 = new THREE.Mesh(geometry, material)
+  m2.castShadow = false
+  m2.userData.nodeId = trim2.id
+  gP2.add(m2)
+  bldgGroup.add(gP1, gL1, gP2, gL2)
+  bldgGroup.updateMatrixWorld(true)
+
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500)
+  camera.position.set(0, 5, 15)
+  camera.lookAt(0, 5, 0)
+  camera.updateMatrixWorld(true)
+
+  const prevNodes = useScene.getState().nodes
+  try {
+    nodeRegistry._register({
+      kind: 'custom:slice-trim',
+      schemaVersion: 1,
+      capabilities: { cullableDetail: true },
+    } as never)
+    sceneRegistry.nodes.set(bldg.id, bldgGroup)
+    sceneRegistry.nodes.set(p1.id, gP1)
+    sceneRegistry.nodes.set(l1.id, gL1)
+    sceneRegistry.nodes.set(p2.id, gP2)
+    sceneRegistry.nodes.set(l2.id, gL2)
+    for (const id of [p1.id, l1.id, p2.id, l2.id]) sceneRegistry.byType.level.add(id)
+    useScene.setState({
+      nodes: {
+        [bldg.id]: bldg,
+        [p1.id]: p1,
+        [l1.id]: l1,
+        [p2.id]: p2,
+        [l2.id]: l2,
+        [trim1.id]: trim1,
+        [trim2.id]: trim2,
+      } as Record<AnyNodeId, AnyNode>,
+    })
+
+    // Initial publication of both pools while camera is stationary.
+    syncLinkedLevels(state, camera, 800)
+    expect([...state.published.values()].map((p) => p.version)).toEqual([1, 1])
+
+    // Remove cullableDetail and move the camera so `willDrawMoving(camera)` is true.
+    nodeRegistry._register({
+      kind: 'custom:slice-trim',
+      schemaVersion: 1,
+      capabilities: {},
+    } as never)
+    camera.position.set(2, 5, 15)
+    camera.updateMatrixWorld(true)
+
+    syncLinkedLevels(state, camera, 800)
+    expect([...state.published.values()].map((p) => p.version)).toEqual([2, 2])
+    expect(
+      [...state.prototypes.values()].every((entry) =>
+        entry.snapshot.drawables.every((d) => d.detail === undefined),
+      ),
+    ).toBe(true)
+  } finally {
+    restoreRegistry()
+    sceneRegistry.clear()
+    useScene.setState({ nodes: prevNodes })
+    syncLinkedLevels(state)
+    geometry.dispose()
+    material.dispose()
+  }
+})
