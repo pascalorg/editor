@@ -16,6 +16,7 @@ import {
   WebGPURenderer,
 } from 'three/webgpu'
 import { cpuNode } from './__tests__/node-cpu'
+import { compileWgsl } from './__tests__/wgsl-cpu'
 import { installDaylightMaterialHooks } from './material-hooks'
 import { blendedReflectionNode, twoLayersNode } from './pane-reflection'
 import { paneSkyDirection, paneSkyGain, skyEnvironmentNode } from './pane-sky'
@@ -65,6 +66,28 @@ function glassShader(userData: object, props: MeshStandardMaterialParameters = {
 const drawn = (shader: string) =>
   shader.split('\n').find((line) => line.includes('output.color = '))!
 
+/** What the blend of `material` puts on screen of a sky mirrored head-on, from the line it draws. */
+function reflectionOnScreen(userData: object, props: MeshStandardMaterialParameters) {
+  const color = drawn(glassShader(userData, props))
+    .replace(/^\s*output\.color = /, 'return ')
+    .replace(/render\.cameraPosition|normalWorld/g, 'vec3f( 0.0, 0.0, 1.0 )')
+    // Outdoors, and up close: no fresnel, no far mirror, no light from the room.
+    .replace(/render\.nodeUniform\d+/g, '1.0')
+    .replace(/node(?:Const|Var)\d+/g, '0.0')
+    .replace(/<f32>/g, 'f')
+  const { draw } = compileWgsl(
+    `fn draw( Output : vec4f, totalSpecular : vec3f ) -> vec4f { ${color} }`,
+    {},
+  ) as unknown as { draw: (output: number[], specular: number[]) => number[] }
+  const premultiplied = props.premultipliedAlpha
+  return (alpha: number) => {
+    // Three hands the output node the colour as the blend will want it.
+    const own = SKY.map((sky) => sky * (premultiplied ? alpha : 1))
+    const [lit, dark] = [SKY, [0, 0, 0]].map((specular) => draw([...own, alpha], specular))
+    return SKY.map((_, i) => (lit![i]! - dark![i]!) * (premultiplied ? 1 : alpha))
+  }
+}
+
 describe('the reflection on clear glass', () => {
   test('reaches the screen whole, however clear the pane is', () => {
     // 0.025 is a window from up close, 0.06 a balustrade seen head-on, 0.42 one at a glance.
@@ -111,6 +134,21 @@ describe('the reflection on clear glass', () => {
       expect(shader).toContain('totalSpecular * vec3<f32>(')
       expect(shader).toContain('( 1.0 - Output.w ) / max( Output.w, 0.02 )')
     }
+  })
+
+  test('is as strong on premultiplied glass, and gone where that is fully transparent', () => {
+    const tinted = { color: '#142232', opacity: 0.45 }
+    for (const userData of [{}, { isOpeningGlass: true }])
+      for (const props of [{}, tinted]) {
+        const straight = reflectionOnScreen(userData, props)
+        const premultiplied = reflectionOnScreen(userData, { ...props, premultipliedAlpha: true })
+        for (const alpha of [0.01, 0.06, 0.3, 0.9, 1])
+          for (const [i, shown] of premultiplied(alpha).entries())
+            expect(shown).toBeCloseTo(straight(alpha)[i]!, 9)
+        expect(premultiplied(0.06)[2]).toBeGreaterThan(SKY[2]! * 0.94)
+        expect(premultiplied(0.06)[2]).toBeLessThan(SKY[2]! * 2)
+        expect(premultiplied(0)).toEqual([0, 0, 0])
+      }
   })
 
   test('leaves frosted glass alone: it scatters, and its alpha is no thin one', () => {

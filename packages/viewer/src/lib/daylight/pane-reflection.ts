@@ -1,3 +1,4 @@
+import type { Material } from 'three'
 import {
   abs,
   cameraPosition,
@@ -53,12 +54,18 @@ const schlick = () =>
     5,
   )
 
-/** The same for the pane being shaded, whose alpha already holds any rain on it. */
-const paneReflectionNode = (f0: number, fresnel: Node<'float'>) =>
-  blendedReflectionNode(mirrored, output.a).mul(twoLayersNode(f0, fresnel))
+/**
+ * The same for the pane being shaded, whose alpha already holds any rain on it. The blend takes
+ * premultiplied colour as it is, and three has multiplied `output` by then: so must this be.
+ */
+function paneReflectionNode(material: Material, f0: number, fresnel: Node<'float'>) {
+  const added = blendedReflectionNode(mirrored, output.a).mul(twoLayersNode(f0, fresnel))
+  return material.premultipliedAlpha ? added.mul(output.a) : added
+}
 
 /** For a window, which is double glazed. */
-export const windowReflectionNode = () => paneReflectionNode(WINDOW_F0, schlick())
+export const windowReflectionNode = (material: Material) =>
+  paneReflectionNode(material, WINDOW_F0, schlick())
 
 /**
  * Glass that is no window (balustrades, vitrines, glass tables, partitions, vehicle glazing):
@@ -68,7 +75,7 @@ export const windowReflectionNode = () => paneReflectionNode(WINDOW_F0, schlick(
  */
 export function tunedInteriorGlassNodes(material: MeshStandardNodeMaterial, custom: boolean) {
   const fresnel = schlick()
-  const reflection = paneReflectionNode(FACE_F0, fresnel)
+  const reflection = paneReflectionNode(material, FACE_F0, fresnel)
   if (custom) {
     const frosted = (material.roughness ?? 0.1) > 0.25
     return {
