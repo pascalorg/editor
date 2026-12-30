@@ -243,6 +243,7 @@ function publishGroup(
     }
     return {
       version: snapshot.version,
+      registryVersion: snapshot.registryVersion,
       placements: placements.map(({ levelId, root, detached }) => ({
         levelId,
         root,
@@ -304,7 +305,11 @@ export function publishGroups(
         const prior = previous.placements[i]!
         return prior.root === p.root && prior.levelId === p.levelId
       })
-    if (coversSame && publications++ >= maxPublications) {
+    if (
+      coversSame &&
+      previous.registryVersion === group.snapshot.registryVersion &&
+      publications++ >= maxPublications
+    ) {
       republish = true
       continue
     }

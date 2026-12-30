@@ -510,6 +510,7 @@ export function collectPrototypeSnapshot(
     furniture,
     sources,
     version: 0,
+    registryVersion,
     fingerprint: `${registryVersion}@${parts.length}#${parts.join(';')}`,
     drawables,
   }

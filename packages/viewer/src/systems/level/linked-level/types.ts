@@ -63,6 +63,7 @@ export type PrototypeSnapshot = {
     matrix: THREE.Matrix4
   }[]
   version: number
+  registryVersion: number
   fingerprint: string
   drawables: CollectedDrawable[]
   template?: LinkedTemplate
@@ -105,6 +106,7 @@ export type LinkedGroup = {
 }
 export type PublishedGroup = {
   version: number
+  registryVersion: number
   placements: { levelId: string; root: THREE.Group; world: THREE.Matrix4; detached?: string[] }[]
   patch: TemplatePatch
   batches: THREE.BatchedMesh[]
