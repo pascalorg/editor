@@ -10,7 +10,7 @@ import {
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { ceilingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
-import { resolveSurfaceColor, type useViewer } from '@pascal-app/viewer'
+import { resolveSurfaceColor, type useViewer, type ViewerContribution } from '@pascal-app/viewer'
 import {
   CEILING_FRAME_MESH,
   CEILING_MEDALLION_MESH,
@@ -30,13 +30,19 @@ import {
   resolveCeilingFinish,
   resolveCeilingOrnamentFinish,
 } from './materials'
+import { ceilingRainPlate } from './rain-plate'
 import { CeilingNode } from './schema'
 
 export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> & {
   kind: 'ceiling'
 } = {
   kind: 'ceiling',
-  extensions: { 'pascal:viewer': { family: 'roofs' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'roofs',
+      rainShelter: ceilingRainPlate,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['ceiling'],
   schema: CeilingNode,
   // Uncalibrated, report-only (verify_scene geometryBudget): the underside, a medallion, a frame, the ribs.

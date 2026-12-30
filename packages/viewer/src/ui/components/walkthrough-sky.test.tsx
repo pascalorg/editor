@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { useSkyPanel } from './sky-control'
 import { DroneHud, WalkthroughHud } from './walkthrough-hud'
@@ -32,7 +33,14 @@ beforeEach(() => {
     Object.assign(globalThis, { [name]: (dom as unknown as Record<string, unknown>)[name] })
   Object.assign(globalThis, { window: dom, IS_REACT_ACT_ENVIRONMENT: true })
   walked = []
-  document.addEventListener('keydown', (event) => walked.push(event.code), true)
+  // As each controller does.
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (!takeWalkthroughKey(event)) walked.push(event.code)
+    },
+    true,
+  )
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)

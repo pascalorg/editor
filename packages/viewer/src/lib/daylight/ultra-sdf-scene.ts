@@ -17,6 +17,7 @@ import {
   RAW_BOX_STRIDE,
   type RawBoxBatch,
 } from './ultra-sdf-extract'
+import { foliageIds } from './ultra-sdf-foliage'
 import { appendMissingBoxes, boxColor } from './ultra-sdf-missing'
 
 /** Cascade 0 (Near): ~12.5 cm voxels over 12 m × 6 m × 12 m for bathroom/interior detail. */
@@ -253,8 +254,7 @@ export function hydrateRawBoxes(
 
 /** Synchronous convenience entry point (used by unit tests & non-Worker fallback). */
 export function extractBoxes(nodes: Nodes, scene?: Object3D): SdfBox[] {
-  const batch = extractRawBoxes(nodes)
-  return hydrateRawBoxes(batch, nodes, scene).boxes
+  return hydrateRawBoxes(extractRawBoxes(nodes, foliageIds(nodes)), nodes, scene).boxes
 }
 
 let _visitStamp = 0

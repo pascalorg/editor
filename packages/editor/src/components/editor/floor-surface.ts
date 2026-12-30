@@ -226,7 +226,9 @@ export class FloorSurface {
         const first = meshes.length
         collect(object, object)
         for (const mesh of meshes.slice(first)) this.siteGround.add(mesh)
-        const points = nodeAt(nodes, id, 'site')?.polygon?.points
+        const node = nodes[id as AnyNodeId]
+        const outline = node && 'polygon' in node ? node.polygon : undefined
+        const points = outline && 'points' in outline ? outline.points : undefined
         if (points && points.length >= 3) this.lot = { site: object, points }
       }
     }

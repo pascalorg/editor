@@ -1,14 +1,18 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
   ItemNode,
   LevelNode,
+  nodeRegistry,
   sceneRegistry,
   WallNode,
 } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
+// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
+import { builtinPlugin } from '@pascal-app/nodes'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three'
+import { SCENE_LAYER } from '../layers'
 import type { RawBoxBatch } from './ultra-sdf-extract'
 import { publishedKind } from './ultra-sdf-foliage'
 import { AsyncSdfProducer } from './ultra-sdf-producer'
@@ -20,6 +24,14 @@ import {
   packBoxesNear,
   type SdfBox,
 } from './ultra-sdf-scene'
+
+let restoreKinds = () => {}
+beforeAll(() => {
+  restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+})
+afterAll(() => restoreKinds())
 
 const registered = new Set<string>()
 afterEach(() => {
@@ -241,4 +253,15 @@ test('a published plant is one by any name, and what is no plant is none by the 
   const sofa = { ...item('Sofa'), name: 'Olive' } as AnyNode
   expect(boxesOf(sofa, 'Olive')).toBeGreaterThan(0)
   expect(publishedKind(wall)).toEqual({ kind: 'wall' })
+})
+
+test('only what the scene pass draws is packed', () => {
+  const scene = new Group()
+  const thing = item('Thing')
+  const mesh = draw(thing.id, [POT[0]!], scene).children[0]!
+  scene.updateMatrixWorld(true)
+  const boxes = () => hydrateRawBoxes(none, house([thing]) as never, scene).boxes.length
+  expect(boxes()).toBe(1)
+  mesh.layers.set(SCENE_LAYER + 1)
+  expect(boxes()).toBe(0)
 })

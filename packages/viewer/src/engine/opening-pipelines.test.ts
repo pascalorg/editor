@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import { sceneRegistry, useInteractive } from '@pascal-app/core'
+import { nodeRegistry, sceneRegistry, useInteractive } from '@pascal-app/core'
 import { BoxGeometry, type Material, Matrix4, type Mesh } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { viewerRenderResources } from '../components/viewer/viewer-render-resources'
@@ -17,8 +17,20 @@ const swung = new Matrix4().makeRotationY(0.4)
 const swinging = (id: string) =>
   useInteractive.setState({ doorAnimations: { [id]: { to: 1 } } } as never)
 
-beforeEach(recordedBrowser.install)
+let restoreKinds = () => {}
+beforeEach(() => {
+  recordedBrowser.install()
+  restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._register({
+    kind: 'door',
+    elementBase: true,
+    schemaVersion: 3,
+    capabilities: {},
+    extensions: { 'pascal:viewer': { opens: true } },
+  } as never)
+})
 afterEach(() => {
+  restoreKinds()
   closeWorlds()
   resetViewMotion()
   recordedBrowser.restore()

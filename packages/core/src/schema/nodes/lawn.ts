@@ -71,7 +71,7 @@ export const LawnNode = BaseNode.extend({
       ctx.addIssue({
         code: 'custom',
         path: ['outline'],
-        message: 'A lawn must cover 0.25 to 2,500 square metres.',
+        message: `A lawn must cover ${LAWN_LIMITS.minArea} to ${LAWN_LIMITS.maxArea.toLocaleString('en-US')} square metres.`,
       })
   })
   .describe(

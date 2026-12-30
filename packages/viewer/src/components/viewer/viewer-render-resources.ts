@@ -20,6 +20,7 @@ import {
   hasPendingTexturePrewarm,
   materialMapsSettled,
 } from '../../lib/materials'
+import { openingIds } from '../../lib/opening-nodes'
 import { readOptimizationView } from '../../lib/perf-panel-store'
 import { sectionActive } from '../../lib/section'
 import {
@@ -124,13 +125,6 @@ function readLiveEdits(
   for (const id of overrides.keys()) add(id)
   for (const id of dirty) add(id)
   return { liveLevelIds, hasGlobalLiveEdit }
-}
-
-/** Read by the few frames that look for them. */
-const openingIds: Iterable<string> = {
-  *[Symbol.iterator]() {
-    for (const kind of ['door', 'window']) yield* sceneRegistry.byType[kind] ?? []
-  },
 }
 
 const captureActive = () => isCaptureSessionOn() || lod0Locked()

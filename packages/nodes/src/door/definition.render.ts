@@ -10,7 +10,7 @@ import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
-import type { WallCompilerHooks } from '@pascal-app/viewer'
+import type { ViewerContribution, WallCompilerHooks } from '@pascal-app/viewer'
 import { normalizeDoorNodeForRender } from '@pascal-app/viewer/geometry'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
@@ -53,7 +53,9 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   compiledGeometry: { wall: WallCompilerHooks }
 } = {
   kind: 'door',
-  extensions: { 'pascal:viewer': { family: 'openings' } },
+  extensions: {
+    'pascal:viewer': { family: 'openings', opens: true } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['door'],
   schema: DoorNode,

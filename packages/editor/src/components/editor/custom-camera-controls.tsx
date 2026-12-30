@@ -10,8 +10,9 @@ import {
   deepestDrawnY,
   emitter,
   groundHeightAt,
+  type LevelNode,
+  levelHoldsSomething,
   lowestGroundY,
-  nodeAt,
   nodesOfKind,
   sceneMaxOrbitDistance,
   sceneRegistry,
@@ -102,7 +103,7 @@ import {
 } from './fit-scene-framing'
 import { FloorAwareCameraControls } from './floor-aware-camera-controls'
 import { FloorSurface } from './floor-surface'
-import { expandBySiteGround, landscapeBounds } from './landscape-bounds'
+import { expandByNode, landscapeBounds } from './landscape-bounds'
 import {
   applySavedCameraView,
   captureSavedCameraView,
@@ -162,6 +163,8 @@ const GROUND_FOCUS_TYPES = new Set(['site', 'building', 'level', 'zone', 'slab']
 
 type LevelMode = ReturnType<typeof useViewer.getState>['levelMode']
 
+const siteOf = (nodes: Record<AnyNodeId, AnyNode>) => nodesOfKind(nodes, 'site')[0]
+
 /**
  * Where the orbit pivot rests on a level: its floor plus the pivot height. A level with nothing on
  * it yet has no floor to look at, so over sculpted ground the pivot stands on the ground at
@@ -175,10 +178,9 @@ function orbitGroundY(
 ) {
   const { nodes } = useScene.getState()
   const baseFloorY = levelOrbitFloorY(levelId, nodes, levelMode)
-  const level = nodeAt(nodes, levelId, 'level')
-  // A linked storey draws another one's children and has none itself.
-  if (!(level?.children.length || level?.instanceOf)) {
-    const site = nodesOfKind(nodes, 'site')[0]
+  const level = levelId ? (nodes[levelId as AnyNodeId] as LevelNode | undefined) : undefined
+  if (!(level && levelHoldsSomething(level))) {
+    const site = siteOf(nodes)
     if (terrainFieldOf(site)) {
       const terrainY = groundHeightAt(site, atX, atZ)
       if (Number.isFinite(terrainY)) return terrainY + ORBIT_TARGET_HEIGHT
@@ -1041,8 +1043,7 @@ export const CustomCameraControls = ({
 
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
       const groundFocus = node !== undefined && GROUND_FOCUS_TYPES.has(node.type)
-      if (node?.type === 'site') expandBySiteGround(tempBox.makeEmpty(), object3D)
-      else worldBounds(object3D, tempBox)
+      expandByNode(tempBox.makeEmpty(), node, object3D)
       if (!tempBox.isEmpty()) {
         tempBox.getCenter(tempCenter)
       } else if (groundFocus && node.type === 'zone' && node.polygon.length > 0) {
@@ -1557,10 +1558,7 @@ export const CustomCameraControls = ({
     const openingNodeId = opening.levelId ?? opening.buildingId
     let node = openingNodeId ? nodes[openingNodeId as AnyNodeId] : null
 
-    if (!openingNodeId) {
-      const site = nodesOfKind(nodes, 'site')[0]
-      node = site || null
-    }
+    if (!openingNodeId) node = siteOf(nodes) ?? null
     if (!node) return
 
     // Check if node has a saved camera

@@ -12,11 +12,13 @@ import {
   type SiteWater,
   SURROUND_PROFILES,
   type SurroundProfile,
+  terrainFieldOf,
   usePascalI18n,
   type WaterExtent,
 } from '@pascal-app/core'
-import { PanelSection } from '@pascal-app/editor'
-import type { ReactNode } from 'react'
+import { PanelSection, SliderControl } from '@pascal-app/editor'
+import { type ReactNode, useMemo } from 'react'
+import { resolveWaterShore } from './terrain-surround'
 
 const METRES_PER_FOOT = 0.3048
 const DEFAULT_WATER_LEVEL_M = -2
@@ -119,7 +121,10 @@ export function EnvironmentSection({
   const shores = shoreLabels(i18n)
   const surrounds = surroundLabels(i18n)
   const biomes = biomeLabels(i18n)
-  const auto = i18n._({ id: 'node.site.environment.automatic', message: 'auto' })
+  const drawn = useMemo(
+    () => resolveWaterShore(terrainFieldOf(node), node.polygon?.points, node.water),
+    [node],
+  )
 
   const updateWater = (patch: Partial<SiteWater>) => {
     if (water) update({ water: withoutUndefined({ ...water, ...patch }) })
@@ -163,11 +168,12 @@ export function EnvironmentSection({
 
       {water && extent ? (
         <>
-          <MetresRow
+          <SliderControl
             label={i18n._({ id: 'node.site.panel.waterLevel', message: 'Water level' })}
-            onCommit={(levelM) => {
-              if (levelM !== undefined) updateWater({ levelM })
-            }}
+            onChange={(levelM) => updateWater({ levelM })}
+            precision={2}
+            step={0.1}
+            unit="m"
             value={water.levelM}
           />
           {SIDED_EXTENTS.has(extent) ? (
@@ -216,22 +222,20 @@ export function EnvironmentSection({
             ))}
           </SelectRow>
           {extent === 'lake' || extent === 'bay' ? (
-            <MetresRow
+            <LengthRow
+              automatic={drawn.reachM}
               label={i18n._({ id: 'node.site.panel.waterReach', message: 'Far shore' })}
-              max={4000}
               min={10}
-              onCommit={(reachM) => updateWater({ reachM })}
-              placeholder={auto}
+              onChange={(reachM) => updateWater({ reachM })}
               value={water.reachM}
             />
           ) : null}
           {extent === 'river' || extent === 'peninsula' || extent === 'bay' ? (
-            <MetresRow
+            <LengthRow
+              automatic={extent === 'river' ? drawn.riverWidthM : 2 * drawn.lakeHalfWidthM}
               label={i18n._({ id: 'node.site.panel.waterWidth', message: 'Width' })}
-              max={4000}
               min={4}
-              onCommit={(widthM) => updateWater({ widthM })}
-              placeholder={auto}
+              onChange={(widthM) => updateWater({ widthM })}
               value={water.widthM}
             />
           ) : null}
@@ -298,46 +302,47 @@ function SelectRow({
   )
 }
 
-/** A length in metres. Cleared, it commits `undefined`; left as it was, it commits nothing. */
-function MetresRow({
+/** A length of the water. One the site leaves open reads as such, and can be left open again. */
+function LengthRow({
   label,
   value,
-  min = Number.NEGATIVE_INFINITY,
-  max = Number.POSITIVE_INFINITY,
-  placeholder,
-  onCommit,
+  automatic,
+  min,
+  onChange,
 }: {
   label: string
   value: number | undefined
-  min?: number
-  max?: number
-  placeholder?: string
-  onCommit: (metres: number | undefined) => void
+  /** What the water is drawn with while the site leaves it open. */
+  automatic: number
+  min: number
+  onChange: (metres: number | undefined) => void
 }) {
-  const shown = value === undefined ? '' : String(Math.round(value * 10) / 10)
+  const i18n = usePascalI18n()
+  const isAuto = value === undefined
   return (
-    <label className="flex items-center justify-between gap-2 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-1">
-        <input
-          className="w-20 rounded-md border border-border/70 bg-background px-2 py-1 text-right text-foreground text-xs"
-          defaultValue={shown}
-          inputMode="decimal"
-          key={shown}
-          onBlur={(event) => {
-            const text = event.target.value.trim()
-            if (text === shown) return
-            // A refused or clamped entry can leave the value as it was, and nothing then remounts it.
-            event.target.value = shown
-            const metres = Number(text)
-            if (text === '') onCommit(undefined)
-            else if (Number.isFinite(metres)) onCommit(Math.min(max, Math.max(min, metres)))
-          }}
-          onFocus={(event) => event.target.select()}
-          placeholder={placeholder}
-        />
-        <span className="text-muted-foreground text-xs">m</span>
-      </span>
-    </label>
+    <SliderControl
+      chip={
+        isAuto ? null : (
+          <button
+            className="text-muted-foreground text-xs hover:text-foreground"
+            onClick={() => onChange(undefined)}
+            type="button"
+          >
+            {i18n._({ id: 'node.site.environment.resetToAuto', message: 'Reset to auto' })}
+          </button>
+        )
+      }
+      label={label}
+      max={4000}
+      min={min}
+      onChange={onChange}
+      precision={1}
+      step={1}
+      unit="m"
+      value={value ?? automatic}
+      valueText={
+        isAuto ? i18n._({ id: 'node.site.environment.automatic', message: 'auto' }) : undefined
+      }
+    />
   )
 }

@@ -670,20 +670,23 @@ const TEXTILE =
   /\b(?:textiles?|fabrics?|velvets?|drapes?|drapery|draperies|curtains?(?! (?:walls?|rods?|rails?|tracks?)\b)|rugs?|carpets?|upholstery|upholstered|silks?|damasks?|wool)\b/i
 const words = (label: string) => label.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\d-]+/g, ' ')
 
+const scriptItems = (nodes: SceneNodes) =>
+  queryNodes<ItemNode>(nodes, { type: 'item' }).filter(
+    (item) => item.visible !== false && item.source?.kind === 'script',
+  )
+
 function textileSheenIssue(
   nodes: SceneNodes,
   materials?: Readonly<Record<string, SceneMaterial>>,
 ): PbrCheckIssue | null {
   const slots: { id: string; slot: string; ref: string; missing: string[] }[] = []
-  for (const item of queryNodes<ItemNode>(nodes, { type: 'item' })) {
-    if (item.visible === false || item.source?.kind !== 'script') continue
+  for (const item of scriptItems(nodes)) {
     const bindings = Object.entries(item.slots ?? {})
-    const name = words(item.name ?? item.asset?.name ?? '')
-    const textileItem = bindings.length === 1 && TEXTILE.test(name)
+    const textileItem =
+      bindings.length === 1 && TEXTILE.test(words(item.name ?? item.asset?.name ?? ''))
     for (const [slot, ref] of bindings) {
       if (typeof ref !== 'string') continue
-      const hints = item.source.manifest?.slots
-      const hint = Array.isArray(hints) ? hints.find((s) => s?.id === slot) : undefined
+      const hint = item.source?.manifest?.slots?.find((s) => s?.id === slot)
       if (hint?.emissive) continue
       const parsed = parseMaterialRef(ref)
       const scene = parsed?.kind === 'scene' ? materials?.[parsed.id] : undefined
@@ -724,9 +727,7 @@ export function scriptAllFlatMaterialsIssue(
 ): PbrCheckIssue | null {
   const offending: { id: string; name: string; slotCount: number }[] = []
 
-  for (const node of queryNodes(nodes as SceneNodes, { type: 'item' }) as RawNode[]) {
-    if (!node || node.visible === false) continue
-    if (node.source?.kind !== 'script') continue
+  for (const node of scriptItems(nodes as SceneNodes)) {
     const boundEntries = Object.entries<string>(node.slots ?? {}).filter(
       ([, v]) => typeof v === 'string' && v.length > 0,
     )

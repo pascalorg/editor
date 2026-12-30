@@ -55,6 +55,7 @@ beforeEach(() => {
       schemaVersion: elementBaseKind(kind)?.version ?? 1,
       category: 'structure',
       capabilities: {},
+      extensions: { 'pascal:viewer': { opens: kind === 'door' || undefined } },
     } as unknown as AnyNodeDefinition)
   register(door, [0, 1.05, 0])
   register(column, [10, 1, 0], new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial()))

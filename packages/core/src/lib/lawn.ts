@@ -112,10 +112,10 @@ export function planLawn(input: LawnNode, nodes: Nodes, memo?: LawnPlanMemo): La
     )
   const strokePoints = node.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0)
   assertLawnStrokeWork(candidates.count * strokePoints)
-  const site = node.parentId ? nodes[node.parentId] : undefined
-  if (site?.type === 'site' && site.terrain)
-    assertLawnTerrainBudget(candidates, site.terrain.spacing)
-  const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const site = parent?.type === 'site' ? parent : undefined
+  if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
+  const field = site ? persistedTerrainFieldOf(site) : null
   const groundHeight = field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y
   const coverage = memo?.coverage ?? lawnCoverage(retained.polygons)
   if (memo) {
@@ -329,10 +329,10 @@ export function lawnChunkContext(input: LawnNode, nodes: Nodes): LawnChunkContex
   const node = LawnNode.parse(input)
   const { polygons } = retainedLawn(node, nodes)
   const candidates = candidateBounds(polygons)
-  const site = node.parentId ? nodes[node.parentId] : undefined
-  if (site?.type === 'site' && site.terrain)
-    assertLawnTerrainBudget(candidates, site.terrain.spacing)
-  const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const site = parent?.type === 'site' ? parent : undefined
+  if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
+  const field = site ? persistedTerrainFieldOf(site) : null
   return {
     polygons,
     coverage: lawnCoverage(polygons),

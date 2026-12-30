@@ -14255,6 +14255,10 @@ msgid "node.site.environment.realGround"
 msgstr "Real ground (address)"
 
 #: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.resetToAuto"
+msgstr "Reset to auto"
+
+#: packages/nodes/src/site/environment-section.tsx
 msgid "node.site.environment.river"
 msgstr "River / canal"
 

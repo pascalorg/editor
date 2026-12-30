@@ -226,7 +226,7 @@ test('mounted coastal and clipped oceans keep the standard BRDF sampler budget a
           solid: false,
         }),
         createElement(SiteWater, { water, polygon, daylight: true, solid: false }),
-        createElement(CoastalWater, { water, field, polygon, surround }),
+        createElement(CoastalWater, { water, field, polygon, surround, solid: false }),
       ),
     )
     const meshes: Mesh[] = []

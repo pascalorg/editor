@@ -1,4 +1,9 @@
-import type { AnyNode } from '@pascal-app/core'
+import { type AnyNode, nodeRegistry } from '@pascal-app/core'
+import {
+  type ThingLabels,
+  viewerContribution,
+  viewerContributionOfKind,
+} from '../viewer-contribution'
 
 /**
  * What a catalog files a plant under: its category, the leaves of the taxonomy, its tags. The
@@ -79,47 +84,52 @@ function growsLeaves(parts: readonly { id: string; label: string }[]) {
 
 type Published = { kind?: unknown; label?: unknown; foliage?: unknown }
 
-const isThing = (kind: unknown) => kind === 'item' || kind === 'procedural-item'
+/** Whether the kind of a node has plants at all. */
+export const mayBeFoliage = (node: AnyNode) => !!viewerContribution(node)?.thingLabels
 
 /** What a published scene says that a node is: no asset and no recipe is left there to tell. */
 export const publishedKind = (node: AnyNode): { kind: string; foliage?: boolean } =>
-  isThing(node.type) ? { kind: node.type, foliage: isSparseFoliage(node) } : { kind: node.type }
+  mayBeFoliage(node) ? { kind: node.type, foliage: isSparseFoliage(node) } : { kind: node.type }
 
-/** `isSparseFoliage` for what is published. An older one only has the names of its nodes. */
+/**
+ * `isSparseFoliage` for what is published. An older one only has the names of its nodes, which are
+ * read for every kind but those that are known to have no plants.
+ */
 export function isPublishedFoliage({ kind, label, foliage }: Published): boolean {
-  if (!isThing(kind)) return false
+  if (typeof kind !== 'string') return false
   if (typeof foliage === 'boolean') return foliage
+  if (nodeRegistry.get(kind) && !viewerContributionOfKind(kind)?.thingLabels) return false
   return typeof label === 'string' && readNames([label]) === true
 }
+
+const known = new WeakMap<AnyNode, boolean>()
 
 /**
  * Whether a node is a plant: a cloud of leaves over a pot. The box around it is almost all air, and
  * as a solid it draws its own rectangle on the wall behind. The leaves keep their shadow maps and
- * the ambient occlusion of the screen.
+ * the ambient occlusion of the screen. Its kind says what to read: `thingLabels`.
  */
-export function isSparseFoliage(node: AnyNode | undefined): boolean {
-  let names: (string | undefined)[]
-  let category: string | undefined
-  let tags: readonly string[]
-  let grown = false
-  if (node?.type === 'item') {
-    // An export takes what the scene holds: it must not fail for a piece that lost its asset.
-    const asset: Partial<typeof node.asset> = node.asset ?? {}
-    names = [node.name, asset.name]
-    category = asset.category
-    tags = [...(asset.tags ?? []), ...(asset.functionTags ?? [])]
-  } else if (node?.type === 'procedural-item') {
-    const { name, classification } = node.recipe
-    names = [node.name, name]
-    category = classification?.category
-    tags = [...(classification?.tags ?? []), ...(classification?.functionTags ?? [])]
-    grown = growsLeaves(node.recipe.parts)
-  } else return false
+export function isSparseFoliage(node: AnyNode): boolean {
+  const labelsOf = viewerContribution(node)?.thingLabels
+  if (!labelsOf) return false
+  let plant = known.get(node)
+  if (plant === undefined) {
+    plant = readsAsPlant(labelsOf(node))
+    known.set(node, plant)
+  }
+  return plant
+}
+
+/** The plants of a scene, for a worker, where no kind is registered. */
+export const foliageIds = (nodes: Readonly<Record<string, AnyNode>>): string[] =>
+  Object.values(nodes).flatMap((node) => (isSparseFoliage(node) ? [node.id] : []))
+
+function readsAsPlant({ names, category, tags = [], parts = [] }: ThingLabels): boolean {
   const named = readNames(names.filter((name) => name !== undefined))
   if (named === null || [category, ...tags].some((slug) => slug && NO_PLANT.test(slug)))
     return false
   if (isFiled([category])) return true
   // So does a sofa in the colour of an olive, by the shelf that it is filed on.
   if (category && SOLID.test(category.replaceAll(/[-_]/g, ' '))) return false
-  return named || grown || isFiled(tags)
+  return named || growsLeaves(parts) || isFiled(tags)
 }

@@ -3,6 +3,7 @@
 import { usePascalI18n } from '@pascal-app/core'
 import { useEffect, useRef } from 'react'
 import { isTypingTarget } from '../../lib/typing-target'
+import { registerWalkthroughKeys } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { cn } from '../lib/cn'
 import { cycleWeather } from '../lib/weather'
@@ -17,17 +18,16 @@ const SKY_KEYS: Readonly<Record<string, () => void>> = {
   KeyB: cycleWeather,
 }
 
-function onSkyKey(event: KeyboardEvent) {
-  const closesPanel = event.code === 'Escape' && useSkyPanel.getState().open
-  if (!closesPanel) {
-    if (!SKY_KEYS[event.code] || isTypingTarget(event.target)) return
-    if (event.repeat || event.isComposing) return
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+function takeSkyKey(event: KeyboardEvent): boolean {
+  if (event.code === 'Escape' && useSkyPanel.getState().open) {
+    useSkyPanel.setState({ open: false })
+    return true
   }
-  event.preventDefault()
-  event.stopPropagation()
-  if (closesPanel) useSkyPanel.setState({ open: false })
-  else SKY_KEYS[event.code]!()
+  const act = SKY_KEYS[event.code]
+  if (!act || isTypingTarget(event.target) || event.repeat || event.isComposing) return false
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+  act()
+  return true
 }
 
 /** Time, weather and the day/night cycle while walking or flying: the overview's chip, and two keys. */
@@ -42,12 +42,8 @@ export function WalkthroughSky({
   const i18n = usePascalI18n()
   const strip = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    // Ahead of the controllers, which listen on the document: Escape would end the walkthrough
-    // before it closed the panel.
-    window.addEventListener('keydown', onSkyKey, true)
-    return () => window.removeEventListener('keydown', onSkyKey, true)
-  }, [])
+  // Ahead of the controller's own: Escape would end the walkthrough before it closed the panel.
+  useEffect(() => registerWalkthroughKeys(takeSkyKey), [])
 
   useEffect(() => {
     if (suspended) return

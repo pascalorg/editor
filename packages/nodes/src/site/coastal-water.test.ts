@@ -3,7 +3,12 @@ import { createTerrainField } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { DirectionalLight, DoubleSide, type Mesh, PerspectiveCamera, Scene } from 'three'
-import { LightsNode, type MeshPhysicalNodeMaterial, WebGPURenderer } from 'three/webgpu'
+import {
+  LightsNode,
+  MeshLambertNodeMaterial,
+  type MeshPhysicalNodeMaterial,
+  WebGPURenderer,
+} from 'three/webgpu'
 import { CoastalWater } from './coastal-water'
 import { SiteWater } from './site-water'
 
@@ -31,7 +36,8 @@ test('both seas have an underside, which only an eye in the water is shown', asy
       null,
       createElement(SiteWater, { ...site, solid: false }),
       createElement(SiteWater, { ...site, solid: true }),
-      createElement(CoastalWater, { water: coast, field, polygon }),
+      createElement(CoastalWater, { water: coast, field, polygon, solid: false }),
+      createElement(CoastalWater, { water: coast, field, polygon, solid: true }),
     ),
   )
   try {
@@ -39,7 +45,14 @@ test('both seas have an underside, which only an eye in the water is shown', asy
     root.scene.instance.traverse((object) => {
       if ((object as Mesh).isMesh) sheets.push(object as Mesh)
     })
-    expect(sheets).toHaveLength(3)
+    expect(sheets).toHaveLength(4)
+    // In Solid neither is lit by more than Lambert.
+    expect(sheets.map(({ material }) => material instanceof MeshLambertNodeMaterial)).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ])
     for (const mesh of sheets) {
       const material = mesh.material as MeshPhysicalNodeMaterial
       expect(material.side).toBe(DoubleSide)

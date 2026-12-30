@@ -82,7 +82,7 @@ import {
   splashShape,
   wrap,
 } from './rain-splashes'
-import { placeRainRoofs } from './rain-structural-roofs'
+import { RainRoofs } from './rain-structural-roofs'
 import { type SceneAtmosphereSource, useSceneAtmosphere } from './scene-atmosphere'
 
 type N = any
@@ -465,6 +465,8 @@ export function RainWeather() {
     () => (ultra ? new RainSurfaces(scene, gl, invalidate) : null),
     [ultra, scene, gl, invalidate],
   )
+  /** Holds the scene that it was drawn for, and goes with the rain. */
+  const roofs = useMemo(() => (ultra ? new RainRoofs() : null), [ultra])
   useEffect(() => {
     if (!surfaces) return
     return () => {
@@ -489,7 +491,7 @@ export function RainWeather() {
     stepRain(target, delta, held)
     aimRainBeams(findHeadlights(scene))
     placeRainGlows(camera.position, daylightRooms.exteriorLamps, camera)
-    placeRainRoofs(camera.position)
+    roofs?.place(camera.position)
     if (mesh) {
       mesh.visible = rainUniforms.rainIntensity.value > 0
       const { geometry } = mesh

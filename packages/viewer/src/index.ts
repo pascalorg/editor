@@ -535,6 +535,12 @@ export {
   type ViewerConfig,
 } from './lib/viewer-config'
 export {
+  type RainPlate,
+  type ThingLabels,
+  type ViewerContribution,
+  viewerContribution,
+} from './lib/viewer-contribution'
+export {
   beginViewportInput,
   commitViewportInput,
   discardViewportInput,

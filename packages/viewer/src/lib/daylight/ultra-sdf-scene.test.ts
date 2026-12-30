@@ -95,7 +95,7 @@ const nodes = Object.fromEntries(
 )
 
 test('usageShapes door cut, header, slab shaft and ceiling survive rotated building placement and strip merge', () => {
-  const raw = extractRawBoxes(nodes)
+  const raw = extractRawBoxes(nodes, [])
   expect(raw.rawStripCount).toBeGreaterThanOrEqual(raw.boxCount)
   const boxes = extractBoxes(nodes)
   const walls = usageShapes(nodes).levels[0]!.prisms.filter((p) => p.kind === 'wall')
@@ -180,10 +180,10 @@ test('P0 #1: AsyncSdfProducer coalesces rapid revisions off main thread and pres
       if (type === 'message') listeners.push(fn)
     },
     removeEventListener() {},
-    postMessage(msg: { revision: number; nodes: typeof nodes }) {
+    postMessage(msg: { revision: number; nodes: typeof nodes; foliage: string[] }) {
       dispatched.push(msg.revision)
       pendingWorkerCb = () => {
-        const batch = extractRawBoxes(msg.nodes)
+        const batch = extractRawBoxes(msg.nodes, msg.foliage)
         for (const fn of listeners) {
           fn({
             data: {

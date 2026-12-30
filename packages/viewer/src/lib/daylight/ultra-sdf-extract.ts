@@ -6,7 +6,6 @@ import {
   resolveCeilingHeight,
 } from '@pascal-app/core'
 import { type Prism, usageShapes } from '@pascal-app/core/usage-field'
-import { isSparseFoliage } from './ultra-sdf-foliage'
 
 export type NodesRecord = Record<AnyNodeId, AnyNode>
 type Ring = Prism['outer']
@@ -136,9 +135,11 @@ function extractLocalStrips(
 
 /**
  * Pure, DOM/Three-free extraction of SDF oriented boxes from the scene document.
- * Designed to execute inside `ultra-sdf.worker.ts` (zero main-thread blocking).
+ * Designed to execute inside `ultra-sdf.worker.ts` (zero main-thread blocking). No kind is
+ * registered there: `foliage` holds the ids that `foliageIds` read on the main thread.
  */
-export function extractRawBoxes(nodes: NodesRecord): RawBoxBatch {
+export function extractRawBoxes(nodes: NodesRecord, foliage: readonly string[]): RawBoxBatch {
+  const plants = new Set(foliage)
   const floats: number[] = []
   const nodeIds: string[] = []
   let rawStripCount = 0
@@ -212,7 +213,7 @@ export function extractRawBoxes(nodes: NodesRecord): RawBoxBatch {
       if (!['wall', 'item', 'column', 'cabinet', 'shelf', 'stair', 'other'].includes(p.kind)) {
         continue
       }
-      if (isSparseFoliage(nodes[p.nodeId as AnyNodeId])) continue
+      if (plants.has(p.nodeId)) continue
       const category =
         p.kind === 'wall' || p.kind === 'column'
           ? BOX_CATEGORY_STRUCTURAL

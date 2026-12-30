@@ -112,6 +112,7 @@ export {
 } from './roof-bearing'
 export {
   coveredStoreyId,
+  holdsSomething as levelHoldsSomething,
   isRoofGeometry,
   isRoofLevel,
   isStoreyContent,

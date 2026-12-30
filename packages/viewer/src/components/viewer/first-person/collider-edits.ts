@@ -8,7 +8,7 @@ import {
 import type { Object3D } from 'three'
 import { afterNextViewerFrame } from '../../../lib/frame-demand'
 import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
-import { isOpening } from './opening-colliders'
+import { isOpening, openingIds } from '../../../lib/opening-nodes'
 
 // A commit precedes the registry update. Even a synchronous replacement can
 // have zero queued builds before its first render. Wait through that frame.
@@ -102,11 +102,10 @@ function editsHouse(before: Nodes, after: Nodes): boolean {
 
 function mountedOpenings(nodes: Nodes): Map<string, Object3D> {
   const mounted = new Map<string, Object3D>()
-  for (const kind of ['door', 'window'])
-    for (const id of sceneRegistry.byType[kind] ?? []) {
-      const [node, object] = [nodes[id as AnyNodeId], sceneRegistry.nodes.get(id)]
-      if (node && object && isOpening(node)) mounted.set(id, object)
-    }
+  for (const id of openingIds) {
+    const [node, object] = [nodes[id as AnyNodeId], sceneRegistry.nodes.get(id)]
+    if (node && object && isOpening(node)) mounted.set(id, object)
+  }
   return mounted
 }
 

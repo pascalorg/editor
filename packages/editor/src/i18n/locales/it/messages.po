@@ -35153,6 +35153,16 @@ msgstr "Contorno personalizzato"
 msgid "node.site.environment.realGround"
 msgstr "Terreno reale (indirizzo)"
 
+# Source-Hash: 8fc2c4f2bc846a83
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Reset to auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.resetToAuto"
+msgstr "Ripristina automatico"
+
 # Source-Hash: c4a0c715c6492911
 # Review: required
 # AI-Provider: claude-code
