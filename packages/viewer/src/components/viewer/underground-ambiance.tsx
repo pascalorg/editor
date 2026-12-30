@@ -7,12 +7,13 @@ import {
   type GroundBox,
   groundHeightAt,
   levelStackGroundBox,
+  nodeRegistry,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { type Mesh, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
+import { type Mesh, type PerspectiveCamera, Vector3 } from 'three'
 import { createImmersionAudio } from '../../lib/daylight/immersion-audio'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { daylightRooms } from '../../lib/daylight/rooms'
@@ -46,22 +47,31 @@ import {
   setGroundHoleOpen,
   stepAmbianceProgress,
 } from '../../lib/underground-ambiance'
+import { viewerContribution, viewerContributionOfKind } from '../../lib/viewer-contribution'
 import useViewer, { groundVeiled } from '../../store/use-viewer'
 import { revealMotionOff } from '../../systems/construction-reveal/construction-reveal'
 
-/** The sheets of water the scene draws now, by mesh: the sea and ponds of the site, and its pools. */
+/** The sheets of water the scene draws now, by mesh, contributed by registered kinds. */
 class SceneWater {
   private readonly bodies = new Map<Mesh, { body: WaterBody; release: () => void; seen: number }>()
   private pass = 0
 
   /** Follows what is mounted and shown, which no revision counts. */
-  sync(site: Object3D | undefined, levelM: number | undefined): void {
+  sync(nodes: Readonly<Record<AnyNodeId, AnyNode | undefined>>): void {
     this.pass += 1
-    if (site) for (const child of site.children) if (isSea(child, levelM)) this.keep(child, null)
-    for (const id of sceneRegistry.byType['pool:pool']!) {
-      const pool = sceneRegistry.nodes.get(id)
-      const sheet = pool?.getObjectByName('pool-water')
-      if (sheet) this.keep(sheet as Mesh, pool!)
+    for (const [kind] of nodeRegistry.entries()) {
+      const readWater = viewerContributionOfKind(kind)?.waterBodies
+      if (!readWater) continue
+      const ids = sceneRegistry.byType[kind as AnyNode['type']]
+      if (!ids) continue
+      for (const id of ids) {
+        const node = nodes[id as AnyNodeId]
+        const object = sceneRegistry.nodes.get(id)
+        if (!node || !object) continue
+        for (const sheet of readWater(node, object)) {
+          this.keep(sheet.mesh, sheet.open, sheet.bedY)
+        }
+      }
     }
     for (const [mesh, { release, seen }] of this.bodies) {
       if (seen === this.pass) continue
@@ -70,10 +80,10 @@ class SceneWater {
     }
   }
 
-  private keep(mesh: Mesh, pool: Object3D | null): void {
+  private keep(mesh: Mesh, open: boolean, bedY?: (surfaceY: number) => number): void {
     let entry = this.bodies.get(mesh)
     if (!entry) {
-      const body = new WaterBody(mesh, !pool, pool ? () => poolBed(pool) : undefined)
+      const body = new WaterBody(mesh, open, bedY)
       entry = { body, release: registerWaterBody(body), seen: 0 }
       this.bodies.set(mesh, entry)
     }
@@ -86,27 +96,6 @@ class SceneWater {
     this.bodies.clear()
   }
 }
-
-function isSea(object: Object3D, levelM: number | undefined): object is Mesh {
-  if (object.name === 'site-water') return true
-  // The coast's sheet has no name: it is the plane of water at the site's sea level.
-  const { geometry, material } = object as Mesh
-  return (
-    geometry?.type === 'PlaneGeometry' &&
-    object.position.y === levelM &&
-    !Array.isArray(material) &&
-    material.userData.noRooms === true
-  )
-}
-
-/** The lowest point of a pool's shell. */
-function poolBed(pool: Object3D): number {
-  const floor = pool.getObjectByName('pool-shell-floor') as Mesh | undefined
-  if (!floor) return Number.NEGATIVE_INFINITY
-  if (!floor.geometry.boundingBox) floor.geometry.computeBoundingBox()
-  return bed.copy(floor.geometry.boundingBox!.min).applyMatrix4(floor.matrixWorld).y
-}
-const bed = new Vector3()
 
 /** `daylightRooms.isEnclosedAt`, with nothing allocated: it is asked every frame spent in the sea. */
 function inDryRoom(eye: Vector3): boolean {
@@ -174,7 +163,7 @@ export function UndergroundAmbiance() {
       lastPastLot.current = pastLot
       const { x, z } = eye.current
       groundY.current = groundUnderEye(x, z, () => groundHeightAt(site ?? null, x, z), pastLot)
-      const lot = pastLot?.lot ?? (site?.type === 'site' ? site.polygon.points : null)
+      const lot = pastLot?.lot ?? (site ? (viewerContribution(site)?.lot?.(site) ?? null) : null)
       seabedY.current = lot && !insideLot(lot, x, z) ? Number.NEGATIVE_INFINITY : groundY.current
     }
     const under = eyeUnderTheGround(viewer.eyeUnderGround, eye.current.y, groundY.current)
@@ -187,10 +176,7 @@ export function UndergroundAmbiance() {
     setDiveGrainWeight(fade ? 0 : 1)
     const dt = Math.min(delta, 0.1)
 
-    water.current?.sync(
-      siteId ? sceneRegistry.nodes.get(siteId) : undefined,
-      site?.type === 'site' ? site.water?.levelM : undefined,
-    )
+    water.current?.sync(nodes)
     const surface = (state.camera as PerspectiveCamera).isPerspectiveCamera
       ? waterSurfaceOver(eye.current, seabedY.current, eyeInDryRoom.current)
       : null
