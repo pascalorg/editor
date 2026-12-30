@@ -8,6 +8,7 @@ import { scriptedFieldRefusal } from './add-object'
 import { applySceneChanges } from './apply-changes'
 import { fillLevelHeights } from './level-height-fill'
 import { unknownMaterialPresetRefusal } from './material-preset'
+import { guardNodeIdentity } from './node-identity'
 import { honestNodePatch } from './node-patch'
 import { seatWrittenRoofs } from './roof-writes'
 import { guardSceneLoss } from './scene-loss'
@@ -43,6 +44,8 @@ export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, contex
   const { id, data } = input
   const node = nodes[id]
   if (!node) refuse('node_not_found', `Node "${id}" not found`, { id })
+
+  guardNodeIdentity(nodes, node, data)
 
   const scripted = scriptedFieldRefusal(node, data)
   if (scripted) refuse('scripted_field', scripted, { id })

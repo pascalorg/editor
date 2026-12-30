@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { achievedOutput } from './achieved'
+import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
 // Arrays avoid tuple-form JSON schemas that some MCP clients cannot call.
@@ -155,13 +156,9 @@ export const arrayNodesTool = {
     center: finitePlanPoint
       .optional()
       .describe("Rotation center [cx, cz] in metres for 'polar' arrays. Default [0, 0]."),
-    angleStepDeg: z
-      .number()
-      .finite()
-      .optional()
-      .describe(
-        "Angular step in degrees per copy around center (required when pattern is 'polar').",
-      ),
+    angleStepDeg: measurement('angle', 'deg', {
+      description: "Angular step per copy around center (required when pattern is 'polar').",
+    }).optional(),
     targetLevelId: NodeId.optional().describe(
       'Place arrayed level-parented roots onto this level instead of their own.',
     ),

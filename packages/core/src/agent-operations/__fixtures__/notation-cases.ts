@@ -351,6 +351,25 @@ export const NOTATION_CASES: NotationCase[] = [
       ['8 ft', 2.4384],
     ],
   },
+  {
+    tool: 'duplicate_level',
+    field: 'rotationStepDeg',
+    readings: [
+      [5, 5],
+      [-90, -90],
+      ['22.5°', 22.5],
+      ['0.5 rad', 28.64788975654116],
+    ],
+  },
+  {
+    tool: 'array_nodes',
+    field: 'angleStepDeg',
+    readings: [
+      [45, 45],
+      ['30 deg', 30],
+      ['1.5 rad', 85.94366926962348],
+    ],
+  },
 ]
 
 export const TREE_POINT_NOTATION_CASES: {
@@ -403,10 +422,8 @@ export const NOT_LENGTHS = new Set([
   // says; the one notation (N1) is still owed on them.
   'move_node.y',
   'move_node.rotation',
-  // Linked level rotation step, symmetry plane coordinate, and polar array step in degrees/metres.
-  'duplicate_level.rotationStepDeg',
+  // The symmetry plane's coordinate, in level metres.
   'mirror_nodes.axisCoord',
-  'array_nodes.angleStepDeg',
   // Coordinates, in level metres.
   'add_column.x',
   'add_column.y',

@@ -39,6 +39,7 @@ import { DESIGN_BRIEF_CASES } from './design-brief-cases'
 import { CORNER_WINDOW_CASES } from './corner-window-cases'
 import { REVIEW_OPENINGS_CASES } from './review-openings-cases'
 import { MERGE_WINDOWS_CASES } from './merge-windows-cases'
+import { NEW_OPERATION_CASES } from './new-operation-cases'
 import { DESCRIBE_NODE_CASES, FIND_NODES_CASES } from './node-read-cases'
 import {
   GET_SITE_CASES,
@@ -1006,4 +1007,5 @@ export const AGENT_TOOL_CASES: readonly AgentToolCase[] = [
   ...SITE_VERIFY_CASES,
   ...FINISH_CASES,
   ...UNIT_CASES,
+  ...NEW_OPERATION_CASES,
 ]

@@ -1,11 +1,12 @@
+import type { LossGuard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
-import { findSurvivingLinkedDependents } from '../lib/level-instance'
 import { achievedChanges } from './achieved'
-import { descendantsOf } from './scene-queries'
-import type { AgentOperation, SceneChanges } from './types'
+import { planGuardedDeletion } from './deletion-plan'
+import type { AgentOperation } from './types'
 
 export type RemoveLevelInput = {
   levelId: string
+  acknowledge?: LossGuard[]
 }
 
 /**
@@ -31,20 +32,16 @@ export const removeLevel: AgentOperation<RemoveLevelInput> = (nodes, input) => {
     refuse('last_level', 'Cannot remove the only level in the building', { levelId })
   }
 
-  const removed = new Set<string>([levelId, ...descendantsOf(nodes, levelId).map(({ id }) => id)])
-  const dependentLevelIds = findSurvivingLinkedDependents(nodes, removed).map(({ id }) => id)
-  if (dependentLevelIds.length > 0)
-    refuse(
-      'level_has_linked_instances',
-      `Cannot remove ${levelId} because linked level(s) [${dependentLevelIds.join(', ')}] depend on it. Detach with detach_level_instance or delete those linked levels first.`,
-      { levelId, dependentLevelIds },
-    )
+  const { changes } = planGuardedDeletion(nodes, levelId, {
+    verb: 'remove',
+    idField: 'levelId',
+    acknowledge: input.acknowledge,
+  })
 
   const currentIndex = siblingLevelIds.indexOf(levelId)
   const fallbackLevelId =
     siblingLevelIds[currentIndex - 1] ?? siblingLevelIds[currentIndex + 1] ?? null
 
-  const changes: SceneChanges = { delete: [levelId] }
   return {
     changes,
     result: {

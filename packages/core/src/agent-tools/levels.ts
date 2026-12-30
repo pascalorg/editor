@@ -113,13 +113,11 @@ export const duplicateLevelTool = {
       .max(200)
       .optional()
       .describe('Number of levels to create (1–200 in linked mode; 1–12 in copy mode). Default 1.'),
-    rotationStepDeg: z
-      .number()
-      .finite()
-      .optional()
-      .describe(
-        'Per-floor cumulative Y rotation step in degrees for linked instances (e.g. 5 for a twisting tower). Default 0.',
-      ),
+    rotationStepDeg: measurement('angle', 'deg', {
+      description:
+        'Per-floor cumulative Y rotation step for linked instances (e.g. 5 for a twisting tower).',
+      default: 0,
+    }),
     mirrorAxis: z
       .enum(['none', 'x', 'z'])
       .optional()
