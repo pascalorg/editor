@@ -13,6 +13,7 @@ import { context } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { sameTransform } from '../../lib/daylight/camera-pose'
 import { projectionChanged } from '../../lib/daylight/frame-history'
+import { openingsSwinging } from '../../lib/daylight/opening-swing'
 import { cameraProbePending, type RoomBakeBudget } from '../../lib/daylight/room-bake-budget'
 import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
 import { type RoomPmremStats, RoomProbeCapture } from '../../lib/daylight/room-pmrem'
@@ -266,7 +267,10 @@ export function useRoomProbes(
       capture.current?.invalidateRooms(daylightRooms.skyAffectedRooms())
     }
     const start = performance.now()
-    const moving = cameraMoving || pointerOrWheelActive || viewer.inputDragging
+    // A capture builds the shaders of what it draws, 20 ms at a time. An opening on its way is
+    // motion like the camera's, and its landing invalidates what it lights.
+    const moving =
+      cameraMoving || pointerOrWheelActive || viewer.inputDragging || openingsSwinging()
     // Rocks can still publish batch buffers after their dirty marks clear.
     // Yield that frame outdoors, but keep both views current so offscreen
     // work can go idle. An occupied room keeps its normal capture cadence.
