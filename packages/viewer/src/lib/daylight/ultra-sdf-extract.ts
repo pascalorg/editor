@@ -6,6 +6,7 @@ import {
   resolveCeilingHeight,
 } from '@pascal-app/core'
 import { type Prism, usageShapes } from '@pascal-app/core/usage-field'
+import { isSparseFoliage } from './ultra-sdf-foliage'
 
 export type NodesRecord = Record<AnyNodeId, AnyNode>
 type Ring = Prism['outer']
@@ -211,6 +212,7 @@ export function extractRawBoxes(nodes: NodesRecord): RawBoxBatch {
       if (!['wall', 'item', 'column', 'cabinet', 'shelf', 'stair', 'other'].includes(p.kind)) {
         continue
       }
+      if (isSparseFoliage(nodes[p.nodeId as AnyNodeId])) continue
       const category =
         p.kind === 'wall' || p.kind === 'column'
           ? BOX_CATEGORY_STRUCTURAL

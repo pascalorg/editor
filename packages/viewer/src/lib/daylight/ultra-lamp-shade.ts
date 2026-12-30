@@ -33,7 +33,7 @@ const LUMA = vec3(0.2126, 0.7152, 0.0722)
 
 /** Share of the bounces that finds its way to where no lamp shines. */
 const SHADOWED = 0.4
-/** Metres of a box that let through 1/e: boxes bound a chair or a plant, they do not fill it. */
+/** Metres of a box that let through 1/e: boxes bound a chair or a rack, they do not fill it. */
 const POROUS = 0.2
 /**
  * The cones find the hue around a surface but a few hundredths of its light. Against that scale,
