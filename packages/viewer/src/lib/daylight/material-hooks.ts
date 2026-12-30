@@ -478,7 +478,7 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
       radiance = mix(coated, mirror, mirrorFar).add(clearPaneRoomNode(pane, far))
     }
     // Whole on the clearest pane. An eye indoors keeps its view out free of it.
-    radiance = radiance.add(windowReflectionNode().mul(u.cameraOutside))
+    radiance = radiance.add(windowReflectionNode(material).mul(u.cameraOutside))
     return {
       colorNode: custom ? roomCue.mul(materialColor) : roomCue.mul(u.glassTint),
       ...(!custom && { emissiveNode: vec3(0) }),
