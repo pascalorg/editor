@@ -26,3 +26,28 @@ diff --git a/src/pathways/definition.ts b/src/pathways/definition.ts
 +  capabilities: { selectable: { hitVolume: 'mesh' }, paint: pathwayPaint, deletable: true,
 +    place: { points: ['vertices[].point', 'edges[].controls[]'] } },
    geometry: buildPathwayGeometry,
+diff --git a/src/pond/renderer.tsx b/src/pond/renderer.tsx
+index b6620ce..9be2367 100644
+--- a/src/pond/renderer.tsx
++++ b/src/pond/renderer.tsx
+@@ -56,7 +56,7 @@ export default function PondRenderer({ node }: { node: PondNode }) {
+     }
+     return levels
+   }, [contextKey, design.parentId])
+-  useFrame(({ clock, camera, size }) => {
++  useFrame(({ clock, camera, size, frameloop }) => {
+     const root = ref.current
+     // Site excavation never follows exploded-view offsets or level lerping.
+     // Cancel only the difference from the authored stack datum already used
+@@ -86,7 +86,10 @@ export default function PondRenderer({ node }: { node: PondNode }) {
+     const water=geometry.getObjectByName('pond-water') as import('three').Mesh
+     const quality=getPondWaterState(water)!.surface.quality
+     setPondWaterQuality(geometry,pondWaterQuality(quality,radiusPixels,useViewer.getState().inputDragging))
+-    updatePondWater(geometry, clock.elapsedTime); invalidate()
++    updatePondWater(geometry, clock.elapsedTime)
++    // Ambient motion never wakes a resting Pascal viewer ("Keep motion on" makes it
++    // draw every frame). A plain demand loop has no such setting, so it is asked here.
++    if (frameloop === 'demand') invalidate()
+   })
+   return <group ref={ref} position={live?.position ?? design.position}
+     rotation={[0, live?.rotation ?? design.rotation[1], 0]} visible={node.visible !== false} {...handlers}>
