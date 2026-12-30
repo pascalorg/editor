@@ -9,17 +9,14 @@ type Fields = Record<string, unknown>
 /** Taking a point through a host's frame and back moves it by less than this. */
 const NOISE = 1e-9
 
-/** A refresh or the click's own pick can change the proposal under a stationary pointer.
- * Keep the earlier check until the click compares them. Only a revision change needs the keys. */
+/** Only a click after a scene change needs to compare what was shown with the live proposal. */
 export function checkedProposal() {
-  type Point = readonly number[] | undefined
-  let last: { at: Point; nodes: object; key: () => unknown } | undefined
-  return (at: Point, key: () => unknown, click = false) => {
+  let last: { nodes: object; key: () => unknown } | undefined
+  return (key: () => unknown, click = false) => {
     const { nodes } = useScene.getState()
     const before = last
-    const compare = before && before.nodes !== nodes && (!at || !before.at || same(before.at, at))
-    if (!compare || click) last = { at, nodes, key }
-    return click && compare && !same(before.key(), key())
+    last = { nodes, key }
+    return click && !!before && before.nodes !== nodes && !same(before.key(), key())
   }
 }
 

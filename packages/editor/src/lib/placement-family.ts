@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
+  createSceneApi,
   editRecord,
   freedPortLinks,
   type GesturePreview,
@@ -23,6 +24,7 @@ import {
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import useInteractionScope from '../store/use-interaction-scope'
+import { resolveHandles } from './direct-manipulation'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import { changedFields, checkedProposal, same } from './gesture-changes'
 import { publishIntentPlanSnap } from './intent-plan-move'
@@ -36,7 +38,7 @@ import {
 } from './placement-land'
 import { stripPlacementMetadataFlags } from './placement-metadata'
 import { groundRelativePlacementPosition } from './placement-presentation'
-import { isOccupied } from './placement-room'
+import { footprintSize, isOccupied } from './placement-room'
 import { hostFields, hungFrom } from './placement-scene'
 import { jointsCannotFollow } from './refusal'
 import { type PreviewGesture, runGesture } from './run-gesture'
@@ -572,19 +574,23 @@ export function createPlacementFamilyGesture(args: {
         },
       }
     },
-    changed(at: number[] | undefined, click = false) {
+    changed(click = false) {
       if (!proposal) return false
-      const { node, valid, changes, preview } = proposal
+      const { node } = proposal
       const from = origin
       const host = lastInput?.host?.id
-      const key = () => {
-        const writes = changedFields(from, node)
-        const shape = opensHost(placementNeeds(args.definition, node))
-          ? ['width', 'height'].map((field) => Reflect.get(node, field))
-          : preview && nodeRegistry.forNode(node)?.geometryKey?.(node)
-        return { host, valid, changes, writes, shape }
-      }
-      return changed(at, key, click)
+      return changed(() => {
+        if (!stored) return [host, node.parentId]
+        // Measure the part in hand, not the values its landing would write. A shorter
+        // host can also stop taking the shown span where it was offered.
+        const scene = createSceneApi(useScene)
+        const size = resolveHandles(from).flatMap((h) => {
+          if (h.kind !== 'extent' || !h.anchor || h.max == null || h.target) return []
+          const limit = typeof h.max === 'function' ? h.max(node, scene) : h.max
+          return [h.currentValue(from), h.currentValue(node) > limit + 1e-9]
+        })
+        return [host, node.parentId, size, footprintSize(from, scene.nodes())]
+      }, click)
     },
     proposal: () => proposal,
     committedId: () => committedId,

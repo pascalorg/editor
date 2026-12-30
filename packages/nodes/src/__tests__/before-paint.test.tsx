@@ -2,8 +2,13 @@ import { afterEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
+  ColumnNode,
+  createTerrainField,
+  emitter,
+  encodeTerrainField,
   ItemNode,
   LeanToExtensionNode,
+  LevelNode,
   registerNode,
   SlabNode,
   StairNode,
@@ -25,7 +30,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { z } from 'zod'
 import { type DrawnView, openView, storey } from './drawn-views'
-import { installEditorScene, level } from './editor-scene'
+import { building, installEditorScene, level, site } from './editor-scene'
 import { boxAsset, paintFrame } from './harness'
 
 let view: DrawnView
@@ -65,6 +70,152 @@ test('a peer crossing the last wall leg gets a new preview before any split', as
   await click([6, 0])
   expect(useScene.document.byKind('wall')).toHaveLength(4)
 })
+
+const far = WallNode.parse({ parentId: level.id, start: [20, 20], end: [30, 20] })
+const rename = () => act(async () => useScene.getState().updateNode(far.id, { name: 'Far' }))
+function previewPose() {
+  const node = usePlacementPreview.getState().node
+  if (!node || !('position' in node) || !('rotation' in node)) throw new Error('No pose shown')
+  return { id: node.id, position: node.position, rotation: node.rotation }
+}
+
+for (const [tool, action] of [
+  ['column', 'r'],
+  ['door', 'r'],
+  ['column', 'Alt'],
+  ['item', 'r'],
+  ['item', 'Alt'],
+  ['stair', 'snap'],
+  [canopy, 'f'],
+  [canopy, 'r'],
+  [canopy, 't'],
+  [canopy, 'snap'],
+] as const)
+  test(`${tool} places on the first click after a distant edit and ${action}`, async () => {
+    const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [10, 0] })
+    const at: Point = [4.13, tool === 'door' ? 0.05 : 5.13]
+    useEditor.getState().setSelectedItem(boxAsset)
+    await arm(tool, '2d', [far, wall])
+    await act(async () => useEditor.getState().setSnappingMode('item', 'grid'))
+    if (tool === canopy) {
+      if (action === 'f')
+        await act(async () => useEditor.getState().setContinuation('canopy', 'single'))
+      else await click([1, 5])
+    }
+    await view.move(at)
+    await rename()
+    if (action === 'snap') await act(async () => useEditor.getState().cycleSnappingMode())
+    else await view.key(action)
+    await act(async () => paintFrame())
+    const shown = previewPose()
+    for (const type of ['pointerdown', 'pointerup', 'click'])
+      await view.input(type, at, { detail: 1, altKey: action === 'Alt' })
+    expect(useScene.document.byKind(tool)).toMatchObject([shown])
+  })
+
+for (const tool of ['column', canopy])
+  for (const zoom of [true, false])
+    test(`${tool} follows ${zoom ? 'zoom at a fixed screen point' : 'moves without screen coordinates'} after a distant edit`, async () => {
+      await arm(tool, '3d', [far])
+      if (tool === canopy) await click([0, 0])
+      const grid = (x: number) =>
+        ({
+          position: [x, 0, x],
+          localPosition: [x, 0, x],
+          nativeEvent: zoom ? { clientX: 500, clientY: 500 } : {},
+        }) as never
+      await act(async () => emitter.emit('grid:move', grid(2)))
+      await act(async () => useScene.getState().updateNode(far.id, { end: [31, 20] }))
+      await act(async () => emitter.emit('grid:move', grid(5)))
+      await act(async () => paintFrame())
+      const shown = previewPose()
+      await view.input('pointerdown', [2, 2])
+      await act(async () => emitter.emit('grid:click', grid(5)))
+      expect(useScene.document.byKind(tool)).toMatchObject([shown])
+    })
+
+for (const node of [
+  ColumnNode.parse({ parentId: level.id, position: [1, 0, 1] }),
+  ItemNode.parse({ parentId: level.id, position: [1, 0, 1], asset: boxAsset }),
+])
+  test(`a grabbed ${node.type} drops on release after a distant edit and R`, async () => {
+    storey([far, node], '2d')
+    useEditor.getState().setPlacementDragMode(true)
+    useEditor.getState().setMovingNode(node)
+    view = await openView('2d')
+    await view.input('pointermove', [1, 1], { buttons: 1 })
+    await view.input('pointermove', [4, 5], { buttons: 1 })
+    await rename()
+    await view.key('r')
+    await view.input('pointerup', [4, 5])
+    expect(getMovingNode()).toBeNull()
+    expect(useScene.document.get(node.id)).toMatchObject({ position: [4, 0, 5] })
+  })
+
+test('a column follows the pointer when its distant alignment anchor moves away', async () => {
+  const other = ColumnNode.parse({ parentId: level.id, position: [3, 0, 15] })
+  await arm('column', '2d', [other])
+  await act(async () => useEditor.getState().setSnappingMode('item', 'lines'))
+  const at: Point = [3.04, 3]
+  await view.move(at)
+  expect(previewPose().position).toEqual([3, 0, 3])
+  await act(async () => useScene.getState().updateNode(other.id, { position: [8, 0, 15] }))
+  await click(at)
+  expect(useScene.document.byKind('column').find((n) => n.id !== other.id)).toMatchObject({
+    position: [expect.closeTo(at[0]), 0, at[1]],
+  })
+})
+
+test('turning a door confirms the nearer wall now shown under it', async () => {
+  const wall = (z: number) => WallNode.parse({ parentId: level.id, start: [0, z], end: [10, z] })
+  const first = wall(0)
+  const closer = wall(0.14)
+  const at: Point = [4, 0.15]
+  await arm('door', '2d', [first])
+  await view.move(at)
+  expect(usePlacementPreview.getState().node?.parentId).toBe(first.id)
+  await act(async () => useScene.getState().createNode(closer, level.id))
+  await view.key('r')
+  expect(usePlacementPreview.getState().node?.parentId).toBe(closer.id)
+  await click(at)
+  expect(useScene.document.byKind('door')).toMatchObject([{ parentId: closer.id }])
+})
+
+test('a stair takes its new number after another stair is built upstairs', async () => {
+  const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+  await arm('stair', '2d', [upper])
+  await move([3, 3])
+  const other = StairNode.parse({ parentId: upper.id, fromLevelId: upper.id })
+  await act(async () => useScene.getState().createNode(other, upper.id))
+  await click([3, 3])
+  expect(useScene.document.byKind('stair').find((n) => n.parentId === level.id)?.name).toBe(
+    'Staircase 2',
+  )
+})
+
+test('a stair sizes its flight to a late level height on the first click', async () => {
+  await arm('stair')
+  await move([3, 3])
+  await act(async () => useScene.getState().updateNode(level.id, { height: 3.6 }))
+  await click([3, 3])
+  expect(useScene.document.byKind('stair-segment')).toMatchObject([{ height: expect.closeTo(3.6) }])
+})
+
+for (const tool of ['column', 'item'] as const)
+  test(`${tool} follows late terrain on the first click`, async () => {
+    useEditor.getState().setSelectedItem(boxAsset)
+    await arm(tool)
+    await move([3, 3])
+    const field = createTerrainField({ origin: [0, 0], cols: 9, rows: 9, spacing: 1, step: 0.01 })
+    field.heights.fill(120)
+    await act(async () =>
+      useScene.getState().updateNode(site.id, { terrain: encodeTerrainField(field) }),
+    )
+    await click([3, 3])
+    expect(useScene.document.byKind(tool)).toMatchObject([
+      { position: [3, expect.closeTo(1.2), 3] },
+    ])
+  })
 
 test('a peer removing the slab cannot drop the held item through to the floor', async () => {
   const slab = SlabNode.parse({

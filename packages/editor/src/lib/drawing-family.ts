@@ -25,7 +25,7 @@ import { portReach } from './dragged-port'
 import { type OutlineSource, pickDrawingOutline, rectangleRing } from './drawing-outline'
 import type { DrawingEdit, LegInput, LegNext, LegRecipe, LegSample } from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
-import { checkedProposal } from './gesture-changes'
+import { checkedProposal, same } from './gesture-changes'
 import { nodeWith } from './node-with'
 import type { PlacePointer } from './placement-scene'
 import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
@@ -499,19 +499,17 @@ export function createDrawingFamilyController(
   }
   const checkLeg = (next: DrawingInput, reply?: ReturnType<typeof ask>) => {
     const { nodes } = useScene.getState()
-    const key = () => {
+    return changed(() => {
       const answer = reply ?? ask(next, 'replan', nodes)
       if (!answer.accepted) return false
       const { edit } = answer
       return [answer.next, edit && editKey({ changes: placementEditChanges(edit) }, nodes)]
-    }
-    return changed(next.screen, key, !reply)
+    }, !reply)
   }
-  let target: string | null | undefined
+  let shown: ReturnType<typeof ask> | undefined
   const showLeg = (next: DrawingInput) => {
     const reply = ask(next, 'hover')
-    target = reply.accepted ? reply.edit?.node?.parentId : null
-    checkLeg(next, reply)
+    shown = reply
     cursor = (reply.accepted && reply.next?.start.point) || next.point
     const checked: DrawingPreview = {
       points: [...points],
@@ -580,6 +578,7 @@ export function createDrawingFamilyController(
     const gesture = begin()
     const previous = cursor
     gesture.preview(next)
+    if (leg && shown) checkLeg(next, shown)
     if (
       heard &&
       !picks &&
@@ -593,14 +592,16 @@ export function createDrawingFamilyController(
   }
   const refresh = () => {
     if (!input) return
-    if (!target || useScene.document.get(target)) return move(input)
+    const target = shown?.accepted && shown.edit?.node?.parentId
+    if (!target || useScene.document.get(target)) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }
   const accept = (next: DrawingInput, action: 'click' | 'finish') => {
     if (writing || useScene.getState().readOnly) return []
     const { placed } = leg!
-    if (checkLeg(next)) {
+    // A tap elsewhere can arrive without a preceding move.
+    if ((!input || same(plan(input.point), plan(next.point))) && checkLeg(next)) {
       move(next)
       return []
     }

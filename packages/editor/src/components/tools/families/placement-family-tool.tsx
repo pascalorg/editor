@@ -532,12 +532,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useEditor.getState().setTool(null)
       useEditor.getState().setMode('select')
     }
-    const pointerAt = () => {
-      const { clientX, clientY } = aimed?.hand ?? {}
-      const at = clientX == null || clientY == null ? aimed?.pointer.world : [clientX, clientY]
-      // A grip carries the same distance from wherever the node stands now.
-      return grip && at ? [...grip.origin, ...at] : at
-    }
     const update = (input: PlacementInput) => {
       if (disposed || committed) return
       last = input
@@ -576,7 +570,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           : {}),
       } satisfies PlacementInput
       running.preview(at)
-      controller.changed(pointerAt())
     }
     let heard: Heard | null = null
     const hear = (native?: object): Heard => {
@@ -617,8 +610,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         return
       }
       // What is shown must be true of the scene as it is now, before anything is written.
-      if (aimed?.nodes !== useScene.getState().nodes) again()
-      if (lost || controller.changed(pointerAt(), true)) return
+      if (aimed?.nodes !== useScene.getState().nodes) again(false)
+      if (lost || controller.changed(true)) return
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
       const written = commitOrSay(() => running?.commit())
       // Someone else's edit since the last preview refuses it: still in hand, with the reason.
@@ -686,17 +679,13 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     /** The last thing pointed at: asked again whenever what it means can have changed. */
     let aimed: Aimed | null = null
     /** Where the pointer was when what it was shown on went from under it: from there, nothing. */
-    let lost: { clientX?: number; clientY?: number } | null = null
+    let lost: Pointer | null = null
+    // A different surface can meet the very same ray.
+    const pointed = (p: Pointer) => p.ray ?? p.world
     let asked: Nodes | null = null
     /** Proposes what the pointer means, `pick` saying what is pointed at; false: nothing does. */
-    const aim = (pointer: Pointer, hand: Hand, pick: Pick): boolean => {
-      if (
-        lost &&
-        hand?.clientX !== undefined &&
-        hand.clientX === lost.clientX &&
-        hand.clientY === lost.clientY
-      )
-        return false
+    const aim = (pointer: Pointer, hand: Hand, pick: Pick, confirm?: boolean): boolean => {
+      if (lost && same(pointed(lost), pointed(pointer))) return false
       lost = null
       const nodes = useScene.getState().nodes
       const on = stoodOn && findLevelAncestorId(node.id, nodes)
@@ -705,6 +694,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         // Kept in hand, for when the storey worked on changes next.
         useInteractionScope.getState().update({ storey: on })
       }
+      const origin = grip?.origin
       if (
         grip &&
         nodes !== asked &&
@@ -754,6 +744,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // An edge along the ray is not its landing. The face or floor still gets the event.
       if (!picked || (picked.refused === 'edge' && !heard?.floor)) return false
       if (picked.host?.id === node.parentId && !plan) contact ??= picked.point
+      confirm ??= !aimed || !same(pointed(aimed.pointer), pointed(pointer))
       aimed = { pointer, hand, pick, nodes, beyond: picked.beyond }
       const inFrameOf = ({
         refused: _,
@@ -804,28 +795,22 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         view: plan ? '2d' : '3d',
         contact,
       })
+      if (confirm || !same(origin, grip?.origin)) controller.changed()
       return !picked.refused
     }
-    /**
-     * Asks again what is pointed at, with Alt pressed or let go. Where what it was shown on is gone
-     * from there meanwhile, nothing is: it stays in hand until the pointer says where to.
-     */
-    const again = (alt = aimed?.hand?.altKey) => {
+    /** A key or snap change confirms the new proposal. A scene refresh or release only repicks. */
+    const again = (confirm = true, alt = aimed?.hand?.altKey) => {
       if (!aimed) return
-      const { pointer, hand, pick, nodes } = aimed
+      const before = aimed
+      const { pointer, hand, pick } = before
       const { clientX, clientY, ctrlKey, metaKey } = hand ?? {}
-      const on = last?.host?.id
       const held = grip
-      aimed = null
-      aim(pointer, { clientX, clientY, ctrlKey, metaKey, altKey: alt }, pick)
-      const now = aimed as Aimed | null
-      // Carried on from where someone else put it, it goes only as far as the pointer went.
-      const isThere = grip === held ? last?.host?.id === on : !now?.beyond
-      if (now && (nodes === useScene.getState().nodes || isThere)) return
+      aim(pointer, { clientX, clientY, ctrlKey, metaKey, altKey: alt }, pick, confirm)
+      if (aimed !== before && (grip === held || !aimed.beyond)) return
       leave()
       last = null
       aimed = null
-      lost = { clientX, clientY }
+      lost = pointer
     }
     const offset = () => grip?.offset ?? middle
     const applyGrid = (event: GridEvent, fromPlan = false) => {
@@ -1062,7 +1047,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         useEditor.getState().cycleRotationAxis()
         return
       }
-      if (event.key === 'Alt') again(true)
+      if (event.key === 'Alt') again(true, true)
       if (event.code === 'Space') {
         space = true
         press.interrupt()
@@ -1163,7 +1148,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') space = false
       if (event.key === 'Control' || event.key === 'Meta') commanded = false
-      if (event.key === 'Alt' && !cyclesAxis && !isTypingTarget(event.target)) again(false)
+      if (event.key === 'Alt' && !cyclesAxis && !isTypingTarget(event.target)) again(true, false)
     }
     const blur = () => {
       space = false
@@ -1188,7 +1173,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (!detached && there && !running?.withdrawn) return
       const on = nodes[findLevelAncestorId(node.id, nodes) ?? ''] as LevelNode | undefined
       const seen = !on || isLevelInView(on, nodes, useViewer.getState())
-      if (!detached && there && seen && (!last?.host || nodes[last.host.id])) return again()
+      if (!detached && there && seen && (!last?.host || nodes[last.host.id])) return again(false)
       if (!disposed) cancel()
       if (origin !== 'local') sayChanged()
     }
@@ -1232,7 +1217,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         if (!lost) cancel()
         return
       }
-      again(event.altKey)
+      again(false, event.altKey)
       commit()
     }
     const ofCanvas = {

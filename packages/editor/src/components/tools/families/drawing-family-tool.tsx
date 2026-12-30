@@ -354,6 +354,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const parentId = drawingParentId(definition, { of: node?.parentId, levelId, buildingId })
     if (!parentId) return
     let turns = 0
+    let legEvent: GridEvent | undefined
     let mesh: object | undefined
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
@@ -490,9 +491,9 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         onPreview: show,
       })
     }
+    const context = continuationContextOf(definition.kind)
     const make = () => {
       if (recipe) {
-        const context = continuationContextOf(definition.kind)
         return createDrawingFamilyController({
           onPreview: show,
           leg: {
@@ -578,7 +579,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const pointerGone = () => {
       if (usePlacementTyping.getState().isActive) return false
       last = null
-      mesh = undefined
+      legEvent = mesh = undefined
       controller.leave()
       return true
     }
@@ -626,6 +627,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         const hit = 'node' in event ? (event as NodeEvent) : undefined
         if (hit) mesh = native
         else if (!clicked && native && mesh === native) return null
+        legEvent = event
         const view = getGridEventScreenProjection(event) ? '2d' : '3d'
         lastView = view
         const over = hit?.node.id ?? event.surfaceHit?.hostId
@@ -876,7 +878,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
           })
         } else if (turn) {
           turns += turn
-          controller.refresh()
+          if (last) controller.move(last)
         }
         playRotationKeySFX()
         return
@@ -969,16 +971,17 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (holeId || state.tool !== tool) return
       if (recipe) {
         if (visibleScene(state) !== visibleScene(before)) pointerGone()
-        const context = continuationContextOf(definition.kind)
+        const restart =
+          context && state.continuationByContext[context] !== before.continuationByContext[context]
+        if (restart) controller.cancel()
         if (
-          context &&
-          state.continuationByContext[context] !== before.continuationByContext[context]
-        ) {
-          controller.cancel()
-          if (last) controller.move(last)
-          return
-        }
-        if (state.toolDefaults[tool!] !== before.toolDefaults[tool!]) controller.refresh()
+          legEvent &&
+          (restart ||
+            state.toolDefaults[tool!] !== before.toolDefaults[tool!] ||
+            state.snappingModeByContext !== before.snappingModeByContext ||
+            state.gridSnapStep !== before.gridSnapStep)
+        )
+          move(legEvent)
         return
       }
       if (state.toolDefaults[tool!] === before.toolDefaults[tool!]) return
