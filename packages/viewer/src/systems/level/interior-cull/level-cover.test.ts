@@ -31,6 +31,7 @@ import {
 } from './__tests__/cull-scene.fixture'
 import { isEligibleInteriorCullNode } from './eligibility'
 import { createInteriorCullController } from './frame-controller'
+import { getLevelCullMetadata } from './level-metadata'
 
 isolateCullTests()
 
@@ -280,4 +281,24 @@ test('a plugin kind closes a storey, stands in it or does neither, as its defini
     }),
   })
   expect(eligible()).toEqual([true, false])
+})
+
+test('the plate of a floor is open wherever a kind says it cuts it', () => {
+  const tower = building('building_cut')
+  const level = storey('level_cut', tower.id, 0)
+  const slab = SlabNode.parse({ id: 'slab_cut', parentId: level.id, polygon: square(5) })
+  const hatch = { id: 'hatch', type: 'lot:hatch', parentId: slab.id, visible: true }
+  const nodes = graph(tower, level, slab, hatch as unknown as AnyNode)
+  const holes = () => getLevelCullMetadata({ ...nodes }).floorPlates.get(level.id)![0]!.holes
+  expect(holes()).toEqual([])
+  declare('lot:hatch', {
+    cuts: (_, { host }) => [
+      {
+        host: { nodeId: host.id, surfaceId: 'top' },
+        shape: { kind: 'polygon', ring: square(1) },
+        depth: 'through',
+      },
+    ],
+  })
+  expect(holes()).toEqual([square(1)])
 })
