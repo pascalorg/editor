@@ -42,7 +42,8 @@ const UNREGISTERED_ROOT_REFRESH_MS = 500
 const ZONE_SURFACE_PRIORITY_DISTANCE = 0.08
 const SURFACE_INTENT_MAX_OCCLUSION_DISTANCE = 0.45
 const SURFACE_INTENT_MIN_NORMAL_ALIGNMENT = 0.94
-const SURFACE_INTENT_PLANE_TOLERANCE = 0.05
+// A slab's top is 5 cm above the plan's floor: over it by a rounding error is still on it.
+const SURFACE_INTENT_PLANE_TOLERANCE = 0.051
 const HORIZONTAL_SURFACE_MIN_NORMAL_Y = 0.85
 const HORIZONTAL_SURFACE_MAX_OCCLUDER_NORMAL_Y = 0.5
 
@@ -86,8 +87,7 @@ export type LocalSurfaceHit = {
 }
 
 export type MeasurementSurfacePreference =
-  | { kind: 'horizontal' }
-  | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
+  { kind: 'horizontal' } | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
 
 export type MeasurementAxisProjection = {
   axis: MeasurementAxis

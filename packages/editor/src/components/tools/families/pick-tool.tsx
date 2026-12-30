@@ -63,6 +63,7 @@ function mount(
     if (finish) sequence.act('finish')
   }
   const show = (frame: Frame) => {
+    if (!frame.hover && frame.draft?.need !== 'inspect') clearSurfacePlanSnapFeedback()
     for (const layers of roots.values()) layers[0]?.paint({ ...frame, height })
   }
   const { recipe } = pickExtension(kind)!

@@ -147,7 +147,7 @@ export function createPickSequence<S>(
   function sample(at?: PickPointer, refresh = false) {
     if (refresh) beforeRefresh ??= frame
     const { draft } = frame
-    const locked = at?.source === pointer?.source && !refresh ? frame.guide : null
+    const locked = at?.source === pointer?.source ? frame.guide : null
     pointer = at
     const drag = draft?.need === 'surface' && draft.state.vertexDrag
     if (drag && at && !refresh) beforeRefresh = undefined
@@ -179,7 +179,7 @@ export function createPickSequence<S>(
     pending = true
     beforeRefresh ??= frame
     const at = pointer
-    if (at) afterPickPaint(() => !closed && pointer === at && sample(at, true))
+    if (at) afterPickPaint(at.view, () => !closed && pointer === at && sample(at, true))
     queueMicrotask(() => {
       if (!pending || closed) return
       if (!useScene.document.get(parentId)) return leave()

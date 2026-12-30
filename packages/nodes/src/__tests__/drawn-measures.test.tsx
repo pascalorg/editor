@@ -164,7 +164,13 @@ async function open(
   }
   if (view.canvas) sceneRegistry.nodes.get(level.id)!.add(box([20, 1, 20], [0, -0.5, 0]))
 }
-const frame = () => act(async () => paintFrame())
+/** The viewer rebuilds what an edit marked, then draws. */
+const frame = (built = true) =>
+  act(async () => {
+    const { dirtyNodes, clearDirty } = useScene.getState()
+    if (built) for (const id of [...dirtyNodes]) clearDirty(id)
+    paintFrame()
+  })
 function pane(side: Pane) {
   const send = side === '2d' ? view.plan!.event : view.canvas!.event
   const event = async (type: string, at: At, extra = {}) => {
@@ -1148,6 +1154,41 @@ test('a newly drawn mesh under a still pointer replaces the floor hit', async ()
   mesh.visible = true
   await frame()
   expect(draft().hover?.targetNodeId).toBe(wall.id)
+})
+
+test('a wall being rebuilt after an edit elsewhere keeps the point on it', async () => {
+  await open('3d', 'area', [wall])
+  const mesh = wallBox()
+  const top = onSurface([2, 3, 0.05])
+  await view.move(top, { altKey: true })
+  expect(draft().hover?.point[1]).toBeCloseTo(3)
+  await peerEdit(({ nodes }) => {
+    nodes[level.id]!.name = 'Renamed'
+  })
+  useScene.getState().markDirty(wall.id)
+  mesh.visible = false
+  for (let i = 0; i < 6; i++) await frame(false)
+  expect(draft().hover?.point[1]).toBeCloseTo(3)
+  mesh.visible = true
+  for (let i = 0; i < 3; i++) await frame()
+  expect(draft().hover?.point[1]).toBeCloseTo(3)
+  await view.pressHere(top, { altKey: true })
+  expect(draft().points[0]![1]).toBeCloseTo(3)
+})
+
+test('a ring begun in the plan takes points on a floor 5 cm up', async () => {
+  await open('split', 'area')
+  box([20, 0.05, 20], [0, 0.025 + 1e-7, 0])
+  await pane('2d').click([0, 0])
+  for (const [x, z] of [
+    [4, 0],
+    [4, 3],
+    [1.3, 2.7],
+  ] as const) {
+    await pane('3d').click(onSurface([x, 0.05, z]), { altKey: true })
+  }
+  expect(draft().points).toHaveLength(4)
+  for (const point of draft().points) expect(point[1]).toBeCloseTo(0, 9)
 })
 
 test('choosing distance explicitly keeps the first point of a default measurement', async () => {

@@ -97,8 +97,17 @@ export function resolveQuickMeasurementReport(
 }
 
 // The document can arrive before the SVG or the mesh is drawn.
-export function afterPickPaint(repick: () => void) {
-  requestAnimationFrame(() => requestAnimationFrame(repick))
+export function afterPickPaint(view: '2d' | '3d', repick: () => void) {
+  let frames = 0
+  const wait = () =>
+    requestAnimationFrame(() => {
+      frames++
+      // Nothing is there to hit in 3D until what the edit marked has been rebuilt.
+      const building = view === '3d' && frames < 120 && useScene.getState().dirtyNodes.size > 0
+      if (frames < 2 || building) wait()
+      else repick()
+    })
+  wait()
 }
 
 /** A pin survives leave. A removed target must never come back as the result of a later click. */
@@ -143,7 +152,7 @@ export function createInspection(
     const at = last
     if (at) {
       sample(at, true)
-      afterPickPaint(() => last === at && sample(at, true))
+      afterPickPaint(view, () => last === at && sample(at, true))
     }
   }
   return {
