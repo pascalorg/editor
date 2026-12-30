@@ -18,12 +18,14 @@ import { clearIsolation } from '../../../../lib/isolation'
 import { useItemLightPool } from '../../../../store/use-item-light-pool'
 import useViewer from '../../../../store/use-viewer'
 import { isDistanceCulledNode } from '../suspension'
+import { furnishTests } from './furnishing.fixture'
 
 export type Ring = [number, number][]
 export type Nodes = Record<AnyNodeId, AnyNode>
 
 /** Starts every test of the file outdoors, on an empty registry and a plain view, and cleans up. */
 export function isolateCullTests() {
+  furnishTests()
   let previousViewer = useViewer.getState()
   beforeEach(() => {
     previousViewer = useViewer.getState()

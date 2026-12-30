@@ -77,12 +77,22 @@ export const zoneEncloses: EnclosesCapability = (node) => {
   const zone = node as ZoneNode
   const polygon = ring(zone.polygon)
   if (!polygon) return null
+  const open = isOpenOrOutdoorZone(zone)
+  const overVoid = zone.floor?.support === 'open'
   return {
     part: 'room',
     polygon,
     holes: zone.holes ?? [],
-    open: isOpenOrOutdoorZone(zone),
-    floored: zone.hasFloor !== false && zone.floor?.support !== 'open',
+    open,
+    floored: zone.hasFloor !== false && !overVoid,
+    enclosed: !open && zone.enclosureStatus === 'enclosed',
+    outdoors: isOutdoorRoom(zone) || zone.metadata?.role === 'outdoor',
+    openPlan: zone.enclosureStatus === 'open',
+    overVoid,
+    ceiled: zone.hasCeiling !== false,
+    walls: zone.boundaryWallIds ?? [],
+    fromWalls: !!zone.autoFromWalls,
+    parted: !!zone.boundarySeparatorIds?.length,
   }
 }
 

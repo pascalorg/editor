@@ -1,4 +1,4 @@
-import { type AnyNode, sceneRegistry, type ZoneNode } from '@pascal-app/core'
+import { type AnyNode, sceneRegistry } from '@pascal-app/core'
 import * as THREE from 'three'
 import { heldReasons } from '../../../lib/scene-visibility'
 import {
@@ -8,7 +8,7 @@ import {
 import { enclosedFloorRoom, interiorDecorRoom } from './enclosing-rooms'
 import { isDecorAsset } from './furnishings'
 import { type CachedItemMetrics, measureObject } from './item-draws'
-import { getLevelCullMetadata } from './level-metadata'
+import { getLevelCullMetadata, type LevelRoom } from './level-metadata'
 import { type RingProp, ringProp } from './ring-fades'
 import { INTERIOR_CULL_MAX_EXTENT_M } from './thresholds'
 
@@ -21,7 +21,7 @@ export type CachedInteriorItem = {
   floorBox?: THREE.Box3
   belowOnly?: boolean
   floorOnly?: boolean
-  room?: ZoneNode | false
+  room?: LevelRoom | false
   ring?: RingProp
 }
 

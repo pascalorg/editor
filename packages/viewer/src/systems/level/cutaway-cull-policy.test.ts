@@ -20,11 +20,14 @@ import {
   isLevelBelowCutAndCovered,
   resolveCutawayCullPolicy,
 } from './cutaway-cull-policy'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { createInteriorCullController } from './interior-cull/frame-controller'
 import { withDistanceCullSuspended, withRoomCapture } from './interior-cull/suspension'
 import { createLinkedLevelSyncState, syncLinkedLevels } from './linked-level-system'
 
 let previousViewer = useViewer.getState()
+
+furnishTests()
 
 beforeEach(() => {
   previousViewer = useViewer.getState()

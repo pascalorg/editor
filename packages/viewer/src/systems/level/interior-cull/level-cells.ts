@@ -1,11 +1,4 @@
-import {
-  type AnyNode,
-  isNativeWall,
-  isOpenOrOutdoorZone,
-  sceneRegistry,
-  useDrawnOverrides,
-  type ZoneNode,
-} from '@pascal-app/core'
+import { type AnyNode, isNativeWall, sceneRegistry, useDrawnOverrides } from '@pascal-app/core'
 import * as THREE from 'three'
 import { type Aperture, EXTERIOR, type StructuralRecord } from '../../../engine/portal-graph'
 import { wallPortalBounds } from '../portal-door-closure'
@@ -39,13 +32,10 @@ export function addLevelCells(
   indoor: boolean,
   walk = false,
 ) {
-  const ids = meta.zones.get(levelId)
-  if (!ids) return
+  const rooms = meta.rooms.get(levelId)
+  if (!rooms) return
   const adjacent = new Map<string, string[]>()
-  for (const id of ids) {
-    const zone = nodes[id] as ZoneNode
-    for (const wall of zone.boundaryWallIds ?? []) pushIdToMap(adjacent, wall, id)
-  }
+  for (const { id, walls } of rooms) for (const wall of walls) pushIdToMap(adjacent, wall, id)
   const openings = meta.exteriorOpeningIdsByLevel.get(levelId)
   const uncertain =
     meta.slabHolesByLevelId.has(levelId) ||
@@ -62,10 +52,10 @@ export function addLevelCells(
       )
     })
   const live = useDrawnOverrides.getState().overrides
-  for (const id of ids) {
-    const zone = nodes[id] as ZoneNode
+  for (const room of rooms) {
+    const { id, polygon, walls } = room
     const bounds = new Map<string, LevelBoundsXZ>()
-    expandBoundsXZ(bounds, id, zone.polygon)
+    expandBoundsXZ(bounds, id, polygon)
     const ring = bounds.get(id)
     if (!ring) continue
     const { min, max } = computeLevelWorldHullBox(
@@ -75,11 +65,10 @@ export function addLevelCells(
       viewer.levelMode,
       _hullWorldBox,
     )
-    const walls = zone.boundaryWallIds ?? []
     // A rotated/concave room's outer AABB can include the street. Without an inner volume
     // certificate only add visibility through that box, never use it to prove containment.
     const corners = new Set(
-      zone.polygon.map(([x, z]) =>
+      polygon.map(([x, z]) =>
         x === ring.minX || x === ring.maxX
           ? z === ring.minZ || z === ring.maxZ
             ? `${x},${z}`
@@ -94,23 +83,22 @@ export function addLevelCells(
       : building?.type !== 'building' || !building.rotation?.[1]
     // A hand-authored sealed room need not own wall IDs. In Walk its deep props
     // supply polygon membership instead of relying on the outer AABB.
-    const sealed = walk && sealedWalkRoom(zone, levelId, nodes, meta)
+    const sealed = walk && sealedWalkRoom(room, levelId, nodes, meta)
     const open =
       !sealed &&
       (!aligned ||
-        zone.polygon.length !== 4 ||
+        polygon.length !== 4 ||
         corners.size !== 4 ||
         corners.has('') ||
         live.has(id) ||
         live.has(levelId) ||
-        isOpenOrOutdoorZone(zone) ||
-        zone.holes?.length > 0 ||
-        zone.boundarySeparatorIds?.length > 0 ||
-        zone.floor?.support === 'open' ||
-        zone.hasFloor === false ||
-        zone.hasCeiling === false ||
+        room.open ||
+        room.holes.length > 0 ||
+        room.parted ||
+        !room.floored ||
+        !room.ceiled ||
         uncertain ||
-        (walls.length < 3 && (indoor || zone.autoFromWalls || zone.enclosureStatus !== 'enclosed')))
+        (walls.length < 3 && (indoor || room.fromWalls || !room.enclosed)))
     records.push({
       kind: 'cell',
       id,

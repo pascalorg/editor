@@ -1,8 +1,14 @@
-import { type AnyNode, getScaledDimensions, sceneRegistry, type ZoneNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  enclosureOf,
+  furnishingOf,
+  getRegistryVersion,
+  sceneRegistry,
+} from '@pascal-app/core'
 import * as THREE from 'three'
 import { enclosedFloorRoom } from './enclosing-rooms'
 import { declaredMaxExtent, isBelowSlabFurnishing, isStaticFurnishing } from './furnishings'
-import { getLevelCullMetadata } from './level-metadata'
+import { getLevelCullMetadata, type LevelRoom } from './level-metadata'
 import { coversRectangle, type FloorPlate } from './plate-coverage'
 
 const identityMatrix = new THREE.Matrix4()
@@ -22,6 +28,7 @@ const packedDetails = new WeakMap<
   {
     nodes: Readonly<Record<string, AnyNode>>
     levelId: string
+    kinds: number
     version: number
     buffer: THREE.BufferAttribute | null
     contents: number
@@ -105,10 +112,12 @@ export function packedFloorDetail(
   const contents = buffer?.version ?? 0
   const positionVersion = 'data' in position ? position.data.version : position.version
   const count = instanced ? mesh.count : mesh.geometry.drawRange.count
+  const kinds = getRegistryVersion()
   const old = packedDetails.get(mesh)
   if (
     old &&
     old.nodes === nodes &&
+    old.kinds === kinds &&
     old.version === version &&
     old.levelId === levelId &&
     old.buffer === buffer &&
@@ -121,6 +130,7 @@ export function packedFloorDetail(
     return old.detail
   const entry = {
     nodes,
+    kinds,
     version,
     buffer,
     contents,
@@ -142,13 +152,13 @@ export function packedFloorDetail(
     if (!isBelowSlabFurnishing(node, levelId, nodes, true)) return
     relaxed ||= !isStaticFurnishing(node, levelId, nodes)
     floorOnly ||= declaredMaxExtent(node) > 3.5
-    radius = Math.max(radius, Math.hypot(...getScaledDimensions(node)) / 2)
+    radius = Math.max(radius, Math.hypot(...furnishingOf(node)!.size!) / 2)
   }
   const plates = getLevelCullMetadata(nodes).floorPlates.get(levelId)
   const bounds = box.clone()
   // Level-local matrices are baked by the store. The page itself must be
   // an identity child of the level, checked before the cache lookup.
-  const byRoom = new Map<ZoneNode | undefined, FloorRegion>()
+  const byRoom = new Map<LevelRoom | undefined, FloorRegion>()
   const hasSlab = plates?.some((plate) => plate.type === 'slab')
   if (relaxed && !hasSlab) return
   for (const part of packedFootprints(mesh) ?? [bounds]) {
@@ -165,10 +175,11 @@ export function packedFloorDetail(
   // Without a live slice count, a room tag contradicted by the measured
   // occupants cannot establish full membership for the new slab-only path.
   if (belowOnly && !('instanceCount' in mesh) && mesh.userData.roomId) {
-    const room = nodes[mesh.userData.roomId]
+    const tagged = nodes[mesh.userData.roomId]
+    const room = tagged && enclosureOf(tagged, nodes)
     if (
-      room?.type === 'zone' &&
-      !coversRectangle(room, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z)
+      room?.part === 'room' &&
+      !coversRectangle(room as LevelRoom, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z)
     )
       return
   }

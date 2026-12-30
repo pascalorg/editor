@@ -33,6 +33,25 @@ export type EnclosureContribution =
       open: boolean
       /** Its floor covers the storey below. */
       floored: boolean
+      /**
+       * Closed all round, for certain. This and the rest are proofs: one left out is not assumed,
+       * and what stands in the room is drawn more often.
+       */
+      enclosed?: boolean
+      /** It is outdoors itself, not a room indoors that is open to it. */
+      outdoors?: boolean
+      /** It was meant to be open to what is round it, as a lobby or a gallery is. */
+      openPlan?: boolean
+      /** Nothing is underfoot, and no slab may be taken for its floor. */
+      overVoid?: boolean
+      /** It has a ceiling of its own. */
+      ceiled?: boolean
+      /** The ids of the walls round it. */
+      walls?: readonly string[]
+      /** Its outline is only worth the walls it was found from. */
+      fromWalls?: boolean
+      /** Part of its edge is a line with nothing standing on it. */
+      parted?: boolean
     }
   | {
       /** A side of the storey. */
@@ -85,6 +104,50 @@ const enclosers = perRegistry(
 /** The kind's own answer, for a reader that has nodes to skip before it asks. */
 export function enclosesOf(kind: string): EnclosesCapability | undefined {
   return enclosers().get(kind)
+}
+
+/**
+ * What a piece of furniture is, for a viewer that may leave it out of a draw. It holds facts and no
+ * distance: the viewer decides from how far each may go. One left out is not assumed, and the piece
+ * is drawn more often.
+ */
+export type Furnishing = {
+  /** Width, height and depth in metres, as it stands. */
+  size?: readonly [width: number, height: number, depth: number]
+  /** Metres. The longest side of all it draws, when that can pass its `size`. */
+  extent?: number
+  /** It belongs indoors. Otherwise only a role in its metadata can say so. */
+  indoor?: boolean
+  /** It rests on the floor of its storey, which hides it from below. */
+  onFloor?: boolean
+  /** An ordinary piece that stays where it stands, so a walk through the rooms may leave it out. */
+  still?: boolean
+  /** Small enough not to be missed from afar: a `decor` through glass too, a `clutter` never. */
+  prop?: 'decor' | 'clutter'
+  /** Someone can work it. */
+  interactive?: boolean
+  /** A part of it can move by itself. */
+  animated?: boolean
+  /** It hangs on what holds it. */
+  hung?: boolean
+}
+
+/** See `Capabilities.furnishes`. `true` says no more of a piece than that it belongs indoors. */
+export type FurnishesCapability = true | ((node: AnyNode) => Furnishing)
+
+const furnishers = perRegistry(
+  () =>
+    new Map(
+      kindsWith('furnishes', Boolean).map((type) => [type, capabilityOf({ type }, 'furnishes')!]),
+    ),
+)
+
+const INDOORS: Furnishing = { indoor: true }
+
+/** What `node` says of itself as furniture. Undefined when its kind declares no `furnishes`. */
+export function furnishingOf(node: AnyNode): Furnishing | undefined {
+  const furnishes = furnishers().get(node.type)
+  return typeof furnishes === 'function' ? furnishes(node) : furnishes && INDOORS
 }
 
 /** The kinds that declare `furnishes`. */

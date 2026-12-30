@@ -19,6 +19,7 @@ import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
+import { proceduralItemFurnishes } from './furnishes'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
   kind: 'procedural-item'
@@ -46,6 +47,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   }),
   capabilities: {
     ...coreDefinitions['procedural-item'],
+    furnishes: proceduralItemFurnishes,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['recipe'],
     batchable: {

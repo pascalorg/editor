@@ -2,19 +2,19 @@ import {
   type AnyNode,
   type AnyNodeId,
   createHostedCutterHoleLookup,
+  type EnclosureContribution,
   enclosesOf,
   enclosureOf,
   findLevelAncestorId,
   getLevelElevations,
   getRenderableSlabPolygon,
-  type ItemNode,
   type LevelNode,
   liftedManualSlab,
   type MultiPolygon,
+  perRegistry,
   plateDoorwayCuts,
   plateLevelContext,
   roofFaceOf,
-  type ZoneNode,
 } from '@pascal-app/core'
 import type * as THREE from 'three'
 import {
@@ -41,19 +41,31 @@ type RoofSourceEntry = {
   unbounded: boolean
 }
 
+/**
+ * A room as its definition gives it, one object for as long as the metadata it is in. No reader goes
+ * back to its node: what a kind calls its outline, and whether it stores one, is its own affair.
+ */
+export type LevelRoom = Omit<RoomContribution, 'polygon' | 'holes'> & {
+  id: string
+  name: string
+  polygon: [number, number][]
+  holes: [number, number][][]
+}
+type RoomContribution = Required<Extract<EnclosureContribution, { part: 'room' }>>
+
 type RoomSample = {
   levelId: string
   x: number
   z: number
   inset: number
-  room: ZoneNode | false
+  room: LevelRoom | false
 }
 
 export type LevelCullMetadata = {
   envelopes: Map<string, Envelope>
   // A layer change can invalidate live geometry without changing a single
   // authored ring. Keep the polygon queries with the immutable floor plan.
-  rooms: WeakMap<ItemNode, RoomSample[]>
+  decorRooms: WeakMap<AnyNode, RoomSample[]>
   indoor: WeakMap<
     AnyNode,
     {
@@ -65,7 +77,7 @@ export type LevelCullMetadata = {
       result: boolean
     }
   >
-  zones: Map<string, string[]>
+  rooms: Map<string, LevelRoom[]>
   heights: Map<string, number>
   enclosures: Map<string, MultiPolygon>
   ceilingEnclosures: Map<string, MultiPolygon>
@@ -88,11 +100,14 @@ export type LevelCullMetadata = {
   exteriorWallIdsByLevel: Map<string, string[]>
 }
 
-const levelMetadataCache = new WeakMap<Readonly<Record<string, AnyNode>>, LevelCullMetadata>()
+// A kind can be registered after the nodes that use it were read: they are read again.
+const levelMetadataCache = perRegistry(
+  () => new WeakMap<Readonly<Record<string, AnyNode>>, LevelCullMetadata>(),
+)
 
 /** Reads the document again: something it holds was edited in place. */
 export function forgetLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>) {
-  levelMetadataCache.delete(nodes)
+  levelMetadataCache().delete(nodes)
 }
 
 export function findBuildingAncestorId(
@@ -146,10 +161,10 @@ function pushRoofSource(
 }
 
 export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): LevelCullMetadata {
-  const cached = levelMetadataCache.get(nodes)
+  const cached = levelMetadataCache().get(nodes)
   if (cached) return cached
 
-  const zones = new Map<string, string[]>()
+  const rooms = new Map<string, LevelRoom[]>()
   const heights = new Map<string, number>()
   for (const [id, elevation] of getLevelElevations(nodes as Record<AnyNodeId, AnyNode>))
     heights.set(id, elevation.height)
@@ -302,7 +317,27 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
       }
       case 'room': {
         const { polygon, holes, open, floored } = shell
-        pushIdToMap(zones, lvlId, entry.id)
+        const room: LevelRoom = {
+          part: 'room',
+          open,
+          floored,
+          // Every reader leaves them as they are, whatever the geometry helpers declare.
+          polygon: polygon as LevelRoom['polygon'],
+          holes: holes as LevelRoom['holes'],
+          id: entry.id,
+          name: entry.name ?? '',
+          enclosed: !open && !!shell.enclosed,
+          outdoors: !!shell.outdoors,
+          openPlan: !!shell.openPlan,
+          overVoid: !!shell.overVoid,
+          ceiled: !!shell.ceiled,
+          walls: shell.walls ?? [],
+          fromWalls: !!shell.fromWalls,
+          parted: !!shell.parted,
+        }
+        const list = rooms.get(lvlId)
+        if (list) list.push(room)
+        else rooms.set(lvlId, [room])
         if (open) {
           pushPolygonWithHoles(openZones, lvlId, polygon, holes)
           break
@@ -349,9 +384,9 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
 
   const meta: LevelCullMetadata = {
     envelopes: new Map(),
-    rooms: new WeakMap(),
+    decorRooms: new WeakMap(),
     indoor: new WeakMap(),
-    zones,
+    rooms,
     heights,
     enclosures,
     ceilingEnclosures,
@@ -373,6 +408,6 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
     exteriorOpeningIdsByLevel,
     exteriorWallIdsByLevel,
   }
-  levelMetadataCache.set(nodes, meta)
+  levelMetadataCache().set(nodes, meta)
   return meta
 }

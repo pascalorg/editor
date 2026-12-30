@@ -10,12 +10,15 @@ import { RoomGIGrid } from '../../lib/daylight/room-gi-grid'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { burjFixture } from './__bench__/burj-tower'
 import { beginCaptureBounds, captureBoundsOf, touchesCapture } from './capture-bounds-cache'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import {
   isDistanceCulledNode,
   subscribeDistanceCullChanges,
   withDistanceCullSuspended,
   withRoomCapture,
 } from './interior-cull/suspension'
+
+furnishTests()
 
 beforeEach(() => sceneRegistry.clear())
 afterEach(() => sceneRegistry.clear())

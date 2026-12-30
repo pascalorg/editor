@@ -69,6 +69,7 @@ import { buildBlockGeometry } from '../../block/geometry'
 import { getCeilingMaterials } from '../../ceiling/materials'
 import { ceilingPaint } from '../../ceiling/paint'
 import { importedMeshDefinition } from '../../imported-mesh/definition'
+import { itemFurnishes } from '../../item/furnishes'
 import { setProceduralMotionPlaying } from '../../procedural-item/animation'
 import { proceduralItemDefinition } from '../../procedural-item/definition'
 import { shelfDefinition } from '../../shelf/definition'
@@ -124,7 +125,7 @@ function registerBatchable(kinds: Record<string, BatchableConfig>) {
       kind,
       schemaVersion: elementBaseKind(kind)?.version ?? 1,
       elementBase: Boolean(elementBaseKind(kind)),
-      capabilities: { batchable },
+      capabilities: { batchable, ...(kind === 'item' && { furnishes: itemFurnishes }) },
     } as never)
   }
 }
@@ -2995,7 +2996,7 @@ test('enabling x-ray and updating scene nodes on the same frame as a distance-cu
   nodeRegistry._register({
     kind: 'item',
     schemaVersion: 1,
-    capabilities: { batchable: itemBatchable },
+    capabilities: { batchable: itemBatchable, furnishes: itemFurnishes },
     extensions: { 'pascal:viewer': { family: 'items' } },
   } as never)
   nodeRegistry._register({

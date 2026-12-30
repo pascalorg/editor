@@ -1,6 +1,6 @@
 import {
   type AnyNode,
-  getScaledDimensions,
+  furnishingOf,
   isNativeSlab,
   type LevelNode,
   sceneRegistry,
@@ -104,9 +104,10 @@ export function collectPrototypeSnapshot(
     for (const id of ids) {
       const node = nodes[id]
       sourceNodes.set(id, node)
-      if (node?.type !== 'item') return
+      const dimensions = node && furnishingOf(node)?.size
+      if (!dimensions) return
       const enclosed = isInteriorDecor(node, prototype.id, nodes)
-      const size = Math.hypot(...getScaledDimensions(node)) / 2
+      const size = Math.hypot(...dimensions) / 2
       if (
         (!enclosed &&
           !(allowUnzoned && isInteriorDecor(node, prototype.id, nodes, { allowUnzoned }))) ||

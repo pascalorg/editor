@@ -2,18 +2,20 @@ import {
   type AnyNode,
   containsPoint,
   distanceToBoundary,
-  getScaledDimensions,
-  type ItemNode,
+  furnishingOf,
   isNativeWall,
-  isOpenOrOutdoorZone,
   polygonsOverlap,
   useDrawnOverrides,
-  type ZoneNode,
 } from '@pascal-app/core'
 import type * as THREE from 'three'
 import { isDecorAsset, isSilhouetteLevel, SILHOUETTE_ROOM } from './furnishings'
 import { isLevelGlazingProtected } from './glazing'
-import { getLevelCullMetadata, isNodeTreeVisible, type LevelCullMetadata } from './level-metadata'
+import {
+  getLevelCullMetadata,
+  isNodeTreeVisible,
+  type LevelCullMetadata,
+  type LevelRoom,
+} from './level-metadata'
 import { resolveNodeLevelXZ } from './level-position'
 import { coversRectangle, rectangle } from './plate-coverage'
 
@@ -29,33 +31,34 @@ export function isInteriorDecor(
 ): boolean {
   if (!isDecorAsset(node, levelId, nodes)) return false
   const meta = getLevelCullMetadata(nodes)
-  if (!meta.zones.get(levelId)?.length) return allowUnzoned && !meta.openZones.has(levelId)
+  if (!meta.rooms.get(levelId)?.length) return allowUnzoned && !meta.openZones.has(levelId)
   return !!interiorDecorRoom(node, levelId, nodes, position, radius)
 }
 
 export function interiorDecorRoom(
-  node: ItemNode,
+  node: AnyNode,
   levelId: string,
   nodes: Readonly<Record<string, AnyNode>>,
   position?: readonly [number, number],
   radius?: number,
 ) {
   const meta = getLevelCullMetadata(nodes)
-  const zones = meta.zones.get(levelId)
-  if (!zones?.length) return false
+  const rooms = meta.rooms.get(levelId)
+  const size = furnishingOf(node)?.size
+  if (!rooms?.length || !size) return false
   const pos = resolveNodeLevelXZ(node, levelId, nodes, position)
   if (!pos) return false
   const [x, z] = pos
-  const [w, , d] = getScaledDimensions(node)
+  const [w, , d] = size
   const inset = Math.max(radius ?? 0, Math.hypot(w, d) / 2) + 0.3
-  const samples = meta.rooms.get(node) ?? []
+  const samples = meta.decorRooms.get(node) ?? []
   for (const sample of samples)
     if (sample.levelId === levelId && sample.x === x && sample.z === z && sample.inset === inset)
       return sample.room
-  const room = findDecorRoom(levelId, nodes, meta, zones, [x, z], inset)
+  const room = findDecorRoom(levelId, meta, rooms, [x, z], inset)
   // At most the authored position, mounted pivot and measured center. Do
   // not retain an edit history while an item moves.
-  if (!samples.length) meta.rooms.set(node, samples)
+  if (!samples.length) meta.decorRooms.set(node, samples)
   if (samples.length === 3) samples.shift()
   samples.push({ levelId, x, z, inset, room })
   return room
@@ -63,65 +66,52 @@ export function interiorDecorRoom(
 
 function findDecorRoom(
   levelId: string,
-  nodes: Readonly<Record<string, AnyNode>>,
   meta: LevelCullMetadata,
-  zones: string[],
+  rooms: LevelRoom[],
   pt: [number, number],
   inset: number,
-): ZoneNode | false {
+): LevelRoom | false {
   const outside = meta.openZones.get(levelId)
   if (outside && (containsPoint(outside, pt) || distanceToBoundary(outside, pt) <= inset))
     return false
-  for (const id of zones) {
-    const zone = nodes[id] as ZoneNode
-    if (
-      zone.enclosureStatus !== 'enclosed' ||
-      zone.floor?.support === 'open' ||
-      isOpenOrOutdoorZone(zone) ||
-      SILHOUETTE_ROOM.test(zone.name ?? '')
-    )
-      continue
-    const room = [{ outer: zone.polygon, holes: zone.holes ?? [] }]
-    if (!containsPoint(room, pt) || distanceToBoundary(room, pt) <= inset) continue
+  for (const room of rooms) {
+    if (!room.enclosed || room.overVoid || SILHOUETTE_ROOM.test(room.name)) continue
+    const plan = [{ outer: room.polygon, holes: room.holes }]
+    if (!containsPoint(plan, pt) || distanceToBoundary(plan, pt) <= inset) continue
     // Imported room labels often suppress their own floor/ceiling because a
     // separate slab and soffit already supply them.
-    if (
-      zone.hasFloor === false &&
-      !containsPoint(meta.upperSlabCoverByLevelId.get(levelId) ?? [], pt)
-    )
+    if (!room.floored && !containsPoint(meta.upperSlabCoverByLevelId.get(levelId) ?? [], pt))
       continue
-    if (zone.hasCeiling === false && !containsPoint(meta.ceilingEnclosures.get(levelId) ?? [], pt))
-      continue
-    return zone
+    if (!room.ceiled && !containsPoint(meta.ceilingEnclosures.get(levelId) ?? [], pt)) continue
+    return room
   }
   return false
 }
 
 /** A label can prove enclosure only if it cannot be reached through an unowned opening. */
 export function sealedWalkRoom(
-  zone: ZoneNode,
+  room: LevelRoom,
   levelId: string,
   nodes: Readonly<Record<string, AnyNode>>,
   meta: LevelCullMetadata,
 ) {
   const live = useDrawnOverrides.getState().overrides
   if (
-    zone.enclosureStatus !== 'enclosed' ||
-    zone.boundarySeparatorIds?.length ||
-    zone.holes?.length ||
+    !room.enclosed ||
+    room.parted ||
+    room.holes.length ||
     meta.floorPlates
       .get(levelId)
-      ?.some((plate) => plate.holes?.some((hole) => polygonsOverlap(zone.polygon, hole))) ||
-    zone.floor?.support === 'open' ||
-    isOpenOrOutdoorZone(zone) ||
-    live.has(zone.id) ||
+      ?.some((plate) => plate.holes?.some((hole) => polygonsOverlap(room.polygon, hole))) ||
+    room.overVoid ||
+    live.has(room.id) ||
     live.has(levelId) ||
     meta.levelsWithPortals.has(levelId) ||
     isLevelGlazingProtected(levelId, meta)
   )
     return false
-  const walls = zone.boundaryWallIds ?? []
-  if (!walls.length) return !zone.autoFromWalls
+  const { walls } = room
+  if (!walls.length) return !room.fromWalls
   return (
     walls.length >= 3 &&
     walls.every((id) => {
@@ -163,33 +153,28 @@ export function enclosedFloorRoom(
     r = max.x + 0.02,
     b = max.z + 0.02
   let rect: [number, number][] | undefined
-  let room: ZoneNode | undefined
-  for (const id of meta.zones.get(levelId) ?? []) {
-    const zone = nodes[id] as ZoneNode
-    if (
-      zone.floor?.support === 'open' ||
-      isOpenOrOutdoorZone(zone) ||
-      SILHOUETTE_ROOM.test(zone.name ?? '')
-    ) {
+  let found: LevelRoom | undefined
+  for (const room of meta.rooms.get(levelId) ?? []) {
+    if (room.overVoid || room.open || SILHOUETTE_ROOM.test(room.name)) {
       rect ??= rectangle(x, z, r, b)
-      if (polygonsOverlap(zone.polygon, rect)) return
+      if (polygonsOverlap(room.polygon, rect)) return
     } else if (
-      !room &&
-      zone.enclosureStatus === 'enclosed' &&
-      coversRectangle(zone, x, z, r, b) &&
-      (zone.hasFloor !== false ||
+      !found &&
+      room.enclosed &&
+      coversRectangle(room, x, z, r, b) &&
+      (room.floored ||
         meta.floorPlates
           .get(levelId)
           ?.some((p) => p.type === 'slab' && coversRectangle(p, x, z, r, b))) &&
-      (zone.hasCeiling !== false ||
+      (room.ceiled ||
         meta.floorPlates
           .get(levelId)
           ?.some((p) => p.type === 'ceiling' && coversRectangle(p, x, z, r, b)))
     ) {
-      room = zone
+      found = room
     }
   }
-  return room
+  return found
 }
 
 export function enclosedFloorPlates(

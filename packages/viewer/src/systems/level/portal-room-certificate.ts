@@ -5,7 +5,6 @@ import {
   difference,
   getCachedLevelMiters,
   getWallPlanFootprint,
-  isOpenOrOutdoorZone,
   type LevelNode,
   type MultiPolygon,
   pointInPolygon2D,
@@ -15,7 +14,6 @@ import {
   resolveLinkedLevelPrototype,
   transformLinkedLevelPoint,
   type WallNode,
-  type ZoneNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import {
@@ -26,7 +24,7 @@ import {
   type WorldBox,
 } from '../../engine/portal-graph'
 import useViewer from '../../store/use-viewer'
-import type { LevelCullMetadata } from './interior-cull/level-metadata'
+import type { LevelCullMetadata, LevelRoom } from './interior-cull/level-metadata'
 import { EDGE_GUARD } from './interior-cull/plate-coverage'
 import type { RoomProof } from './interior-structure-build'
 import { openingPortal } from './portal-glass-policy'
@@ -296,7 +294,7 @@ function readStorey(
       },
     ]
   })
-  const sealOf = ({ id, polygon }: ZoneNode) => {
+  const sealOf = ({ id, polygon }: LevelRoom) => {
     const reach = planBounds(shapeOf(polygon as Ring)).expandByScalar(EDGE_GUARD)
     const near = walls.filter(({ extent }) => extent.intersectsBox(reach))
     const inputs = [
@@ -363,8 +361,8 @@ export function addStoreyCells(
 ) {
   const link = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
   const source = link?.prototype.id ?? level.id
-  const zones = meta.zones.get(source)
-  if (!zones?.length || !root.visible) return
+  const rooms = meta.rooms.get(source)
+  if (!rooms?.length || !root.visible) return
   const height = meta.heights.get(level.id)
   if (!height) return
   root.updateWorldMatrix(true, false)
@@ -389,14 +387,13 @@ export function addStoreyCells(
   let storey: ReturnType<typeof readStorey> | undefined
   const evidence = new Set<() => boolean>()
   const list: RoomProof[] = []
-  for (const zoneId of zones) {
-    const zone = nodes[zoneId] as ZoneNode
-    const id = link ? `${level.id}/${zoneId}` : zoneId
+  for (const declared of rooms) {
+    const id = link ? `${level.id}/${declared.id}` : declared.id
     const polygon = link
-      ? zone.polygon.map(([x, z]) =>
+      ? declared.polygon.map(([x, z]) =>
           transformLinkedLevelPoint(x, z, link.rotationDeg, link.mirrorAxis),
         )
-      : zone.polygon
+      : declared.polygon
     const room = shapeOf(polygon as Ring)
     const box = place(room, 0, height, 0)
     if (box.isEmpty()) continue
@@ -410,15 +407,14 @@ export function addStoreyCells(
     records.push(cell)
     if (
       !certifiable ||
-      zone.enclosureStatus !== 'enclosed' ||
-      isOpenOrOutdoorZone(zone) ||
-      zone.holes?.length ||
-      zone.boundarySeparatorIds?.length ||
-      zone.floor?.support === 'open'
+      !declared.enclosed ||
+      declared.holes.length ||
+      declared.parted ||
+      declared.overVoid
     )
       continue
     storey ??= readStorey(level, root, nodes, meta, toLevel)
-    const sealed = storey.sealOf(zone)
+    const sealed = storey.sealOf(declared)
     if (!sealed) continue
     const { bottom, top } = sealed
     box.copy(place(room, bottom, top, 0))

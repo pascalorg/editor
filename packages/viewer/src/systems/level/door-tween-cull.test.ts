@@ -16,6 +16,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import useViewer from '../../store/use-viewer'
+import { furnishTests } from './interior-cull/__tests__/furnishing.fixture'
 import { createInteriorCullController } from './interior-cull/frame-controller'
 import { isDistanceCulledNode } from './interior-cull/suspension'
 import * as build from './interior-structure-build'
@@ -29,6 +30,8 @@ let previousViewer = useViewer.getState()
 
 const resetInteractive = () =>
   useInteractive.setState({ doors: {}, doorAnimations: {}, windows: {}, windowAnimations: {} })
+
+furnishTests()
 
 beforeEach(() => {
   previousViewer = useViewer.getState()

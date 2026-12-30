@@ -542,11 +542,31 @@ capabilities: {
 - **Say open when in doubt.** `open: true` on a room, a boundary or an opening keeps drawing what is behind it. A side left out hides furniture that can be seen.
 - **`plate`** is the slab or ceiling a part is built as, when nothing shows through it. It hides what is above a floor or below a ceiling, so a deck, a glass floor and a recessed slab give `null`. It is read only on a direct child of the level.
 - **A roof's faces** declare `roofs` instead, and the readers take their `outline`. A roof with neither an outline nor such a face covers its whole building.
+- **A room proves what it says and no more.** `enclosed`, `ceiled`, `walls`, `openPlan` and the other optional fields are read as "not known" when left out, and what stands in the room is then drawn more often. The viewer keeps the answer (`LevelRoom`) and never goes back to the node, so a kind may store its outline under any name.
 - The answer is read by kind (`enclosureOf`), whatever builds the node: a wall of an open class still stands between a room and the outside.
 
 ### `capabilities.furnishes`
 
-`furnishes: true` says the kind stands in rooms and is no part of the building, so the viewer may leave it out while nothing of its room shows. A kind that does not declare it is always drawn. The viewer keeps no list of furniture kinds.
+Says the kind stands in rooms and is no part of the building, so the viewer may leave it out while nothing of its room shows. A kind that does not declare it is always drawn. The viewer keeps no list of furniture kinds, nor of the names a catalog gives them.
+
+```ts
+type FurnishesCapability = true | ((node: AnyNode) => Furnishing)
+
+// A plugin's chair: small, on the floor, never moving.
+capabilities: {
+  furnishes: (chair) => ({
+    indoor: true,
+    onFloor: true,
+    still: true,
+    prop: 'decor',
+    size: [chair.width, chair.height, chair.depth],
+  }),
+}
+```
+
+- `true` says only that the piece belongs indoors (a shelf, a cabinet).
+- A function gives facts: `size`, `extent`, `indoor`, `onFloor`, `still`, `prop`, `interactive`, `animated`, `hung`. The viewer holds the distances and sizes at which each may go. A fact left out is not assumed, and without a `size` a piece counts neither as a `prop` nor as `onFloor`.
+- An item answers from its catalog category and its model (`nodes/src/item/furnishes.ts`). A procedural item claims nothing: a recipe can build a facade.
 
 ---
 
