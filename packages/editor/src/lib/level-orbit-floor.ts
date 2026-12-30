@@ -18,6 +18,6 @@ export function levelOrbitFloorY(
   if (!levelId) return 0
   const buildingId = getLevelElevations(nodes).get(levelId)?.buildingId
   const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
-  const seatY = building?.type === 'building' ? building.position[1] : 0
+  const seatY = building && 'position' in building ? building.position[1] : 0
   return seatY + getLevelPresentationY(levelId, nodes, levelMode)
 }

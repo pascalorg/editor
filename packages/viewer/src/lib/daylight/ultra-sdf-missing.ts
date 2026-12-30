@@ -1,10 +1,11 @@
 import { type AnyNode, type AnyNodeId, sceneRegistry } from '@pascal-app/core'
 import { Box3, Color, type Mesh, type Object3D, Vector3 } from 'three'
 import { CompilerStandIn } from '../../engine/compiler/stand-in'
+import { SCENE_LAYER } from '../layers'
 import { type NodePart, visitNodeParts } from './node-parts'
 import { meshAlbedo } from './surface-albedo'
 import { BOX_CATEGORY_PROP } from './ultra-sdf-extract'
-import { isPublishedFoliage, isSparseFoliage } from './ultra-sdf-foliage'
+import { isPublishedFoliage, isSparseFoliage, mayBeFoliage } from './ultra-sdf-foliage'
 import type { SdfBox } from './ultra-sdf-scene'
 
 export function boxColor(albedo: Color | null, solid: boolean): Color {
@@ -23,7 +24,7 @@ function foliageMeshes(nodes: Record<string, AnyNode>): (mesh: Mesh) => boolean 
   const readOwners = () => {
     const read = new Map<Object3D, boolean>()
     for (const node of Object.values(nodes)) {
-      if (node.type !== 'item' && node.type !== 'procedural-item') continue
+      if (!mayBeFoliage(node)) continue
       const object = sceneRegistry.nodes.get(node.id)
       if (object) read.set(object, isSparseFoliage(node))
     }
@@ -64,7 +65,7 @@ export function appendMissingBoxes(
       ('isBatchedMesh' in mesh ||
         'isInstancedMesh' in mesh ||
         mesh.userData.compilerPage ||
-        !mesh.layers.isEnabled(0) ||
+        !mesh.layers.isEnabled(SCENE_LAYER) ||
         isFoliage(mesh))
     )
       return

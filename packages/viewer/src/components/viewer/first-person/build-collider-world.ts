@@ -13,6 +13,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import type { CompilerStandIn } from '../../../engine/compiler/stand-in'
+import { isOpening, openingIds } from '../../../lib/opening-nodes'
 import {
   collectColliderGeometriesFromNode,
   collectCompiledColliderGeometries,
@@ -23,7 +24,7 @@ import {
   isEffectivelyVisible,
 } from './collider-geometry'
 import { cutGroundCollider } from './ground-holes'
-import { collectOpeningColliderGeometries, hasNoSolid, isOpening } from './opening-colliders'
+import { collectOpeningColliderGeometries, hasNoSolid } from './opening-colliders'
 import { createTerrainColliderGeometry } from './terrain-collider'
 
 const COLLIDER_NODE_CATEGORIES = new Set(['structure', 'furnish'])
@@ -215,13 +216,11 @@ function buildRegisteredColliderNodeIds(nodes: SceneNodes) {
 
 function collectOpenings(): THREE.BufferGeometry[] {
   const { nodes } = useScene.getState()
-  return [...(sceneRegistry.byType.door ?? []), ...(sceneRegistry.byType.window ?? [])].flatMap(
-    (nodeId) => {
-      const node = nodes[nodeId as AnyNodeId]
-      if (!node || !isOpening(node) || !isGenericColliderNode(node) || hasNoSolid(node)) return []
-      return collectOpeningColliderGeometries(node)
-    },
-  )
+  return [...openingIds].flatMap((nodeId) => {
+    const node = nodes[nodeId as AnyNodeId]
+    if (!node || !isOpening(node) || !isGenericColliderNode(node) || hasNoSolid(node)) return []
+    return collectOpeningColliderGeometries(node)
+  })
 }
 
 export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonColliderWorld | null {

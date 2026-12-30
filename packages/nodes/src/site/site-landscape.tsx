@@ -128,6 +128,7 @@ export function SiteLandscape({
           <CoastalWater
             field={field}
             polygon={polygon}
+            solid={solid}
             surround={apron?.geometry ?? null}
             water={water}
           />
@@ -137,7 +138,7 @@ export function SiteLandscape({
       {site.waters?.map((body) => (
         <SiteWater key={body.id} {...sheet} water={body} />
       ))}
-      {buildings && <ContextBuildings buildings={buildings} />}
+      {buildings && <ContextBuildings buildings={buildings} solid={solid} />}
       {buildings && apron && <DistantCity field={field} polygon={polygon} site={site} />}
     </>
   )
@@ -146,15 +147,16 @@ export function SiteLandscape({
 type Buildings = NonNullable<SiteNode['surroundingBuildings']>
 
 /** The buildings round the lot, as massing in at most two draws. */
-function ContextBuildings({ buildings }: { buildings: Buildings }) {
+function ContextBuildings({ buildings, solid }: { buildings: Buildings; solid: boolean }) {
   const massing = useMemo(
     () =>
       buildSurroundingMassing(buildings, {
         castShadow: true,
         receiveShadow: true,
         foundationSkirtM: 0.8,
+        solid,
       }),
-    [buildings],
+    [buildings, solid],
   )
   useEffect(() => () => massing.dispose(), [massing])
   return <primitive object={massing.group} />

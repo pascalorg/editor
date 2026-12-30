@@ -1,6 +1,7 @@
 import { coreDefinitions, type SlabNode as SlabNodeType } from '@pascal-app/core'
 import { slabFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
@@ -9,12 +10,15 @@ import { slabGeometry } from '../shared/structural-geometry'
 import { buildSlabFloorplan } from './floorplan'
 import { buildSlabGeometry } from './geometry'
 import { slabQuickMeasurement } from './quick-measurement'
+import { slabRainPlate } from './rain-plate'
 import { SlabNode } from './schema'
 import { slabSupportHeightAt } from './support-height'
 
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
-  extensions: { 'pascal:viewer': { family: 'floors' } },
+  extensions: {
+    'pascal:viewer': { family: 'floors', rainShelter: slabRainPlate } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['slab'],
   schema: SlabNode,

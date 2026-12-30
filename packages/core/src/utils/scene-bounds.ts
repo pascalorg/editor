@@ -417,17 +417,10 @@ export function computeSceneBounds3D(
     hasPoint = true
   }
 
-  if (site?.type === 'site' && site.water && Number.isFinite(site.water.levelM)) {
-    minY = Math.min(minY, site.water.levelM)
-    maxY = Math.max(maxY, site.water.levelM)
-  }
-  if (site?.type === 'site' && site.waters?.length) {
-    for (const body of site.waters) {
-      if (Number.isFinite(body.levelM)) {
-        minY = Math.min(minY, body.levelM)
-        maxY = Math.max(maxY, body.levelM)
-      }
-    }
+  for (const body of [site?.water, ...(site?.waters ?? [])]) {
+    if (!body || !Number.isFinite(body.levelM)) continue
+    minY = Math.min(minY, body.levelM)
+    maxY = Math.max(maxY, body.levelM)
   }
 
   const elevations = getLevelElevations(record)

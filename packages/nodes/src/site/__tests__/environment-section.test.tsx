@@ -66,6 +66,17 @@ const field = <T extends HTMLElement>(label: string) => {
   return (row?.querySelector('select, input') ?? null) as T | null
 }
 
+const button = (name: string) =>
+  [...container.querySelectorAll('button')].find(
+    (el) => el.getAttribute('aria-label') === name || el.textContent === name,
+  ) as HTMLElement | undefined
+
+/** A length, opened for typing by a click on what it reads. */
+const open = async (label: string) => {
+  await act(async () => button(`Edit ${label}`)!.click())
+  return container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+}
+
 const choose = (label: string, value: string) =>
   act(async () => {
     const select = field<HTMLSelectElement>(label)!
@@ -74,20 +85,22 @@ const choose = (label: string, value: string) =>
   })
 
 const type = (label: string, text: string) =>
-  act(async () => {
-    const input = field<HTMLInputElement>(label)!
-    input.focus()
-    input.value = text
-    input.blur()
+  open(label).then(async (input) => {
+    await act(async () => {
+      const { FocusEvent, KeyboardEvent } = window
+      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: '0', bubbles: true }))
+    })
+    await act(async () => input.blur())
   })
 
 test('showing the section and leaving its fields as they are writes nothing', async () => {
   await mount({ water: { levelM: -1.234, extent: 'bay' } })
   for (const label of ['Water level', 'Far shore', 'Width']) {
-    await act(async () => {
-      field<HTMLInputElement>(label)!.focus()
-      field<HTMLInputElement>(label)!.blur()
-    })
+    const input = await open(label)
+    await act(async () => input.blur())
   }
   expect(patches).toEqual([])
 })
@@ -95,7 +108,7 @@ test('showing the section and leaving its fields as they are writes nothing', as
 test('a site without water or surroundings shows none, and choosing the neutral values leaves no field', async () => {
   await mount({})
   expect(field<HTMLSelectElement>('Water')!.value).toBe('none')
-  expect(field('Water level')).toBeNull()
+  expect(button('Edit Water level')).toBeUndefined()
 
   await choose('Water', 'coast')
   expect(site.water).toEqual({ levelM: -2, extent: 'coast' })
@@ -118,15 +131,18 @@ test('a chosen side replaces the bearing a read coast came with', async () => {
   expect(site.water).toEqual({ levelM: -4, extent: 'coast', shoreDirection: 'south' })
 })
 
-test('a length is held to what the schema takes and goes when it is cleared', async () => {
+test('a length is held to what the schema takes and goes when it is set back to auto', async () => {
   await mount({ water: { levelM: -1, extent: 'lake' } })
   await type('Far shore', '9000')
   expect(site.water?.reachM).toBe(4000)
-  await type('Far shore', '')
+  expect(button('Edit Far shore')!.textContent).toBe('4000.0m')
+  await act(async () => button('Reset to auto')!.click())
   expect(site.water).toEqual({ levelM: -1, extent: 'lake' })
+  expect(button('Edit Far shore')!.textContent).toBe('auto')
+  expect(button('Reset to auto')).toBeUndefined()
   await type('Water level', 'deep')
   await type('Water level', '')
-  expect(field<HTMLInputElement>('Water level')!.value).toBe('-1')
+  expect(button('Edit Water level')!.textContent).toBe('-1.00m')
   expect(site.water?.levelM).toBe(-1)
 })
 

@@ -1,14 +1,24 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { RoofNode, RoofSegmentNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { nodeRegistry, RoofNode, RoofSegmentNode, sceneRegistry, useScene } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
+import { builtinPlugin } from '@pascal-app/nodes'
 import { Vector3 } from 'three'
 import { isUnderRainRoof } from '../../lib/daylight/rain-shelter'
 import {
   collectSegmentRainRoofs,
   collectStructuralRainRoofs,
   decomposePolygonToShelterBoxes,
-  placeRainRoofs,
+  RainRoofs,
   roomRoof,
 } from './rain-structural-roofs'
+
+let restoreKinds = () => {}
+beforeAll(() => {
+  restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+})
+afterAll(() => restoreKinds())
 
 describe('structural rain roofs shelter tall atriums and interiors from frame 1', () => {
   test('non-rectangular roof and slab with courtyard hole never falsely shelter outside corners or hole', () => {
@@ -75,7 +85,7 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
     expect(roomRoof({ ...room, enclosed: false })).toBeNull()
   })
 
-  test('collectStructuralRainRoofs extracts building slabs, ceilings, and roof-planes in world space', () => {
+  test('collectStructuralRainRoofs places what a kind says keeps the rain off, a ceiling and a plate of a plugin, in world space', () => {
     const nodes = {
       b1: {
         id: 'b1',
@@ -105,7 +115,7 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
       },
       r0: {
         id: 'r0',
-        type: 'procedural:roof-plane',
+        type: 'plugin:awning',
         parentId: 'l0',
         elevation: 4,
         polygon: [
@@ -116,12 +126,81 @@ describe('structural rain roofs shelter tall atriums and interiors from frame 1'
         ],
       },
     } as unknown as Parameters<typeof collectStructuralRainRoofs>[0]
+    const restore = nodeRegistry._snapshot()
+    nodeRegistry._register({
+      kind: 'plugin:awning',
+      schemaVersion: 1,
+      capabilities: {},
+      extensions: {
+        'pascal:viewer': {
+          rainShelter: ({ polygon, elevation }: any) => ({
+            outline: polygon,
+            low: elevation,
+            high: elevation + 0.2,
+          }),
+        },
+      },
+    } as never)
     const roofs = collectStructuralRainRoofs(nodes)
+    restore()
     expect(roofs.length).toBe(2)
     // World X should be shifted by building.position[0] = 10, world Y by 36.
     expect(roofs[0]!.min.x).toBeCloseTo(5, 3)
     expect(roofs[0]!.max.x).toBeCloseTo(15, 3)
     expect(roofs[0]!.min.y).toBeGreaterThan(39)
+  })
+
+  const storey = (children: Record<string, any>[]) =>
+    Object.fromEntries(
+      [
+        { id: 'b1', type: 'building', position: [0, 10, 0], rotation: [0, 0, 0], children: ['l0'] },
+        {
+          ...{ id: 'l0', type: 'level', parentId: 'b1', level: 0, height: 3.6 },
+          children: children.map(({ id }) => id),
+        },
+        ...children.map((child) => ({ parentId: 'l0', ...child })),
+      ].map((node) => [node.id, node]),
+    ) as unknown as Parameters<typeof collectStructuralRainRoofs>[0]
+  const square = [
+    [-5, -5],
+    [5, -5],
+    [5, 5],
+    [-5, 5],
+  ]
+
+  test('a ceiling keeps the rain off from where it hangs, not from the top of its storey', () => {
+    const ceiling = { id: 'c0', type: 'ceiling', polygon: square }
+    const [low] = collectStructuralRainRoofs(storey([{ ...ceiling, height: 2.2 }]))
+    expect(low!.min.y).toBeCloseTo(12.2, 6)
+    // The plenum over it is open to the rain: nothing covers the 1.4 m up to the next floor.
+    expect(low!.max.y).toBeCloseTo(12.2, 6)
+    // A build-up lifts its upper face by what it is made of.
+    const buildUp = { finish: { thickness: 0.0125 }, decking: { thickness: 0.018 } }
+    const [built] = collectStructuralRainRoofs(storey([{ ...ceiling, height: 2.2, buildUp }]))
+    expect([built!.min.y, built!.max.y - low!.max.y]).toEqual([
+      expect.closeTo(12.2, 6),
+      expect.closeTo(0.0305, 6),
+    ])
+  })
+
+  test('a sloped face that another kind gives a roof is one, along its slope', () => {
+    const restore = nodeRegistry._snapshot()
+    nodeRegistry._register({
+      kind: 'plugin:roof-face',
+      schemaVersion: 1,
+      capabilities: {
+        roofs: { outline: () => square, heightAt: (_: unknown, x: number) => 5 + x * 0.4 },
+      },
+    } as never)
+    const [patch, ...more] = collectSegmentRainRoofs(
+      storey([{ id: 'f0', type: 'plugin:roof-face' }]),
+    )
+    restore()
+    expect(more).toHaveLength(0)
+    const { x, z, width, heights } = patch!
+    const at = (px: number) => heights[(0 - z) * width + Math.floor(px * 2) - x]!
+    expect(at(-4)).toBeLessThan(at(4))
+    for (const px of [-4, 0, 4]) expect(Math.abs(at(px) - (15 + px * 0.4))).toBeLessThan(0.6)
   })
 })
 
@@ -179,7 +258,7 @@ function roofed(shape: Record<string, unknown>, hidden?: 'roof' | 'segment') {
 const firstFrame = (nodes: Nodes, eye = new Vector3()) => {
   useScene.setState({ nodes: nodes as never })
   expect(sceneRegistry.nodes.size).toBe(0)
-  placeRainRoofs(eye)
+  new RainRoofs().place(eye)
 }
 
 const { nodes: untouched } = useScene.getState()

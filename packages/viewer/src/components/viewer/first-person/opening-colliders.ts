@@ -22,9 +22,6 @@ import {
 const DOOR_LEAF_COLLIDER_DEPTH = 0.06
 const OPERATION_DOOR_COLLIDER_OPEN_THRESHOLD = 0.85
 
-/** Doors and windows: what a visitor opens and closes, so its solid changes while the house stands. */
-export const isOpening = (node: AnyNode) => isNativeDoor(node) || isNativeWindow(node)
-
 export function hasNoSolid(node: AnyNode) {
   if (isNativeWindow(node)) {
     return node.openingKind === 'opening'

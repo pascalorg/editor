@@ -42,7 +42,7 @@ import {
   vec4,
 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
-import { MeshPhysicalNodeMaterial } from 'three/webgpu'
+import { MeshLambertNodeMaterial, MeshPhysicalNodeMaterial } from 'three/webgpu'
 import { bakeCoastalDepth, INNER_FRACTION } from './coastal-depth'
 import { noopRaycast } from './ground-veil'
 import { insideLotNode } from './lot-mask'
@@ -459,11 +459,13 @@ export function CoastalWater({
   field,
   polygon,
   surround = null,
+  solid,
 }: {
   water: NonNullable<SiteNode['water']>
   field: TerrainField | null
   surround?: BufferGeometry | null
   polygon: SiteNode['polygon']['points']
+  solid: boolean
 }) {
   const atmosphere = useSceneAtmosphere()
   const theme = useViewer((state) => state.sceneAppearance)
@@ -479,12 +481,10 @@ export function CoastalWater({
   useEffect(() => () => bathymetry.map.dispose(), [bathymetry])
   const material = useMemo(() => {
     const { cx, cz, innerX, innerZ, outerX, outerZ, map } = bathymetry
-    const m = new MeshPhysicalNodeMaterial({
-      roughness: 0.19,
-      envMapIntensity: 0,
-      transparent: true,
-      side: DoubleSide,
-    })
+    const options = { transparent: true, side: DoubleSide }
+    const m = solid
+      ? new MeshLambertNodeMaterial({ ...options, opacity: water.opacity ?? 0.94 })
+      : new MeshPhysicalNodeMaterial({ ...options, roughness: 0.19, envMapIntensity: 0 })
     const p = positionWorld.xz
     const local = p.sub(vec2(cx, cz))
     const inner = vec2(innerX, innerZ)
@@ -513,6 +513,10 @@ export function CoastalWater({
     const offshore = p.dot(vec2(dx, dz)).sub(shoreCoord)
     const inside = insideLotNode(polygon, p)
     m.maskNode = inside.or(offshore.greaterThanEqual(-140)).and(waterUnderside().shown)
+    if (!(m instanceof MeshPhysicalNodeMaterial)) {
+      m.colorNode = color(water.color ?? '#49c6bd')
+      return m
+    }
     const outside = d.sub(outer).max(0).length()
     const depth = mix(texture(map, uv.clamp()).r, float(1), smoothstep(0, 12, outside))
       .mul(bathymetry.maxDepth)
@@ -538,7 +542,7 @@ export function CoastalWater({
       fogRadiance: atmosphere?.fogRadiance ?? ((dir) => gradient(dir.y)),
     })
     return m
-  }, [bathymetry, field, polygon, water, theme, atmosphere, detail, surround])
+  }, [bathymetry, field, polygon, water, theme, atmosphere, detail, surround, solid])
   useEffect(() => () => material.dispose(), [material])
   return (
     <mesh

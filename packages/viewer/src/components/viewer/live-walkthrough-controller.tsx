@@ -91,6 +91,7 @@ import {
   consumeWalkthroughFrame,
   consumeWalkthroughInteract,
 } from '../../lib/walkthrough-input'
+import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import {
   WALKTHROUGH_DEFAULT_SPEEDS,
   WALKTHROUGH_SEE_DISTANCE,
@@ -1668,7 +1669,7 @@ function LiveWalkthroughSession({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (hostRef.current.externalOverlayActive) return
+      if (takeWalkthroughKey(event) || hostRef.current.externalOverlayActive) return
       if (useViewer.getState().walkthroughInputMode === 'touch') {
         if (event.code === 'Escape') exit()
         return

@@ -1,18 +1,17 @@
-import { type AnyNode, sceneRegistry, terrainFieldOf } from '@pascal-app/core'
-import { expandByMesh, worldBounds } from '@pascal-app/viewer'
-import { Box3, type Mesh, type Object3D } from 'three'
+import { type AnyNode, sceneRegistry } from '@pascal-app/core'
+import { familyForNode, viewerContribution, worldBounds } from '@pascal-app/viewer'
+import { Box3, type Object3D } from 'three'
 
-const LANDSCAPE_TYPES = new Set(['tree', 'rock', 'lawn', 'hedge', 'fence', 'planting'])
-
-/**
- * Grows `bounds` by the ground a site draws. The horizon and the water run on for hundreds of
- * metres past the lot, and the site marks them as no part of the model.
- */
-export function expandBySiteGround(bounds: Box3, object: Object3D) {
-  if (!object.visible || object.userData.pascalExport === 'strip') return
-  object.updateWorldMatrix(false, false)
-  if ((object as Mesh).geometry) expandByMesh(object as Mesh, bounds)
-  for (const child of object.children) expandBySiteGround(bounds, child)
+/** Grows `bounds` by a node as a camera frames it: its own way where its kind has one. */
+export function expandByNode(
+  bounds: Box3,
+  node: AnyNode | undefined,
+  object: Object3D,
+  precise?: boolean,
+) {
+  const framing = node && viewerContribution(node)?.framing
+  if (framing) framing.expand(bounds, object)
+  else bounds.union(worldBounds(object, undefined, precise))
 }
 
 /**
@@ -21,15 +20,12 @@ export function expandBySiteGround(bounds: Box3, object: Object3D) {
  */
 export function landscapeBounds(nodes: readonly AnyNode[]): Box3 {
   const bounds = new Box3()
-  const site = nodes.find((node) => node.type === 'site')
-  const landscape = nodes.filter((node) => LANDSCAPE_TYPES.has(node.type))
-  if (!(landscape.length > 0 || (site && terrainFieldOf(site)))) return bounds
-
-  const ground = site && sceneRegistry.nodes.get(site.id)
-  if (ground) expandBySiteGround(bounds, ground)
+  const landscape = nodes.filter((node) => familyForNode(node) === 'site')
+  const stands = (node: AnyNode) => viewerContribution(node)?.framing?.stands?.(node) ?? true
+  if (!landscape.some(stands)) return bounds
   for (const node of landscape) {
     const object = sceneRegistry.nodes.get(node.id)
-    if (object) bounds.union(worldBounds(object, undefined, true))
+    if (object) expandByNode(bounds, node, object, true)
   }
   return bounds
 }

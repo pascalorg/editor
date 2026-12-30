@@ -6,6 +6,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { ROOF_ASK } from '../shared/ask-words'
 import { buildRoofSegmentFloorplan } from './floorplan'
@@ -16,7 +17,9 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
   kind: 'roof-segment'
 } = {
   kind: 'roof-segment',
-  extensions: { 'pascal:viewer': { family: 'roofs' } },
+  extensions: {
+    'pascal:viewer': { family: 'roofs', rainShelter: 'model' } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['roof-segment'],
   schema: RoofSegmentNode,

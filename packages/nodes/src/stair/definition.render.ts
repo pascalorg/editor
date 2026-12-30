@@ -7,6 +7,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { STAIR_ASK } from '../shared/ask-words'
 import { buildStairFloorplan } from './floorplan'
@@ -14,7 +15,9 @@ import { StairNode } from './schema'
 
 export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { kind: 'stair' } = {
   kind: 'stair',
-  extensions: { 'pascal:viewer': { family: 'circulation' } },
+  extensions: {
+    'pascal:viewer': { family: 'circulation', rainShelter: 'model' } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['stair'],
   schema: StairNode,

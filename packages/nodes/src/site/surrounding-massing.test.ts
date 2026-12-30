@@ -9,12 +9,12 @@ import {
   Mesh,
   StaticDrawUsage,
 } from 'three'
+import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { assertNoDerivsInIf, compileFragmentWgsl } from './__tests__/fragment-shader'
+import { createSurroundingRoofMaterial, createSurroundingWallMaterial } from './massing-materials'
 import {
   buildSchematicSurroundings,
   buildSurroundingMassing,
-  createSurroundingRoofMaterial,
-  createSurroundingWallMaterial,
   isStrictLongestEdgeRectangle,
   type SurroundingBuildingMass,
 } from './surrounding-massing'
@@ -131,6 +131,35 @@ describe('surrounding-massing static batched builder', () => {
 
     handle.dispose()
     expect(handle.group.children.length).toBe(0)
+  })
+
+  test('in Solid both batches are Lambert in the same tints, and standard otherwise', () => {
+    const building = {
+      id: 'b',
+      footprint: [
+        [0, 0],
+        [12, 0],
+        [12, 9],
+        [0, 9],
+      ] as [number, number][],
+      baseElevationM: 0,
+      heightM: 9,
+      wallColorHex: '#aa3322',
+    }
+    const [solid, rendered] = [true, false].map((on) =>
+      buildSurroundingMassing([building], { solid: on }),
+    )
+    for (const part of ['wallsMesh', 'roofsMesh'] as const) {
+      const [flat, lit] = [solid![part]!, rendered![part]!]
+      expect(flat.material).toBeInstanceOf(MeshLambertNodeMaterial)
+      expect(lit.material).toBeInstanceOf(MeshStandardNodeMaterial)
+      expect(flat.geometry.getAttribute('color').array).toEqual(
+        lit.geometry.getAttribute('color').array,
+      )
+      expect(compileFragmentWgsl(flat).length).toBeGreaterThan(100)
+    }
+    solid!.dispose()
+    rendered!.dispose()
   })
 
   test('standalone wall and roof TSL materials compile cleanly to WGSL', () => {

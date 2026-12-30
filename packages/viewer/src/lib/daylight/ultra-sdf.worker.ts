@@ -4,6 +4,8 @@ export type SdfWorkerRequest = {
   kind: 'ultra-sdf-extract'
   revision: number
   nodes: NodesRecord
+  /** The plants among them, which leave no box. */
+  foliage: string[]
 }
 
 export type SdfWorkerResponse = {
@@ -20,7 +22,7 @@ if ('DedicatedWorkerGlobalScope' in globalThis) {
     const t0 = performance.now()
     let batch: RawBoxBatch | null = null
     try {
-      batch = extractRawBoxes(data.nodes)
+      batch = extractRawBoxes(data.nodes, data.foliage)
     } catch {
       batch = null
     }

@@ -7,8 +7,10 @@ import {
   type LevelNode,
   sceneRegistry,
   useScene,
+  type WorldPoses,
+  worldPoses,
 } from '@pascal-app/core'
-import { Color, type Matrix4, Vector3 } from 'three'
+import { Color, Matrix4, Vector3 } from 'three'
 import {
   abs,
   dot,
@@ -67,54 +69,16 @@ function manifestFallbackParts(item: ItemNode): Part[] {
   return [{ low: new Vector3(0.06, 0, 0.06), high: new Vector3(0.94, 0.92, 0.94), color }]
 }
 
-/** World-space piece placement directly from scene graph when a culled item has no live mesh. */
-function pieceFromSceneNode(
-  item: ItemNode,
-  sceneNodes: Record<string, AnyNode | undefined>,
-  elevations: ReturnType<typeof getLevelElevations>,
-): Piece | null {
-  if (item.visible === false || item.asset.attachTo === 'ceiling') return null
-  const size = getScaledDimensions(item)
-  const [width, height, depth] = size
-  const [thin, long] = [Math.min(width, depth), Math.max(width, depth)]
-  if (thin < PIECE.thin || long > PIECE.long || height < PIECE.low || height > PIECE.tall)
+/** Where a node of the document stands, for an item without a live mesh. Null for a broken chain. */
+export function documentPose(poses: WorldPoses, id: string): Matrix4 | null {
+  try {
+    const pose = poses.pose(id)
+    if (!pose) return null
+    const [x, y, z] = pose.axes.map((axis) => new Vector3(...axis))
+    return new Matrix4().makeBasis(x!, y!, z!).setPosition(...pose.position)
+  } catch {
     return null
-  let levelId: AnyNodeId | null = null
-  let cursor = item.parentId
-  let guard = 0
-  while (cursor && guard++ < 6) {
-    const parent = sceneNodes[cursor]
-    if (!parent) break
-    if (parent.type === 'level') {
-      levelId = parent.id
-      break
-    }
-    cursor = parent.parentId
   }
-  if (!levelId) return null
-  const levelElev = elevations.get(levelId)
-  if (!levelElev) return null
-  const bld = levelElev.buildingId
-    ? (sceneNodes[levelElev.buildingId] as
-        | { position?: [number, number, number]; rotation?: [number, number, number] | number }
-        | undefined)
-    : undefined
-  const bPos = bld?.position ?? [0, 0, 0]
-  const bRot = Array.isArray(bld?.rotation)
-    ? (bld.rotation[1] ?? 0)
-    : typeof bld?.rotation === 'number'
-      ? bld.rotation
-      : 0
-  const cos = Math.cos(bRot)
-  const sin = Math.sin(bRot)
-  const [lx, ly, lz] = item.position
-  const foot = new Vector3(
-    (bPos[0] ?? 0) + lx * cos + lz * sin,
-    (bPos[1] ?? 0) + levelElev.baseY + ly,
-    (bPos[2] ?? 0) - lx * sin + lz * cos,
-  )
-  const yaw = (item.rotation?.[1] ?? 0) + bRot
-  return { foot, size, yaw, parts: [] }
 }
 
 export type Piece = {
@@ -255,12 +219,16 @@ function furnitureTable() {
       else found.set(room, [piece])
     }
 
+    let poses: WorldPoses | null = null
     for (const node of Object.values(sceneNodes)) {
       if (node.type !== 'item') continue
-      const object = sceneRegistry.nodes.get(node.id)
-      const piece =
-        (object ? pieceOf(node, object.matrixWorld) : null) ??
-        pieceFromSceneNode(node, sceneNodes, elevations)
+      const live = sceneRegistry.nodes.get(node.id)?.matrixWorld
+      let piece = live ? pieceOf(node, live) : null
+      if (!piece) {
+        poses ??= worldPoses(sceneNodes)
+        const placed = documentPose(poses, node.id)
+        piece = placed && pieceOf(node, placed)
+      }
       if (!piece) continue
       addToRoom({ ...piece, node })
       // Project prototype-level furniture onto every linked storey copy.

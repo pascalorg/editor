@@ -1,8 +1,18 @@
-import { expect, test } from 'bun:test'
-import { type AnyNode, BuildingNode, ItemNode, LevelNode } from '@pascal-app/core'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { type AnyNode, BuildingNode, ItemNode, LevelNode, nodeRegistry } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
+// biome-ignore lint/style/noRestrictedImports: the test reads what the shipped kinds say of themselves.
+import { builtinPlugin } from '@pascal-app/nodes'
 import { BOX_CATEGORY_PROP, extractRawBoxes, RAW_BOX_STRIDE } from './ultra-sdf-extract'
-import { isSparseFoliage } from './ultra-sdf-foliage'
+import { foliageIds, isSparseFoliage } from './ultra-sdf-foliage'
+
+let restoreKinds = () => {}
+beforeAll(() => {
+  restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  for (const definition of builtinPlugin.nodes!) nodeRegistry._register(definition)
+})
+afterAll(() => restoreKinds())
 
 type Filed = {
   name: string
@@ -32,12 +42,19 @@ const item = ({ as, name, category = 'furniture', tags, functionTags }: Filed) =
 
 /** The solid boxes that a node puts in the distance field, by category. */
 function boxesOf(node: AnyNode): number[] {
-  const nodes = [
-    BuildingNode.parse({ id: 'building_1', children: ['level_1'] }),
-    LevelNode.parse({ id: 'level_1', parentId: 'building_1', level: 0, children: [node.id] }),
-    node,
-  ]
-  const { data, nodeIds } = extractRawBoxes(Object.fromEntries(nodes.map((n) => [n.id, n])))
+  const nodes = Object.fromEntries(
+    [
+      BuildingNode.parse({ id: 'building_1', children: ['level_1'] }),
+      LevelNode.parse({ id: 'level_1', parentId: 'building_1', level: 0, children: [node.id] }),
+      node,
+    ].map((each) => [each.id, each]),
+  )
+  // As the worker gets it: by message, and with no kind registered there.
+  const message = structuredClone({ nodes, foliage: foliageIds(nodes) })
+  const restore = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  const { data, nodeIds } = extractRawBoxes(message.nodes, message.foliage)
+  restore()
   return nodeIds.flatMap((id, i) => (id === node.id ? [data[i * RAW_BOX_STRIDE + 8]!] : []))
 }
 

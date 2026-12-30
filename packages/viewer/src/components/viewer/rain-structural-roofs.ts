@@ -3,13 +3,14 @@ import {
   type AnyNodeId,
   buildRoofSegmentCoveringTriangles,
   getLevelElevations,
-  type RoofNode,
-  type RoofSegmentNode,
+  isNativeRoof,
+  isNativeRoofSegment,
+  roofFaceOf,
   roofSegmentFrame,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { Box3, Matrix4, Vector3 } from 'three'
+import { Box3, Matrix4, ShapeUtils, Vector2, Vector3 } from 'three'
 import {
   CELLS_PER_METRE,
   drawRainShelter,
@@ -19,12 +20,10 @@ import {
   trianglesPatch,
 } from '../../lib/daylight/rain-shelter'
 import { daylightRooms } from '../../lib/daylight/rooms'
+import { viewerContribution } from '../../lib/viewer-contribution'
 
 type Point2 = readonly [number, number]
 type NodesMap = Record<string, AnyNode | undefined>
-
-/** What has an outline. The segments of a roof have a shape instead: `collectSegmentRainRoofs`. */
-const STRUCTURAL_SHELTER_TYPES = new Set(['slab', 'ceiling', 'procedural:roof-plane'])
 
 const SCANLINE_SLICES = 8
 const INSET_M = 0.15
@@ -127,6 +126,18 @@ function transformRingToWorld(
   ])
 }
 
+/** The surface of a face of a roof (`capabilities.roofs`), in the frame of its roof. */
+function faceTriangles(face: AnyNode): Vector3[] {
+  const roofs = roofFaceOf(face)
+  const corners = roofs
+    ?.outline(face)
+    .map(([x, z]) => new Vector3(x, roofs.heightAt(face, x, z), z))
+  if (!corners || corners.length < 3 || corners.some((at) => !Number.isFinite(at.lengthSq())))
+    return []
+  const plan = corners.map(({ x, z }) => new Vector2(x, z))
+  return ShapeUtils.triangulateShape(plan, []).flatMap((ids) => ids.map((i) => corners[i]!))
+}
+
 /** Decompose a world-space XZ polygon (minus holes) into conservative inscribed shelter boxes. */
 export function decomposePolygonToShelterBoxes(
   outer: readonly Point2[],
@@ -216,8 +227,9 @@ function levelPlace(buildingId: string, baseY: number, nodes: NodesMap) {
 const segmentCache = new WeakMap<object, RoofPatch[]>()
 
 /**
- * The roof segments of the document as they are built, slopes, overhangs, trims and all: their
- * models come frames later, and are not there to be looked at in the first of them.
+ * The roof segments of the document as they are built, slopes, overhangs, trims and all, and the
+ * faces that other kinds give a roof: their models come frames later, and are not there to be looked
+ * at in the first of them.
  */
 export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
   const hit = segmentCache.get(nodes)
@@ -225,21 +237,29 @@ export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const patches: RoofPatch[] = []
   for (const node of Object.values(nodes)) {
-    if (node?.type !== 'roof-segment' || node.visible === false) continue
-    const segment = node as RoofSegmentNode
-    const roof = segment.parentId ? (nodes[segment.parentId] as RoofNode | undefined) : undefined
-    if (roof?.type !== 'roof' || roof.visible === false) continue
-    const levelId = findAncestorLevelId(roof, nodes)
+    if (!node || node.visible === false) continue
+    const holder = node.parentId ? nodes[node.parentId] : undefined
+    const roof = holder && isNativeRoof(holder) ? holder : undefined
+    if (roof?.visible === false) continue
+    let points: (readonly [number, number, number])[]
+    if (roof && isNativeRoofSegment(node)) {
+      const { localToLevel } = roofSegmentFrame(roof, node)
+      points = buildRoofSegmentCoveringTriangles(
+        roof,
+        node,
+        nodes as Record<string, AnyNode>,
+      ).flatMap(({ vertices }) => vertices.map(localToLevel))
+    } else {
+      const inRoof = new Matrix4().makeRotationY(roof?.rotation ?? 0)
+      inRoof.setPosition(...(roof?.position ?? [0, 0, 0]))
+      points = faceTriangles(node).map((at) => at.clone().applyMatrix4(inRoof).toArray())
+    }
+    if (!points.length) continue
+    const levelId = findAncestorLevelId(node, nodes)
     const level = levelId ? elevations.get(levelId) : undefined
     if (!level?.buildingId) continue
     const { posX, posZ, rotation, baseY } = levelPlace(level.buildingId, level.baseY, nodes)
     const world = new Matrix4().makeRotationY(rotation).setPosition(posX, baseY, posZ)
-    const { localToLevel } = roofSegmentFrame(roof, segment)
-    const points = buildRoofSegmentCoveringTriangles(
-      roof,
-      segment,
-      nodes as Record<string, AnyNode>,
-    ).flatMap(({ vertices }) => vertices.map(localToLevel))
     const patch = trianglesPatch(
       {
         count: points.length,
@@ -257,8 +277,8 @@ export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
 }
 
 /**
- * Collect conservative world-space shelter boxes from structural building roofs, ceilings, and
- * floor slabs so interiors (including 180 m tall atriums) stay dry from frame 1 even before
+ * Collect conservative world-space shelter boxes from what kinds say keeps the rain off (the
+ * `rainShelter` of a ceiling or a floor slab) so interiors (including 180 m tall atriums) stay dry from frame 1 even before
  * `daylightRooms` finishes publishing its probe grid.
  */
 export function collectStructuralRainRoofs(nodes: NodesMap): readonly Box3[] {
@@ -275,59 +295,29 @@ export function collectStructuralRainRoofs(nodes: NodesMap): readonly Box3[] {
   const boxes: Box3[] = []
 
   for (const node of Object.values(nodes)) {
-    if (!node || !STRUCTURAL_SHELTER_TYPES.has(node.type)) continue
-    if ('visible' in node && node.visible === false) continue
-
-    const raw = node as unknown as {
-      polygon?: unknown
-      holes?: unknown
-      elevation?: number
-      thickness?: number
-      height?: number
-      parentId?: string | null
-    }
-    const outerLocal = readRing(raw.polygon)
-    if (!outerLocal.length) continue
+    if (!node || ('visible' in node && node.visible === false)) continue
+    const shelter = viewerContribution(node)?.rainShelter
+    const plate = typeof shelter === 'function' ? shelter(node, nodes) : null
+    const outer = readRing(plate?.outline)
+    if (!plate || !outer.length) continue
 
     const levelId = findAncestorLevelId(node, nodes)
-    if (!levelId) continue
-    const levelInfo = elevations.get(levelId)
-    if (!levelInfo?.buildingId) continue
+    const level = levelId ? elevations.get(levelId) : undefined
+    if (!level?.buildingId) continue
     // Ground-most floor/road slabs have nothing indoor underneath them and must never block
     // splashes landing on outdoor causeways, terraces, or driveways.
-    if (
-      node.type === 'slab' &&
-      levelInfo.baseY <= (minBaseYByBuilding.get(levelInfo.buildingId) ?? 0) + 1e-3
-    ) {
-      continue
-    }
-    const transform = levelPlace(levelInfo.buildingId, levelInfo.baseY, nodes)
-    const levelNode = nodes[levelId] as { height?: number } | undefined
-    const levelBaseY = transform.baseY
-    const offsetY =
-      node.type === 'ceiling'
-        ? (levelNode?.height ?? 3.0) - 0.15
-        : typeof raw.elevation === 'number' && Number.isFinite(raw.elevation)
-          ? raw.elevation
-          : 0
-    const thickness =
-      typeof raw.thickness === 'number' && Number.isFinite(raw.thickness) && raw.thickness > 0
-        ? raw.thickness
-        : 0.3
-    // Keep a slab's shelter top slightly below its walkable upper face so outdoor roof terraces
-    // and balconies still receive rain splashes on top while rooms underneath stay dry.
-    const yMin =
-      node.type === 'slab' ? levelBaseY + offsetY - thickness : levelBaseY + offsetY - 0.1
-    const yMax =
-      node.type === 'slab' ? levelBaseY + offsetY - 0.04 : levelBaseY + offsetY + thickness
-
-    const holesLocal = Array.isArray(raw.holes)
-      ? raw.holes.map(readRing).filter((r) => r.length >= 3)
-      : []
-    const outerWorld = transformRingToWorld(outerLocal, transform)
-    const holesWorld = holesLocal.map((h) => transformRingToWorld(h, transform))
-
-    boxes.push(...decomposePolygonToShelterBoxes(outerWorld, holesWorld, yMin, yMax))
+    const lowest = minBaseYByBuilding.get(level.buildingId) ?? 0
+    if (plate.floor && level.baseY <= lowest + 1e-3) continue
+    const place = levelPlace(level.buildingId, level.baseY, nodes)
+    const holes = (plate.holes ?? []).map(readRing).filter((ring) => ring.length)
+    boxes.push(
+      ...decomposePolygonToShelterBoxes(
+        transformRingToWorld(outer, place),
+        holes.map((hole) => transformRingToWorld(hole, place)),
+        place.baseY + plate.low,
+        place.baseY + plate.high,
+      ),
+    )
   }
 
   cache.set(nodes, boxes)
@@ -364,51 +354,58 @@ export function roomRoof({ enclosed, ceilingY, zone }: Room): RoofPatch | null {
   return { x, z, width, depth, heights }
 }
 
-/** What has no outline in the document, and may be a roof: its triangles tell. */
-const MODELLED = new Set(['item', 'procedural-item', 'block', 'roof', 'roof-segment', 'stair'])
-/** Milliseconds a frame to look at items for. All of them are, over and over: models come late. */
+/** Milliseconds a frame to look at models for. All of them are, over and over: they come late. */
 const LOOK_MS = 1.5
-/** Items looked at in one frame once each of them has had its turn. */
+/** Models looked at in one frame once each of them has had its turn. */
 const LOOK_AGAIN = 4
-const roofsOf = new Map<string, ItemRoofs>()
-let itemsOf: object | null = null
-let items: string[] = []
-let turn = 0
-let roomsOf: { source: object; count: number } | null = null
-let rooms: RoofPatch[] = []
 
-let segments: readonly RoofPatch[] = []
+/** The roofs of the scene that the rain falls on. A mounted rain owns one, and takes it with it. */
+export class RainRoofs {
+  /** What has no outline in the document, and may be a roof: its triangles tell. */
+  private readonly modelled = new Map<string, ItemRoofs>()
+  private ids: string[] = []
+  private nodes: object | null = null
+  private turn = 0
+  private source: object | null = null
+  private count = 0
+  private rooms: RoofPatch[] = []
+  private segments: readonly RoofPatch[] = []
 
-function* patches() {
-  yield* rooms
-  yield* segments
-  for (const roofs of roofsOf.values()) yield* roofs.patches
-}
+  private *patches() {
+    yield* this.rooms
+    yield* this.segments
+    for (const roofs of this.modelled.values()) yield* roofs.patches
+  }
 
-/** Keeps the roofs around `eye` over the rain. Once per frame. */
-export function placeRainRoofs(eye: Vector3) {
-  const { nodes } = useScene.getState()
-  let same = nodes === itemsOf
-  if (!same) {
-    itemsOf = nodes
-    turn = 0
-    segments = collectSegmentRainRoofs(nodes)
-    items = Object.values(nodes).flatMap(({ id, type }) => (MODELLED.has(type) ? [id] : []))
-    const live = new Set(items)
-    for (const id of roofsOf.keys()) if (!live.has(id)) roofsOf.delete(id)
+  /** Keeps the roofs around `eye` over the rain. Once per frame. */
+  place(eye: Vector3) {
+    const { nodes } = useScene.getState()
+    let same = nodes === this.nodes
+    if (!same) {
+      this.nodes = nodes
+      this.turn = 0
+      this.segments = collectSegmentRainRoofs(nodes)
+      this.ids = Object.values(nodes).flatMap((node) =>
+        viewerContribution(node)?.rainShelter === 'model' ? [node.id] : [],
+      )
+      const live = new Set(this.ids)
+      for (const id of this.modelled.keys()) if (!live.has(id)) this.modelled.delete(id)
+    }
+    const source = daylightRooms.rooms
+    if (this.source !== source || this.count !== source.length) {
+      this.source = source
+      this.count = source.length
+      this.rooms = source.flatMap((room) => roomRoof(room) ?? [])
+      same = false
+    }
+    const { ids, modelled } = this
+    const [start, all] = [performance.now(), this.turn >= ids.length]
+    for (let i = 0; i < Math.min(all ? LOOK_AGAIN : Infinity, ids.length); i++) {
+      if (i && performance.now() - start > LOOK_MS) break
+      const id = ids[this.turn++ % ids.length]!
+      if (!modelled.has(id)) modelled.set(id, new ItemRoofs())
+      if (modelled.get(id)!.update(sceneRegistry.nodes.get(id as AnyNodeId))) same = false
+    }
+    drawRainShelter(eye, same, collectStructuralRainRoofs(nodes), () => this.patches())
   }
-  const source = daylightRooms.rooms
-  if (roomsOf?.source !== source || roomsOf.count !== source.length) {
-    roomsOf = { source, count: source.length }
-    rooms = source.flatMap((room) => roomRoof(room) ?? [])
-    same = false
-  }
-  const [start, all] = [performance.now(), turn >= items.length]
-  for (let i = 0; i < Math.min(all ? LOOK_AGAIN : Infinity, items.length); i++) {
-    if (i && performance.now() - start > LOOK_MS) break
-    const id = items[turn++ % items.length]!
-    if (!roofsOf.has(id)) roofsOf.set(id, new ItemRoofs())
-    if (roofsOf.get(id)!.update(sceneRegistry.nodes.get(id as AnyNodeId))) same = false
-  }
-  drawRainShelter(eye, same, collectStructuralRainRoofs(nodes), patches)
 }
