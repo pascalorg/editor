@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
 import {
+  AlwaysDepth,
   BatchedMesh,
   BoxGeometry,
   Color,
+  LessEqualDepth,
   type Material,
   PerspectiveCamera,
   Scene,
@@ -12,6 +14,7 @@ import NodeManager from 'three/src/renderers/common/nodes/NodeManager.js'
 import RenderObject from 'three/src/renderers/common/RenderObject.js'
 import { vec3 } from 'three/tsl'
 import { LightsNode, MeshStandardNodeMaterial, NodeFrame, WebGPURenderer } from 'three/webgpu'
+import { installDepthCutTest } from './cut-by-depth'
 import { installDaylightMaterialHooks } from './daylight/material-hooks'
 import { shareBatchBuilds } from './shared-batch-builds'
 
@@ -31,31 +34,33 @@ function batchOf(material: Material) {
   return batch
 }
 
-/** The key that three looks a node build up by, for a batch of `material` alone. */
-function buildKeys() {
-  const renderer = headlessRenderer()
+/** Three's own node manager with shared builds, and its draw of a batch of `material` alone. */
+function sharedBuilds(renderer = headlessRenderer()) {
   const nodes = new NodeManager(renderer, renderer.backend)
   Object.assign(renderer, { _nodes: nodes })
   shareBatchBuilds(renderer)
   const [scene, camera, lights] = [new Scene(), new PerspectiveCamera(), new LightsNode()]
   const context = { stateKey: 0 } as never
-  return (material: Material) => {
-    const batch = batchOf(material)
-    return nodes.getForRenderCacheKey(
-      new RenderObject(
-        nodes,
-        {} as never,
-        renderer,
-        batch,
-        material,
-        scene,
-        camera,
-        lights,
-        context,
-        null,
-      ),
+  const draw = (material: Material) =>
+    new RenderObject(
+      nodes,
+      {} as never,
+      renderer,
+      batchOf(material),
+      material,
+      scene,
+      camera,
+      lights,
+      context,
+      null,
     )
-  }
+  return { nodes, draw }
+}
+
+/** The key that three looks a node build up by. */
+function buildKeys() {
+  const { nodes, draw } = sharedBuilds()
+  return (material: Material) => nodes.getForRenderCacheKey(draw(material))
 }
 
 /** The glass of one curtain wall, as `createCurtainWallMaterials` makes it. */
@@ -126,3 +131,48 @@ test('the shared build draws each pane in the tint and opacity of its own wall',
   expect(read(pale)).toMatchObject({ color: 0x304050, opacity: 0.5 })
   expect(read(dark)).toMatchObject({ color: 0x142232, opacity: 0.66 })
 })
+
+for (const reversedDepthBuffer of [false, true]) {
+  for (const order of [
+    [LessEqualDepth, AlwaysDepth],
+    [AlwaysDepth, LessEqualDepth],
+  ] as const) {
+    const names = order.map((test) => (test === AlwaysDepth ? 'always' : 'less-equal')).join(', ')
+    const depth = reversedDepthBuffer ? 'reversed' : 'standard'
+    test(`panes cut as their own depth test allows: ${names}, ${depth} depth`, () => {
+      const { navigator: before } = globalThis
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { ...before, gpu: { wgslLanguageFeatures: new Set(['fragment_depth']) } },
+      })
+      try {
+        installDaylightMaterialHooks()
+        const renderer = headlessRenderer()
+        Object.assign(renderer, { reversedDepthBuffer })
+        Object.assign(renderer.backend, { device: { adapterInfo: { vendor: 'apple' } } })
+        installDepthCutTest(renderer)
+        const { nodes, draw } = sharedBuilds(renderer)
+        const cuts = (depthFunc: typeof LessEqualDepth | typeof AlwaysDepth) => {
+          const glass = Object.assign(pane(0x142232), { alphaTest: 0.4, depthFunc })
+          const { fragmentShader } = nodes.getForRender(draw(glass)) as { fragmentShader: string }
+          return {
+            depth: fragmentShader.includes('frag_depth'),
+            discard: fragmentShader.includes('discard'),
+          }
+        }
+        // A far depth hides nothing from a test that always passes.
+        for (const depthFunc of order)
+          expect(cuts(depthFunc)).toEqual({
+            depth: depthFunc === LessEqualDepth,
+            discard: depthFunc === AlwaysDepth,
+          })
+        // Panes of either kind still share theirs.
+        const builds = nodes.nodeBuilderCache.size
+        for (const depthFunc of order) cuts(depthFunc)
+        expect([builds, nodes.nodeBuilderCache.size]).toEqual([2, 2])
+      } finally {
+        Object.defineProperty(globalThis, 'navigator', { configurable: true, value: before })
+      }
+    })
+  }
+}
