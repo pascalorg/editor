@@ -32,7 +32,8 @@ export function FollowPascalToggle({
   if (onlyToResume && !resumable) return null
   return (
     <ActionButton
-      aria-pressed={on}
+      // The switch is pressed or not; the way back is a plain action, not a pressed switch.
+      aria-pressed={resumable ? undefined : on}
       className={cn(
         on && !resumable
           ? undefined

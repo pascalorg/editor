@@ -70,10 +70,13 @@ export function CameraActions({ hideOrbit = false }: { hideOrbit?: boolean }) {
         </>
       )}
 
-      {/* Follow the Architect; the same button is the way back once the person has taken the camera */}
-      {!is2dOnly && (
-        <FollowPascalToggle className={cn('rounded-full', DOCK_BUTTON)} turnRuns={turnRuns} />
-      )}
+      {/* Follow the build; the same button is the way back once the person has taken the camera.
+          Plan-only has no camera to follow with, so there it shows for that way back alone. */}
+      <FollowPascalToggle
+        className={cn('rounded-full', DOCK_BUTTON)}
+        onlyToResume={is2dOnly}
+        turnRuns={turnRuns}
+      />
 
       {/* Top View */}
       {!is2dOnly && (
