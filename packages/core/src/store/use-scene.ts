@@ -69,6 +69,7 @@ import {
   invalidatePendingHydration,
   queueSceneNormalization,
   runSceneHydration,
+  settleImportedScene,
 } from './scene-hydration'
 import { useInteractive } from './use-interactive'
 import useLiveNodeOverrides, {
@@ -1428,7 +1429,7 @@ export function applySceneSnapshot(
         familyVersions: snapshot.familyVersions,
         quarantine: snapshot.quarantine,
       })
-    if (options.origin === 'local') replace()
+    if (options.origin === 'local') settleImportedScene(replace)
     else runAsRemoteSceneChange(replace)
     useScene.temporal.getState().clear()
   } finally {
