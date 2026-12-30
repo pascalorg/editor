@@ -774,6 +774,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         !('node' in event) &&
         last?.sample?.host &&
         useScene.document.get(last.sample.host.id) &&
+        !('hostMoved' in controller && controller.hostMoved(last.sample.host.id)) &&
         last.sample.view === clicked?.sample?.view &&
         (last.screen
           ? last.screen[0] === native?.clientX && last.screen[1] === native?.clientY

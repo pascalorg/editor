@@ -80,7 +80,7 @@ export function isApplyingRemoteSceneChange(origin?: 'host' | 'load'): boolean {
 export function runAsRemoteSceneChange<T>(run: () => T, origin: 'host' | 'load' = 'host'): T {
   const control = current()
   const previous = control.remoteOrigin
-  control.remoteOrigin = origin
+  if (previous !== 'load') control.remoteOrigin = origin
   try {
     return run()
   } finally {

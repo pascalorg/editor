@@ -17,6 +17,7 @@ import {
   placementEditPreview,
   placementEditSelection,
   pointInPolygon2D,
+  surfacesOf,
   TUNING,
   useScene,
   withPortPlacementLinks,
@@ -37,7 +38,7 @@ import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-sn
 import { worldRayOf } from './family-surface-point'
 import { same, samePointer } from './gesture-changes'
 import { nodeWith } from './node-with'
-import type { PlacePointer } from './placement-scene'
+import { type PlacePointer, poseOf } from './placement-scene'
 import { quantize } from './placement-snap'
 import { pickLeg, type RunGuide, stepDirection, verticalRoute } from './run/run-pick'
 import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
@@ -513,6 +514,8 @@ export function createDrawingFamilyController(
     const id = (port ?? body)?.nodeId ?? start.surface?.hostId ?? committed.at(-1)
     const before = id && snapshot[id],
       now = id && nodes[id]
+    if (start.surface?.hostId && hostMoved(start.surface.hostId, snapshot))
+      draft.next = { ...draft.next!, start: { ...start, surface: null } }
     snapshot = nodes
     if (!id || (!armed && before === now)) return true
     if (!before || !now || before.parentId !== now.parentId) return false
@@ -526,13 +529,14 @@ export function createDrawingFamilyController(
       const live = linkPorts(now)?.find((p) => p.id === port.id)
       if (!live) return false
       const point: DrawingPoint = [...live.position]
+      const connection = { port: { ...live, nodeId: id }, body: null }
       draft.next = {
         ...draft.next!,
         points: [point],
-        start: { ...start, point, connection: { port: { ...live, nodeId: id }, body: null } },
+        start: { ...draft.next!.start, point, connection },
       }
       points = [point]
-    } else return same({ ...before, name: now.name }, now)
+    } else if (!start.surface) return same({ ...before, name: now.name }, now)
     return true
   }
   const selectDirection = (direction: DrawingPoint) => {
@@ -605,6 +609,15 @@ export function createDrawingFamilyController(
   })
   type Aim = ReturnType<typeof pointed>
   let pointer: (Aim & { nodes: typeof snapshot; shown: ReturnType<typeof ask> }) | undefined
+  const hostMoved = (id?: string | null, from = pointer?.nodes) => {
+    const nodes = useScene.getState().nodes
+    if (!id || !from || from === nodes) return false
+    const [a, b] = [poseOf(id, from), poseOf(id, nodes)]
+    if (distance(a.position, b.position) > SAME + 1e-9 || !same(a.axes, b.axes)) return true
+    const shape = (s: typeof nodes) =>
+      s[id] && surfacesOf(s[id], (key) => s[key]).map((face) => [face.frame(0, 0), face.boundary()])
+    return !same(shape(from), shape(nodes))
+  }
   let resting: Aim | undefined
   const showLeg = (next: DrawingInput) => {
     if (resting && !samePointer(resting, pointed(next))) resting = undefined
@@ -728,7 +741,7 @@ export function createDrawingFamilyController(
       return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
     if (!input) return
     const target = shown?.reply.preview?.().node?.parentId
-    if (!target || useScene.document.get(target)) return running?.preview(input)
+    if (!hostMoved(input.sample?.host?.id ?? target)) return running?.preview(input)
     preview = null
     args.onPreview(null)
   }
@@ -747,8 +760,14 @@ export function createDrawingFamilyController(
       const removed =
         proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
       const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
-      if (!same(proposal(pointer.shown), proposal(live)) || gone(pointer.nodes) !== gone(nodes)) {
+      const { sample, reply } = pointer.shown
+      const moved = hostMoved(sample?.surface?.hostId ?? reply.preview?.().node?.parentId)
+      const tolerance =
+        !draft.next && sample?.surface?.hostId && !sample.connection ? SAME + 1e-9 : undefined
+      const matches = !moved && same(proposal(pointer.shown), proposal(live), tolerance)
+      if (!matches || gone(pointer.nodes) !== gone(nodes)) {
         sayChanged()
+        if (moved) preview = null
         move(next)
         return []
       }
@@ -789,7 +808,7 @@ export function createDrawingFamilyController(
     return []
   }
   const finish = () => {
-    if (leg) return input ? accept(input, 'finish') : []
+    if (leg) return input && draft.next ? accept(input, 'finish') : []
     if (perLeg) {
       const ids = [...committed]
       running?.cancel()
@@ -839,6 +858,7 @@ export function createDrawingFamilyController(
     }
   }
   return {
+    hostMoved,
     move,
     leave,
     click(next: DrawingInput, double = false) {

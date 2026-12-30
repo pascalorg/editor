@@ -3,6 +3,7 @@ import {
   type AnyNode,
   applySceneSnapshot,
   beginScenePreview,
+  emitter,
   getSceneDocument,
   nodeRegistry,
   RoofNode,
@@ -15,6 +16,7 @@ import {
 import {
   useDrawingFamilyPreview,
   useEditor,
+  useFloorplanMode,
   useInteractionScope,
   usePlacementPreview,
 } from '@pascal-app/editor'
@@ -27,6 +29,7 @@ import * as caps from '../shared/automatic-run-end-cap'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
 import { installEditorScene, level, site } from './editor-scene'
 import { paintFrame, stubHtml } from './harness'
+import { click } from './press-click'
 
 type At = [number, number]
 const canopy = 'lean-to-extension'
@@ -96,6 +99,181 @@ const eave = RoofSegmentNode.parse({
 })
 const near = wall(0)
 const under = { ...near, thickness: 0.1 }
+
+const notice = () => useFloorplanMode.getState().notice?.message
+const changeWall = (patch: object) =>
+  peerEdit(({ nodes }) => {
+    Object.assign(nodes[near.id]!, patch)
+  })
+
+test('a wall slid along itself needs a second click on the new canopy in plan', async () => {
+  const v = await open(canopy, '2d', [near])
+  const at: At = [0, 0.15]
+  await v.hover(at)
+  expect(preview()?.nodes[0]?.parentId).toBe(near.id)
+  useFloorplanMode.getState().dismissNotice()
+  await changeWall({ start: [-1, 0], end: [5, 0] })
+  await v.pressHere(at)
+  expect(placed(canopy)).toHaveLength(0)
+  expect(notice()).toContain('Someone else')
+  const shown = preview()?.nodes[0]
+  expect(shown?.parentId).toBe(near.id)
+  await v.pressHere(at)
+  expect(placed(canopy)).toMatchObject([{ parentId: near.id, position: positionOf(shown) }])
+})
+
+test('a 1 cm slide and a new finish still take the canopy shown on the wall', async () => {
+  const v = await open(canopy, '2d', [near])
+  const at: At = [0, 0.15]
+  await v.hover(at)
+  await changeWall({ start: [-2.99, 0], end: [3.01, 0], name: 'Painted', materialPreset: 'wood' })
+  await v.pressHere(at)
+  expect(placed(canopy)).toMatchObject([{ parentId: near.id }])
+})
+
+function wallHit(x: number) {
+  const nativeEvent = { clientX: 500 + x * 50, clientY: 400 }
+  const localRay = { origin: [x, 3, 2.1], direction: [0, -0.6, -0.8] }
+  const position = [x, 1.5, 0.1]
+  const face = {
+    nativeEvent,
+    localRay,
+    position,
+    localPosition: position,
+    surfaceLocalPosition: position,
+    surfaceNormal: [0, 0, 1],
+    surfaceHit: { kind: 'wall', hostId: near.id, levelId: level.id, face: 'side', side: 'front' },
+  }
+  const floor = { nativeEvent, localRay, position: [x, 0, -1.9], localPosition: [x, 0, -1.9] }
+  const send = (run: () => void) =>
+    act(async () => {
+      run()
+      paintFrame()
+    })
+  return {
+    hover: () => send(() => emitter.emit('grid:move', face as never)),
+    press: (onWall = false) => send(() => click('grid:click', onWall ? face : floor)),
+  }
+}
+
+test('a 1 cm slide keeps the pipe start on the wall', async () => {
+  await open('pipe-segment', '3d', [near])
+  const hit = wallHit(1)
+  await hit.hover()
+  await changeWall({ start: [-2.99, 0], end: [3.01, 0] })
+  await hit.press(true)
+  expect(preview()?.points).toHaveLength(1)
+})
+
+test('even a small change of wall thickness needs a fresh pipe start', async () => {
+  await open('pipe-segment', '3d', [near])
+  const hit = wallHit(1)
+  await hit.hover()
+  useFloorplanMode.getState().dismissNotice()
+  await changeWall({ thickness: 0.205 })
+  await hit.press(true)
+  expect(preview()?.points).toEqual([])
+  expect(notice()).toContain('Someone else')
+})
+
+test('a changed supporting outline needs a fresh duct start at the same height', async () => {
+  await open('duct-segment', '3d', [slab])
+  const position = [0, slab.elevation, -2]
+  const hit = {
+    position,
+    localPosition: position,
+    nativeEvent: { clientX: 500, clientY: 400 },
+    surfaceHit: { kind: 'slab', hostId: slab.id, levelId: level.id, face: 'top' },
+  }
+  await act(async () => emitter.emit('grid:move', hit as never))
+  await act(async () => paintFrame())
+  expect(preview()?.sample?.surface?.hostId).toBe(slab.id)
+  useFloorplanMode.getState().dismissNotice()
+  await peerEdit(({ nodes }) => {
+    ;(nodes[slab.id] as typeof slab).polygon[0] = [-4, -4]
+  })
+  await act(async () => click('grid:click', hit))
+  await act(async () => paintFrame())
+  expect(preview()?.points).toEqual([])
+  expect(notice()).toContain('Someone else')
+})
+
+for (const tool of [canopy, 'pipe-segment'])
+  for (const [change, patch] of [
+    ['moved away', { start: [-3, -5], end: [3, -5] }],
+    ['shortened', { end: [-1, 0] }],
+  ] as const)
+    test(`a ${change} wall gives way to the live floor behind the 3D ${tool}`, async () => {
+      await open(tool, '3d', [near])
+      const hit = wallHit(2)
+      await hit.hover()
+      expect(preview()?.sample?.host?.id).toBe(near.id)
+      useFloorplanMode.getState().dismissNotice()
+      await changeWall(patch)
+      await hit.press()
+      expect(placed(tool)).toHaveLength(0)
+      expect(preview()?.points).toEqual([])
+      expect(notice()).toContain('Someone else')
+      expect(preview()?.valid).toBe(true)
+      if (tool === canopy) {
+        expect(preview()?.nodes[0]).toMatchObject({ hostKind: 'freestanding' })
+        await hit.press()
+        expect(placed(tool)).toMatchObject([{ parentId: level.id }])
+      } else {
+        expect(preview()?.sample?.surface?.hostId).toBeUndefined()
+        expect(preview()?.cursor?.[1]).toBeCloseTo(0.0254)
+        const start = preview()?.cursor
+        await hit.press()
+        expect(preview()?.points).toEqual([start!])
+      }
+    })
+
+for (const tool of ['pipe-segment', 'duct-segment']) {
+  test(`Enter before starting a ${tool} stays quiet after a peer edit`, async () => {
+    const v = await open(tool, '2d', [far])
+    await v.hover([0, 2])
+    useFloorplanMode.getState().dismissNotice()
+    await rename()
+    await v.key('Enter')
+    expect(notice()).toBeUndefined()
+    expect(preview()?.points).toEqual([])
+  })
+
+  test(`a renamed and repainted wall still takes the locked ${tool}`, async () => {
+    await open(tool, '3d', [near])
+    const start = wallHit(-2)
+    await start.hover()
+    await start.press(true)
+    const end = wallHit(1)
+    await end.hover()
+    await changeWall({ name: 'Blue', material: { properties: { color: '#0000ff' } } })
+    await end.press(true)
+    expect(placed(tool)).toMatchObject([{ wallAttachment: { wallId: near.id } }])
+  })
+}
+
+for (const leg of [1, 2])
+  test(`a still endpoint cannot commit leg ${leg} locked to a wall that moved`, async () => {
+    await open('pipe-segment', '3d', [near])
+    for (const x of [-2, 0].slice(0, leg)) {
+      const start = wallHit(x)
+      await start.hover()
+      await start.press(true)
+    }
+    const end = wallHit(2)
+    await end.hover()
+    expect(preview()?.sample?.surface?.hostId).toBe(near.id)
+    useFloorplanMode.getState().dismissNotice()
+    await peerEdit(({ nodes }) => {
+      Object.assign(nodes[near.id]!, { start: [-3, -5], end: [3, -5] })
+      const first = placed('pipe-segment')[0]
+      if (first) nodes[first.id]!.name = 'Renamed'
+    })
+    await end.press()
+    expect(notice()).toContain('Someone else')
+    expect(placed('pipe-segment')).toHaveLength(leg - 1)
+    expect(preview()?.sample?.surface?.hostId).toBeUndefined()
+  })
 
 for (const [hostKind, nodes, expected] of [
   ['freestanding', [], { parentId: level.id }],

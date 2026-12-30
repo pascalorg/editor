@@ -3,10 +3,28 @@ import {
   acquireSceneHistoryPause,
   beginSceneHistoryPauseSession,
   getSceneHistoryPauseDepth,
+  isApplyingRemoteSceneChange,
   pauseSceneHistory,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
+  runAsRemoteSceneChange,
 } from './history-control'
+
+test('a nested host write cannot mask a load, even when the load throws', () => {
+  runAsRemoteSceneChange(() => {
+    expect(() =>
+      runAsRemoteSceneChange(() => {
+        runAsRemoteSceneChange(() => {
+          expect(isApplyingRemoteSceneChange('load')).toBe(true)
+          expect(isApplyingRemoteSceneChange('host')).toBe(false)
+        })
+        throw new Error('aborted load')
+      }, 'load'),
+    ).toThrow('aborted load')
+    expect(isApplyingRemoteSceneChange('host')).toBe(true)
+  })
+  expect(isApplyingRemoteSceneChange()).toBe(false)
+})
 
 function temporalStore() {
   const pause = mock(() => {})
