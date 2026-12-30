@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   buildRoofSegmentCoveringTriangles,
   getLevelElevations,
+  getRegistryVersion,
   isNativeRoof,
   isNativeRoofSegment,
   roofFaceOf,
@@ -28,7 +29,6 @@ type NodesMap = Record<string, AnyNode | undefined>
 const SCANLINE_SLICES = 8
 const INSET_M = 0.15
 const MIN_BOX_SPAN_M = 1.2
-const cache = new WeakMap<object, Box3[]>()
 
 function toPoint2(raw: unknown): Point2 | null {
   if (Array.isArray(raw) && raw.length >= 2) {
@@ -224,16 +224,12 @@ function levelPlace(buildingId: string, baseY: number, nodes: NodesMap) {
   }
 }
 
-const segmentCache = new WeakMap<object, RoofPatch[]>()
-
 /**
  * The roof segments of the document as they are built, slopes, overhangs, trims and all, and the
  * faces that other kinds give a roof: their models come frames later, and are not there to be looked
  * at in the first of them.
  */
 export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
-  const hit = segmentCache.get(nodes)
-  if (hit) return hit
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const patches: RoofPatch[] = []
   for (const node of Object.values(nodes)) {
@@ -272,7 +268,6 @@ export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
     )
     if (patch) patches.push(patch)
   }
-  segmentCache.set(nodes, patches)
   return patches
 }
 
@@ -282,9 +277,6 @@ export function collectSegmentRainRoofs(nodes: NodesMap): readonly RoofPatch[] {
  * `daylightRooms` finishes publishing its probe grid.
  */
 export function collectStructuralRainRoofs(nodes: NodesMap): readonly Box3[] {
-  const hit = cache.get(nodes)
-  if (hit) return hit
-
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const minBaseYByBuilding = new Map<string, number>()
   for (const info of elevations.values()) {
@@ -320,7 +312,6 @@ export function collectStructuralRainRoofs(nodes: NodesMap): readonly Box3[] {
     )
   }
 
-  cache.set(nodes, boxes)
   return boxes
 }
 
@@ -365,11 +356,13 @@ export class RainRoofs {
   private readonly modelled = new Map<string, ItemRoofs>()
   private ids: string[] = []
   private nodes: object | null = null
+  private kinds = -1
   private turn = 0
   private source: object | null = null
   private count = 0
   private rooms: RoofPatch[] = []
   private segments: readonly RoofPatch[] = []
+  private plates: readonly Box3[] = []
 
   private *patches() {
     yield* this.rooms
@@ -380,11 +373,15 @@ export class RainRoofs {
   /** Keeps the roofs around `eye` over the rain. Once per frame. */
   place(eye: Vector3) {
     const { nodes } = useScene.getState()
-    let same = nodes === this.nodes
+    // A plugin registers its kinds late, and only they tell what is a roof.
+    const kinds = getRegistryVersion()
+    let same = nodes === this.nodes && kinds === this.kinds
     if (!same) {
       this.nodes = nodes
+      this.kinds = kinds
       this.turn = 0
       this.segments = collectSegmentRainRoofs(nodes)
+      this.plates = collectStructuralRainRoofs(nodes)
       this.ids = Object.values(nodes).flatMap((node) =>
         viewerContribution(node)?.rainShelter === 'model' ? [node.id] : [],
       )
@@ -406,6 +403,6 @@ export class RainRoofs {
       if (!modelled.has(id)) modelled.set(id, new ItemRoofs())
       if (modelled.get(id)!.update(sceneRegistry.nodes.get(id as AnyNodeId))) same = false
     }
-    drawRainShelter(eye, same, collectStructuralRainRoofs(nodes), () => this.patches())
+    drawRainShelter(eye, same, this.plates, () => this.patches())
   }
 }

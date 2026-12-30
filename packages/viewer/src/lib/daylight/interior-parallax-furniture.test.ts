@@ -42,7 +42,7 @@ describe('the pieces of a room', () => {
     expect(bed.yaw).toBeCloseTo(0.7, 6)
   })
 
-  test('stand there by the document alone, on another piece and in a turned building too', () => {
+  test('stand there by the document alone, on another piece, upstairs and in a turned building too', () => {
     const [turn, tableTurn, lampTurn] = [0.6, 0.4, 0.25]
     const table = { ...item([1.6, 0.75, 0.8]), id: 'item_table', parentId: 'level_1' }
     const lamp = { ...item([0.4, 0.5, 0.4]), id: 'item_lamp', parentId: 'item_table' }
@@ -52,19 +52,20 @@ describe('the pieces of a room', () => {
           id: 'building_1',
           position: [10, 3, -4],
           rotation: [0, turn, 0],
-          children: ['level_1'],
+          children: ['level_0', 'level_1'],
         }),
+        LevelNode.parse({ id: 'level_0', parentId: 'building_1', level: 0, height: 3.1 }),
         LevelNode.parse({
           id: 'level_1',
           parentId: 'building_1',
-          level: 0,
+          level: 1,
           children: ['item_table'],
         }),
         { ...table, position: [2, 0, 1], rotation: [0, tableTurn, 0], children: ['item_lamp'] },
         { ...lamp, position: [0.5, 0.75, 0.1], rotation: [0, lampTurn, 0] },
       ].map((node) => [node.id, node]),
     )
-    const onTable = at(10, 3, -4, turn).multiply(at(2, 0, 1, tableTurn))
+    const onTable = at(10, 3 + 3.1, -4, turn).multiply(at(2, 0, 1, tableTurn))
     const expected = onTable.multiply(at(0.5, 0.75, 0.1, lampTurn))
     const pose = documentPose(worldPoses(nodes as never), 'item_lamp')!
     for (const [i, value] of pose.elements.entries())

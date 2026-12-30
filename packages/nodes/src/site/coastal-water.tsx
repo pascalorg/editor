@@ -46,6 +46,7 @@ import { MeshLambertNodeMaterial, MeshPhysicalNodeMaterial } from 'three/webgpu'
 import { bakeCoastalDepth, INNER_FRACTION } from './coastal-depth'
 import { noopRaycast } from './ground-veil'
 import { insideLotNode } from './lot-mask'
+import { paintSolidWater } from './solid-water'
 import { type ResolvedWaterShore, resolveWaterShore } from './terrain-surround'
 
 /** Wavelength (m), wind-relative bearing (rad), fundamental slope and Stokes
@@ -514,7 +515,7 @@ export function CoastalWater({
     const inside = insideLotNode(polygon, p)
     m.maskNode = inside.or(offshore.greaterThanEqual(-140)).and(waterUnderside().shown)
     if (!(m instanceof MeshPhysicalNodeMaterial)) {
-      m.colorNode = color(water.color ?? '#49c6bd')
+      paintSolidWater(m, water, atmosphere?.fogRadiance)
       return m
     }
     const outside = d.sub(outer).max(0).length()
