@@ -35,7 +35,13 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 
 import { ExtrusionHeight } from '../measurement/height'
 import Selection from '../measurement/selection'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
-import { building, FloorplanRegisteredToolLayer, installEditorScene, level } from './editor-scene'
+import {
+  building,
+  FloorplanRegisteredToolLayer,
+  installEditorScene,
+  level,
+  showsHtml,
+} from './editor-scene'
 import { boxAsset, paintFrame, stubHtml } from './harness'
 import { recordMeasurementFrame } from './measurement-frame'
 
@@ -286,6 +292,9 @@ for (const layout of ['3d', 'split'] as const)
     await triangle()
     await key('Enter')
     expect(draft().stage).toBe('extruding')
+    expect(showsHtml(ExtrusionHeight)).toBe(true)
+    if (view.plan)
+      expect(view.plan.root().querySelector('[data-measurement-extrusion-control]')).toBeNull()
     await key('Enter')
     expect(saved()).toEqual([])
     const p = new Vector3(8 / 3, 2.12, 1).project(view.canvas!.camera)
@@ -298,6 +307,12 @@ for (const layout of ['2d', 'split'] as const)
     const { triangle, click } = pane('2d')
     await triangle()
     await click([0, 0])
+    expect(showsHtml(ExtrusionHeight)).toBe(false)
+    const box = view
+      .plan!.root()
+      .querySelector('foreignObject[data-measurement-extrusion-control]')!
+    expect(Number(box.getAttribute('width'))).toBe(260)
+    expect(box.parentElement!.getAttribute('transform')).toContain('scale(')
     await typeHeight()
     const dom = view.plan!.dom
     await act(async () => {
@@ -333,9 +348,8 @@ async function typeHeight() {
   })
 }
 // The canvas harness normally discards drei's Html. Mount the actual height field on the
-// adjoining page and refresh it with the tool's latest render before pressing Enter.
-test('split: entering a canvas height preserves the signed normal of the base', async () => {
-  await open('split', 'volume')
+// adjoining page so both panes' inputs can be checked.
+function canvasHeight() {
   const dom = view.plan!.dom
   const container = dom.document.createElement('div')
   dom.document.body.prepend(container)
@@ -345,13 +359,22 @@ test('split: entering a canvas height preserves the signed normal of the base', 
     if (isValidElement(children) && children.type === ExtrusionHeight) control = children
     return null
   })
+  return {
+    render: () => act(async () => label.render(control)),
+    unmount: () => act(async () => label.unmount()),
+  }
+}
+test('split: entering a canvas height preserves the signed normal of the base', async () => {
+  await open('split', 'volume')
+  const dom = view.plan!.dom
+  const label = canvasHeight()
   try {
     const { triangle, key } = pane('3d')
     await triangle()
     await key('Enter')
-    await act(async () => label.render(control))
+    await label.render()
     await typeHeight()
-    await act(async () => label.render(control))
+    await label.render()
     const input = dom.document.querySelector('input[aria-label="Extrusion height"]')!
     await act(async () => {
       input.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }))
@@ -360,7 +383,7 @@ test('split: entering a canvas height preserves the signed normal of the base', 
     })
     placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, -2.5, 0] })
   } finally {
-    await act(async () => label.unmount())
+    await label.unmount()
   }
 })
 const wallBox = () => box([4, 3, 0.2], [2, 1.5, 0], wall)
@@ -937,6 +960,7 @@ test('changing levels while collecting drops the old draft', async () => {
 for (const side of ['2d', '3d'] as const)
   test(`a volume started in ${side} keeps its winding across views and shares the pull`, async () => {
     await open('split', 'volume', [], 'grid')
+    const label = canvasHeight()
     const other = pane(side === '2d' ? '3d' : '2d')
     await pane(side).click([0, 0])
     await other.click([4, 0])
@@ -947,8 +971,18 @@ for (const side of ['2d', '3d'] as const)
       clientX: (p.x + 1) * 500,
       clientY: (1 - p.y) * 500,
     })
-    const field = view.plan!.root().querySelector('input[aria-label="Extrusion height"]')
+    await label.render()
+    const fields = view.plan!.dom.document.querySelectorAll('input[aria-label="Extrusion height"]')
+    expect(fields).toHaveLength(1)
+    const field = fields.item(0)
+    expect(view.plan!.root().contains(field!)).toBe(side === '2d')
     expect((field as HTMLInputElement | null)?.value).toBe(side === '2d' ? '2' : '-2')
+    await label.unmount()
+    if (side === '3d') {
+      await act(async () => useEditor.getState().setViewLayout(sceneLayout('2d')))
+      const input = view.plan!.root().querySelector('input[aria-label="Extrusion height"]')
+      expect(input).toHaveProperty('value', '-2')
+    }
     await pane('2d').key('Enter')
     placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, 2, 0] })
   })

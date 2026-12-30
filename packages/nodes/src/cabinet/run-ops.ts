@@ -22,6 +22,7 @@ import {
   planRunModuleInsertion,
   planRunModuleWidthEqualization,
   planToRunLocal,
+  type RunLike,
   runLocalToPlan,
   runLocalXExtent,
   runWallConstraints,
@@ -1516,6 +1517,21 @@ function resolveWallLimitedWidth({
     position: [backLeft[0], 0, backLeft[1]] as [number, number, number],
     rotation,
   }
+  if (direction) {
+    const span = leadingOffset + desiredWidth
+    const room = resolveSideAddedModuleWidth({
+      run: candidateRun,
+      side: direction > 0 ? 'right' : 'left',
+      centerX: (direction * span) / 2,
+      centerZ: depth / 2,
+      depth,
+      desiredWidth: span,
+      firstWidth: leadingOffset,
+      nodes,
+      sourceNode,
+    })
+    return room < span ? Math.max(0, room - leadingOffset) : desiredWidth
+  }
   const runAxis: readonly [number, number] = [Math.cos(rotation), -Math.sin(rotation)]
   let blockingDistance = Number.POSITIVE_INFINITY
 
@@ -1529,33 +1545,21 @@ function resolveWallLimitedWidth({
     if (footprint.length < 3) continue
 
     const localFootprint = footprint.map((point) => {
-      const local = planToRunLocal(candidateRun, point.x, 0, point.y)
-      return { x: local[0] * (direction ?? 1), z: local[2] }
+      const [x, , z] = planToRunLocal(candidateRun, point.x, 0, point.y)
+      return { x, z }
     })
-    const overlaps = [
-      overlappingPolygonXRangeWithinStrip(localFootprint, 0, depth),
-      overlappingPolygonXRangeWithinStrip(localFootprint, -depth, 0),
-    ].filter((overlap): overlap is { minX: number; maxX: number } => overlap != null)
-    if (overlaps.length === 0) continue
-
-    for (const overlap of overlaps) {
-      if (
-        overlap.maxX <= WALL_CLEARANCE_EPSILON ||
-        (!direction && overlap.minX <= WALL_CLEARANCE_EPSILON)
-      ) {
-        continue
-      }
-      blockingDistance = Math.min(blockingDistance, Math.max(0, overlap.minX))
+    for (const minZ of [-depth, 0]) {
+      const overlap = overlappingPolygonXRangeWithinStrip(localFootprint, minZ, minZ + depth)
+      if (overlap && overlap.minX > WALL_CLEARANCE_EPSILON)
+        blockingDistance = Math.min(blockingDistance, overlap.minX)
     }
   }
 
-  if (!Number.isFinite(blockingDistance)) return desiredWidth
-  const cappedWidth = Math.min(desiredWidth, blockingDistance - leadingOffset)
-  return Math.max(0, cappedWidth)
+  return Math.max(0, Math.min(desiredWidth, blockingDistance - leadingOffset))
 }
 
 export function resolveSideAddedModuleWidth({
-  clip = false,
+  firstWidth,
   centerX,
   centerZ,
   depth,
@@ -1565,27 +1569,26 @@ export function resolveSideAddedModuleWidth({
   side,
   sourceNode,
 }: {
-  clip?: boolean
+  firstWidth?: number
   centerX: number
   centerZ: number
   depth: number
   desiredWidth: number
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
-  run: CabinetNode
+  run: RunLike
   side: 'left' | 'right'
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
-  const runWorld = resolveCabinetWorldTransform(run, nodes)
   const sign = side === 'right' ? 1 : -1
   const edge = centerX - (sign * desiredWidth) / 2
-  const strip = depth / 2 - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0)
+  const strip = depth / 2 - (firstWidth ? 2 * WALL_CLEARANCE_EPSILON : 0)
   const face = depth / 2 + WALL_CLEARANCE_EPSILON
   let cappedWidth = desiredWidth
 
   for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     if (footprint.length < 3) continue
     const local = footprint.map((point) => {
-      const [x, , z] = planToRunLocal(runWorld, point.x, 0, point.y)
+      const [x, , z] = planToRunLocal(run, point.x, 0, point.y)
       return { x: sign * (x - edge), z: z - centerZ }
     })
     const overlap = overlappingPolygonXRangeWithinStrip(local, -strip, strip)
@@ -1594,13 +1597,14 @@ export function resolveSideAddedModuleWidth({
       cappedWidth = Math.min(cappedWidth, overlap.minX)
       continue
     }
-    if (!clip) continue
-    // Only carry on grazing a straight wall already alongside the row. It must
-    // straddle the back or front and stay clear of the row's centre.
-    if (overlap.minX >= -WALL_CLEARANCE_EPSILON || isCurvedWall(wall)) return 0
+    if (firstWidth == null) continue
+    // Only walls crossing the start can be behind the first centre or alongside the row.
+    if (overlap.minX >= -WALL_CLEARANCE_EPSILON) return 0
+    if (overlap.maxX < firstWidth / 2 - WALL_CLEARANCE_EPSILON) continue
+    if (isCurvedWall(wall)) return 0
     const dx = wall.end[0] - wall.start[0]
     const dz = wall.end[1] - wall.start[1]
-    const across = dx * Math.sin(runWorld.rotation) + dz * Math.cos(runWorld.rotation)
+    const across = dx * Math.sin(run.rotation) + dz * Math.cos(run.rotation)
     if (Math.abs(across) >= WALL_CLEARANCE_EPSILON) return 0
     const zs = local.map(({ z }) => z)
     const low = Math.min(...zs)
@@ -2610,13 +2614,13 @@ export function planCabinetModuleSideAddition({
   const z = depthSource ? backAnchoredModuleZ(depthSource.position[2], depthSource.depth, depth) : 0
   const structureSource = preset ?? depthSource
   const width = resolveSideAddedModuleWidth({
-    clip,
+    firstWidth: clip ? desiredWidth : undefined,
     centerX: x,
     centerZ: z,
     depth,
     desiredWidth,
     nodes,
-    run,
+    run: resolveCabinetWorldTransform(run, nodes),
     side,
     sourceNode: depthSource ?? run,
   })

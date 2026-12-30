@@ -32,7 +32,9 @@ import {
   publishQuickMeasurementHudSource,
   resolveQuickMeasurementReport,
   standingMeasurementPlane,
+  useEditor,
   useFloorplanRender,
+  visibleScene,
 } from '@pascal-app/editor'
 import {
   MEASUREMENT_ACTIVE_COLOR,
@@ -515,6 +517,7 @@ function CanvasDraft({
   height,
   surfaceQuery,
 }: DraftProps & { surfaceQuery: MeasurementSurfaceQuerySession }) {
+  const split = useEditor(visibleScene) === 'split'
   const levelId = useViewer((s) => s.selection.levelId)
   const buildingId = useViewer((s) => s.selection.buildingId)
   const nodes = useScene((s) => s.nodes)
@@ -839,7 +842,7 @@ function CanvasDraft({
           {preview.label.text}
         </DraftLabel>
       ) : null}
-      {preview.extrusionControlPosition ? (
+      {(!split || state.owner === '3d') && preview.extrusionControlPosition ? (
         <Html
           center
           position={preview.extrusionControlPosition}
@@ -941,6 +944,7 @@ export function MeasurementPreview(props: Props) {
   return <PlanDraft state={state} height={props.height} />
 }
 function PlanDraft({ state, height }: DraftProps) {
+  const split = useEditor(visibleScene) === 'split'
   const i18n = usePascalI18n()
   const { points, hover, hoverOwner, kind, stage, axisGuide, vertexDrag, error } = state
   const unit = useViewer((s) => s.unit)
@@ -1336,16 +1340,18 @@ function PlanDraft({ state, height }: DraftProps) {
         />
       ) : null}
 
-      {preview.center && (
-        <g transform={`rotate(${-sceneRotationDeg} ${preview.center[0]} ${preview.center[2]})`}>
+      {(!split || state.owner === '2d') && preview.center && (
+        <g
+          transform={`translate(${preview.center[0]} ${preview.center[2]}) rotate(${-sceneRotationDeg}) scale(${unitsPerPixel})`}
+        >
           <foreignObject
             data-measurement-extrusion-control
-            height={72 * unitsPerPixel}
-            width={260 * unitsPerPixel}
+            height={72}
+            width={260}
             overflow="visible"
             pointerEvents="auto"
-            x={preview.center[0] - 130 * unitsPerPixel}
-            y={preview.center[2] - 36 * unitsPerPixel}
+            x={-130}
+            y={-36}
           >
             <ExtrusionHeight state={state} height={height} plan />
           </foreignObject>

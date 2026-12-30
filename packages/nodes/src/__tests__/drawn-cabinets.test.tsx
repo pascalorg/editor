@@ -1995,6 +1995,51 @@ for (const z of [0.293, 0.306, 0.398, 0.4, -0.293])
     expect(runs()[0]!.position[2]).toBeCloseTo(z)
   })
 
+for (const [layout, x, endX, cornerX, z] of [
+  ['2d', 0.75, 3, 3.3, 0.393],
+  ['3d', 3.25, 1, 0.7, 0.3],
+] as const)
+  test(`a return leaves the back wall at ${z} and stops at the next wall in ${layout}`, async () => {
+    const v = await open(layout, [back, wall([0, 1.7], [6, 1.7])])
+    useEditor.getState().setSnappingMode('item', 'off')
+    await v.click([x, z])
+    await v.click([endX, z])
+    expect(parts()).toHaveLength(5)
+    const at: [number, number] = [cornerX, 2.7]
+    await v.move(at)
+    expect(preview().valid).toBe(true)
+    expect(ghost()!.width).toBeCloseTo(1.6 - (z - 0.3))
+    await v.press(at)
+    expect(runs()[1]!.children).toHaveLength(3)
+  })
+
+test('a free row can leave a wall behind its starting edge', async () => {
+  const v = await open('2d', [wall([0.5, 0], [0.5, 3])])
+  useEditor.getState().setSnappingMode('item', 'off')
+  await v.click([0.75, 1])
+  await v.click([3, 1])
+  expect(parts()).toHaveLength(5)
+})
+
+test('a grid-snapped row can turn out of its back wall', async () => {
+  const v = await open('split', [back])
+  await v.click([0.75, 0.5])
+  await v.click([3, 0.5])
+  expect(runs()[0]!.position[2]).toBeCloseTo(0.3)
+  await v.click(turn)
+  expect(steps()).toBe(2)
+})
+
+test('a diagonal wall across the first cabinet of a return blocks the corner', async () => {
+  const v = await open('2d', [wall([3, 0.85], [5, 1.45])])
+  useEditor.getState().setSnappingMode('item', 'off')
+  await line(v)
+  const row = saved()
+  await v.click(turn)
+  expect(preview().reason).toBe(cornerReason)
+  expect(saved()).toEqual(row)
+})
+
 for (const [name, obstacles, x, z] of [
   ['inside a wall', [back], 1, 0],
   ['inside a thick wall', [{ ...back, thickness: 0.8 }], 1, 0],

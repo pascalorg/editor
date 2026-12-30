@@ -181,7 +181,7 @@ export function planCabinetLeg(
         run,
         side,
         sourceNode: run,
-        clip: true,
+        firstWidth: stretch.modules[0]!.width,
       })
       let remaining = room
       for (const { x, width } of stretch.modules) {
