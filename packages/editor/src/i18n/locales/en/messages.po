@@ -1754,6 +1754,10 @@ msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "Erase scope: {scope}"
 
 #: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "Fence type: {type}"
+
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
 msgid "editor.helpers.contextualHelperPanel.fenceTypeClickOrPressT"
 msgstr "Fence type — click or press T to switch between straight, curved and freehand"
 
@@ -5076,8 +5080,16 @@ msgid "editor.lib.continuation.curvedFence"
 msgstr "Curved fence"
 
 #: packages/editor/src/lib/continuation.ts
-msgid "editor.lib.continuation.freehand"
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "Curved"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.fenceTypeFreehand"
 msgstr "Freehand"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "Straight"
 
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.freehandFence"
@@ -11719,7 +11731,6 @@ msgstr "Corner"
 msgid "node.fence.inspectorEditors.curve"
 msgstr "Curve"
 
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.curved"
 msgstr "Curved"
@@ -11784,7 +11795,6 @@ msgstr "Smooth"
 msgid "node.fence.inspectorEditors.spanToPointNumber"
 msgstr "Span to point {number}"
 
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.straight"
 msgstr "Straight"

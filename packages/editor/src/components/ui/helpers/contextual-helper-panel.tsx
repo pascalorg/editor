@@ -310,7 +310,7 @@ function ShapeContinuationChips({ context }: { context: ContinuationContext }) {
   return (
     <>
       <ChipRow
-        ariaLabel={`Fence type: ${type}`}
+        ariaLabel={i18n._({ id: 'editor.helpers.contextualHelperPanel.fenceType', message: 'Fence type: {type}', values: { type } })}
         icon={shaped ? icons[mode]! : 'lucide:minus'}
         label={i18n._({ id: 'editor.helpers.contextualHelperPanel.type', message: 'Type: {type}', values: { type } })}
         onClick={() => setContinuation(context, nextType)}

@@ -60,9 +60,12 @@ export const CONTINUATION_PROFILES: Record<
     },
     outlines: { continuous: 'polygon', single: 'line', curved: 'curve' },
     shapes: {
-      continuous: /* i18n */ { id: 'node.fence.inspectorEditors.straight', message: 'Straight' },
-      curved: /* i18n */ { id: 'node.fence.inspectorEditors.curved', message: 'Curved' },
-      freehand: /* i18n */ { id: 'editor.lib.continuation.freehand', message: 'Freehand' },
+      continuous: /* i18n */ {
+        id: 'editor.lib.continuation.fenceTypeStraight',
+        message: 'Straight',
+      },
+      curved: /* i18n */ { id: 'editor.lib.continuation.fenceTypeCurved', message: 'Curved' },
+      freehand: /* i18n */ { id: 'editor.lib.continuation.fenceTypeFreehand', message: 'Freehand' },
     },
   },
   point: {

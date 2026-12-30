@@ -3156,6 +3156,15 @@ msgstr "Область стирания — щёлкните или нажмит
 msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "Область стирания: {scope}"
 
+# Source-Hash: 6b09431582ea98a1
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Fence type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "Тип забора: {type}"
+
 # Source-Hash: a4bdcbc6cab772bf
 # Review: human
 # English: "Fence type — click or press T to switch between straight, curved and freehand"
@@ -9897,14 +9906,32 @@ msgstr "Непрерывная трасса"
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Изогнутый забор"
 
+# Source-Hash: a028e08962c388e0
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Curved"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "Изогнутый"
+
 # Source-Hash: cea1cfc5cdc99d85
 # Review: required
 # AI-Model: claude-opus-5-6
 # English: "Freehand"
 #: packages/editor/src/lib/continuation.ts
 #, fuzzy
-msgid "editor.lib.continuation.freehand"
+msgid "editor.lib.continuation.fenceTypeFreehand"
 msgstr "От руки"
+
+# Source-Hash: 4ee35f740730ae87
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Straight"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "Прямой"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: human
@@ -23210,7 +23237,6 @@ msgstr "Кривая"
 # Source-Hash: a028e08962c388e0
 # Review: human
 # English: "Curved"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.curved"
 msgstr "Изогнутый"
@@ -23323,7 +23349,6 @@ msgstr "Пролёт до точки {number}"
 # Source-Hash: 4ee35f740730ae87
 # Review: human
 # English: "Straight"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.straight"
 msgstr "Прямой"

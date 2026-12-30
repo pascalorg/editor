@@ -4318,6 +4318,15 @@ msgstr "消去の範囲 — クリックまたは Shift で切り替え"
 msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "消去の範囲: {scope}"
 
+# Source-Hash: 6b09431582ea98a1
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Fence type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "フェンスの種類: {type}"
+
 # Source-Hash: a4bdcbc6cab772bf
 # Review: required
 # AI-Provider: claude-code
@@ -12635,14 +12644,32 @@ msgstr "連続配置"
 msgid "editor.lib.continuation.curvedFence"
 msgstr "曲線フェンス"
 
+# Source-Hash: a028e08962c388e0
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Curved"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "曲線"
+
 # Source-Hash: cea1cfc5cdc99d85
 # Review: required
 # AI-Model: claude-opus-5-6
 # English: "Freehand"
 #: packages/editor/src/lib/continuation.ts
 #, fuzzy
-msgid "editor.lib.continuation.freehand"
+msgid "editor.lib.continuation.fenceTypeFreehand"
 msgstr "フリーハンド"
+
+# Source-Hash: 4ee35f740730ae87
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Straight"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "直線"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: required
@@ -29199,7 +29226,6 @@ msgstr "曲線"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Curved"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.curved"
@@ -29360,7 +29386,6 @@ msgstr "点 {number} までのスパン"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Straight"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.straight"
@@ -30797,7 +30822,7 @@ msgstr "液管"
 #: packages/nodes/src/measurement/preview.tsx
 #, fuzzy
 msgid "node.measurement.align"
-msgstr "揃え {axis}"
+msgstr "揃える {axis}"
 
 # Source-Hash: 88f0bf04a31eeb17
 # Review: required

@@ -4318,6 +4318,15 @@ msgstr "Portée de l’effacement — cliquez ou appuyez sur Maj pour changer"
 msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "Portée de l’effacement : {scope}"
 
+# Source-Hash: 6b09431582ea98a1
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Fence type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "Type de clôture : {type}"
+
 # Source-Hash: a4bdcbc6cab772bf
 # Review: required
 # AI-Provider: claude-code
@@ -12635,14 +12644,32 @@ msgstr "Rangée continue"
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Clôture courbe"
 
+# Source-Hash: a028e08962c388e0
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Curved"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "Courbe"
+
 # Source-Hash: cea1cfc5cdc99d85
 # Review: required
 # AI-Model: claude-opus-5-6
 # English: "Freehand"
 #: packages/editor/src/lib/continuation.ts
 #, fuzzy
-msgid "editor.lib.continuation.freehand"
+msgid "editor.lib.continuation.fenceTypeFreehand"
 msgstr "Libre"
+
+# Source-Hash: 4ee35f740730ae87
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Straight"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "Droite"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: required
@@ -29199,7 +29226,6 @@ msgstr "Courbe"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Curved"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.curved"
@@ -29360,7 +29386,6 @@ msgstr "Travée jusqu'au point {number}"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Straight"
-#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.straight"
