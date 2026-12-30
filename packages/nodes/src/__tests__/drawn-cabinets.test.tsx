@@ -1,0 +1,894 @@
+import { describe, expect, spyOn, test } from 'bun:test'
+import {
+  CabinetModuleNode,
+  CabinetNode,
+  ItemNode,
+  LevelNode,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+} from '@pascal-app/core'
+import { sceneLayout, useEditor } from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { act } from '@react-three/test-renderer'
+import { Group, Vector3 } from 'three'
+import { beginKitchenPlacement } from '../cabinet/kitchen-placement'
+import status from '../cabinet/placement-status'
+import {
+  back,
+  blur,
+  captureFeedback,
+  change,
+  clean,
+  colors,
+  cornerReason,
+  dims,
+  door,
+  end,
+  expectSave,
+  free,
+  gap,
+  ghost,
+  installCabinetView,
+  line,
+  measureHover,
+  neighbor,
+  nodes,
+  open,
+  openingReason,
+  pane,
+  parts,
+  preview,
+  runs,
+  saved,
+  selected,
+  selection,
+  sizeFields,
+  slab,
+  start,
+  steps,
+  turn,
+  typing,
+  wall,
+  windowAt,
+} from './drawn-cabinet-view'
+import { building, level } from './editor-scene'
+import { boxAsset } from './harness'
+
+installCabinetView()
+
+// Preset, width, depth and carcass height in metres.
+const presets = [
+  ['base-door', 0.5, 0.6, 0.8],
+  ['drawer-base', 0.5, 0.6, 0.8],
+  ['dishwasher', 0.6, 0.6, 0.8],
+  ['sink-base', 0.8, 0.6, 0.8],
+  ['cooktop-gas', 0.75, 0.6, 0.8],
+  ['cooktop-induction', 0.75, 0.6, 0.8],
+  ['wall-cabinet', 0.6, 0.35, 0.762],
+  ['tall-pantry', 0.5, 0.6, 2.07],
+  ['oven-tower', 0.61, 0.6, 2.07],
+  ['fridge-single', 0.76, 0.6, 1.78],
+] as const
+const layouts = ['3d', '2d', 'split'] as const
+for (const layout of layouts)
+  describe(layout, () => {
+    for (const [id, width, depth, height] of presets)
+      test(`choose ${id}`, async () => {
+        const v = await open(layout, [], false, id)
+        await v.click(free)
+        expectSave(id)
+        selected()
+        const upper = id === 'wall-cabinet'
+        expect(runs()[0]).toMatchObject({
+          runTier: upper ? 'wall' : 'base',
+          showPlinth: !upper,
+          withCountertop: !upper,
+        })
+        expect(runs()[0]!.position[1]).toBe(upper ? 1.5 : 0)
+        expect(parts()[0]).toMatchObject({
+          width,
+          depth,
+          carcassHeight: height,
+          withCountertop: false,
+        })
+      })
+    test('a U, one history entry per leg, cancel before undo, then redo with the same ids', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      expectSave('line')
+      const straight = saved()
+      expect(parts().map((m) => m.position[0])).toEqual([0, 0.5, 1, 1.5, 2])
+      await v.click(turn)
+      expectSave('L')
+      const elbow = saved()
+      const [root, leg, bridge, upper] = runs()
+      expect(parts()[4]!.metadata.cabinetCornerSourceLink).toEqual({
+        side: 'right',
+        linkedRunIds: [leg!.id, bridge!.id, upper!.id],
+      })
+      expect(leg!.metadata.cabinetCornerDerivedRun).toMatchObject({
+        sourceRunId: root!.id,
+        sourceModuleId: parts()[4]!.id,
+      })
+      await v.click([1.3, 3.05])
+      expectSave('U')
+      const kitchen = saved()
+      expect([runs().length, parts().length, steps()]).toEqual([7, 23, 3])
+      expect(selection()).toEqual([])
+      await v.keys('Backspace', 'Enter')
+      expect(saved()).toEqual(kitchen)
+      await v.key('z', { ctrlKey: true })
+      expect(ghost()).toBeNull()
+      for (const [i, state] of [
+        kitchen,
+        elbow,
+        straight,
+        v.before,
+        straight,
+        elbow,
+        kitchen,
+      ].entries()) {
+        if (i) await v.key('z', { metaKey: true, shiftKey: i > 3 })
+        expect(saved()).toEqual(state)
+      }
+    })
+    test('fault: continuing straight still constructs a corner', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      await v.move([5, 0.4])
+      expect(clean(ghost())).toMatchObject({ width: 2, rotation: 0 })
+      await v.press([5, 0.4])
+      expectSave('straight')
+      expect(runs()[1]!.rotation).toBeCloseTo(-Math.PI / 2)
+    })
+    test('fault: an outside turn still builds inside and the next hinge is 5 cm long', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      await v.click([3.3, -2])
+      expectSave('outside')
+      const leg = runs()[1]!
+      const last = nodes()[leg.children[1]!] as CabinetModuleNode
+      const builtEnd = 0.4 + last.position[0] + last.width / 2
+      expect(builtEnd).toBeCloseTo(1.2)
+      await v.move([3.3, 1.7])
+      expect(ghost()!.position[2] - ghost()!.width / 2 - builtEnd).toBeCloseTo(0.05)
+    })
+    test('fault: the cross wall cuts a valid 2.6 m return down to 1.1 m on click', async () => {
+      const v = await open(layout, [back, wall([2, 1.4], [4, 1.4])])
+      await line(v)
+      await v.move(turn)
+      expect(preview().valid).toBe(true)
+      expect(ghost()!.width).toBeCloseTo(2.6)
+      await v.press(turn)
+      expectSave('shorter')
+      expect(runs()[1]!.children.map((id) => (nodes()[id] as CabinetModuleNode).width)).toEqual([
+        0.6, 0.5,
+      ])
+    })
+    test('a short end module refuses a corner and Escape clears only the continuation', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.click([3.25, 0.4])
+      expectSave('remainder')
+      expect(parts().at(-1)!.width).toBeCloseTo(0.25)
+      await v.click(turn)
+      expect(preview().reason).toBe(cornerReason)
+      expect(steps()).toBe(1)
+      await v.key('Escape')
+      expect(ghost()).toBeNull()
+      expect(useEditor.getState().tool).toBe('cabinet')
+      await v.keys('Escape', 'Escape')
+      expect(useEditor.getState().tool).toBeNull()
+      expectSave('remainder')
+    })
+    test('a high window clears the entire span', async () => {
+      const v = await open(layout, [back, windowAt(1.1)])
+      await line(v)
+      expect(parts()).toHaveLength(5)
+      expectSave('high')
+    })
+    for (const [name, opening] of [
+      ['door', door],
+      ['low', windowAt(0.8)],
+    ] as const)
+      test(`${name} blocks the span until Alt`, async () => {
+        const v = await open(layout, [back, opening])
+        await line(v)
+        expect(preview()).toMatchObject({ valid: false, reason: openingReason })
+        expect(status.getState()).toMatchObject({ blocked: true, target: openingReason })
+        expect(saved()).toEqual(v.before)
+        if (layout !== '3d') {
+          const svg = v.plan!.root()
+          expect(
+            svg.querySelector('[data-floorplan-placement-preview]')?.getAttribute('data-invalid'),
+          ).toBe('true')
+          expect(svg.querySelector('[data-floorplan-placement-reason]')?.textContent).toContain(
+            openingReason,
+          )
+        }
+        await v.click(end, { altKey: true })
+        expectSave(name)
+        expect(parts()).toHaveLength(5)
+      })
+    for (const [name, host, at, yaw] of [
+      ['wall', back, start, 0],
+      ['angled', wall([0, 0], [5, 5]), [1.8, 2.2], -Math.PI / 4],
+      ['curve', wall([0, 0], [6, 0], 1), [3, -0.6], -0.0064989],
+    ] as const)
+      test(`single on ${name}`, async () => {
+        const v = await open(layout, [host], false)
+        await v.click([...at])
+        expectSave(name)
+        selected()
+        expect(runs()[0]!.rotation).toBeCloseTo(yaw, 6)
+      })
+    for (const [side, x] of [
+      ['left', 1.55],
+      ['right', 2.43],
+    ] as const)
+      test(`match ${side} depth`, async () => {
+        const v = await open(layout, neighbor(false, 0.5), false)
+        await v.move([x, 0.35])
+        expect(status.getState().target).toBe(`Join Counter · ${side} side · Depth matched`)
+        await v.press([x, 0.35])
+        expectSave(side)
+        selected()
+        expect(parts().at(-1)).toMatchObject({ depth: 0.5, parentId: runs()[0]!.id })
+      })
+    test(
+      (layout === '2d' ? 'fault: plan keeps the gap open on leave, ' : '') +
+        'make room in the middle, leave, return and insert',
+      async () => {
+        const v = await open(layout, neighbor(), false)
+        const right = parts()[1]!
+        const shifted = () => useLiveNodeOverrides.getState().get(right.id)
+        await v.move(gap)
+        expect(shifted()).toMatchObject({ position: [0.75, 0.1, 0] })
+        expect(saved()).toEqual(v.before)
+        await v.event(layout === '2d' ? 'pointerout' : 'pointerleave', gap)
+        expect(!!shifted()).toBe(layout === '2d')
+        await blur(v)
+        expect(shifted()).toBeUndefined()
+        await v.click(gap)
+        expectSave('gap')
+        selected()
+        expect(shifted()).toBeUndefined()
+        expect(nodes()[right.id]).toMatchObject({ position: [0.75, 0.1, 0] })
+        await v.key('z', { ctrlKey: true })
+        expect(saved()).toEqual(v.before)
+      },
+    )
+    test('no space between side walls', async () => {
+      const v = await open(layout, neighbor(true), false)
+      await v.click(gap)
+      expect(preview().reason).toBe('No space in this run')
+      expect(status.getState().target).toBe('No space in this run')
+      expect(saved()).toEqual(v.before)
+      expect(steps()).toBe(0)
+    })
+    test('continuous places a separate run beside the first', async () => {
+      const v = await open(layout, neighbor())
+      await v.click([2.75, 0.4])
+      await v.click([4, 0.4])
+      expectSave('beside')
+      expect(runs().map((r) => r.children.length)).toEqual([2, 3])
+    })
+    test('a run along the back of another, facing away', async () => {
+      const v = await open(layout, neighbor().slice(1))
+      await v.keys('r', 'r', 'r', 'r')
+      await v.click([1.75, -0.65])
+      await v.click([3, -0.65])
+      expectSave('behind')
+      expect(runs()[1]!.rotation).toBeCloseTo(Math.PI)
+    })
+
+    test('distance and offset freeze the pointer, empty uses the default, Escape restores', async () => {
+      const v = await open(layout, [back], false)
+      await v.move(start)
+      expect(dims()).toEqual(['wall-start', ...sizeFields])
+      await v.keys('1', ',', '2')
+      expect(typing()).toMatchObject({
+        fields: ['1', '2'],
+        activeField: 1,
+        fieldDefaults: [0.5, 0],
+      })
+      await v.move(end)
+      await blur(v)
+      expect(clean(ghost()?.position)).toEqual([1.25, 0, 2.4])
+      await v.key('Backspace')
+      expect(typing().isActive).toBe(true)
+      expect(clean(ghost()?.position)).toEqual([1.25, 0, 0.4])
+      await v.key('Tab')
+      expect(typing().activeField).toBe(0)
+      await v.key('Escape')
+      expect(ghost()?.position).toEqual([0.75, 0, 0.4])
+      await v.keys(...'120cm', 'Tab', ...'.2', 'Enter')
+      expectSave('offset')
+      selected()
+      expect(clean(runs()[0]?.position)).toEqual([1.45, 0, 0.6])
+    })
+    test('an invalid typed place survives Enter and a click, then a corrected click uses the text', async () => {
+      const v = await open(layout, [back, door], false)
+      await v.move(start)
+      await v.keys(...'1.3', 'Enter')
+      expect(preview().reason).toBe(openingReason)
+      await v.click([5, 3])
+      expect(typing().fields).toEqual(['1.3', ''])
+      expect(saved()).toEqual(v.before)
+      await v.keys('Delete', '3')
+      await v.click([5, 3])
+      expectSave('correct')
+      selected()
+    })
+    test('typed anchor, bare length and Enter do nothing on a span, Tab translates it', async () => {
+      const v = await open(layout, [back])
+      await v.move([4.75, 0.4])
+      await v.keys('1', 'Enter')
+      expect(ghost()).toMatchObject({ position: [1.25, 0, 0.4], width: 0.5 })
+      await v.move(end)
+      expect(dims()).toEqual(['wall-start'])
+      await v.keys('3', 'Enter')
+      expect(typing().isActive).toBe(false)
+      expect(steps()).toBe(0)
+      expect(ghost()!.width).toBeCloseTo(2)
+      await v.keys('Tab', '2', 'Enter')
+      expect(preview().activeDimensionId).toBeNull()
+      expect(clean(ghost()?.position)).toEqual([3, 0, 0.4])
+      await v.press(end)
+      expectSave('translated')
+      expect(runs()[0]?.position).toEqual([2.25, 0, 0.4])
+    })
+    test('size fields, Shift Tab, units, empty input and inheritance', async () => {
+      const v = await open(layout)
+      await v.move(free)
+      expect(dims()).toEqual(sizeFields)
+      await v.keys('Tab', '4', ',', '5')
+      expect(preview()).toMatchObject({ activeDimensionId: 'cabinet-width', dimensionInput: '45' })
+      await v.keys('Delete', 'Enter')
+      expect(preview().activeDimensionId).toBe('cabinet-width')
+      await v.keys(...'70cm', 'Enter')
+      expect(ghost()!.width).toBeCloseTo(0.7)
+      await v.key('Tab')
+      await v.key('Tab', { shiftKey: true })
+      expect(preview().activeDimensionId).toBe('cabinet-height')
+      await v.keys('1', 'Enter')
+      expect(ghost()!.carcassHeight).toBe(1)
+      await v.keys('Tab', 'Tab', '2')
+      await act(async () => useViewer.setState({ unit: 'imperial' }))
+      expect(preview().activeDimensionId).toBeNull()
+      await v.keys('Tab', 'Tab', '2', '4', 'Enter')
+      expect(ghost()!.depth).toBeCloseTo(0.6096)
+      await v.click(free)
+      await v.click([4, 2])
+      expectSave('sized')
+      await v.key('Escape')
+      await v.move([5, 5])
+      expect(clean(ghost())).toMatchObject({ width: 0.7, carcassHeight: 1, depth: 0.6096 })
+      await act(async () => beginKitchenPlacement('dishwasher'))
+      await v.move([5, 5])
+      expect(ghost()!.width).toBe(0.6)
+      await v.click([5, 5])
+      expectSave('nextPlaced')
+    })
+    test('R and T turn the free ghost, I cancels a run, the island keeps its overhang', async () => {
+      const v = await open(layout)
+      await v.move(free)
+      await v.key('r')
+      expect(ghost()!.rotation).toBeCloseTo(Math.PI / 4)
+      await v.key('t')
+      expect(ghost()!.rotation).toBeCloseTo(0)
+      await v.click(free)
+      await v.move([3, 2])
+      await v.key('i')
+      expect(ghost()).toBeNull()
+      await v.move(free)
+      expect(dims()).toEqual([])
+      await v.click(free)
+      await v.click([4, 2])
+      expectSave('island')
+      expect(runs()[0]).toMatchObject({
+        name: 'Kitchen Island',
+        withFinishedBack: true,
+        countertopBackOverhang: 0.3,
+      })
+    })
+    test('right press and context menu, double click and a fresh anchor', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      for (const type of ['pointerdown', 'pointerup', 'contextmenu'])
+        await v.event(type, end, { button: 2, buttons: type === 'pointerdown' ? 2 : 0 })
+      expect(steps()).toBe(0)
+      await v.click(end)
+      await v.press(end, { detail: 2 })
+      await v.event('dblclick', end, { detail: 2 })
+      expect(ghost()).toBeNull()
+      expectSave('line')
+      await v.click(free)
+      expect(steps()).toBe(1)
+    })
+    for (const loss of ['pointercancel', 'blur', 'second finger', 'lostpointercapture']) {
+      test(
+        (layout === '2d' || loss === 'lostpointercapture'
+          ? 'fault: a click still lands after '
+          : 'a click is ignored after ') + loss,
+        async () => {
+          const v = await open(layout, [back])
+          await v.click(start)
+          await v.move(end)
+          const touch = { pointerType: 'touch', isPrimary: true, pointerId: 1 }
+          await v.event('pointerdown', end, touch)
+          if (loss === 'second finger') {
+            const second = { ...touch, isPrimary: false, pointerId: 2 }
+            await v.event('pointerdown', free, second)
+            await v.event('pointerup', free, second)
+          } else if (loss === 'blur') await blur(v)
+          else await v.event(loss, end, touch)
+          if (loss !== 'pointercancel') await v.event('pointerup', end, touch)
+          expect(saved()).toEqual(v.before)
+          await v.event('click', end, touch)
+          const placed = layout === '2d' || loss === 'lostpointercapture'
+          expect(steps()).toBe(Number(placed))
+          if (!placed) await v.click(end)
+          expectSave('line')
+        },
+      )
+    }
+    test('the preset or a different tool clears a live draft', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      await act(async () => beginKitchenPlacement('wall-cabinet'))
+      expect(ghost()).toBeNull()
+      await act(async () => useEditor.getState().setContinuation('cabinet', 'continuous'))
+      await v.click(start)
+      await v.move(end)
+      expect(ghost()!.position[1]).toBe(1.5)
+      await act(async () => useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' }))
+      expect(ghost()).toBeNull()
+      expect(saved()).toEqual(v.before)
+    })
+    test('fault: a read-only click advances the anchor without saving', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      await act(async () => useScene.setState({ readOnly: true }))
+      await v.press(end)
+      expect(saved()).toEqual(v.before)
+      expect(steps()).toBe(0)
+      expect(ghost()?.position).toEqual([3.25, 0, 0.4])
+    })
+  })
+const movedWall = { start: [0, 2], end: [6, 2] }
+const peerChanges = {
+  wall: { edit: { thickness: 0.4 }, move: movedWall, delete: null },
+  cabinet: { edit: { name: 'Other' }, move: { position: [4, 0, 4] }, delete: null },
+}
+for (const layout of layouts)
+  describe(layout, () => {
+    for (const who of ['wall', 'neighbor', 'run'] as const)
+      for (const how of ['edit', 'move', 'delete'] as const) {
+        const single = who === 'neighbor'
+        for (const still of [true, false]) {
+          const issue =
+            who === 'wall' || (still && how !== 'edit') || (who === 'run' && how === 'move')
+          test(`${issue ? 'fault: ' : ''}peer ${how} of ${who} ${still ? 'under a still pointer' : 'before another move'}`, async () => {
+            const v = await open(layout, single ? neighbor() : [back], !single)
+            if (who === 'wall') await v.click(start)
+            if (who === 'run') await line(v)
+            const at = single ? gap : who === 'wall' ? end : turn
+            await v.move(still ? at : single ? [2.05, 0.4] : who === 'wall' ? [2.5, 0.4] : [3.3, 2])
+            const shown = ghost()
+            const target = who === 'wall' ? back : runs()[0]!
+            await change(target, peerChanges[who === 'wall' ? 'wall' : 'cabinet'][how])
+            expect(ghost()).toEqual(single ? null : shown)
+            const before = saved()
+            if (still) await v.press(at)
+            else await v.click(at)
+            expectSave(`${who}-${how}`)
+            if (who === 'run' && how === 'delete') {
+              expect(saved()).toEqual(before)
+              await v.move(turn)
+              expect(preview().reason).toBe(cornerReason)
+            } else {
+              expect(steps()).toBe(1)
+              if (who === 'wall') expect(runs()[0]?.position).toEqual([0.75, 0, 0.4])
+              if (single) expect(runs().at(-1)!.children.length).toBe(how === 'edit' ? 3 : 1)
+              if (how === 'edit' && who !== 'wall') expect(nodes()[target.id]!.name).toBe('Other')
+            }
+          })
+        }
+      }
+    test('fault: direct undo while hovering a return leaves the valid ghost until motion', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      await v.move(turn)
+      await act(async () => useScene.temporal.getState().undo())
+      expect(ghost()!.width).toBeCloseTo(2.6)
+      expect(preview().valid).toBe(true)
+      await v.press(turn)
+      expect(saved()).toEqual(v.before)
+      await v.move(turn)
+      expect(preview().reason).toBe(cornerReason)
+      await v.key('Escape')
+      await line(v)
+      expectSave('line')
+    })
+    test('fault: a wall snap stores no attachment, the corner survives a wall move in place', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      await v.click(turn)
+      await v.key('Escape')
+      const before = saved()
+      await change(back, movedWall)
+      expectSave('moved')
+      for (const n of [...runs(), ...parts()]) expect(clean(n)).toEqual(clean(before[n.id]))
+    })
+    test('rejected transaction leaves the draft for retry', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      const write = spyOn(useScene, 'transaction').mockImplementationOnce(() => {
+        throw new Error('Rejected')
+      })
+      try {
+        await v.press(end)
+        expect(write).toHaveBeenCalledTimes(1)
+        expect(saved()).toEqual(v.before)
+        expect(steps()).toBe(0)
+        await v.press(end)
+        expect(steps()).toBe(1)
+        expectSave('line')
+      } finally {
+        write.mockRestore()
+      }
+    })
+    test('snapping shortcuts, raw Alt placement and C between clicks', async () => {
+      const v = await open(layout, [back])
+      const snap = () => useEditor.getState().snappingModeByContext.item
+      await v.tap('Control')
+      const first = useEditor.getState().gridSnapStep
+      await v.tap('Meta')
+      const second = useEditor.getState().gridSnapStep
+      const at: [number, number] = [1.68, 0.31]
+      for (const [mode, position] of [
+        ['grid', [1.65, 0, 0.4]],
+        ['off', [1.68, 0, 0.31]],
+        ['lines', [1.68, 0, 0.4]],
+      ] as const) {
+        await v.move(at)
+        expect(snap()).toBe(mode)
+        expect(clean(ghost()?.position)).toEqual(position)
+        await v.tap('Shift')
+      }
+      expect([first, second]).toEqual([0.25, 0.1])
+      await v.click(start)
+      await v.key('c')
+      await v.click(at, { altKey: true })
+      expectSave('alt')
+      selected()
+      expect(clean(runs()[0]?.position)).toEqual([1.68, 0, 0.31])
+    })
+    test('raised slab, footprint stays in storey coordinates', async () => {
+      const v = await open(layout, [slab(0.4)])
+      await v.click(free)
+      await v.click([4, 2])
+      expectSave(layout === '2d' ? 'slabPlan' : 'slabCanvas')
+      expect(runs()[0]!.position[1]).toBe(0)
+    })
+    test('an enclosed room with no slab', async () => {
+      const v = await open(layout, [
+        back,
+        wall([6, 0], [6, 5]),
+        wall([6, 5], [0, 5]),
+        wall([0, 5], [0, 0]),
+      ])
+      await line(v)
+      expectSave('room')
+      expect(parts()).toHaveLength(5)
+    })
+    test('change storey mid-leg in a rotated building', async () => {
+      const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+      const v = await open(layout, [{ ...building, rotation: [0, Math.PI / 2, 0] }, upper])
+      const parent = sceneRegistry.nodes.get(building.id)!
+      parent.rotation.y = Math.PI / 2
+      const high = new Group()
+      high.position.y = 3
+      parent.add(high)
+      sceneRegistry.nodes.set(upper.id, high)
+      parent.updateMatrixWorld(true)
+      await v.click(free)
+      await v.move([4, 2])
+      await act(async () => useViewer.getState().setSelection({ levelId: upper.id }))
+      expect(ghost()).toBeNull()
+      await v.click([1, 2])
+      expect(steps()).toBe(0)
+      await v.click([3, 2])
+      expectSave(layout === '2d' ? 'upperPlan' : 'upperCanvas')
+      expect(runs()[0]!.parentId).toBe(upper.id)
+    })
+  })
+for (const plan of [false, true])
+  test(`split start in ${plan ? 'plan' : 'canvas'}, finish in the other pane`, async () => {
+    const v = await open('split', [back])
+    const switchTo = async (onPlan: boolean) => {
+      await act(async () => useEditor.setState({ isFloorplanHovered: onPlan }))
+      return pane(v, onPlan)
+    }
+    await (await switchTo(plan)).click(start)
+    await (await switchTo(!plan)).click(end)
+    expectSave('line')
+    await act(async () => useEditor.getState().setViewLayout(sceneLayout(plan ? '2d' : '3d')))
+    await (await switchTo(plan)).click(turn)
+    expectSave('L')
+  })
+test('labels, guide colours and sounds', async () => {
+  const v = await open('3d', [back, door])
+  const { heard, labels } = await captureFeedback(async () => {
+    await v.move(free)
+    await v.key('r')
+    await v.key('t')
+    await v.move(start)
+    expect(colors(v)).toEqual(expect.arrayContaining(['f59e0b', '22c55e']))
+    await v.click(start)
+    await v.move(end)
+    expect(colors(v)).toContain('ef4444')
+    await v.click(end, { altKey: true })
+  })
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      'Place Base Cabinet',
+      'Wall snap',
+      '0.5m',
+      '0.6m',
+      '0.8m',
+      openingReason,
+      '1 leg · 1 module · Click to continue · Double-click/Esc to finish',
+      '1 leg · 5 modules · Click to continue · Double-click/Esc to finish',
+    ]),
+  )
+  expect(heard).toEqual([
+    'sfx:grid-snap',
+    'sfx:item-rotate',
+    'sfx:item-rotate',
+    'sfx:grid-snap',
+    'sfx:item-pick',
+    'sfx:item-place',
+  ])
+  expectSave('door')
+})
+for (const layout of layouts)
+  test(`2,000 nodes per move ${layout}`, async () => {
+    await measureHover(layout, async (count, v) => {
+      // Ray-box picks, scene raycasts, staged plans, span plans, full Object.values scans, store writes.
+      expect(await count(start)).toEqual([4, 0, 2, 0, 2, [0, 0, 0, 1, 0, 2, 2, 1]])
+      expect(await count([0.85, 0.4])).toEqual([2, 0, 1, 0, 1, [0, 0, 0, 1, 0, 2, 2, 0]])
+      expect(await count(gap)).toEqual([2, 0, 1, 0, 1, [0, 0, 0, 1, 0, 2, 2, 1]])
+      await v.key('c')
+      await v.click(start)
+      expect(await count([1.3, 0.4])).toEqual([0, 0, 0, 1, 1, [0, 0, 0, 1, 0, 0, 2, 0]])
+    })
+  }, 20000)
+for (const layout of layouts)
+  test(`fault: armed single still saves after scene becomes read-only in ${layout}`, async () => {
+    const v = await open(layout, [back], false)
+    await act(async () => useScene.setState({ readOnly: true }))
+    await v.click(start)
+    expect(useScene.getState().readOnly).toBe(true)
+    expectSave('wall')
+    selected()
+  })
+test('a wall face places on pointer up', async () => {
+  const v = await open('3d', [back], false)
+  const point = v.canvas!.pointAt(back, new Vector3(1.75, 1, 0.1))
+  await v.move(point)
+  expect(ghost()?.position).toEqual([1.75, 0, 0.4])
+  await v.event('pointerdown', point)
+  await v.event('pointerup', point)
+  expectSave('wallHit')
+  selected()
+})
+for (const layout of layouts)
+  test(`fault: the left return previews behind the wall, saves in front in ${layout}`, async () => {
+    const v = await open(layout, [back, wall([0.1, 0], [0.1, 4])])
+    await v.click([3.25, 0.4])
+    await v.click([1, 0.4])
+    await v.move([0.7, 2.7])
+    expect(ghost()!.position[2]).toBeCloseTo(-0.45)
+    await v.press([0.7, 2.7])
+    expectSave('insideLeft')
+    expect(runs()[1]!.position[2]).toBeCloseTo(0.55)
+  })
+for (const layout of layouts)
+  test(`overlapping slabs pin the higher support in ${layout}`, async () => {
+    const slabs = [0.2, 0.6].map(slab)
+    const v = await open(layout, slabs, false)
+    await v.click(free)
+    expectSave('two')
+    expect(runs()[0]?.supportSlabId).toBe(slabs[1]!.id)
+  })
+for (const layout of layouts)
+  describe(layout, () => {
+    test('between clicks the sill drops across the run', async () => {
+      const high = windowAt(1.1)
+      const v = await open(layout, [back, high])
+      await v.click(start)
+      await change(high, { position: [1.65, 1.3, 0] })
+      await v.click(end)
+      expect(preview().reason).toBe(openingReason)
+      expect(steps()).toBe(0)
+      await v.click([1, 0.4])
+      expectSave('byWindow')
+    })
+    test('fault: a lowered sill under a motionless preview is not rechecked', async () => {
+      const high = windowAt(1.1)
+      const v = await open(layout, [back, high])
+      await v.click(start)
+      await v.move(end)
+      await change(high, { position: [1.65, 1.3, 0] })
+      await v.press(end)
+      expectSave('low')
+      expect(parts()).toHaveLength(5)
+    })
+    test('typed neighbor gap', async () => {
+      const v = await open(layout, neighbor(), false)
+      await v.move([3.75, 0.4])
+      expect(dims()).toEqual(['wall-start', 'neighbor-gap', ...sizeFields])
+      await v.keys('Tab', 'Tab', ...'.25', 'Enter')
+      expect(ghost()?.position).toEqual([3, 0, 0.4])
+      await v.press([3.75, 0.4])
+      expectSave('gapSaved')
+    })
+    test('insertion preserves a run without a countertop', async () => {
+      const entries = neighbor()
+      Object.assign(entries[1]!, { withCountertop: false })
+      const v = await open(layout, entries, false)
+      await v.click([2.43, 0.4])
+      expectSave('counter')
+      expect(runs()[0]?.withCountertop).toBe(false)
+      selected()
+    })
+    for (const id of ['wall-cabinet', 'tall-pantry'] as const)
+      test(`stretch ${id}`, async () => {
+        const v = await open(layout, [back], true, id)
+        await line(v)
+        expectSave(id === 'wall-cabinet' ? 'upperRun' : 'pantryRun')
+        expect(parts()).toHaveLength(5)
+      })
+
+    for (const fits of [true, false])
+      test(`a return into a ${fits ? 'free' : 'blocked'} gap`, async () => {
+        const z = fits ? 1.7 : 1.3
+        const obstacle = CabinetNode.parse({
+          parentId: level.id,
+          position: [3.3, 0, z],
+          rotation: -Math.PI / 2,
+        })
+        const module = CabinetModuleNode.parse({
+          parentId: obstacle.id,
+          position: [0, 0.1, 0],
+          width: 0.5,
+        })
+        const v = await open(layout, [back, wall([3.7, 0], [3.7, 4]), obstacle, module])
+        await line(v)
+        await v.move([3.3, 1.2])
+        expect(preview().reason).toBe(fits ? null : 'Placement blocked: overlaps an item')
+        await v.press([3.3, 1.2])
+        expectSave(fits ? 'fits' : 'blocked')
+        expect(steps()).toBe(fits ? 2 : 1)
+      })
+    test('a run stops before a door and another starts after it', async () => {
+      const v = await open(layout, [back, door])
+      await v.click(start)
+      await v.click([1, 0.4])
+      await v.key('Escape')
+      await v.click([2.75, 0.4])
+      await v.click([4, 0.4])
+      expectSave('around')
+      expect(runs()).toHaveLength(2)
+    })
+    test('clearance at the start of the wall, millimetres and Escape from a selected field', async () => {
+      const v = await open(layout, [back], false)
+      await act(async () => useViewer.setState({ metricNotation: 'millimeters' }))
+      await v.move([0.25, 0.32], { altKey: true })
+      expect(dims()).toEqual(['wall-clearance', ...sizeFields])
+      await v.keys('Tab', '2', 'Escape')
+      expect(preview().activeDimensionId).toBeNull()
+      await v.keys('Tab', ...'100', 'Enter')
+      expect(clean(ghost()?.position)).toEqual([0.25, 0, 0.5])
+      await v.press([0.25, 0.32])
+      expectSave('clearSaved')
+    })
+    test('fault: the wall moves independently of the inserted cabinet', async () => {
+      const v = await open(layout, neighbor(), false)
+      await v.click(gap)
+      const before = saved()
+      await change(back, movedWall)
+      expectSave('movedInsert')
+      for (const n of [...runs(), ...parts()]) expect(clean(n)).toEqual(clean(before[n.id]))
+    })
+    test('place again after leaving a stretch and returning', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      await v.event(layout === '2d' ? 'pointerout' : 'pointerleave', end)
+      expect(ghost()!.width).toBeCloseTo(2.5)
+      await v.click(end)
+      expectSave('line')
+    })
+
+    test('a failed second create rolls back the partially written leg', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      const original = useScene.getState().createNode
+      let writes = 0
+      useScene.setState({
+        createNode: (...args) => {
+          if (++writes === 2) throw new Error('Rejected module')
+          return original(...args)
+        },
+      })
+      try {
+        await v.press(end)
+        expect(writes).toBe(2)
+        expect(saved()).toEqual(v.before)
+        expect(steps()).toBe(0)
+      } finally {
+        useScene.setState({ createNode: original })
+      }
+      await v.press(end)
+      expectSave('line')
+      expect(steps()).toBe(1)
+    })
+  })
+test('hover hints', async () => {
+  const v = await open('3d', neighbor())
+  const { labels } = await captureFeedback(async () => {
+    await v.move([0.25, 0.4])
+    await v.move([2.75, 0.4])
+    await v.key('c')
+    await v.move([2.45, 0.4])
+  })
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      'Corner snap',
+      'Edge snap',
+      'Join Counter · right side · Depth matched',
+    ]),
+  )
+})
+for (const layout of layouts)
+  for (const [side, x, obstacle] of [
+    ['left', 1.55, 1.25],
+    ['right', 2.45, 2.75],
+  ] as const)
+    test(`blocked on the ${side} in ${layout}`, async () => {
+      const v = await open(
+        layout,
+        [
+          ...neighbor(),
+          ItemNode.parse({ parentId: level.id, position: [obstacle, 0, 0.4], asset: boxAsset }),
+        ],
+        false,
+      )
+      await v.click([x, 0.4])
+      expect(preview().reason).toBe(`Blocked beside Counter · ${side} side`)
+      expect(saved()).toEqual(v.before)
+    })
+
+test('plan labels select width or depth, Tab also reaches height', async () => {
+  const v = await open('2d', [], false)
+  await v.move(free)
+  const plan = v.plan!
+  const labels = plan
+    .root()
+    .querySelectorAll('[data-floorplan-placement-dimensions] [data-floorplan-dimension]')
+  expect(labels).toHaveLength(2)
+  await plan.event('click', free, {}, labels[1]!)
+  expect(preview().activeDimensionId).toBe('cabinet-depth')
+  await v.key('Tab')
+  expect(preview().activeDimensionId).toBe('cabinet-height')
+  await v.key('Escape')
+  expect(saved()).toEqual(v.before)
+})
