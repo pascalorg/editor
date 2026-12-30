@@ -4,11 +4,16 @@ import { type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   activateQuickMeasurementHudSource,
   clearQuickMeasurementHudSource,
+  createMeasurementSurfaceQuerySession,
   createQuickMeasurementPointerScheduler,
   EDITOR_LAYER,
+  type LocalSurfaceHit,
+  localNormalToPreviewFrame,
+  localToPreviewFrame,
   NO_RAYCAST,
   publishQuickMeasurementHudSource,
   resolveQuickMeasurementReport,
+  resolveSmartMeasurementSurfaceHit,
   useInteractionScope,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
@@ -17,13 +22,6 @@ import { memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useS
 import { DoubleSide, type Group, Quaternion, Vector3 } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useScreenSizedGroup } from '../shared/screen-size'
-import { resolveSmartMeasurementSurfaceHit } from './smart-surface'
-import {
-  createMeasurementSurfaceQuerySession,
-  type LocalSurfaceHit,
-  localNormalToPreviewFrame,
-  localToPreviewFrame,
-} from './surface-query'
 
 const MARKER_NORMAL = new Vector3(0, 0, 1)
 const MARKER_ORIGIN = new Vector3()

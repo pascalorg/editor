@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
-import { measurementVertexSnapAnchors } from '@pascal-app/editor'
+import {
+  castVisibleMeasurementSurface,
+  collectMeasurementSurfaceRoots,
+  createMeasurementSurfaceQuerySession,
+  isMeasurementSurfaceMaterialVisible,
+  localNormalToPreviewFrame,
+  measurementIntersectionWorldNormal,
+  measurementVertexSnapAnchors,
+  projectMeasurementPointToAxes,
+  projectMeasurementPointToPlanarAxes,
+  selectAxisCandidateForSurfaceVerification,
+  selectClosestMeasurementVertexIndex,
+  selectClosestVerifiedAxisProjection,
+} from '@pascal-app/editor'
 import {
   BoxGeometry,
   DoubleSide,
@@ -15,19 +28,6 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import {
-  castVisibleMeasurementSurface,
-  collectMeasurementSurfaceRoots,
-  createMeasurementSurfaceQuerySession,
-  isMeasurementSurfaceMaterialVisible,
-  localNormalToPreviewFrame,
-  measurementIntersectionWorldNormal,
-  projectMeasurementPointToAxes,
-  projectMeasurementPointToPlanarAxes,
-  selectAxisCandidateForSurfaceVerification,
-  selectClosestMeasurementVertexIndex,
-  selectClosestVerifiedAxisProjection,
-} from './surface-query'
 import {
   buildMeasurementDraftLinePositions,
   closestMeasurementExtrusionHeight,

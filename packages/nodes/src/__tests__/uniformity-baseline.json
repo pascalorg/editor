@@ -652,7 +652,6 @@
     "core/src/utils/wall-face-migration.ts": 2,
     "core/src/validation/validate-build-json.ts": 5,
     "editor/src/components/editor-2d/floorplan-adjacent-walls-layer.tsx": 7,
-    "editor/src/components/editor-2d/floorplan-measurement-tool-layer.tsx": 3,
     "editor/src/components/editor-2d/floorplan-registry-action-menu.tsx": 1,
     "editor/src/components/editor-2d/floorplan-registry-move-overlay.tsx": 6,
     "editor/src/components/editor-2d/renderers/floorplan-dimension-edit-overlay.tsx": 1,

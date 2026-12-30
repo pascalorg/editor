@@ -1,29 +1,20 @@
 'use client'
 
 import {
-  type AnyNode,
-  type AnyNodeId,
   buildMeasurementAngleArcPoints,
-  closestMeasurementFeatureBinding,
-  collectAlignmentAnchors,
   emitter,
   formatAngleRadians,
   formatAreaLabel,
   formatLinearMeasurement,
   formatNumber,
   formatVolumeLabel,
-  type GeometryContext,
   getLinearUnitLabel,
-  type MeasurementFeatureAnchor,
-  type MeasurementSnapKind,
   measurementAngle,
   measurementArea,
   measurementDistance,
-  measurementFeatureLength,
   measurementPerimeter,
   measurementPrismVolume,
   metersToLinearUnit,
-  nodeRegistry,
   parseLinearMeasurementInput,
   TUNING,
   useLocale,
@@ -36,20 +27,16 @@ import {
 } from '@pascal-app/viewer'
 import { resolveFloorplanLabelAngle } from '@pascal-app/viewer/ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { clientToPlan } from '../../lib/floorplan/plan-coords'
 import type { HeldPress } from '../../lib/held-press'
 import {
   holdMeasurementPoint,
   measurementVertexSnapAnchors,
 } from '../../lib/measurement-point-drag'
-import {
-  clearSurfacePlanSnapFeedback,
-  resolveSurfacePlanPointSnap,
-} from '../../lib/surface-plan-snap'
+import { closestPlanVertexIndex, createPlanPicker } from '../../lib/plan-pick'
+import { clearSurfacePlanSnapFeedback, showPlanWallSnap } from '../../lib/surface-plan-snap'
 import useEditor from '../../store/use-editor'
 import {
   commitMeasurementDraft,
-  type MeasurementAxisGuide,
   type MeasurementPoint,
   measurementPolygonMidpoints,
   useMeasurementDraft,
@@ -63,349 +50,8 @@ const Z_AXIS_COLOR = '#3b82f6'
 const RETICLE_COLOR = MEASUREMENT_ACTIVE_COLOR
 const AXIS_GUIDE_HALF_LENGTH_PX = 1_200
 
-type PlanPoint = { x: number; z: number }
-type ProjectedSnapPoint = PlanPoint & { nodeId: string }
-type ProjectedSnapSegment = {
-  start: ProjectedSnapPoint
-  end: ProjectedSnapPoint
-  nodeId: string
-}
-
-export type ProjectedFloorplanSnap = {
-  kind: 'vertex' | 'edge'
-  nodeId: string
-  point: PlanPoint
-}
-
-const MAX_REGISTERED_SNAP_ELEMENTS = 512
-const MAX_REGISTERED_SNAP_SEGMENTS = 4096
-const MAX_SAMPLED_PATH_SEGMENTS = 48
-
 export function formatMeasurementInputValue(value: number, locale: string): string {
   return formatNumber(value, { locale, max: 3 })
-}
-
-function measurementGeometryContext(
-  node: AnyNode,
-  nodes: Record<AnyNodeId, AnyNode>,
-): GeometryContext {
-  const resolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
-    nodes[id] as N | undefined
-  const childIds =
-    'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
-  const children = childIds
-    .map((id) => nodes[id])
-    .filter((child): child is AnyNode => child !== undefined)
-  const parent = node.parentId ? (nodes[node.parentId as AnyNodeId] ?? null) : null
-  const siblings =
-    parent && 'children' in parent && Array.isArray(parent.children)
-      ? (parent.children as AnyNodeId[])
-          .map((id) => nodes[id])
-          .filter(
-            (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
-          )
-      : []
-  return { resolve, children, parent, siblings, sceneNodes: nodes }
-}
-
-function associatePlanPoint(
-  point: MeasurementPoint,
-  targetNodeId: string | null,
-  maxDistance = TUNING.measure.feature,
-): {
-  point: MeasurementPoint
-  anchor?: MeasurementFeatureAnchor
-  semantic?: { label: string; length: number | null; snapKind: MeasurementSnapKind }
-} {
-  if (!targetNodeId) return { point }
-  const nodes = useScene.getState().nodes
-  const node = nodes[targetNodeId as AnyNodeId]
-  const contribution = node ? nodeRegistry.forNode(node)?.measurement : undefined
-  if (!(node && contribution)) return { point }
-  const context = measurementGeometryContext(node, nodes)
-  const features = contribution.features(node, context)
-  const match =
-    contribution.match?.(node, context, point, maxDistance) ??
-    closestMeasurementFeatureBinding(features, point, maxDistance)
-  if (!match) return { point }
-  const reference = {
-    nodeId: node.id,
-    featureId: match.featureId,
-    parameters: match.parameters,
-  }
-  const feature =
-    contribution.resolve?.(node, context, reference) ??
-    features.find((candidate) => candidate.id === match.featureId) ??
-    null
-  return {
-    point: match.point,
-    anchor: {
-      kind: 'feature',
-      reference,
-      fallback: match.point,
-    },
-    semantic: feature
-      ? {
-          label: feature.label,
-          length: measurementFeatureLength(feature),
-          snapKind: feature.snapKind,
-        }
-      : undefined,
-  }
-}
-
-function closestPointOnScreenSegment(
-  point: PlanPoint,
-  start: PlanPoint,
-  end: PlanPoint,
-): PlanPoint {
-  const dx = end.x - start.x
-  const dz = end.z - start.z
-  const lengthSquared = dx * dx + dz * dz
-  if (lengthSquared < 1e-9) return { ...start }
-  const t = Math.max(
-    0,
-    Math.min(1, ((point.x - start.x) * dx + (point.z - start.z) * dz) / lengthSquared),
-  )
-  return { x: start.x + dx * t, z: start.z + dz * t }
-}
-
-export function resolveProjectedFloorplanSnap(
-  pointer: PlanPoint,
-  vertices: readonly ProjectedSnapPoint[],
-  segments: readonly ProjectedSnapSegment[],
-  vertexThreshold = TUNING.measure.cornerPx,
-  edgeThreshold = TUNING.measure.edgePx,
-): ProjectedFloorplanSnap | null {
-  let nearestVertex: { candidate: ProjectedSnapPoint; distance: number } | null = null
-  for (const candidate of vertices) {
-    const distance = Math.hypot(pointer.x - candidate.x, pointer.z - candidate.z)
-    if (distance <= vertexThreshold && (!nearestVertex || distance < nearestVertex.distance)) {
-      nearestVertex = { candidate, distance }
-    }
-  }
-  if (nearestVertex) {
-    return {
-      kind: 'vertex',
-      nodeId: nearestVertex.candidate.nodeId,
-      point: { x: nearestVertex.candidate.x, z: nearestVertex.candidate.z },
-    }
-  }
-
-  let nearestEdge: { nodeId: string; point: PlanPoint; distance: number } | null = null
-  for (const segment of segments) {
-    const projected = closestPointOnScreenSegment(pointer, segment.start, segment.end)
-    const distance = Math.hypot(pointer.x - projected.x, pointer.z - projected.z)
-    if (distance <= edgeThreshold && (!nearestEdge || distance < nearestEdge.distance)) {
-      nearestEdge = { nodeId: segment.nodeId, point: projected, distance }
-    }
-  }
-  return nearestEdge ? { kind: 'edge', nodeId: nearestEdge.nodeId, point: nearestEdge.point } : null
-}
-
-export function isProjectedFloorplanAxisPointVerified(
-  candidate: PlanPoint,
-  nodeId: string,
-  vertices: readonly ProjectedSnapPoint[],
-  segments: readonly ProjectedSnapSegment[],
-  tolerance = 1.5,
-): boolean {
-  const resolved = resolveProjectedFloorplanSnap(
-    candidate,
-    vertices.filter((vertex) => vertex.nodeId === nodeId),
-    segments.filter((segment) => segment.nodeId === nodeId),
-    tolerance,
-    tolerance,
-  )
-  return Boolean(
-    resolved &&
-      resolved.nodeId === nodeId &&
-      Math.hypot(candidate.x - resolved.point.x, candidate.z - resolved.point.z) <= tolerance,
-  )
-}
-
-function screenPointForElement(
-  element: SVGGeometryElement,
-  nodeId: string,
-  x: number,
-  z: number,
-): ProjectedSnapPoint | null {
-  const matrix = element.getScreenCTM()
-  if (!matrix) return null
-  const point = new DOMPoint(x, z).matrixTransform(matrix)
-  return { x: point.x, z: point.y, nodeId }
-}
-
-function collectRegisteredFloorplanSnapGeometry(svg: SVGSVGElement): {
-  vertices: ProjectedSnapPoint[]
-  segments: ProjectedSnapSegment[]
-} {
-  const vertices: ProjectedSnapPoint[] = []
-  const segments: ProjectedSnapSegment[] = []
-  const nodes = useScene.getState().nodes as Record<
-    string,
-    { type: string; visible?: boolean } | undefined
-  >
-  const entries = svg.querySelectorAll<SVGGElement>(
-    '.floorplan-registry-base .floorplan-registry-entry[data-node-id]',
-  )
-  let elementCount = 0
-
-  const addSegment = (start: ProjectedSnapPoint | null, end: ProjectedSnapPoint | null) => {
-    if (!(start && end) || segments.length >= MAX_REGISTERED_SNAP_SEGMENTS) return
-    segments.push({ start, end, nodeId: start.nodeId })
-  }
-
-  for (const entry of entries) {
-    const nodeId = entry.dataset.nodeId
-    const node = nodeId ? nodes[nodeId] : null
-    if (
-      !nodeId ||
-      !node ||
-      node.visible === false ||
-      node.type === 'measurement' ||
-      node.type === 'guide' ||
-      node.type === 'scan'
-    ) {
-      continue
-    }
-
-    const geometry = entry.querySelectorAll<SVGGeometryElement>(
-      'line, polyline, polygon, rect, path, circle, ellipse',
-    )
-    for (const element of geometry) {
-      if (elementCount >= MAX_REGISTERED_SNAP_ELEMENTS) break
-      elementCount += 1
-      const tag = element.tagName.toLowerCase()
-
-      if (tag === 'line') {
-        const line = element as SVGLineElement
-        const start = screenPointForElement(
-          element,
-          nodeId,
-          line.x1.baseVal.value,
-          line.y1.baseVal.value,
-        )
-        const end = screenPointForElement(
-          element,
-          nodeId,
-          line.x2.baseVal.value,
-          line.y2.baseVal.value,
-        )
-        if (start) vertices.push(start)
-        if (end) vertices.push(end)
-        addSegment(start, end)
-        continue
-      }
-
-      if (tag === 'polyline' || tag === 'polygon') {
-        const poly = element as SVGPolylineElement | SVGPolygonElement
-        const points: ProjectedSnapPoint[] = []
-        for (let index = 0; index < poly.points.numberOfItems; index += 1) {
-          const item = poly.points.getItem(index)
-          const point = screenPointForElement(element, nodeId, item.x, item.y)
-          if (point) points.push(point)
-        }
-        vertices.push(...points)
-        for (let index = 1; index < points.length; index += 1) {
-          addSegment(points[index - 1]!, points[index]!)
-        }
-        if (tag === 'polygon' && points.length >= 3) addSegment(points.at(-1)!, points[0]!)
-        continue
-      }
-
-      if (tag === 'rect') {
-        const rect = element as SVGRectElement
-        const x = rect.x.baseVal.value
-        const z = rect.y.baseVal.value
-        const width = rect.width.baseVal.value
-        const height = rect.height.baseVal.value
-        const points = [
-          screenPointForElement(element, nodeId, x, z),
-          screenPointForElement(element, nodeId, x + width, z),
-          screenPointForElement(element, nodeId, x + width, z + height),
-          screenPointForElement(element, nodeId, x, z + height),
-        ].filter((point): point is ProjectedSnapPoint => point !== null)
-        vertices.push(...points)
-        if (points.length === 4) {
-          for (let index = 0; index < points.length; index += 1) {
-            addSegment(points[index]!, points[(index + 1) % points.length]!)
-          }
-        }
-        continue
-      }
-
-      let length = 0
-      try {
-        length = element.getTotalLength()
-      } catch {
-        continue
-      }
-      if (!(Number.isFinite(length) && length > 0)) continue
-      const segmentCount = Math.min(
-        MAX_SAMPLED_PATH_SEGMENTS,
-        Math.max(8, Math.ceil(length / 0.25)),
-      )
-      let previous: ProjectedSnapPoint | null = null
-      for (let index = 0; index <= segmentCount; index += 1) {
-        const sample = element.getPointAtLength((length * index) / segmentCount)
-        const point = screenPointForElement(element, nodeId, sample.x, sample.y)
-        if (previous && point) addSegment(previous, point)
-        if (tag === 'path' && (index === 0 || index === segmentCount) && point) {
-          vertices.push(point)
-        }
-        previous = point
-      }
-    }
-    if (elementCount >= MAX_REGISTERED_SNAP_ELEMENTS) break
-  }
-
-  return { vertices, segments }
-}
-
-export function resolveFloorplanMeasurementAxisSnap(
-  raw: MeasurementPoint,
-  anchor: MeasurementPoint,
-  xAxisScreenDistance: number,
-  zAxisScreenDistance: number,
-  threshold = TUNING.measure.axisPx,
-  lockedAxis: 'x' | 'z' | null = null,
-  releaseThreshold = TUNING.measure.axisHeldPx,
-  proximity = false,
-): { point: MeasurementPoint; guide: MeasurementAxisGuide } {
-  const candidates = [
-    {
-      axis: 'x' as const,
-      screenDistance: xAxisScreenDistance,
-      to: [raw[0], anchor[1], anchor[2]] as MeasurementPoint,
-    },
-    {
-      axis: 'z' as const,
-      screenDistance: zAxisScreenDistance,
-      to: [anchor[0], anchor[1], raw[2]] as MeasurementPoint,
-    },
-  ]
-  const locked = lockedAxis
-    ? candidates.find(
-        (candidate) =>
-          candidate.axis === lockedAxis && candidate.screenDistance <= releaseThreshold,
-      )
-    : null
-  const closest = candidates.reduce((best, candidate) =>
-    candidate.screenDistance < best.screenDistance ? candidate : best,
-  )
-  const selected = locked ?? (closest.screenDistance <= threshold ? closest : null)
-  const guideCandidate = selected ?? closest
-  return {
-    point: selected ? [...selected.to] : [...raw],
-    guide: {
-      axis: guideCandidate.axis,
-      from: [...anchor],
-      to: [...guideCandidate.to],
-      snapped: selected !== null,
-      ...(proximity ? { proximity: true } : {}),
-    },
-  }
 }
 
 function isMeasurementKind(
@@ -418,101 +64,6 @@ function isMeasurementKind(
     value === 'perimeter' ||
     value === 'volume'
   )
-}
-
-function clientToPlanPoint(group: SVGGElement, clientX: number, clientY: number): PlanPoint | null {
-  const point = clientToPlan(clientX, clientY, group)
-  return point && { x: point[0], z: point[1] }
-}
-
-function planPointToClient(group: SVGGElement, point: MeasurementPoint): DOMPoint | null {
-  const matrix = group.getScreenCTM()
-  if (!matrix) return null
-  return new DOMPoint(point[0], point[2]).matrixTransform(matrix)
-}
-
-function screenDistanceToPlanPoint(
-  group: SVGGElement,
-  point: MeasurementPoint,
-  clientX: number,
-  clientY: number,
-): number {
-  const screen = planPointToClient(group, point)
-  return screen ? Math.hypot(clientX - screen.x, clientY - screen.y) : Number.POSITIVE_INFINITY
-}
-
-function snapPlanPoint(
-  group: SVGGElement,
-  raw: MeasurementPoint,
-  anchors: readonly MeasurementPoint[],
-  clientX: number,
-  clientY: number,
-  allowAxisSnap = true,
-  lockedGuide: MeasurementAxisGuide | null = null,
-  proximityAnchors: readonly MeasurementPoint[] = [],
-): { point: MeasurementPoint; guide: MeasurementAxisGuide | null } {
-  if (anchors.length === 0 && proximityAnchors.length === 0) return { point: raw, guide: null }
-  const candidates = [
-    ...anchors.map((anchor) => ({ anchor, proximity: false })),
-    ...proximityAnchors.map((anchor) => ({ anchor, proximity: true })),
-  ].flatMap(({ anchor, proximity }) => {
-    const xPoint: MeasurementPoint = [raw[0], anchor[1], anchor[2]]
-    const zPoint: MeasurementPoint = [anchor[0], anchor[1], raw[2]]
-    return [
-      {
-        anchor,
-        axis: 'x' as const,
-        point: xPoint,
-        proximity,
-        screenDistance: screenDistanceToPlanPoint(group, xPoint, clientX, clientY),
-      },
-      {
-        anchor,
-        axis: 'z' as const,
-        point: zPoint,
-        proximity,
-        screenDistance: screenDistanceToPlanPoint(group, zPoint, clientX, clientY),
-      },
-    ]
-  })
-  const threshold = allowAxisSnap ? TUNING.measure.axisPx : -1
-  const releaseThreshold = allowAxisSnap ? TUNING.measure.axisHeldPx : -1
-  const locked = lockedGuide
-    ? candidates.reduce<(typeof candidates)[number] | null>((best, candidate) => {
-        if (
-          candidate.axis !== lockedGuide.axis ||
-          candidate.proximity !== Boolean(lockedGuide.proximity) ||
-          candidate.anchor.some(
-            (value, index) => Math.abs(value - lockedGuide.from[index]!) > 1e-9,
-          ) ||
-          candidate.screenDistance > releaseThreshold
-        )
-          return best
-        return !best || candidate.screenDistance < best.screenDistance ? candidate : best
-      }, null)
-    : null
-  const closest = candidates
-    .filter(
-      (candidate) => !candidate.proximity || candidate.screenDistance <= TUNING.measure.guidePx,
-    )
-    .reduce<(typeof candidates)[number] | null>(
-      (best, candidate) =>
-        !best || candidate.screenDistance < best.screenDistance ? candidate : best,
-      null,
-    )
-  if (!closest) return { point: raw, guide: null }
-  const selected = locked ?? (closest.screenDistance <= threshold ? closest : null)
-  const guideCandidate = selected ?? closest
-  return {
-    point: selected ? [...selected.point] : [...raw],
-    guide: {
-      axis: guideCandidate.axis,
-      from: [...guideCandidate.anchor],
-      to: [...guideCandidate.point],
-      snapped: selected !== null,
-      ...(guideCandidate.proximity ? { proximity: true } : {}),
-    },
-  }
 }
 
 function closeBaseAndMaybeCommit(): boolean {
@@ -778,41 +329,7 @@ export function FloorplanMeasurementToolLayer() {
     const group = groupRef.current
     const svg = group?.ownerSVGElement
     if (!(active && group && svg) || owner === '3d') return
-    let projectedGeometry:
-      | (ReturnType<typeof collectRegisteredFloorplanSnapGeometry> & {
-          proximityAnchors: MeasurementPoint[]
-        })
-      | null = null
-    let projectedGeometryTimestamp = Number.NEGATIVE_INFINITY
-
-    const getProjectedGeometry = () => {
-      const now = performance.now()
-      if (!projectedGeometry || now - projectedGeometryTimestamp > 120) {
-        const geometry = collectRegisteredFloorplanSnapGeometry(svg)
-        const seen = new Set<string>()
-        const sceneAnchors = collectAlignmentAnchors(
-          useScene.getState().nodes,
-          '',
-          activeLevelId,
-        ).map(({ x, z }) => [x, 0, z] as MeasurementPoint)
-        const proximityAnchors = [
-          ...sceneAnchors,
-          ...geometry.vertices.flatMap((vertex) => {
-            const plan = clientToPlanPoint(group, vertex.x, vertex.z)
-            if (!plan) return []
-            return [[plan.x, 0, plan.z] as MeasurementPoint]
-          }),
-        ].filter((anchor) => {
-          const key = `${Math.round(anchor[0] * 1_000)}:${Math.round(anchor[2] * 1_000)}`
-          if (seen.has(key)) return false
-          seen.add(key)
-          return true
-        })
-        projectedGeometry = { ...geometry, proximityAnchors }
-        projectedGeometryTimestamp = now
-      }
-      return projectedGeometry
-    }
+    const pick = createPlanPicker(group, activeLevelId, { fallback: 'projected' })
 
     const consume = (event: MouseEvent | PointerEvent) => {
       event.preventDefault()
@@ -820,103 +337,16 @@ export function FloorplanMeasurementToolLayer() {
       event.stopImmediatePropagation()
     }
 
-    const closestVertexIndex = (
-      event: MouseEvent | PointerEvent,
-      points: readonly MeasurementPoint[],
-      threshold = TUNING.measure.pointPx,
-    ) => {
-      let closestIndex: number | null = null
-      let closestDistance = threshold
-      for (let index = 0; index < points.length; index += 1) {
-        const distance = screenDistanceToPlanPoint(
-          group,
-          points[index]!,
-          event.clientX,
-          event.clientY,
-        )
-        if (distance > closestDistance) continue
-        closestDistance = distance
-        closestIndex = index
-      }
-      return closestIndex
-    }
-
-    const resolveEventPoint = (
-      event: MouseEvent | PointerEvent,
-      anchorsOverride?: readonly MeasurementPoint[],
-    ) => {
-      const plan = clientToPlanPoint(group, event.clientX, event.clientY)
-      if (!plan) return null
+    const resolveEventPoint = (event: MouseEvent, anchors?: readonly MeasurementPoint[]) => {
       const draft = useMeasurementDraft.getState()
-      const projectedGeometry = getProjectedGeometry()
-      const projectedSnap = resolveProjectedFloorplanSnap(
-        { x: event.clientX, z: event.clientY },
-        projectedGeometry.vertices,
-        projectedGeometry.segments,
+      const result = pick(
+        event,
+        useScene.getState().nodes,
+        anchors ?? draft.points.slice(-1),
+        draft.axisGuide,
       )
-      const projectedPlan = projectedSnap
-        ? clientToPlanPoint(group, projectedSnap.point.x, projectedSnap.point.z)
-        : null
-      // Measurement anchors always bind to real geometry — the construction
-      // snapping-mode chip doesn't govern this analysis tool. Alt bypasses,
-      // including the projected registry-geometry pull.
-      const surfaceSnap = resolveSurfacePlanPointSnap({
-        rawPoint: [plan.x, plan.z],
-        fallbackPoint:
-          projectedPlan && !event.altKey ? [projectedPlan.x, projectedPlan.z] : [plan.x, plan.z],
-        levelId: activeLevelId,
-        align: false,
-        magnetic: !event.altKey,
-      })
-      // A discrete wall snap (corner / midpoint / crossing) is the strongest
-      // signal; a locked axis must not pull the point off it.
-      const discreteWallSnap =
-        surfaceSnap.wallSnap === 'endpoint' ||
-        surfaceSnap.wallSnap === 'midpoint' ||
-        surfaceSnap.wallSnap === 'intersection'
-      const raw: MeasurementPoint = [surfaceSnap.point[0], 0, surfaceSnap.point[1]]
-      const targetNodeId = surfaceSnap.wallIds[0] ?? projectedSnap?.nodeId ?? null
-      const lastPoint = draft.points.at(-1)
-      const resolved = snapPlanPoint(
-        group,
-        raw,
-        anchorsOverride ?? (lastPoint ? [lastPoint] : []),
-        event.clientX,
-        event.clientY,
-        !discreteWallSnap && !event.altKey,
-        !event.altKey &&
-          !discreteWallSnap &&
-          draft.axisGuide?.snapped &&
-          draft.axisGuide.axis !== 'y'
-          ? draft.axisGuide
-          : null,
-        projectedGeometry.proximityAnchors,
-      )
-      if (targetNodeId && resolved.guide?.snapped) {
-        const candidate = planPointToClient(group, resolved.point)
-        if (
-          !candidate ||
-          !isProjectedFloorplanAxisPointVerified(
-            { x: candidate.x, z: candidate.y },
-            targetNodeId,
-            projectedGeometry.vertices,
-            projectedGeometry.segments,
-          )
-        ) {
-          const surfaceOnly = snapPlanPoint(
-            group,
-            raw,
-            anchorsOverride ?? (lastPoint ? [lastPoint] : []),
-            event.clientX,
-            event.clientY,
-            false,
-            null,
-            projectedGeometry.proximityAnchors,
-          )
-          return { ...surfaceOnly, targetNodeId }
-        }
-      }
-      return { ...resolved, targetNodeId }
+      if (result) showPlanWallSnap(result.surface)
+      return result
     }
 
     const onPointerDown = (event: PointerEvent) => {
@@ -928,10 +358,11 @@ export function FloorplanMeasurementToolLayer() {
       if (draft.kind === 'distance') return
       const polygon = draft.kind === 'area' || draft.kind === 'perimeter' || draft.kind === 'volume'
       const threshold = event.pointerType === 'touch' ? 22 : TUNING.measure.pointPx
-      const vertexIndex = closestVertexIndex(event, draft.points, threshold)
+      const vertexIndex = closestPlanVertexIndex(group, event, draft.points, threshold)
       const midpointIndex =
         vertexIndex === null && polygon
-          ? closestVertexIndex(
+          ? closestPlanVertexIndex(
+              group,
               event,
               measurementPolygonMidpoints(draft.points).map((midpoint) => midpoint.point),
               event.pointerType === 'touch' ? 18 : TUNING.measure.middlePx,
@@ -943,25 +374,7 @@ export function FloorplanMeasurementToolLayer() {
         press: event,
         source: vertexIndex !== null ? 'vertex' : 'midpoint',
         index: vertexIndex ?? midpointIndex!,
-        read: (move, anchors) => {
-          const resolved = resolveEventPoint(move, anchors)
-          if (!resolved) return null
-          const { point, anchor, semantic } = associatePlanPoint(
-            resolved.point,
-            resolved.targetNodeId,
-            move.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
-          )
-          return {
-            hit: {
-              point,
-              normal: [0, 1, 0],
-              targetNodeId: resolved.targetNodeId,
-              anchor,
-              semantic,
-            },
-            guide: resolved.guide,
-          }
-        },
+        read: resolveEventPoint,
       })
     }
 
@@ -972,26 +385,7 @@ export function FloorplanMeasurementToolLayer() {
       if (heldPoint.current?.active) return
       if (draft.stage !== 'collecting') return
       const resolved = resolveEventPoint(event)
-      const associated = resolved
-        ? associatePlanPoint(
-            resolved.point,
-            resolved.targetNodeId,
-            event.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
-          )
-        : null
-      draft.setHover(
-        '2d',
-        resolved && associated
-          ? {
-              point: associated.point,
-              normal: [0, 1, 0],
-              targetNodeId: resolved.targetNodeId,
-              anchor: associated.anchor,
-              semantic: associated.semantic,
-            }
-          : null,
-        resolved?.guide ?? null,
-      )
+      draft.setHover('2d', resolved?.hit ?? null, resolved?.guide ?? null)
     }
 
     const onPointerLeave = (event: PointerEvent) => {
@@ -1009,7 +403,8 @@ export function FloorplanMeasurementToolLayer() {
       consume(event)
       if (event.detail > 1 || draft.stage !== 'collecting') return
 
-      const vertexIndex = draft.kind === 'distance' ? null : closestVertexIndex(event, draft.points)
+      const vertexIndex =
+        draft.kind === 'distance' ? null : closestPlanVertexIndex(group, event, draft.points)
       if (vertexIndex !== null) {
         if (vertexIndex === 0 && draft.points.length >= 3 && draft.kind !== 'angle') {
           closeBaseAndMaybeCommit()
@@ -1018,12 +413,7 @@ export function FloorplanMeasurementToolLayer() {
       }
       const resolved = resolveEventPoint(event)
       if (!resolved) return
-      const associated = associatePlanPoint(
-        resolved.point,
-        resolved.targetNodeId,
-        event.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
-      )
-      if (!draft.addPoint('2d', associated.point, associated.anchor)) return
+      if (!draft.addPoint('2d', resolved.hit.point, resolved.hit.anchor)) return
       if (useMeasurementDraft.getState().stage === 'ready') commitMeasurementDraft('2d')
     }
 

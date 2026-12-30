@@ -1,7 +1,17 @@
-import { describe, expect, test } from 'bun:test'
-import { SlabNode, WallNode, ZoneNode } from '@pascal-app/core'
-import { resolveSmartMeasurementSurfaceHit } from './smart-surface'
-import type { LocalSurfaceHit } from './surface-query'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { nodeRegistry, registerNode, SlabNode, WallNode, ZoneNode } from '@pascal-app/core'
+import { type LocalSurfaceHit, resolveSmartMeasurementSurfaceHit } from '@pascal-app/editor'
+import { slabDefinition } from '../slab/definition'
+import { zoneDefinition } from '../zone/definition'
+
+let restore: () => void
+beforeAll(() => {
+  restore = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  registerNode(slabDefinition)
+  registerNode(zoneDefinition)
+})
+afterAll(() => restore())
 
 const zone = ZoneNode.parse({
   id: 'zone_room',

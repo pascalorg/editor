@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   type GeometryContext,
+  measurementGeometryContext,
   nodeRegistry,
   type QuickMeasurementReport,
 } from '@pascal-app/core'
@@ -77,24 +78,7 @@ export function quickMeasurementContext(
   node: AnyNode,
   nodes: Record<AnyNodeId, AnyNode>,
 ): GeometryContext {
-  const resolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
-    nodes[id] as N | undefined
-  const childIds =
-    'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
-  const children = childIds
-    .map((id) => nodes[id])
-    .filter((child): child is AnyNode => child !== undefined)
-  const parent = node.parentId ? (nodes[node.parentId as AnyNodeId] ?? null) : null
-  const siblings =
-    parent && 'children' in parent && Array.isArray(parent.children)
-      ? (parent.children as AnyNodeId[])
-          .map((id) => nodes[id])
-          .filter(
-            (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
-          )
-      : []
-
-  return { resolve, children, parent, siblings, sceneNodes: nodes }
+  return measurementGeometryContext(node, (id) => nodes[id], nodes)
 }
 
 export function resolveQuickMeasurementReport(

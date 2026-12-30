@@ -25,7 +25,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  associateSurfaceHit,
   commitMeasurementDraft,
+  createMeasurementSurfaceQuerySession,
   EDITOR_LAYER,
   finishMeasurementDraft,
   type HeldPress,
@@ -33,16 +35,25 @@ import {
   holdMeasurementPoint,
   isAlignmentGuideActive,
   isGridSnapActive,
+  localNormalToPreviewFrame,
+  localToPreviewFrame,
   type MeasurementAxis,
+  type MeasurementAxisSurfaceIntersection,
   type MeasurementKind,
   type MeasurementPoint,
+  type MeasurementSurfacePreference,
+  type MeasurementSurfaceQuerySession,
   markToolCancelConsumed,
   measurementPolygonMidpoints,
   measurementVertexSnapAnchors,
   NO_RAYCAST,
+  SURFACE_VERIFY_TOLERANCE,
+  selectClosestMeasurementVertexIndex,
+  setRayFromPointer,
   useEditor,
   useInteractionScope,
   useMeasurementDraft,
+  worldPointScreenDistance,
 } from '@pascal-app/editor'
 import {
   MEASUREMENT_ACTIVE_COLOR,
@@ -67,19 +78,6 @@ import {
 } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useScreenSizedGroup } from '../shared/screen-size'
-import {
-  associateSurfaceHit,
-  createMeasurementSurfaceQuerySession,
-  localNormalToPreviewFrame,
-  localToPreviewFrame,
-  type MeasurementAxisSurfaceIntersection,
-  type MeasurementSurfacePreference,
-  type MeasurementSurfaceQuerySession,
-  SURFACE_VERIFY_TOLERANCE,
-  selectClosestMeasurementVertexIndex,
-  setRayFromPointer,
-  worldPointScreenDistance,
-} from './surface-query'
 
 const AXIS_GUIDE_HALF_LENGTH = 20
 const AXIS_INTERSECTION_MARKER_RADIUS_PX = 8

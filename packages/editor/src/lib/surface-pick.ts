@@ -1,15 +1,17 @@
 import {
   type AlignmentAnchor,
+  type AnyNode,
   type AnyNodeId,
-  type MeasurementFeatureAnchor,
-  type MeasurementSnapKind,
+  matchMeasurementFeatureForNode,
   measurementDistance,
   measurementFeatureLength,
+  nodeRegistry,
+  pointInPolygon2D,
   sceneRegistry,
+  surfaceHostOf,
   TUNING,
   useScene,
 } from '@pascal-app/core'
-import type { MeasurementAxis, MeasurementAxisGuide, MeasurementPoint } from '@pascal-app/editor'
 import { setSurfaceRaycastLayers, ZONE_LAYER } from '@pascal-app/viewer'
 import {
   type Camera,
@@ -24,7 +26,12 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import { matchMeasurementFeatureForNode } from './resolve'
+import type {
+  MeasurementAxis,
+  MeasurementAxisGuide,
+  MeasurementPoint,
+  MeasurementSurfacePoint,
+} from '../store/use-measurement-draft'
 
 const SURFACE_VERIFY_HALF_SPAN = 0.08
 export const SURFACE_VERIFY_TOLERANCE = 0.012
@@ -37,7 +44,24 @@ const SURFACE_INTENT_MIN_NORMAL_ALIGNMENT = 0.94
 const SURFACE_INTENT_PLANE_TOLERANCE = 0.05
 const HORIZONTAL_SURFACE_MIN_NORMAL_Y = 0.85
 const HORIZONTAL_SURFACE_MAX_OCCLUDER_NORMAL_Y = 0.5
-const HORIZONTAL_SURFACE_TYPES = new Set(['slab', 'ceiling', 'site'])
+
+// Only rendered annotations and reference assets are overlays. Plan-only
+// dimensions can still supply projected geometry to the plan picker.
+export function isMeasurementOverlay(node: AnyNode) {
+  const def = nodeRegistry.forNode(node)
+  return (
+    !!def?.renderer &&
+    (def.category === 'analysis' || (def.bake === 'strip' && def.capabilities.levelCopy === false))
+  )
+}
+
+function isNonGroundFloor(host: ReturnType<typeof surfaceHostOf>) {
+  return host?.category === 'floor' && !host.ground
+}
+
+function roomOutline(node: AnyNode | undefined) {
+  return node && nodeRegistry.forNode(node)?.capabilities.revealLayout?.room
+}
 
 export type MeasurementRaycastContext = {
   ownerByObject: Map<Object3D, string>
@@ -75,7 +99,7 @@ export type MeasurementAxisCandidate = MeasurementAxisProjection & {
   anchor?: MeasurementPoint
   proximity?: boolean
   screenDistance: number
-  verified: boolean
+  verified?: boolean
 }
 
 export type MeasurementSurfaceQuerySession = {
@@ -113,34 +137,6 @@ function areSameMeasurementPoint(
   )
 }
 
-function selectClosestAxisCandidate<T extends MeasurementAxisCandidate>(
-  candidates: readonly T[],
-  threshold: number,
-  lockedAxis: MeasurementAxis | null,
-  releaseThreshold: number,
-  lockedFrom: MeasurementPoint | null = null,
-): T | null {
-  if (lockedAxis) {
-    const locked = candidates.reduce<T | null>((closest, candidate) => {
-      if (
-        candidate.axis !== lockedAxis ||
-        (lockedFrom && !areSameMeasurementPoint(candidate.anchor, lockedFrom)) ||
-        !candidate.verified ||
-        candidate.screenDistance > releaseThreshold
-      ) {
-        return closest
-      }
-      return !closest || candidate.screenDistance < closest.screenDistance ? candidate : closest
-    }, null)
-    if (locked) return locked
-  }
-
-  return candidates.reduce<T | null>((closest, candidate) => {
-    if (!candidate.verified || candidate.screenDistance > threshold) return closest
-    return !closest || candidate.screenDistance < closest.screenDistance ? candidate : closest
-  }, null)
-}
-
 export function projectMeasurementPointToAxes(
   anchor: MeasurementPoint,
   point: MeasurementPoint,
@@ -168,8 +164,8 @@ export function selectClosestVerifiedAxisProjection(
   releaseThreshold = TUNING.measure.axisHeldPx,
   lockedFrom: MeasurementPoint | null = null,
 ): MeasurementAxisProjection | null {
-  const closest = selectClosestAxisCandidate(
-    candidates,
+  const closest = selectAxisCandidateForSurfaceVerification(
+    candidates.filter((candidate) => candidate.verified),
     threshold,
     lockedAxis,
     releaseThreshold,
@@ -287,13 +283,11 @@ export function createMeasurementRaycastContext(
   const entries = Array.from(sceneRegistry.nodes.entries())
   const ownerByObject = new Map(entries.map(([id, object]) => [object, id]))
   const registeredObjects = new Set(entries.map(([, object]) => object))
-  const nodes = useScene.getState().nodes as Record<string, { type: string } | undefined>
+  const nodes = useScene.getState().nodes as Record<string, AnyNode | undefined>
   const registeredRoots = entries
     .filter(([id, object]) => {
       const node = nodes[id]
-      if (!node || node.type === 'measurement' || node.type === 'guide' || node.type === 'scan') {
-        return false
-      }
+      if (!node || isMeasurementOverlay(node)) return false
       if (!isEffectivelyVisible(object)) return false
 
       let parent = object.parent
@@ -320,14 +314,14 @@ export function castVisibleMeasurementSurface(
   const nearest = hits[0] ?? null
   if (!(context.includeZoneLayer && nearest)) return nearest
 
-  const nodes = useScene.getState().nodes as Record<string, { type: string } | undefined>
-  const nearestType = nearest.targetNodeId ? nodes[nearest.targetNodeId]?.type : undefined
-  if (nearestType !== 'slab') return nearest
+  const nodes = useScene.getState().nodes as Record<string, AnyNode | undefined>
+  const target = nearest.targetNodeId && nodes[nearest.targetNodeId]
+  if (!target || !isNonGroundFloor(surfaceHostOf(target))) return nearest
   return (
     hits.find(
       (hit) =>
         hit.targetNodeId !== null &&
-        nodes[hit.targetNodeId]?.type === 'zone' &&
+        roomOutline(nodes[hit.targetNodeId]) &&
         hit.intersection.distance <= nearest.intersection.distance + ZONE_SURFACE_PRIORITY_DISTANCE,
     ) ?? nearest
   )
@@ -337,31 +331,22 @@ function collectVisibleMeasurementSurfaceHits(
   raycaster: Raycaster,
   context: MeasurementRaycastContext,
 ): WorldSurfaceHit[] {
-  const nodes = useScene.getState().nodes as Record<string, { type: string } | undefined>
+  const nodes = useScene.getState().nodes as Record<string, AnyNode | undefined>
   const intersections = raycaster.intersectObjects(context.roots, true)
   const hits: WorldSurfaceHit[] = []
   for (const intersection of intersections) {
     if (!intersection.face) continue
     const targetNodeId = nearestRegisteredOwner(intersection.object, context.ownerByObject)
-    const targetType = targetNodeId ? nodes[targetNodeId]?.type : undefined
+    const target = targetNodeId ? nodes[targetNodeId] : undefined
     if (
       !isEffectivelyVisible(intersection.object) ||
       !isMeasurementSurfaceEligible(intersection.object) ||
       (!isMeasurementSurfaceMaterialVisible(intersection.object, intersection.face.materialIndex) &&
-        !(context.includeZoneLayer && targetType === 'zone'))
+        !(context.includeZoneLayer && roomOutline(target)))
     ) {
       continue
     }
-    if (targetNodeId) {
-      if (
-        !targetType ||
-        targetType === 'measurement' ||
-        targetType === 'guide' ||
-        targetType === 'scan'
-      ) {
-        continue
-      }
-    }
+    if (targetNodeId && (!target || isMeasurementOverlay(target))) continue
     hits.push({ intersection, targetNodeId })
   }
   return hits
@@ -436,7 +421,7 @@ export function selectMeasurementSurfaceHit(
     ) {
       return nearest
     }
-    const nodes = useScene.getState().nodes as Record<string, { type: string } | undefined>
+    const nodes = useScene.getState().nodes as Record<string, AnyNode | undefined>
     const nearby = hits.filter(
       (hit) =>
         hit.intersection.distance <=
@@ -444,9 +429,12 @@ export function selectMeasurementSurfaceHit(
     )
     return (
       nearby.find((hit) => {
-        const type = hit.targetNodeId ? nodes[hit.targetNodeId]?.type : undefined
+        const node = hit.targetNodeId ? nodes[hit.targetNodeId] : undefined
+        const host = node && surfaceHostOf(node)
         return (
-          Boolean(type && HORIZONTAL_SURFACE_TYPES.has(type)) &&
+          (host?.category === 'ceiling' ||
+            host?.supportScope === 'site' ||
+            isNonGroundFloor(host)) &&
           Math.abs(toLocalSurfaceHit(hit, levelObject).normal[1]) >= HORIZONTAL_SURFACE_MIN_NORMAL_Y
         )
       }) ?? nearest
@@ -615,32 +603,11 @@ function resolveSurfacePoint(
         args.camera,
         args.canvas,
       ),
-      verified: false,
-      verifiedHit: null as WorldSurfaceHit | null,
     }
   })
   const lockedGuide = args.applyMagneticSnap ? args.lockedGuide : null
-  if (args.applyMagneticSnap) {
-    const candidateToVerify = selectAxisCandidateForSurfaceVerification(
-      projectedCandidates,
-      TUNING.measure.axisPx,
-      lockedGuide?.axis ?? null,
-      TUNING.measure.axisHeldPx,
-      lockedGuide?.from ?? null,
-    )
-    if (candidateToVerify) {
-      const verifiedHit = verifyProjectedSurfacePoint(
-        candidateToVerify.candidateWorld,
-        rawNormalWorld,
-        verificationRaycaster,
-        { ownerByObject: context.ownerByObject, roots: [rawWorldHit.intersection.object] },
-      )
-      candidateToVerify.verified = verifiedHit !== null
-      candidateToVerify.verifiedHit = verifiedHit
-    }
-  }
   const selected = args.applyMagneticSnap
-    ? selectClosestAxisCandidate(
+    ? selectAxisCandidateForSurfaceVerification(
         projectedCandidates,
         TUNING.measure.axisPx,
         lockedGuide?.axis ?? null,
@@ -648,19 +615,27 @@ function resolveSurfacePoint(
         lockedGuide?.from ?? null,
       )
     : null
-
-  if (selected?.verifiedHit) {
-    const surfaceHit = toLocalSurfaceHit(selected.verifiedHit, args.levelObject)
-    const guide = axisGuideToPoint(
-      selected.axis,
-      selected.anchor!,
-      selected.point,
-      true,
-      selected.proximity,
+  if (selected) {
+    const verifiedHit = verifyProjectedSurfacePoint(
+      selected.candidateWorld,
+      rawNormalWorld,
+      verificationRaycaster,
+      { ownerByObject: context.ownerByObject, roots: [rawWorldHit.intersection.object] },
     )
-    return {
-      hit: { ...surfaceHit, point: [...selected.point] },
-      guide: args.showAlignmentGuides ? guide : null,
+    if (verifiedHit) {
+      const surfaceHit = toLocalSurfaceHit(verifiedHit, args.levelObject)
+      return {
+        hit: { ...surfaceHit, point: [...selected.point] },
+        guide: args.showAlignmentGuides
+          ? axisGuideToPoint(
+              selected.axis,
+              selected.anchor,
+              selected.point,
+              true,
+              selected.proximity,
+            )
+          : null,
+      }
     }
   }
 
@@ -677,7 +652,7 @@ function resolveSurfacePoint(
     hit: rawHit,
     guide:
       args.showAlignmentGuides && passive
-        ? axisGuideToPoint(passive.axis, passive.anchor!, passive.point, false, passive.proximity)
+        ? axisGuideToPoint(passive.axis, passive.anchor, passive.point, false, passive.proximity)
         : null,
   }
 }
@@ -818,16 +793,10 @@ export function createMeasurementSurfaceQuerySession(
 export function associateSurfaceHit(
   hit: LocalSurfaceHit,
   maxDistance = TUNING.measure.feature,
-): LocalSurfaceHit & {
-  anchor?: MeasurementFeatureAnchor
-  semantic?: {
-    label: string
-    length: number | null
-    snapKind: MeasurementSnapKind
-  }
-} {
+  nodes = useScene.getState().nodes,
+  need: 'binding' | 'label' | 'resolved' = 'resolved',
+): MeasurementSurfacePoint {
   if (!hit.targetNodeId) return hit
-  const nodes = useScene.getState().nodes
   const node = nodes[hit.targetNodeId as AnyNodeId]
   if (!node) return hit
   const match = matchMeasurementFeatureForNode(
@@ -836,6 +805,7 @@ export function associateSurfaceHit(
     hit.point,
     maxDistance,
     nodes,
+    need,
   )
   if (!match) return hit
   return {
@@ -845,15 +815,52 @@ export function associateSurfaceHit(
       kind: 'feature',
       reference: {
         nodeId: node.id,
-        featureId: match.feature.id,
+        featureId: match.featureId,
         parameters: match.parameters,
       },
       fallback: match.point,
     },
-    semantic: {
-      label: match.feature.label,
-      length: measurementFeatureLength(match.feature),
-      snapKind: match.feature.snapKind,
-    },
+    semantic: match.feature
+      ? {
+          label: match.feature.label,
+          length: measurementFeatureLength(match.feature),
+          snapKind: match.feature.snapKind,
+        }
+      : undefined,
   }
+}
+
+function polygonArea(polygon: ReadonlyArray<readonly [number, number]>) {
+  let area = 0
+  for (let index = 0; index < polygon.length; index += 1) {
+    const current = polygon[index]!
+    const next = polygon[(index + 1) % polygon.length]!
+    area += current[0] * next[1] - next[0] * current[1]
+  }
+  return Math.abs(area) * 0.5
+}
+
+export function resolveSmartMeasurementSurfaceHit(
+  hit: LocalSurfaceHit,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  levelId: string,
+): LocalSurfaceHit {
+  const target = hit.targetNodeId ? nodes[hit.targetNodeId] : undefined
+  if (!target || !isNonGroundFloor(surfaceHostOf(target)) || Math.abs(hit.normal[1]) < 0.75)
+    return hit
+
+  let smallest = Number.POSITIVE_INFINITY
+  let roomId: string | null = null
+  for (const node of Object.values(nodes)) {
+    if (node?.parentId !== levelId) continue
+    const polygon = roomOutline(node)?.(node)
+    if (!polygon || !pointInPolygon2D([hit.point[0], hit.point[2]], polygon as [number, number][]))
+      continue
+    const area = polygonArea(polygon)
+    if (area < smallest) {
+      smallest = area
+      roomId = node.id
+    }
+  }
+  return roomId ? { ...hit, targetNodeId: roomId } : hit
 }

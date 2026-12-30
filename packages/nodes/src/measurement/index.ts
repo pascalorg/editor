@@ -1,8 +1,10 @@
-export { measurementDefinition } from './definition'
 export {
   closestMeasurementFeature,
   type MeasurementFeatureMatch,
   matchMeasurementFeatureForNode,
+} from '@pascal-app/core'
+export { measurementDefinition } from './definition'
+export {
   measurementDependencyIds,
   measurementFeaturePoint,
   type ResolvedMeasurement,

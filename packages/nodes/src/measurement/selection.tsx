@@ -14,7 +14,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  associateSurfaceHit,
   boundaryReshapeScope,
+  createMeasurementSurfaceQuerySession,
   EDITOR_LAYER,
   type HeldPress,
   holdPress,
@@ -39,7 +41,6 @@ import {
   replaceMeasurementAnchor,
 } from './edit'
 import { measurementDependencyIds, resolveMeasurementNode } from './resolve'
-import { associateSurfaceHit, createMeasurementSurfaceQuerySession } from './surface-query'
 
 const HANDLE_RADIUS_PX = 7
 const GUIDE_COLORS: Record<MeasurementAxis, string> = {

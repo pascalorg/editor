@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  formatMeasurementInputValue,
   isProjectedFloorplanAxisPointVerified,
   resolveFloorplanMeasurementAxisSnap,
   resolveProjectedFloorplanSnap,
-} from './floorplan-measurement-tool-layer'
+} from '../../lib/plan-pick'
+import { formatMeasurementInputValue } from './floorplan-measurement-tool-layer'
 
 test('extrusion inputs write values back with the scoped decimal separator', () => {
   expect(formatMeasurementInputValue(2.75, 'fr')).toBe('2,75')

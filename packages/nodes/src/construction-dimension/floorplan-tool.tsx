@@ -7,11 +7,9 @@ import {
   type ConstructionDimensionChainMode,
   type ConstructionDimensionMode,
   ConstructionDimensionNode,
-  closestMeasurementFeatureBinding,
   constructionDimensionRequiredAnchorCount,
   type FloorplanGeometry,
   formatLinearMeasurement,
-  type GeometryContext,
   getArcPlanPoint,
   getWallArcData,
   getWallCurveFrameAt,
@@ -19,19 +17,16 @@ import {
   type MeasurementAnchor,
   type MeasurementFeatureAnchor,
   type MeasurementPoint,
-  nodeRegistry,
-  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import {
   clearSurfacePlanSnapFeedback,
-  clientToPlan,
+  createPlanPicker,
   FloorplanGeometryRenderer,
   type FloorplanToolContext,
-  isGridSnapActive,
-  isMagneticSnapActive,
+  type MeasurementSurfacePoint,
   markToolCancelConsumed,
-  resolveSurfacePlanPointSnap,
+  showPlanWallSnap,
   triggerSFX,
   useDrawingView,
   useFloorplanRender,
@@ -52,71 +47,7 @@ type Draft = {
   stage: 'witnesses' | 'baseline'
 }
 
-type AssociatedPoint = {
-  anchor: MeasurementAnchor
-  point: MeasurementPoint
-  semantic: boolean
-  targetNodeId: string | null
-}
-
 const emptyDraft = (): Draft => ({ anchors: [], points: [], stage: 'witnesses' })
-
-function geometryContext(node: AnyNode, nodes: Record<AnyNodeId, AnyNode>): GeometryContext {
-  const resolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
-    nodes[id] as N | undefined
-  const childIds =
-    'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
-  const children = childIds
-    .map((id) => nodes[id])
-    .filter((child): child is AnyNode => child !== undefined)
-  const parent = node.parentId ? (nodes[node.parentId as AnyNodeId] ?? null) : null
-  const siblings =
-    parent && 'children' in parent && Array.isArray(parent.children)
-      ? (parent.children as AnyNodeId[])
-          .map((id) => nodes[id])
-          .filter(
-            (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
-          )
-      : []
-  return { resolve, children, parent, siblings, sceneNodes: nodes }
-}
-
-function associatePoint(
-  point: MeasurementPoint,
-  targetNodeId: string | null,
-  maxDistance: number,
-  nodes: Record<AnyNodeId, AnyNode>,
-): AssociatedPoint {
-  if (!targetNodeId) return { anchor: point, point, semantic: false, targetNodeId: null }
-  const node = nodes[targetNodeId as AnyNodeId]
-  const contribution = node ? nodeRegistry.forNode(node)?.measurement : undefined
-  if (!(node && contribution)) return { anchor: point, point, semantic: false, targetNodeId }
-  const context = geometryContext(node, nodes)
-  const features = contribution.features(node, context)
-  const match =
-    contribution.match?.(node, context, point, maxDistance) ??
-    closestMeasurementFeatureBinding(features, point, maxDistance)
-  if (!match) return { anchor: point, point, semantic: false, targetNodeId }
-
-  const reference = {
-    nodeId: node.id,
-    featureId: match.featureId,
-    parameters: match.parameters,
-  }
-  const anchor: MeasurementFeatureAnchor = {
-    kind: 'feature',
-    reference,
-    fallback: match.point,
-  }
-  return { anchor, point: match.point, semantic: true, targetNodeId }
-}
-
-function registryTargetNodeId(target: EventTarget | null): string | null {
-  if (!(target instanceof Element)) return null
-  return (
-    target.closest<SVGGElement>('.floorplan-registry-entry[data-node-id]')?.dataset.nodeId ?? null
-  )
-}
 
 export function resolveConstructionDimensionDraftDirection(
   points: readonly MeasurementPoint[],
@@ -416,7 +347,7 @@ export function FloorplanConstructionDimensionToolLayer({
   const groupRef = useRef<SVGGElement>(null)
   const draftRef = useRef<Draft>(emptyDraft())
   const [draft, setDraft] = useState<Draft>(draftRef.current)
-  const [hover, setHover] = useState<AssociatedPoint | null>(null)
+  const [hover, setHover] = useState<MeasurementSurfacePoint | null>(null)
   const chainMode = normalizeConstructionDimensionChainMode(toolDefaults?.chainMode)
   const dimensionMode = normalizeConstructionDimensionMode(toolDefaults?.mode)
   const collectsMany =
@@ -450,31 +381,14 @@ export function FloorplanConstructionDimensionToolLayer({
       event.stopPropagation()
       event.stopImmediatePropagation()
     }
-    const resolveEvent = (event: MouseEvent | PointerEvent): AssociatedPoint | null => {
-      const raw = clientToPlan(event.clientX, event.clientY, group)
-      if (!raw) return null
-      const forceFree = event.altKey
-      const gridStep = !forceFree && isGridSnapActive() ? gridSnapStep : 0
-      const fallbackPoint: [number, number] =
-        gridStep > 0
-          ? [Math.round(raw[0] / gridStep) * gridStep, Math.round(raw[1] / gridStep) * gridStep]
-          : [raw[0], raw[1]]
-      const magnetic = !forceFree && isMagneticSnapActive()
-      const surface = resolveSurfacePlanPointSnap({
-        rawPoint: [raw[0], raw[1]],
-        fallbackPoint,
-        levelId: activeLevelId,
-        align: false,
-        magnetic,
-      })
-      const point: MeasurementPoint = [surface.point[0], 0, surface.point[1]]
-      const targetNodeId = surface.wallIds[0] ?? registryTargetNodeId(event.target)
-      return associatePoint(
-        point,
-        targetNodeId,
-        magnetic ? TUNING.measure.feature : TUNING.measure.featureFree,
-        sceneApi.nodes(),
-      )
+    const pick = createPlanPicker(group, activeLevelId, {
+      fallback: 'grid',
+      gridStep: gridSnapStep,
+    })
+    const resolveEvent = (event: MouseEvent) => {
+      const result = pick(event, sceneApi.nodes())
+      if (result) showPlanWallSnap(result.surface)
+      return result?.hit ?? null
     }
     const commitDraft = (current: Draft, baselinePoint?: MeasurementPoint) => {
       const direction = resolveConstructionDimensionDraftDirection(
@@ -525,7 +439,7 @@ export function FloorplanConstructionDimensionToolLayer({
       })
       return true
     }
-    const commitAt = (associated: AssociatedPoint) => {
+    const commitAt = (associated: MeasurementSurfacePoint) => {
       const current = draftRef.current
       if (current.stage === 'baseline') commitDraft(current, associated.point)
     }
@@ -575,7 +489,7 @@ export function FloorplanConstructionDimensionToolLayer({
         return
       }
       const next: Draft = {
-        anchors: [...current.anchors, associated.anchor],
+        anchors: [...current.anchors, associated.anchor ?? associated.point],
         points: [...current.points, associated.point],
         stage: 'witnesses',
       }
@@ -684,7 +598,7 @@ export function FloorplanConstructionDimensionToolLayer({
   if (!activeLevelId) return null
   const unitsPerPixel = renderContext?.unitsPerPixel ?? 0.01
   const reticleRadius = 10 * unitsPerPixel
-  const hoverColor = hover?.semantic ? '#22c55e' : '#06b6d4'
+  const hoverColor = hover?.anchor ? '#22c55e' : '#06b6d4'
 
   return (
     <g ref={groupRef}>

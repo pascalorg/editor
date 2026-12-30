@@ -927,6 +927,7 @@ export {
   isUnplaced,
   stripPlacementMetadataFlags,
 } from './lib/placement-metadata'
+export { createPlanPicker } from './lib/plan-pick'
 export {
   type PlanarCursorPlacementMode,
   type PlanarPoint,
@@ -1040,10 +1041,40 @@ export {
 } from './lib/stair-levels'
 export { surfaceAttachmentId, surfaceFramePose, updateSurfaceNode } from './lib/surface-attachment'
 export {
+  associateSurfaceHit,
+  castVisibleMeasurementSurface,
+  collectMeasurementSurfaceRoots,
+  createMeasurementRaycastContext,
+  createMeasurementSurfaceQuerySession,
+  isMeasurementSurfaceMaterialVisible,
+  type LocalSurfaceHit,
+  localNormalToPreviewFrame,
+  localToPreviewFrame,
+  type MeasurementAxisCandidate,
+  type MeasurementAxisProjection,
+  type MeasurementAxisSurfaceIntersection,
+  type MeasurementRaycastContext,
+  type MeasurementSurfacePreference,
+  type MeasurementSurfaceQuerySession,
+  measurementIntersectionWorldNormal,
+  projectMeasurementPointToAxes,
+  projectMeasurementPointToPlanarAxes,
+  resolveSmartMeasurementSurfaceHit,
+  SURFACE_VERIFY_TOLERANCE,
+  selectAxisCandidateForSurfaceVerification,
+  selectClosestMeasurementVertexIndex,
+  selectClosestVerifiedAxisProjection,
+  selectMeasurementSurfaceHit,
+  setRayFromPointer,
+  type WorldSurfaceHit,
+  worldPointScreenDistance,
+} from './lib/surface-pick'
+export {
   clearSurfacePlanSnapFeedback,
   resolveSurfacePlanPointSnap,
   type SurfacePlanSnapInput,
   type SurfacePlanSnapResult,
+  showPlanWallSnap,
 } from './lib/surface-plan-snap'
 // The Build panel's Outdoor → Terrace tool (an outdoor room: no walls, no ceiling).
 export {
