@@ -8,7 +8,6 @@ import {
   nodeRegistry,
   pointInPolygon2D,
   sceneRegistry,
-  surfaceHostOf,
   TUNING,
   useScene,
 } from '@pascal-app/core'
@@ -45,17 +44,21 @@ const SURFACE_INTENT_PLANE_TOLERANCE = 0.05
 const HORIZONTAL_SURFACE_MIN_NORMAL_Y = 0.85
 const HORIZONTAL_SURFACE_MAX_OCCLUDER_NORMAL_Y = 0.5
 
-// Only rendered annotations and reference assets are overlays. Plan-only
-// dimensions can still supply projected geometry to the plan picker.
+// Only rendered annotations and reference assets are overlays. Plan-only dimensions, and a tracing
+// aid that cannot itself be selected, can still supply projected geometry to the plan picker.
 export function isMeasurementOverlay(node: AnyNode) {
   const def = nodeRegistry.forNode(node)
   return (
     !!def?.renderer &&
-    (def.category === 'analysis' || (def.bake === 'strip' && def.capabilities.levelCopy === false))
+    ((def.category === 'analysis' && !!def.capabilities.selectable) ||
+      (def.bake === 'strip' && def.capabilities.levelCopy === false))
   )
 }
 
-function isNonGroundFloor(host: ReturnType<typeof surfaceHostOf>) {
+// A slab built from general construction is a floor to measure on too, so this asks the class.
+const surfaceOfClass = (node: AnyNode) => nodeRegistry.get(node.type)?.capabilities.surfaceHost
+
+function isNonGroundFloor(host: ReturnType<typeof surfaceOfClass>) {
   return host?.category === 'floor' && !host.ground
 }
 
@@ -63,13 +66,13 @@ function roomOutline(node: AnyNode | undefined) {
   return node && nodeRegistry.forNode(node)?.capabilities.revealLayout?.room
 }
 
-export type MeasurementRaycastContext = {
+type MeasurementRaycastContext = {
   ownerByObject: Map<Object3D, string>
   roots: Object3D[]
   includeZoneLayer?: boolean
 }
 
-export type WorldSurfaceHit = {
+type WorldSurfaceHit = {
   intersection: Intersection<Object3D>
   targetNodeId: string | null
 }
@@ -81,8 +84,7 @@ export type LocalSurfaceHit = {
 }
 
 export type MeasurementSurfacePreference =
-  | { kind: 'horizontal' }
-  | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
+  { kind: 'horizontal' } | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
 
 export type MeasurementAxisProjection = {
   axis: MeasurementAxis
@@ -276,7 +278,7 @@ export function collectMeasurementSurfaceRoots(
   return roots
 }
 
-export function createMeasurementRaycastContext(
+function createMeasurementRaycastContext(
   scene: Object3D,
   options: { includeZoneLayer?: boolean } = {},
 ): MeasurementRaycastContext {
@@ -316,7 +318,7 @@ export function castVisibleMeasurementSurface(
 
   const nodes = useScene.getState().nodes as Record<string, AnyNode | undefined>
   const target = nearest.targetNodeId && nodes[nearest.targetNodeId]
-  if (!target || !isNonGroundFloor(surfaceHostOf(target))) return nearest
+  if (!target || !isNonGroundFloor(surfaceOfClass(target))) return nearest
   return (
     hits.find(
       (hit) =>
@@ -430,7 +432,7 @@ export function selectMeasurementSurfaceHit(
     return (
       nearby.find((hit) => {
         const node = hit.targetNodeId ? nodes[hit.targetNodeId] : undefined
-        const host = node && surfaceHostOf(node)
+        const host = node && surfaceOfClass(node)
         return (
           (host?.category === 'ceiling' ||
             host?.supportScope === 'site' ||
@@ -846,7 +848,7 @@ export function resolveSmartMeasurementSurfaceHit(
   levelId: string,
 ): LocalSurfaceHit {
   const target = hit.targetNodeId ? nodes[hit.targetNodeId] : undefined
-  if (!target || !isNonGroundFloor(surfaceHostOf(target)) || Math.abs(hit.normal[1]) < 0.75)
+  if (!target || !isNonGroundFloor(surfaceOfClass(target)) || Math.abs(hit.normal[1]) < 0.75)
     return hit
 
   let smallest = Number.POSITIVE_INFINITY

@@ -604,7 +604,6 @@ export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
 export { collectLocalAssetUrls } from './lib/local-asset-lifecycle'
 export {
   closestMeasurementFeature,
-  type MeasurementFeatureMatch,
   matchMeasurementFeatureForNode,
   measurementGeometryContext,
 } from './lib/measurement-binding'

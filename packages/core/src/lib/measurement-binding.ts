@@ -86,7 +86,7 @@ function resolvedBinding(binding: MeasurementFeatureBinding, feature: Measuremen
   }
 }
 
-export type MeasurementFeatureMatch = ReturnType<typeof resolvedBinding>
+type MeasurementFeatureMatch = ReturnType<typeof resolvedBinding>
 
 export function closestMeasurementFeature(
   features: readonly MeasurementFeature[],

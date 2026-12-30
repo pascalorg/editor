@@ -19,7 +19,7 @@ type ProjectedSnapSegment = {
   nodeId: string
 }
 
-export type ProjectedFloorplanSnap = {
+type ProjectedFloorplanSnap = {
   kind: 'vertex' | 'edge'
   nodeId: string
   point: PlanPoint
