@@ -967,9 +967,9 @@ export function installDaylightMaterialHooks(): void {
   proto.setupNormal = function (builder) {
     let n = setupNormal.call(this, builder)
     if (this.transparent || !isDaylightRenderer(builder.renderer)) return n
+    if (this.userData.completeNormal) return n // Not relief on the mesh: nothing to fade into.
     if (this.normalNode || this.normalMap) {
-      // Inside r187's NORMAL sub-build normalView is the sided geometric normal.
-      // A coarse, well-resolved map can still carry architectural relief at a distance.
+      // normalView is the sided geometric normal here. A coarse map can still carry relief far off.
       const footprint = this.normalMap && texelFootprint(this, builder)
       const fade = footprint
         ? smoothstep(5, 28, footprint)

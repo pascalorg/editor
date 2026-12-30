@@ -16,6 +16,7 @@ import {
 import { Group, Mesh, OrthographicCamera, PerspectiveCamera } from 'three'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { buildLawnBakeGeometry } from './bake-geometry'
+import { lawnBladeMaterial } from './blade-material'
 import { lawnBladePoint } from './blade-shape'
 import { buildLawnFloorplan } from './floorplan'
 import { buildLawnGeometry, disposeLawnGeometry } from './geometry'
@@ -122,6 +123,22 @@ describe('lawn render adapter', () => {
     expect(() => buildLawnGeometry(invalid, context)).toThrow()
     expect(() => buildLawnFloorplan(invalid, context)).toThrow()
     expect(() => buildLawnBakeGeometry(invalid, context)).toThrow()
+  })
+
+  test('a tuft is lit by its canopy normal, never by the placeholder of its card', () => {
+    const { lawn, context } = fixture()
+    const group = buildLawnGeometry(lawn, context)
+    const blades = meshes(group).filter((mesh) => mesh.name.startsWith('lawn-blades'))
+    // Every vertex of the card faces +Z before the vertex stage turns it by its own yaw.
+    for (const mesh of blades) {
+      const normal = mesh.geometry.getAttribute('normal')
+      for (let i = 0; i < normal.count; i++) expect(normal.getY(i)).toBe(0)
+    }
+    const material = lawnBladeMaterial(lawn, 1)
+    expect(material.normalNode).not.toBeNull()
+    expect(material.userData.completeNormal).toBe(true)
+    material.dispose()
+    disposeLawnGeometry(group)
   })
 
   test('camera-only changes retain population buffers and far submits only ground', () => {
