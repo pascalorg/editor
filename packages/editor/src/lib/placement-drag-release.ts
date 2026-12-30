@@ -33,11 +33,11 @@ let drag: {
 /** One press from picking a node up to putting it down, whichever mover comes to carry it. */
 export function holdMovePress(
   spec: Pick<PressSpec, 'press' | 'onStart' | 'onClick' | 'onMove'>,
-  ends?: DragEnd,
+  unclaimed = UNSAID.place,
 ): HeldPress {
   let carries = !spec.onStart
   const held = {
-    movers: ends ? [ends] : [],
+    movers: [] as DragEnd[],
     plan: new Set<symbol>(),
     press: holdPress({
       ...spec,
@@ -48,7 +48,7 @@ export function holdMovePress(
       onRelease: (event) => {
         // Over the plan its own mover, where it has one, has heard the release.
         if (!(held.plan.size && viewOf(event?.target) === VIEW_2D))
-          (held.movers[0] ?? UNSAID).place(event!)
+          (held.movers[0]?.place ?? unclaimed)(event!)
         // Not taken where it was let go, it stays in hand and a click puts it down.
         if (useEditor.getState().placementDragMode) useEditor.getState().setPlacementDragMode(false)
       },

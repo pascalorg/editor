@@ -74,10 +74,11 @@ import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Group, Ray, Vector3 } from 'three'
+import { useShallow } from 'zustand/react/shallow'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
 import { isCabinetContinuousFollowUpClick, isForcePlacementEvent } from './continuous-placement'
 import { isCabinetRun } from './definition.render'
-import { cabinetPreviewParts } from './floorplan'
+import { cabinetPreviewParts, outlineInPreview } from './floorplan'
 import { buildCabinetGeometry } from './geometry'
 import {
   type CabinetItem,
@@ -439,6 +440,7 @@ function CabinetPlacementTool() {
         const { children, metadata, ...patch } = picture.overrides[part.id] ?? {}
         picture.overrides[part.id] = {
           ...patch,
+          [outlineInPreview]: true,
           withCountertop: false,
           showPlinth: trimOnly && part.showPlinth,
           withWaterfall: false,
@@ -957,7 +959,14 @@ function Ghosts({
 }) {
   // One pool per shape. Copies share geometry and materials, and are disposed together.
   const base = recordBase(scene)
-  const ghost = usePreviewObject3D(() => Object.assign(new Group(), { base }), [base])
+  const materials = useScene((s) => s.materials)
+  const look = useViewer(
+    useShallow((s) => [s.shading, s.textures, s.colorPreset, s.sceneTheme] as const),
+  )
+  const ghost = usePreviewObject3D(
+    () => Object.assign(new Group(), { base, materials, look }),
+    [base, materials, look],
+  )
   useLayoutEffect(() => {
     if (!ghost || ghost.base !== base) return
     for (const shape of ghost.children) shape.userData.used = 0
@@ -975,14 +984,13 @@ function Ghosts({
         }
         const context = {
           ...ctx,
-          materials: useScene.getState().materials,
+          materials: ghost.materials,
           parent: node.parentId ? (resolve(node.parentId) ?? null) : null,
           resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
         }
         const standing = base?.[node.id] && isCabinetRun(node)
-        const { shading, textures, colorPreset, sceneTheme } = useViewer.getState()
         const group = standing
-          ? buildCabinetGeometry(mesh, context, shading, textures, colorPreset, sceneTheme)
+          ? buildCabinetGeometry(mesh, context, ...ghost.look)
           : buildCabinetGeometry(mesh, context)
         if (!standing) prepareTranslucentPreview(group, { opacity: 0.55 })
         shape.userData.used = 0
@@ -1003,9 +1011,13 @@ function Ghosts({
       copy.position.fromArray(pose.position)
       copy.rotation.y = pose.rotation
     }
-    for (const shape of ghost.children)
-      for (const copy of shape.children.slice(shape.userData.used)) copy.visible = false
-    for (const old of ghost.children.filter((s) => !s.userData.used).slice(0, -16)) {
+    for (const shape of ghost.children) {
+      shape.visible = shape.userData.used > 0
+      if (shape.visible)
+        for (const copy of shape.children.slice(shape.userData.used)) copy.visible = false
+    }
+    // Reversing a drag reuses both the worktop and the cut-to-width cabinet at each step.
+    for (const old of ghost.children.filter((s) => !s.visible).slice(0, -64)) {
       ghost.remove(old)
       disposeObject3DResources(old)
     }

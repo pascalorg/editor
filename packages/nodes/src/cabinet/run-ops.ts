@@ -1576,48 +1576,36 @@ export function resolveSideAddedModuleWidth({
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const minZ = centerZ - depth / 2
-  const maxZ = centerZ + depth / 2
-  const anchorEdge = side === 'right' ? centerX - desiredWidth / 2 : centerX + desiredWidth / 2
+  const sign = side === 'right' ? 1 : -1
+  const edge = centerX - (sign * desiredWidth) / 2
+  const half = depth / 2 - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0)
   let cappedWidth = desiredWidth
 
   for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     if (footprint.length < 3) continue
-
-    const overlap = overlappingPolygonXRangeWithinStrip(
-      footprint.map((point) => {
-        const local = planToRunLocal(runWorld, point.x, 0, point.y)
-        return { x: local[0], z: local[2] }
-      }),
-      minZ + (clip ? 2 * WALL_CLEARANCE_EPSILON : 0),
-      maxZ - (clip ? 2 * WALL_CLEARANCE_EPSILON : 0),
-    )
-    if (!overlap) continue
-    // A free start can overlap a parallel wall along its back. Only a wall
-    // crossing the open edge cuts off the leg there.
-    if (
-      clip &&
-      (side === 'right'
-        ? overlap.maxX > anchorEdge + WALL_CLEARANCE_EPSILON
-        : overlap.minX < anchorEdge - WALL_CLEARANCE_EPSILON) &&
-      overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON &&
-      overlap.maxX >= anchorEdge - WALL_CLEARANCE_EPSILON
-    ) {
-      const dx = wall.end[0] - wall.start[0]
-      const dz = wall.end[1] - wall.start[1]
-      const across = dx * Math.sin(runWorld.rotation) + dz * Math.cos(runWorld.rotation)
-      if (!isCurvedWall(wall) && Math.abs(across) < WALL_CLEARANCE_EPSILON) continue
-      return 0
-    }
-
-    if (side === 'right') {
-      if (overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON) continue
-      cappedWidth = Math.min(cappedWidth, Math.max(0, overlap.minX - anchorEdge))
+    const local = footprint.map((point) => {
+      const [x, , z] = planToRunLocal(runWorld, point.x, 0, point.y)
+      return { x: sign * (x - edge), z: z - centerZ }
+    })
+    const overlap = overlappingPolygonXRangeWithinStrip(local, -half, half)
+    if (!overlap || overlap.maxX <= WALL_CLEARANCE_EPSILON) continue
+    if (overlap.minX > WALL_CLEARANCE_EPSILON) {
+      cappedWidth = Math.min(cappedWidth, overlap.minX)
       continue
     }
-
-    if (overlap.maxX >= anchorEdge - WALL_CLEARANCE_EPSILON) continue
-    cappedWidth = Math.min(cappedWidth, Math.max(0, anchorEdge - overlap.maxX))
+    if (!clip) continue
+    // Only carry on grazing a straight wall already alongside the row. It must
+    // straddle the back or front and stay clear of the row's centre.
+    if (overlap.minX >= -WALL_CLEARANCE_EPSILON || isCurvedWall(wall)) return 0
+    const dx = wall.end[0] - wall.start[0]
+    const dz = wall.end[1] - wall.start[1]
+    const across = dx * Math.sin(runWorld.rotation) + dz * Math.cos(runWorld.rotation)
+    if (Math.abs(across) >= WALL_CLEARANCE_EPSILON) return 0
+    const zs = local.map(({ z }) => z)
+    const low = Math.min(...zs)
+    const high = Math.max(...zs)
+    if ((low < -half && high < 0) || (high > half && low > 0)) continue
+    return 0
   }
 
   return cappedWidth

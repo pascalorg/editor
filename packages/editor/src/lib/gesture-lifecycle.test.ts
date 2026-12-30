@@ -43,6 +43,7 @@ import {
   liveGestureKinds,
   useGestureLifecycleOwner,
 } from './gesture-lifecycle'
+import { isPressHeld } from './held-press'
 import { runUndo } from './history'
 import { usePaintRegionMode } from './paint-region-mode'
 import { onPlacementDragEnd } from './placement-drag-release'
@@ -704,6 +705,40 @@ describe('field telemetry', () => {
       }
     },
   )
+})
+
+test('a 3D grip released before the mover mounts ends the move and takes its click', () => {
+  const node = nodes()[wallId as AnyNodeId]!
+  const down = pointerDown()
+  startHandleDrag(
+    { kind: 'tap', onTap: (event) => createEditorApi(event).engageMoveDrag(node) },
+    down,
+    three(),
+    { current: null },
+  )
+  const held = isPressHeld(down)
+  const send = (type: string) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), { pointerId: 7, button: 0 })
+    // Include the bubble listener installed during capture.
+    for (const listener of listeners.get(type) ?? []) listener(event)
+    return event.defaultPrevented
+  }
+  send('pointerup')
+  const swallowed = send('click')
+  const ended: string[] = []
+  const leave = onPlacementDragEnd(
+    () => ended.push('placed'),
+    () => ended.push('cancelled'),
+  )
+  try {
+    expect([held, swallowed, isPressHeld(down)]).toEqual([true, true, false])
+    expect(useEditor.getState().placementDragMode).toBe(false)
+    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(ended).toEqual([])
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
 })
 
 test('Escape reaches the mover started by a 3D grip before release', () => {

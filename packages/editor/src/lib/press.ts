@@ -34,11 +34,11 @@ export const pressOf = (event: PressEvent): Press => {
     pointerType: native?.pointerType ?? event.pointerType,
     button: native?.button ?? event.button ?? 0,
     target: native?.target ?? event.target,
+    pane: event.pane ?? native?.pane ?? (ray ? '3d' : undefined),
     clientX: native?.clientX ?? event.clientX,
     clientY: native?.clientY ?? event.clientY,
     command: !!(ctrlKey || metaKey),
     ...(ray && {
-      pane: '3d' as const,
       ray: {
         origin: [ray.origin.x, ray.origin.y, ray.origin.z],
         direction: [ray.direction.x, ray.direction.y, ray.direction.z],

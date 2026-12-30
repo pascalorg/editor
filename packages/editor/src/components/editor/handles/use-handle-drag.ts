@@ -22,6 +22,7 @@ import {
 import { scopeMatcher } from '../../../lib/gesture-lifecycle'
 import { handleDragFrame } from '../../../lib/handle-frame'
 import { type HeldPress, holdPress, isPressHeld, pressTravel } from '../../../lib/held-press'
+import { holdMovePress } from '../../../lib/placement-drag-release'
 import { runGesture } from '../../../lib/run-gesture'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../../lib/spatial-drag-plane'
@@ -151,8 +152,11 @@ export function startHandleDrag(
       },
       { kind: 'handle-action' },
     ).commit()
-    // Unless what it started goes on with it, the press is held so that its release does nothing.
-    if (!isPressHeld(event) && (spatialPointerId || !useEditor.getState().placementDragMode))
+    if (isPressHeld(event)) return
+    // A tap can end before the mover mounts to take this press.
+    if (!spatialPointerId && useEditor.getState().placementDragMode)
+      holdMovePress({ press: event }, () => useEditor.getState().setMovingNode(null))
+    else
       holdPress({
         press: event,
         view: VIEW_3D,

@@ -7,6 +7,7 @@ import {
   ItemNode,
   LevelNode,
   nodeRegistry,
+  SceneMaterial,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -1979,5 +1980,126 @@ test('hovering over successive returns reuses the standing worktop layout', asyn
     expect(layout.mock.calls.filter(([node]) => node === run)).toHaveLength(0)
   } finally {
     layout.mockRestore()
+  }
+})
+
+for (const z of [0.293, 0.306, 0.398, 0.4, -0.293])
+  test(`a free row grazing a wall at ${z} keeps its depth and saves five cabinets`, async () => {
+    const v = await open('2d', [back])
+    useEditor.getState().setSnappingMode('item', 'off')
+    await v.click([0.75, z])
+    await v.move([3, z])
+    expect(ghost()?.width).toBeCloseTo(2.5)
+    await v.press([3, z])
+    expect(parts()).toHaveLength(5)
+    expect(runs()[0]!.position[2]).toBeCloseTo(z)
+  })
+
+for (const [name, obstacles, x, z] of [
+  ['inside a wall', [back], 1, 0],
+  ['inside a thick wall', [{ ...back, thickness: 0.8 }], 1, 0],
+  ['straddling a wall', [back], 1, 0.15],
+  ['on the stem of a T', [wall([0, -2], [0, 2]), wall([0, 0], [4, 0])], 0.35, 0],
+  ['against the end of a parallel wall', [wall([0.75, 0], [6, 0])], 1, 0.31],
+  ['across a five-degree wall', [wall([0, 0], [6, 6 * Math.tan(Math.PI / 36)])], 1, 0.31],
+  ['across a curved wall', [wall([0, 0], [6, 0], -0.3)], 1, 0.31],
+] as const)
+  test(`a row starting ${name} cannot grow through it`, async () => {
+    const v = await open('2d', [...obstacles])
+    useEditor.getState().setSnappingMode('item', 'off')
+    await v.click([x, z])
+    await v.move([4, z])
+    expect(preview().valid).toBe(false)
+    await v.press([4, z])
+    expect(parts()).toHaveLength(0)
+  })
+
+test('a second leg cannot continue into the wall that stopped the first', async () => {
+  const v = await open('2d', [wall([2, 0], [5, 0])])
+  useEditor.getState().setSnappingMode('item', 'off')
+  await v.click([0.75, 0])
+  await v.move([5.5, 0])
+  expect(ghost()?.width).toBeCloseTo(1.5)
+  await v.press([5.5, 0])
+  expect(parts()).toHaveLength(3)
+  await v.move([5.4, 0])
+  expect(preview().valid).toBe(false)
+  await v.press([5.4, 0])
+  expect(parts()).toHaveLength(3)
+})
+
+test('a standing worktop follows finish and display changes at rest and on returning', async () => {
+  const v = await open('3d', [back])
+  await line(v)
+  const run = runs()[0]!
+  const finishFor = (color: string) =>
+    SceneMaterial.parse({
+      id: 'mat_top',
+      name: 'Top',
+      material: { preset: 'custom', properties: { color } },
+    })
+  await change(run, { slots: { countertop: 'scene:mat_top' } })
+  await act(async () => {
+    useViewer.setState({
+      textures: true,
+      shading: 'rendered',
+      colorPreset: 'clay',
+      sceneTheme: 'studio',
+    })
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.addSceneMaterial(finishFor('#ff0000')),
+    )
+  })
+  const top = () => {
+    const finishes: import('three').MeshStandardMaterial[] = []
+    v.canvas!.scene().traverseVisible((o) => {
+      if (o.userData.nodeId === run.id && o.userData.slotId === 'countertop')
+        finishes.push((o as Mesh).material as import('three').MeshStandardMaterial)
+    })
+    return finishes[0]!
+  }
+  await v.move([5, 0.4])
+  await v.move([4.5, 0.4])
+  expect(top().color.getHexString()).toBe('ff0000')
+  await act(async () => {
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateSceneMaterial('mat_top', { material: finishFor('#00ff00').material }),
+    )
+  })
+  expect(top().color.getHexString()).toBe('00ff00')
+  await act(async () => useViewer.setState({ shading: 'solid' }))
+  expect(top().type).toContain('Lambert')
+  await act(async () => useViewer.getState().setTextures(false))
+  const plain = top()
+  expect(plain.color.getHexString()).not.toBe('00ff00')
+  await act(async () => useViewer.getState().setColorPreset('blueprint'))
+  expect(top().color.equals(plain.color)).toBe(false)
+  const blueprint = top()
+  await act(async () => useViewer.setState({ sceneTheme: 'paper' }))
+  expect(top()).not.toBe(blueprint)
+  const finish = top()
+  await v.move([5, 0.4])
+  expect(top()).toBe(finish)
+  await v.move([4.5, 0.4])
+  expect(top()).toBe(finish)
+})
+
+test('the plan shows one highlighted outline for a selected or hovered standing worktop', async () => {
+  const v = await open('split', [back])
+  await line(v)
+  const id = runs()[0]!.id
+  const root = v.plan!.root()
+  await v.move([5, 0.4])
+  for (const selected of [true, false]) {
+    await act(async () => {
+      useViewer.getState().setSelection({ selectedIds: selected ? [id] : [] })
+      useViewer.getState().setHoveredId(selected ? null : id)
+    })
+    const outlines = root.querySelectorAll(
+      `[data-node-id="${id}"] rect[stroke], [data-floorplan-placement-preview] rect[fill="none"][stroke]`,
+    )
+    expect(outlines).toHaveLength(1)
+    expect(outlines[0]!.getAttribute('stroke')).toBe('#3b82f6')
+    expect(outlines[0]!.getAttribute('stroke-width')).toBe('0.03')
   }
 })
