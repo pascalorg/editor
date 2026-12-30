@@ -57,6 +57,11 @@ const PLANTS: Filed[] = [
   { name: 'Desk plant' },
   { name: 'Vase with branches', category: 'decor' },
   { name: 'Model 12', as: 'Potted ficus' },
+  { name: 'Ficus_01' },
+  { name: 'potted_olive_tree_v2' },
+  { name: 'FicusLarge03' },
+  { name: 'IndoorPlant' },
+  { name: 'Christmas tree', category: 'decor' },
 ]
 
 const SOLIDS: Filed[] = [
@@ -69,6 +74,20 @@ const SOLIDS: Filed[] = [
   { name: 'Plant stand', category: 'decor', tags: ['plant', 'stand'] },
   { name: 'Plant stand', category: 'plants' },
   { name: 'Coat tree' },
+  { name: 'coat_tree_02' },
+  { name: 'plant_stand_01', tags: ['plant'] },
+  { name: 'built_in_plant_shelf' },
+  { name: 'power-plant' },
+  { name: 'power_plant' },
+  { name: 'PowerPlant01' },
+  { name: 'Power plant', tags: ['plant', 'industrial'] },
+  { name: 'treatment-plant' },
+  { name: 'Water treatment plant' },
+  { name: 'manufacturing-plant' },
+  { name: 'Plant room' },
+  { name: 'Generator', tags: ['power-plant', 'plant'] },
+  { name: 'eggplant' },
+  { name: 'egg_plant' },
   { name: 'Tree trunk coffee table' },
   { name: 'Palm floor lamp' },
   { name: 'Street sign' },
@@ -140,4 +159,40 @@ test('a procedural plant leaves no box, whether its name or its classification t
   expect(boxesOf(recipe('Lyrata', filed))).toEqual([])
   expect(boxesOf(recipe('Potted olive'))).toEqual([])
   expect(boxesOf(recipe('Side table'))).toEqual([BOX_CATEGORY_PROP])
+})
+
+/** A recipe with a box for each of these parts, each standing on the one before. */
+const grown = (name: string, parts: string[]) =>
+  ProceduralItemNode.parse({
+    id: 'procedural-item_thing',
+    parentId: 'level_1',
+    recipe: parseRecipe({
+      ...RECIPE,
+      version: 2,
+      name,
+      parts: parts.map((label, i) => ({
+        ...RECIPE.parts[0],
+        id: `part_${i}`,
+        label,
+        ...(i && { parent: `part_${i - 1}` }),
+      })),
+    }),
+  })
+
+test.each([
+  ['Corner piece', ['Pot', 'Foliage']],
+  ['Lyrata', ['Terracotta pot', 'Soil', 'Trunk', 'Leaves 1', 'leaves_2']],
+  ['Entrance', ['Planter', 'Stems', 'Fronds']],
+])('a procedural plant is told by what it is made of: %s of %p', (name, parts) => {
+  expect(boxesOf(grown(name, parts))).toEqual([])
+})
+
+test.each([
+  ['Bench with planter', ['Pot', 'Foliage']],
+  ['Corner piece', ['Pot', 'Foliage', 'Seat']],
+  ['Corner piece', ['Pot', 'Lid']],
+  ['Extending piece', ['Leaf', 'Leaves', 'Legs', 'Base']],
+  ['Pendant', ['Canopy', 'Stem', 'Shade']],
+])('what has more to it than pot and leaves keeps its boxes: %s of %p', (name, parts) => {
+  expect(boxesOf(grown(name, parts)).length).toBeGreaterThan(0)
 })

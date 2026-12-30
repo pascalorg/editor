@@ -33,14 +33,52 @@ const SOLID =
 const PLANT_LAST =
   /(?<!\b(?:coat|hall|cat|shoe) )\b(?:(?:house)?plants?|trees?|ficus|ferns?|bonsai|cactus)\s*\d*$/i
 
+/** A works, or a vegetable. */
+const NO_PLANT =
+  /\b(?:(?:power|nuclear|energy|cogeneration|geothermal|hydro(?:electric)?|solar|wind|coal|gas|oil|steam|treatment|purification|filtration|desalination|sewage|waste(?:water)?|recycling|pumping|manufacturing|production|process(?:ing)?|industrial|assembly|chemical|petrochemical|pharmaceutical|bottling|pack(?:ag)?ing|steel|cement|concrete|asphalt|batch(?:ing)?|car|auto(?:motive|mobile)?|textile|boiler|heating|cooling|chiller|refrigeration|hvac|mechanical|egg)[- ]?plants?|plants? (?:rooms?|machinery|equipment))\b/i
+
+/** The parts of a plant that a recipe names: what makes one of it, and what else it may have. */
+const LEAVES = /\b(?:foliage|leaves|fronds?|greenery|needles|flowers?|bloss?oms?|blooms?)\b/i
+const REST =
+  /\b(?:(?:flower ?)?pots?|planters?|vases?|urns?|baskets?|troughs?|saucers?|soil|earth|compost|moss|gravel|pebbles?|mulch|trunks?|bark|stems?|stalks?|canes?|twigs?|branch(?:es)?|roots?|leaf|petals?|buds?|crown|canopy|rims?|liners?|base|stand|legs?|feet)\b/i
+const HOLDER = /\b(?:pots?|planters?|vases?|urns?|baskets?|troughs?|soil|trunks?|flower ?pots?)\b/i
+
+/** File names join their words in other ways: `Ficus_01`, `PottedFicus`, `ficus2`. */
+const words = (name: string) =>
+  name
+    .replace(/_+/g, ' ')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{L})(\d)|(\d)(\p{L})/gu, '$1$3 $2$4')
+    .replace(/\bbuilt in\b/gi, 'built-in')
+
 const isFiled = (slugs: readonly (string | undefined)[] | undefined) =>
   !!slugs?.some((slug) => slug && FILED.has(slug.toLowerCase()))
 
-/** Whether the thing itself is furniture: its name up to what it stands on, or has on it. */
+/** Whether the thing itself is no plant: its name up to what it stands on, or has on it. */
 function isSolid(name: string) {
   const [subject = ''] = name.trim().split(/\s+(?:on|in|with|by|under|for|and|[&+])\s+|\s*[,(]/i)
-  return SOLID.test(subject) && !PLANT_LAST.test(subject)
+  return NO_PLANT.test(subject) || (SOLID.test(subject) && !PLANT_LAST.test(subject))
 }
+
+/** Whether what a thing is called tells of a plant. `null` where it tells of something else. */
+function readNames(names: readonly string[]): boolean | null {
+  const known = names.map(words)
+  // Tags are generous: a plant stand has the one of the plant. What it is called comes first.
+  return known.some(isSolid) ? null : known.some((name) => NAMED.test(name))
+}
+
+/** A recipe that builds leaves and what they grow from, and nothing else. */
+function growsLeaves(parts: readonly { id: string; label: string }[]) {
+  const named = parts.map(({ id, label }) => words(`${label} ${id}`).replaceAll('-', ' '))
+  return (
+    named.some((name) => LEAVES.test(name)) &&
+    named.some((name) => HOLDER.test(name)) &&
+    named.every((name) => LEAVES.test(name) || REST.test(name))
+  )
+}
+
+/** The same for a published scene, which only has the names of its nodes. */
+export const isFoliageName = (name: string): boolean => readNames([name]) === true
 
 /**
  * Whether a node is a plant: a cloud of leaves over a pot. The box around it is almost all air, and
@@ -51,6 +89,7 @@ export function isSparseFoliage(node: AnyNode | undefined): boolean {
   let names: (string | undefined)[]
   let category: string | undefined
   let tags: readonly string[]
+  let grown = false
   if (node?.type === 'item') {
     const { asset } = node
     names = [node.name, asset.name]
@@ -61,12 +100,13 @@ export function isSparseFoliage(node: AnyNode | undefined): boolean {
     names = [node.name, name]
     category = classification?.category
     tags = [...(classification?.tags ?? []), ...(classification?.functionTags ?? [])]
+    grown = growsLeaves(node.recipe.parts)
   } else return false
-  const known = names.filter((name) => name !== undefined)
-  // Tags are generous: a plant stand has the one of the plant. What it is called comes first.
-  if (known.some(isSolid)) return false
+  const named = readNames(names.filter((name) => name !== undefined))
+  if (named === null || [category, ...tags].some((slug) => slug && NO_PLANT.test(slug)))
+    return false
   if (isFiled([category])) return true
   // So does a sofa in the colour of an olive, by the shelf that it is filed on.
   if (category && SOLID.test(category.replaceAll(/[-_]/g, ' '))) return false
-  return isFiled(tags) || known.some((name) => NAMED.test(name))
+  return named || grown || isFiled(tags)
 }
