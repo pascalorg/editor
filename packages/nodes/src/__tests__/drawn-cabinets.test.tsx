@@ -3,6 +3,7 @@ import {
   CabinetModuleNode,
   CabinetNode,
   emitter,
+  type FloorplanGeometry,
   ItemNode,
   LevelNode,
   nodeRegistry,
@@ -11,11 +12,20 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { sceneLayout, sfxEmitter, useEditor } from '@pascal-app/editor'
+import {
+  sceneLayout,
+  sfxEmitter,
+  useAlignmentGuides,
+  useEditor,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
+import { FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { act } from '@react-three/test-renderer'
-import { Group, type Mesh, Vector3 } from 'three'
+import { Group, type Mesh, type Object3D, Vector3 } from 'three'
+import { buildCabinetGeometry } from '../cabinet/geometry'
 import { beginKitchenPlacement } from '../cabinet/kitchen-placement'
+import { cabinetInHand } from '../cabinet/placement'
 import status from '../cabinet/placement-status'
 import * as stage from '../cabinet/stage-edit'
 import {
@@ -246,7 +256,14 @@ for (const layout of layouts)
       const right = parts()[1]!
       const shifted = () => useLiveNodeOverrides.getState().get(right.id)
       await v.move(gap)
-      expect(shifted()).toMatchObject({ position: [0.75, 0.1, 0] })
+      expect(shifted()).toMatchObject({ position: [0.75, 0.1, 0], visible: false })
+      const faded = new Set<string>()
+      v.canvas!.scene().traverseVisible((mesh) => {
+        const m = (mesh as Mesh).material
+        if (!Array.isArray(m) && m?.opacity === 0.55) faded.add(mesh.userData.nodeId)
+      })
+      expect(faded.has(right.id)).toBe(true)
+      expect(faded.has(parts()[0]!.id)).toBe(false)
       expect(saved()).toEqual(v.before)
       await v.event(layout === '2d' ? 'pointerout' : 'pointerleave', gap)
       expect(shifted()).toBeUndefined()
@@ -493,24 +510,40 @@ for (const layout of layouts)
             const shown = ghost()
             const target = who === 'wall' ? back : runs()[0]!
             await change(target, peerChanges[who === 'wall' ? 'wall' : 'cabinet'][how])
-            expect(ghost()).toEqual(single ? null : shown)
+            const lostSource = who === 'run' && how === 'delete'
+            expect(ghost()).toEqual(single || lostSource ? null : shown)
             const before = saved()
+            if (who === 'wall' && how === 'delete') expectSave('wall-delete')
             if (still) await v.press(at)
             else await v.click(at)
+            if (lostSource) {
+              expectSave('run-delete')
+              expect(saved()).toEqual(before)
+              expect(steps()).toBe(0)
+              expect(preview()).toMatchObject({ valid: true, reason: null })
+              expect(ghost()?.children).toHaveLength(1)
+              await v.move([5, 2.7])
+              expect(ghost()!.width).toBeGreaterThan(1)
+              return
+            }
             if (still && (who === 'wall' || how !== 'edit')) {
               expect(saved()).toEqual(before)
               expect(steps()).toBe(0)
               await v.press(at)
             }
+            if (who === 'wall' && how === 'delete') {
+              expectSave('wallGoneLeg')
+              expect(steps()).toBe(1)
+              expect(runs()[0]?.position).toEqual([0.75, 0, 0.4])
+              expect(parts()).toHaveLength(5)
+              return
+            }
             expectSave(`${who}-${how}`)
-            if ((who === 'run' && how !== 'edit') || (who === 'wall' && how === 'delete')) {
+            if (who === 'run' && how === 'move') {
               expect(saved()).toEqual(before)
               await v.move(at)
               expect(preview().valid).toBe(false)
-              if (who === 'run')
-                expect(preview().reason).toBe(
-                  how === 'move' ? 'Cabinets can only turn toward the room.' : cornerReason,
-                )
+              expect(preview().reason).toBe('Cabinets can only turn toward the room.')
             } else {
               expect(steps()).toBe(1)
               if (who === 'wall')
@@ -673,7 +706,7 @@ test('labels, guide colours and sounds', async () => {
     'sfx:grid-snap',
     'sfx:item-rotate',
     'sfx:item-rotate',
-    'sfx:grid-snap',
+    'sfx:item-pick',
     'sfx:item-pick',
     'sfx:item-place',
   ])
@@ -683,7 +716,7 @@ for (const layout of layouts)
   test(`2,000 nodes per move ${layout}`, async () => {
     await measureHover(layout, async (count, v, oscillate) => {
       // Ray-box picks, scene raycasts, staged plans, span plans, full Object.values scans, store writes.
-      expect(await count(start)).toEqual([2, 0, 1, 0, 1, [0, 0, 0, 1, 0, 1, 1, 1]])
+      expect(await count(start)).toEqual([2, 0, 1, 0, 1, [0, 0, 0, 1, 0, 1, 1, 0]])
       expect(await count([0.85, 0.4])).toEqual([2, 0, 1, 0, 0, [0, 0, 0, 1, 0, 1, 1, 0]])
       expect(await count(gap)).toEqual([2, 0, 1, 0, 0, [0, 0, 0, 1, 0, 1, 1, 1]])
       await v.key('c')
@@ -768,6 +801,27 @@ for (const layout of layouts)
       expect(parts()).toHaveLength(0)
       expect(steps()).toBe(0)
     })
+    for (const continuous of [false, true])
+      test(`a still click shows a change of validity before saving a ${continuous ? 'leg' : 'single'}`, async () => {
+        const window = windowAt(1.1)
+        const v = await open(layout, [back, window], continuous)
+        const at: [number, number] = continuous ? end : [1.75, 0.4]
+        if (continuous) await v.click(start)
+        await v.move(at)
+        expect(preview().valid).toBe(true)
+        await change(window, { position: [1.65, 1.3, 0] })
+        await v.press(at)
+        expect(preview().valid).toBe(false)
+        expect(steps()).toBe(0)
+        await change(window, null)
+        expect(preview().valid).toBe(false)
+        await v.press(at)
+        expect(steps()).toBe(0)
+        expect(preview().valid).toBe(true)
+        await v.press(at)
+        expect(steps()).toBe(1)
+        expect(parts()).toHaveLength(continuous ? 5 : 1)
+      })
     test('typed neighbor gap', async () => {
       const v = await open(layout, neighbor(), false)
       await v.move([3.75, 0.4])
@@ -1419,6 +1473,20 @@ for (const layout of layouts)
         selected()
       })
 
+    test('switching to single closes the open dimension of the loose leg', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      await v.keys('Tab', '2')
+      expect(preview()).toMatchObject({ activeDimensionId: 'wall-start', dimensionInput: '2' })
+      await act(async () => useEditor.getState().setContinuation('cabinet', 'single'))
+      expect(preview()).toMatchObject({ activeDimensionId: null, dimensionInput: '' })
+      const at = ghost()!.position
+      await v.key('Enter')
+      expect(ghost()!.position).toEqual(at)
+      expect(steps()).toBe(0)
+    })
+
     test('a continuation offers no field that moves the start of the leg', async () => {
       const v = await open(layout, [back])
       await line(v)
@@ -1458,6 +1526,27 @@ for (const layout of layouts)
             .filter((m) => m.parentId === shown.id)
             .reduce((sum, m) => sum + m.width, 0),
         ).toBeCloseTo(length, 6)
+      })
+
+    for (const [preset, z, widths] of [
+      ['base-door', 1.22, [0.6, 0.5]],
+      ['base-door', 2.25, [0.6, 0.5, 0.5, 0.5]],
+      ['sink-base', 1.52, [0.6, 0.8]],
+    ] as const)
+      test(`a pointed return drops the short tail at ${z} m`, async () => {
+        const v = await open(layout, [back], true, preset)
+        await v.click(start)
+        await v.click([ghost()!.position[0] + 0.01, 0.4])
+        const at: [number, number] = [1.5, z]
+        await v.move(at)
+        const leg = ghost()!
+        expect(leg.width).toBeCloseTo(widths.reduce((sum, w) => sum + w, 0))
+        await v.press(at)
+        expect(
+          parts()
+            .filter((m) => m.parentId === leg.id)
+            .map((m) => m.width),
+        ).toEqual([...widths])
       })
 
     for (const width of [0.9, 0.8, 0.35])
@@ -1580,4 +1669,233 @@ test('a wall trimming the source does not shorten the typed return', async () =>
   expect(ghost()!.width).toBeCloseTo(2)
   await v.key('Enter')
   expect(steps()).toBe(2)
+})
+
+for (const layout of ['2d', '3d'] as const) {
+  for (const direction of [-1, 1])
+    for (const island of [false, true])
+      test(`resting at the end continues straight in ${layout}, direction ${direction}, island ${island}`, async () => {
+        const v = await open(layout, island ? [] : [back])
+        if (island) await v.key('i')
+        await v.click(direction === 1 ? start : [3.25, 0.4])
+        await v.click(direction === 1 ? end : [1, 0.4])
+        const run = runs()[0]!
+        const last = parts().at(-1)!
+        const x = run.position[0] + last.position[0] + (direction * last.width) / 2
+        const z = run.position[2]
+        const straight = () => {
+          expect(preview().reason).toBeNull()
+          expect(preview().valid).toBe(true)
+          expect(ghost()?.rotation).toBeCloseTo(0)
+          expect(ghost()!.position[0] - (direction * ghost()!.width) / 2).toBeCloseTo(x)
+        }
+        straight()
+        for (const [along, across] of [
+          [0, 0.05],
+          [-1, -0.2],
+          [0, -0.55],
+          [0, 0.55],
+          [1.3, -0.9],
+        ] as const) {
+          await v.move([x + direction * along, z + across])
+          straight()
+        }
+        await v.move([x, z - 1])
+        expect(preview().reason).toBe('Cabinets can only turn toward the room.')
+        await v.click([x, z])
+        expect(steps()).toBe(2)
+        expect(parts().at(-1)!.parentId).toBe(run.id)
+      })
+
+  test(`resting against the side wall is quiet in ${layout}`, async () => {
+    const v = await open(layout, [back, wall([3.1, 0], [3.1, 2])])
+    await line(v)
+    expect(steps()).toBe(1)
+    expect(ghost()).toBeNull()
+    expect(preview()).toMatchObject({ valid: true, reason: null })
+    expect(colors(v)).not.toContain('ef4444')
+    await v.press(end)
+    expect(steps()).toBe(1)
+    await v.move([4, 0.4])
+    expect(preview().reason).toBe('No space in this run')
+  })
+
+  test(`plain finger taps propose and build each leg at its own point in ${layout}`, async () => {
+    const v = await open(layout, [back])
+    const input = layout === '2d' ? v.plan! : v.canvas!
+    const tap = async (at: [number, number]) => {
+      const original = useScene.getState().nodes
+      const shown = new Map()
+      const stop = usePlacementPreview.subscribe(({ node, contextNodes }) => {
+        if (node && original === useScene.getState().nodes)
+          for (const part of [node, ...contextNodes]) shown.set(part.id, part)
+      })
+      const before = saved()
+      try {
+        for (const type of ['pointerdown', 'pointerup', 'click']) {
+          await input.event(type, at, {
+            isPrimary: true,
+            pointerType: 'touch',
+            buttons: type === 'pointerdown' ? 1 : 0,
+            detail: 1,
+          })
+          await act(async () => paintFrame())
+        }
+        for (const node of [...runs(), ...parts()])
+          if (!before[node.id]) expect(shown.get(node.id)).toEqual(node)
+      } finally {
+        stop()
+      }
+    }
+    await tap(start)
+    expect(steps()).toBe(0)
+    await tap(end)
+    expectSave('line')
+    await tap(turn)
+    expectSave('L')
+    await tap([1.3, 3.05])
+    expectSave('U')
+  })
+
+  test(`a deleted end releases the cabinet in hand in ${layout}`, async () => {
+    const v = await open(layout, [back])
+    await line(v)
+    await v.move(turn)
+    await v.key('2')
+    await change(parts().at(-1)!, null)
+    expect(typing().isActive).toBe(false)
+    expect(ghost()).toBeNull()
+    await v.move(free)
+    expect(preview().reason).toBeNull()
+    expect(ghost()?.children).toHaveLength(1)
+    await v.press(free)
+    expect(steps()).toBe(0)
+    await v.click([4, 2])
+    expect(steps()).toBe(1)
+  })
+
+  test(`a deleted wall frees the started row in ${layout}`, async () => {
+    const v = await open(layout, [back])
+    await v.click(start)
+    await change(back, null)
+    await v.move(end)
+    expect(preview().reason).toBeNull()
+    expect(ghost()?.width).toBeCloseTo(2.5)
+    await v.press(end)
+    expect(parts()).toHaveLength(5)
+    expect(runs()[0]?.position).toEqual([0.75, 0, 0.4])
+  })
+}
+
+test('the ghost uses the in-hand materials, opacity and shadow', async () => {
+  const v = await open('3d')
+  await v.move(free)
+  const appearance = (root: Object3D, draft: boolean) => {
+    const slots = new Set<string>()
+    root.traverseVisible((o) => {
+      const m = (o as Mesh).material
+      if (!m || Array.isArray(m) || !('color' in m) || (draft && !o.userData.nodeId)) return
+      if (draft) expect([m.transparent, m.opacity]).toEqual([true, 0.55])
+      slots.add(
+        [
+          o.userData.slotId,
+          m.type,
+          (m.color as import('three').Color).getHexString(),
+          o.castShadow,
+          o.layers.mask,
+        ].join('/'),
+      )
+    })
+    return [...slots].sort()
+  }
+  const original = buildCabinetGeometry(
+    cabinetInHand({ island: false, defaults: useEditor.getState().toolDefaults.cabinet }),
+  )
+  const expected = appearance(original, false)
+  expect(expected.length).toBeGreaterThan(1)
+  expect(appearance(v.canvas!.scene(), true)).toEqual(expected)
+})
+
+test('only a visible change to a stored worktop ghosts it in both views', async () => {
+  const v = await open('split', neighbor())
+  const run = runs()[0]!
+  const check = (changed: boolean) => {
+    const ids = new Set()
+    v.canvas!.scene().traverseVisible((o) => {
+      if (!(o as Mesh).material) return
+      ids.add(o.userData.nodeId)
+      if (o.userData.nodeId === run.id) expect(o.userData.slotId).toBe('countertop')
+    })
+    expect(ids.has(run.id)).toBe(changed)
+    const plan = v.plan!.root().querySelector('[data-floorplan-placement-preview]')!
+    expect(plan.querySelectorAll('rect[stroke-width="0.022"]').length).toBe(changed ? 2 : 1)
+    expect(useLiveNodeOverrides.getState().overrides.has(run.id)).toBe(changed)
+  }
+  await v.move([2, 1.45])
+  check(false)
+  await v.move([1.25, 0.4])
+  check(true)
+  await v.move([2, 1.45])
+  check(false)
+})
+
+test('a snap from the floor to a run end plays pick once', async () => {
+  const v = await open('3d', neighbor(), false)
+  const { heard } = await captureFeedback(async () => {
+    await v.move(free)
+    await v.move([2.75, 0.4])
+    await v.move([2.76, 0.4])
+  })
+  expect(heard).toEqual(['sfx:grid-snap', 'sfx:item-pick'])
+})
+
+for (const dimension of ['distance', 'gap', 'size'])
+  test(`alignment guides during ${dimension} typing`, async () => {
+    const v = await open('3d', neighbor(), false)
+    await v.move(start)
+    const guides = () => useAlignmentGuides.getState().guides
+    const before = guides()
+    expect(before.length).toBeGreaterThan(0)
+    if (dimension === 'distance') await v.key('1')
+    else {
+      const id = dimension === 'size' ? 'cabinet-width' : 'neighbor-gap'
+      for (const field of dims()) {
+        await v.key('Tab')
+        if (field === id) break
+      }
+      expect(preview().activeDimensionId).toBe(id)
+      await v.key('7')
+    }
+    expect(guides()).toEqual(dimension === 'size' ? [] : before)
+  })
+
+test('lengthening a plan leg redraws only its changed outline and tail', async () => {
+  const v = await open('2d', [back])
+  const render = spyOn(
+    FloorplanGeometryRenderer as unknown as {
+      type(props: { geometry: FloorplanGeometry }): unknown
+    },
+    'type',
+  )
+  const draw = spyOn(nodeRegistry.get('cabinet')!, 'floorplan')
+  try {
+    await v.click(start)
+    const picture = async (x: number) => {
+      draw.mockClear()
+      render.mockClear()
+      await v.move([x, 0.4])
+      expect(draw).toHaveBeenCalledTimes(1)
+      return (draw.mock.results[0]!.value as Extract<FloorplanGeometry, { kind: 'group' }>).children
+    }
+    const before = await picture(3)
+    const after = await picture(3.5)
+    expect(before).toHaveLength(6)
+    expect(after).toHaveLength(7)
+    const changed = after.filter((part) => !before.includes(part))
+    expect(changed).toHaveLength(2)
+    expect(render.mock.calls.map(([props]) => props.geometry)).toEqual(changed)
+  } finally {
+    draw.mockRestore()
+    render.mockRestore()
+  }
 })

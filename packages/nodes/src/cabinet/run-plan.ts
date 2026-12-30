@@ -103,6 +103,7 @@ export function planCabinetLeg(
     refusal,
     scene: nodes,
   })
+  let resting = false
   if (chain) {
     if (
       !isCabinetRun(source) ||
@@ -125,11 +126,12 @@ export function planCabinetLeg(
       stretch: { direction: chain.direction, length: end.width },
     })
     anchor = chooseCabinetContinuousAnchor(continuation, raw)
-    if (
-      anchor === continuation.turnAnchor &&
-      planToRunLocal(pose, raw[0], 0, raw[2])[2] < end.position[2] - 1e-6
-    )
-      return refuse('outside')
+    const [x, , z] = planToRunLocal(pose, raw[0], 0, raw[2])
+    if (anchor === continuation.turnAnchor && z < end.position[2]) return refuse('outside')
+    resting =
+      typedLength == null &&
+      Math.abs(z - end.position[2]) <= end.depth + 1e-6 &&
+      (x - end.position[0]) * chain.direction <= end.width / 2 + end.depth + 1e-6
   } else if ('seat' in start && start.seat && start.wallId) {
     const hit = findPlacementWallHit({
       levelId,
@@ -207,6 +209,8 @@ export function planCabinetLeg(
           requestedWidth: stretch.modules[1]!.width,
         })
         if (!connected) return
+        if (sceneApi.get<CabinetModuleNode>(end.id)?.width !== end.width)
+          bumpCabinetRunsNear(sceneApi, [cabinetRunFootprint(source, nodes)], new Set([source.id]))
         last = sceneApi.get<CabinetModuleNode>(connected)!
         runId = last.parentId as AnyNodeId
         const leg = sceneApi.get<CabinetNode>(runId)!
@@ -242,10 +246,16 @@ export function planCabinetLeg(
   const first = built[0],
     last = built.at(-1)
   const [primary, ...creates] = staged.create
-  if (!first || !last || !primary || !runId)
-    return turning
-      ? refuse()
-      : { ...anchor, scene: nodes, valid: false, reason: cabinetPlacementRefusal({ full: true })! }
+  if (!first || !last || !primary || !runId) {
+    if (resting) return { ...anchor, scene: nodes, valid: true }
+    if (turning) return refuse()
+    return {
+      ...anchor,
+      scene: nodes,
+      valid: false,
+      reason: cabinetPlacementRefusal({ full: true })!,
+    }
+  }
   const run = staged.nodes[runId] as CabinetNode
   const pose = resolveCabinetWorldTransform(run, staged.nodes)
   const length = built.reduce((sum, m) => sum + m.width, 0)
@@ -294,6 +304,7 @@ export function planCabinetLeg(
     { valid: floor.valid && !openings.length, conflictIds: [...floor.conflictIds, ...openings] },
     forcePlace,
   )
+  if (resting && !valid) return { ...anchor, scene: nodes, valid: true }
   return {
     ...anchor,
     valid,

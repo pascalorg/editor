@@ -9,6 +9,7 @@ import { type CooktopFlameSeed, updateCooktopFlameTube } from './cooktop-flame'
 import {
   bumpCabinetRunsNear,
   type CabinetRunFootprint,
+  cabinetAdjacencyRevision,
   cabinetRunFootprint,
   cabinetRunNeighborSignature,
 } from './definition.render'
@@ -74,7 +75,7 @@ const CabinetAnimationSystem = ({ sceneApi }: { sceneApi: SceneApi }) => {
   // own geometryKey, so when a run's signature changes here we bump the
   // adjacency revision on nearby siblings to re-key them.
   const neighborSignaturesRef = useRef(
-    new Map<string, { signature: string; footprint: CabinetRunFootprint }>(),
+    new Map<string, { signature: string; footprint: CabinetRunFootprint; revision: unknown }>(),
   )
 
   useFrame(({ clock }) => {
@@ -84,16 +85,23 @@ const CabinetAnimationSystem = ({ sceneApi }: { sceneApi: SceneApi }) => {
     const signatures = neighborSignaturesRef.current
     const changedFootprints: CabinetRunFootprint[] = []
     const changedIds = new Set<string>()
+    const refreshed = new Set<string>()
     const seenRunIds = new Set<string>()
     for (const id of sceneRegistry.byType.cabinet ?? []) {
       const run = nodes[id as AnyNodeId]
       if (run?.type !== 'cabinet') continue
       seenRunIds.add(id)
-      const signature = cabinetRunNeighborSignature(run)
+      const signature = cabinetRunNeighborSignature(run, nodes)
       const previous = signatures.get(id)
+      const revision = cabinetAdjacencyRevision(run.metadata)
+      // Placement and replay already re-key neighbors in the same edit.
+      if (previous && previous.revision !== revision) {
+        refreshed.add(id)
+        previous.revision = revision
+      }
       if (previous?.signature === signature) continue
       const footprint = cabinetRunFootprint(run, nodes)
-      signatures.set(id, { signature, footprint })
+      signatures.set(id, { signature, footprint, revision })
       // First sighting is initial mount/load — every run rebuilds then anyway.
       if (!previous) continue
       changedIds.add(id)
@@ -106,7 +114,7 @@ const CabinetAnimationSystem = ({ sceneApi }: { sceneApi: SceneApi }) => {
       changedFootprints.push(removed.footprint)
     }
     if (changedFootprints.length > 0) {
-      bumpCabinetRunsNear(sceneApi, changedFootprints, changedIds)
+      bumpCabinetRunsNear(sceneApi, changedFootprints, changedIds, refreshed)
     }
     // Throttle the heavy JS flame-tube vertex rebuild to ~30fps; the cheap
     // ring/core/halo pulses stay at the render frame rate.

@@ -2,7 +2,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type CabinetModuleNode,
   type CabinetNode,
   editRecord,
   emitter,
@@ -18,7 +17,6 @@ import {
   type PlacedDefinition,
   placementEditChanges,
   placementEditPreview,
-  queryNodes,
   queryWalls,
   randomId,
   recordBase,
@@ -30,7 +28,6 @@ import { withIdAllocator } from '@pascal-app/core/runtime'
 import {
   clearPlacementSurface,
   commitOrSay,
-  EDITOR_LAYER,
   getFloorStackPreviewPosition,
   getSideFromNormal,
   isGridSnapActive,
@@ -79,8 +76,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Group, Ray, Vector3 } from 'three'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
 import { isCabinetContinuousFollowUpClick, isForcePlacementEvent } from './continuous-placement'
-import { getCabinetCountertopLayout } from './countertop-layout'
-import { cabinetDefinition, cabinetModuleDefinition } from './definition'
 import { isCabinetRun } from './definition.render'
 import { cabinetPreviewParts } from './floorplan'
 import { buildCabinetGeometry } from './geometry'
@@ -102,7 +97,6 @@ import {
 import useCabinetPlacementStatus from './placement-status'
 import useCabinetPlacementType from './placement-type'
 import { runLocalToPlan } from './run-layout'
-import { resolveCabinetWorldTransform } from './run-ops'
 import { type CabinetProposal, cabinetStart, planCabinetLeg, type Start } from './run-plan'
 
 type Hit = GridEvent | NodeEvent
@@ -192,8 +186,8 @@ export function cabinetClicks(click: (event: Hit) => void, doubleClick: (event: 
 }
 
 function pictureKey(p: CabinetProposal) {
-  const { position, yaw, wallId, stretch, edit, join, run } = p
-  return [position, yaw, wallId, stretch, join?.run.id, run?.position, run?.rotation, edit]
+  const { position, yaw, valid, wallId, stretch, edit, join, run } = p
+  return [position, yaw, valid, wallId, stretch, join?.run.id, run?.position, run?.rotation, edit]
 }
 
 function CabinetPlacementTool() {
@@ -207,7 +201,7 @@ function CabinetPlacementTool() {
   const [shown, setShown] = useState<{
     placement: CabinetProposal
     placing: ReturnType<typeof createCabinetPlacement>
-    drafts: (CabinetNode | CabinetModuleNode)[]
+    drafts: ReturnType<typeof cabinetPreviewParts>
   } | null>(null)
   const painted = useRef<CabinetProposal | null>(null)
   useLayoutEffect(() => {
@@ -259,19 +253,23 @@ function CabinetPlacementTool() {
       })
     let placing = makePlacement()
     const press = onePress()
-    const forget = () => {
-      painted.current = start = current = sampleAt = pending = typedHit = null
-      picture = undefined
-      placing.pin(null)
-      ids = []
-      previousSnap = null
+    const hide = () => {
+      painted.current = null
       setShown(null)
       preview().clear()
-      if (typing().isActive) typing().clear()
       useAlignmentGuides.getState().clear()
       clearPlacementSurface()
       useFacingPose.getState().clear()
       useCabinetPlacementStatus.getState().setBlocked(false)
+    }
+    const forget = () => {
+      start = current = sampleAt = pending = typedHit = null
+      picture = undefined
+      placing.pin(null)
+      ids = []
+      previousSnap = null
+      if (typing().isActive) typing().clear()
+      hide()
     }
     const clear = () => {
       gesture?.end()
@@ -283,6 +281,10 @@ function CabinetPlacementTool() {
       const nodes = useScene.getState().nodes
       seen = nodes
       const values = typedPlacementValues()
+      if (start && 'seat' in start && start.wallId && !nodes[start.wallId]) {
+        const { position, yaw } = current?.stretch ? current : start
+        start = { position, yaw, snappedToWall: false }
+      }
       if (start)
         return planCabinetLeg(
           start,
@@ -374,6 +376,12 @@ function CabinetPlacementTool() {
       const { module } = placing
       const { valid, stretch, edit, run, join, scene } = next
       picture = edit ? placementEditPreview(edit) : { draftNodes: [], overrides: {} }
+      const was = current
+      current = next
+      if (valid && !edit) {
+        hide()
+        return picture
+      }
       const center = cabinetSpanCenter(next, stretch)
       const width = stretch?.length ?? module.width
       const depth = join?.end?.depth ?? module.depth
@@ -398,7 +406,8 @@ function CabinetPlacementTool() {
         blocked: !valid,
         target: valid ? joinLabel(next) : reason,
       })
-      if (!start) useAlignmentGuides.getState().set(next.guides ?? [])
+      if (!start && !typedHit && !preview().activeDimensionId)
+        useAlignmentGuides.getState().set(next.guides ?? [])
       preview().setValidity(valid, reason, valid ? null : center)
       const context = new Map<string, AnyNode>()
       if (run) for (const id of run.children) if (scene[id]) context.set(id, scene[id]!)
@@ -411,21 +420,29 @@ function CabinetPlacementTool() {
         dims.map((d) => ({ ...d, typeable: true })),
         [...context.values()],
       )
-      current = next
       const drafts = cabinetPreviewParts(scene)
       // A stored run cannot see its new children yet. Its ghost supplies the new
       // worktop and trim while its original modules stay visible and can shift.
-      for (const part of drafts) {
-        if (!isCabinetRun(part) || !seen[part.id]) continue
+      for (const { id } of edit?.changes ?? []) {
+        const draft = drafts.find(({ node }) => node.id === id)
+        if (!draft) {
+          delete picture.overrides[id]
+          continue
+        }
+        const { node: part, trimOnly } = draft
+        if (!isCabinetRun(part)) {
+          picture.overrides[id] = { ...picture.overrides[id], visible: false }
+          continue
+        }
         // Draft child ids and layout revisions belong to the ghost alone.
         const { children, metadata, ...patch } = picture.overrides[part.id] ?? {}
         picture.overrides[part.id] = {
           ...patch,
           withCountertop: false,
-          showPlinth: false,
+          showPlinth: trimOnly && part.showPlinth,
           withWaterfall: false,
           withFinishedEnds: false,
-          withFinishedBack: false,
+          withFinishedBack: trimOnly && part.withFinishedBack,
           barLedge: undefined,
         }
       }
@@ -440,10 +457,9 @@ function CabinetPlacementTool() {
           gridSnapActive: isGridSnapActive(),
           gridStep: useEditor.getState().gridSnapStep,
         })
-        if (previousSnap !== snap)
-          triggerSFX(
-            next.snappedToWall && previousSnap === null ? 'sfx:item-pick' : 'sfx:grid-snap',
-          )
+        const picked =
+          (next.snappedToWall && !was?.snappedToWall) || (next.join?.end && !was?.join?.end)
+        if (picked || previousSnap !== snap) triggerSFX(picked ? 'sfx:item-pick' : 'sfx:grid-snap')
         previousSnap = snap
       }
       return picture
@@ -470,7 +486,6 @@ function CabinetPlacementTool() {
         picture &&
         previous === seen &&
         (current.join || current.stretch) &&
-        current.valid === proposal.valid &&
         same(pictureKey(current), pictureKey(proposal))
       )
         return picture
@@ -490,6 +505,10 @@ function CabinetPlacementTool() {
           {
             kind: 'cabinet',
             keepSelection: true,
+            stale: () =>
+              !!start &&
+              'root' in start &&
+              [start.run, start.end, start.root].some((id) => !useScene.document.get(id)),
             hovering: () => !start || isApplyingRemoteSceneChange('host'),
             refresh() {
               if (pending) return gesture?.preview(true)
@@ -518,10 +537,14 @@ function CabinetPlacementTool() {
       pending = event
       begin().preview(true)
     }
-    const accept = (finish = false) => {
+    const accept = (finish = false, tap = false) => {
       if (useScene.getState().readOnly || typedPlacementValues().includes(undefined)) return
-      const before = painted.current
-      if (pending || seen !== useScene.getState().nodes) show()
+      const changed = seen !== useScene.getState().nodes
+      let before = tap && !changed ? null : painted.current
+      // Alt can override a refusal at the same position in an unchanged scene.
+      if (before && !changed && pending && isForcePlacementEvent(pending))
+        before = { ...before, valid: true }
+      if (pending || changed) show()
       if (!current || !sampleAt) return
       const next = current
       if (before && before !== next && !same(pictureKey(before), pictureKey(next))) return
@@ -558,6 +581,7 @@ function CabinetPlacementTool() {
         show()
       }
     }
+    let touch = false
     const click = (event: Hit) => {
       const native = event.nativeEvent.nativeEvent ?? event.nativeEvent
       if (!native.type) press.down(native)
@@ -568,21 +592,22 @@ function CabinetPlacementTool() {
         swallowNextClick(native)
       }
       if (useScene.getState().readOnly) return
-      if (start && isCabinetContinuousFollowUpClick(native.detail)) {
+      if (start && !touch && isCabinetContinuousFollowUpClick(native.detail)) {
         clear()
         return
       }
       if (
         !typing().isActive &&
-        ((!current && !pending) ||
+        (touch ||
+          (!current && !pending) ||
           (!pending && !sampleAt?.input.alt && isForcePlacementEvent(event)))
       ) {
         pending = event
       }
-      accept()
+      accept(false, touch && !typing().isActive)
     }
     const doubleClick = (event: Hit) => {
-      if (!start || press.lost || useScene.getState().readOnly) return
+      if (!start || touch || press.lost || useScene.getState().readOnly) return
       if (press.isAnswered()) clear()
       else {
         press.answer()
@@ -718,6 +743,7 @@ function CabinetPlacementTool() {
       press.watch(
         (e) => useViewer.getState().cameraDragging || !!(e.buttons & 6),
         (e) => {
+          touch = e.pointerType === 'touch'
           right = e.button === 2 ? e : undefined
         },
       ),
@@ -751,6 +777,11 @@ function CabinetPlacementTool() {
           show()
         }
       }),
+      usePlacementPreview.subscribe(({ activeDimensionId: id }, before) => {
+        if (id === before.activeDimensionId || start) return
+        const size = id === 'cabinet-width' || id === 'cabinet-depth' || id === 'cabinet-height'
+        useAlignmentGuides.getState().set(size ? [] : (current?.guides ?? []))
+      }),
       usePlacementTyping.subscribe((state, before) => {
         if (!state.isActive) {
           if (before.isActive && (typedHit || start)) {
@@ -769,6 +800,7 @@ function CabinetPlacementTool() {
         if (!now.isFloorplanHovered && before.isFloorplanHovered) leave()
         if (start && !continuous()) {
           start = typedHit = null
+          preview().clearDimensionEditor()
           typing().clear()
           placing.pin(null)
           show()
@@ -918,7 +950,7 @@ function Ghosts({
   scene,
 }: {
   levelId: AnyNodeId
-  drafts: (CabinetNode | CabinetModuleNode)[]
+  drafts: ReturnType<typeof cabinetPreviewParts>
   scene: CabinetProposal['scene']
 }) {
   // One pool per shape. Copies share geometry and materials, and are disposed together.
@@ -934,35 +966,18 @@ function Ghosts({
         : current
     }
     for (const shape of ghost.children) shape.userData.used = 0
-    for (const node of drafts) {
-      const { position, rotation } = resolveCabinetWorldTransform(node, scene)
-      const ctx = {
-        children: node.children.flatMap((id) => scene[id] ?? []),
-        parent: node.parentId ? (resolve(node.parentId) ?? null) : null,
-        siblings: isCabinetRun(node)
-          ? queryNodes(scene, { parentId: node.parentId, type: node.type })
-          : [],
-        resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
-      }
-      const key = isCabinetRun(node)
-        ? JSON.stringify([
-            cabinetDefinition.geometryKey!(node),
-            getCabinetCountertopLayout(node, ctx).map(({ span, ends, sinkCuts }) => [
-              span,
-              ends,
-              sinkCuts,
-            ]),
-          ])
-        : cabinetModuleDefinition.geometryKey!({
-            ...node,
-            stack: node.stack?.map((part) => ({ ...part, id: '' })),
-          })
+    for (const { node, ctx, key, pose, trimOnly } of drafts) {
       let shape = ghost.children.find((child) => child.name === key)
       if (!shape) {
         shape = new Group()
         shape.name = key
-        const group = buildCabinetGeometry(node, ctx)
-        prepareTranslucentPreview(group, { opacity: 0.55, layer: EDITOR_LAYER })
+        const mesh = trimOnly ? { ...node, showPlinth: false, withFinishedBack: false } : node
+        const group = buildCabinetGeometry(mesh, {
+          ...ctx,
+          parent: node.parentId ? (resolve(node.parentId) ?? null) : null,
+          resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
+        })
+        prepareTranslucentPreview(group, { opacity: 0.55 })
         shape.userData.used = 0
         shape.add(group)
         ghost.add(shape)
@@ -978,8 +993,8 @@ function Ghosts({
           child.raycast = () => {}
         })
       copy.visible = true
-      copy.position.fromArray(position)
-      copy.rotation.y = rotation
+      copy.position.fromArray(pose.position)
+      copy.rotation.y = pose.rotation
     }
     for (const shape of ghost.children)
       for (const copy of shape.children.slice(shape.userData.used)) copy.visible = false

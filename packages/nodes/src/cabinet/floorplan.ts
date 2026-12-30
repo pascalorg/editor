@@ -7,12 +7,15 @@ import type {
 } from '@pascal-app/core'
 import {
   changedNodeKeys,
+  composeCabinetDuplicatePose,
   floorplanGeometryMetadata,
   isCabinetDuplicableNode,
+  nodeRegistry,
   queryNodes,
   readFloorplanContext,
   recordBase,
 } from '@pascal-app/core'
+import { getCabinetCountertopLayout } from './countertop-layout'
 import { GAS_HOB_BURNER_RADIUS, gasHobBurners, inductionZones } from './geometry/cooktop'
 import { FAUCET_SETBACK, sinkBowls } from './geometry/sink'
 import { getRunSpanEnds, getRunSpans } from './run-layout'
@@ -43,51 +46,96 @@ const DRAFT_LABEL_FILL = '#111827'
 const DRAFT_LABEL_SIZE = 0.11
 const DRAFT_LABEL_PT = 6.5
 
-// Live overrides move existing modules. Both views also need the new parts and the
-// re-cut worktops, whose spans depend on children that are not in the document yet.
-export function cabinetPreviewParts(scene: NonNullable<GeometryContext['sceneNodes']>) {
+type Scene = NonNullable<GeometryContext['sceneNodes']>
+type Part = CabinetNode | CabinetModuleNode
+
+function previewPart(node: Part, scene: Scene) {
+  const ctx: GeometryContext = {
+    children: node.children.flatMap((id) => scene[id] ?? []),
+    parent: node.parentId ? (scene[node.parentId] ?? null) : null,
+    siblings:
+      'runTier' in node ? queryNodes(scene, { type: node.type, parentId: node.parentId }) : [],
+    resolve: <N>(id: AnyNodeId) => scene[id] as N | undefined,
+  }
+  // A revision asks the renderer to check again. Only the resulting cuts, spans and
+  // finishes (not the revision or the ids assigned to them) change what is drawn.
+  const layout = 'runTier' in node ? getCabinetCountertopLayout(node, ctx) : null
+  const panels = 'runTier' in node && (node.withFinishedEnds || node.withWaterfall)
+  const trim = layout
+    ? layout.map(({ countertop, bar, ends, sinkCuts }) => [
+        countertop,
+        bar,
+        panels ? ends : null,
+        sinkCuts,
+      ])
+    : ctx.parent && 'runTier' in ctx.parent && ctx.parent.runTier
+  const shape = nodeRegistry.forNode(node)!.geometryKey!({
+    ...node,
+    metadata: {},
+    children: [],
+    stack: node.stack?.map((part) => ({ ...part, id: '' })),
+  } as never)
+  const pose = resolveCabinetWorldTransform(node, scene)
+  const body = [shape, layout?.map(({ span }) => span)]
+  const key = JSON.stringify([body, trim])
+  const picture = key + JSON.stringify([node.id, pose])
+  const solid = layout && JSON.stringify([body, pose])
+  return { node, ctx, key, pose, picture, solid, trimOnly: false }
+}
+
+export function cabinetPreviewParts(scene: Scene) {
   const base = recordBase(scene)
-  const parts: (CabinetNode | CabinetModuleNode)[] = []
+  const parts: ReturnType<typeof previewPart>[] = []
   if (base)
     for (const id of changedNodeKeys(base, scene)) {
-      const part = scene[id as AnyNodeId]
-      if (
-        isCabinetDuplicableNode(part) &&
-        (!base[part.id] || ('runTier' in part && base[part.id] !== part))
-      )
-        parts.push(part)
+      const node = scene[id as AnyNodeId]
+      if (!isCabinetDuplicableNode(node)) continue
+      const old = base[node.id]
+      const part = previewPart(node, scene)
+      const previous = isCabinetDuplicableNode(old) && previewPart(old, base)
+      if (previous && part.picture === previous.picture) continue
+      if (previous && part.solid && previous.solid === part.solid) {
+        part.trimOnly = true
+        part.key += '/trim'
+      }
+      parts.push(part)
     }
   return parts
 }
+
+// Keep only the last drawing on this version of the scene.
+const outlines = new WeakMap<Scene, Map<string, FloorplanGeometry>>()
 
 export function buildCabinetFloorplan(
   node: CabinetNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const scene = ctx.sceneNodes
-  if (scene && ctx.extensions?.['pascal:editor/drawing-outline'] && recordBase(scene)) {
-    const children: FloorplanGeometry[] = []
-    // The base outline is opaque. Draw it below the module symbols and wall units.
-    const height = (part: CabinetNode | CabinetModuleNode) =>
-      resolveCabinetWorldTransform(part, scene).position[1]
-    const parts = cabinetPreviewParts(scene).sort(
-      (a, b) => height(a) - height(b) || Number('runTier' in b) - Number('runTier' in a),
-    )
-    for (const part of parts) {
-      const shape =
-        'runTier' in part
-          ? runOutline(part, {
-              ...ctx,
-              parent: part.parentId ? (scene[part.parentId] ?? null) : null,
-              children: part.children.flatMap((id) => scene[id] ?? []),
-              siblings: queryNodes(scene, { type: part.type, parentId: part.parentId }),
-            })
-          : buildCabinetModuleFloorplan(part, ctx)
-      if (shape) children.push(shape)
+  const base = scene && recordBase(scene)
+  if (!scene || !base || !ctx.extensions?.['pascal:editor/drawing-outline'])
+    return runOutline(node, ctx)
+  const previous = outlines.get(base)
+  const next = new Map<string, FloorplanGeometry>()
+  const children: FloorplanGeometry[] = []
+  // The base outline is opaque. Draw it below the module symbols and wall units.
+  const parts = cabinetPreviewParts(scene).sort(
+    (a, b) =>
+      a.pose.position[1] - b.pose.position[1] ||
+      Number('runTier' in b.node) - Number('runTier' in a.node),
+  )
+  for (const { node, ctx: local, picture } of parts) {
+    const context = { ...local, viewState: ctx.viewState, extensions: ctx.extensions }
+    const shape =
+      previous?.get(picture) ??
+      ('runTier' in node ? runOutline(node, context) : buildCabinetModuleFloorplan(node, context))
+    if (shape) {
+      if (shape.kind === 'group') shape.partId = node.id
+      next.set(picture, shape)
+      children.push(shape)
     }
-    if (children.length) return { kind: 'group', children }
   }
-  return runOutline(node, ctx)
+  outlines.set(base, next)
+  return { kind: 'group', children }
 }
 
 function runOutline(node: CabinetNode, ctx: GeometryContext): FloorplanGeometry | null {
@@ -212,53 +260,27 @@ export function buildCabinetModuleFloorplan(
   })
 }
 
-function composeChild(
-  parentPosition: readonly [number, number, number],
-  parentRotation: number,
-  childPosition: readonly [number, number, number],
-  childRotation = 0,
-): { position: [number, number, number]; rotation: number } {
-  const cos = Math.cos(parentRotation)
-  const sin = Math.sin(parentRotation)
-  const [lx, ly, lz] = childPosition
-  return {
-    position: [
-      parentPosition[0] + lx * cos + lz * sin,
-      parentPosition[1] + ly,
-      parentPosition[2] - lx * sin + lz * cos,
-    ],
-    rotation: parentRotation + childRotation,
-  }
-}
-
-function resolveCabinetParent(
-  id: AnyNodeId | undefined,
-  ctx: GeometryContext,
-): CabinetNode | CabinetModuleNode | null {
+function resolveCabinetParent(id: AnyNodeId | undefined, ctx: GeometryContext) {
   if (!id) return null
-  if (
-    ctx.parent?.id === id &&
-    (ctx.parent.type === 'cabinet' || ctx.parent.type === 'cabinet-module')
-  ) {
-    return ctx.parent
-  }
-  const resolved = ctx.resolve(id)
-  return resolved?.type === 'cabinet' || resolved?.type === 'cabinet-module' ? resolved : null
+  const parent = ctx.parent?.id === id ? ctx.parent : ctx.resolve(id)
+  return isCabinetDuplicableNode(parent) ? parent : null
 }
 
 function resolveCabinetWorldPose(
-  node: Pick<CabinetNode | CabinetModuleNode, 'position' | 'rotation' | 'parentId'>,
+  node: Part,
   ctx: GeometryContext,
 ): { position: [number, number, number]; rotation: number } {
   const parent = resolveCabinetParent(node.parentId as AnyNodeId | undefined, ctx)
   if (parent) {
     const worldParent = resolveCabinetWorldPose(parent, ctx)
-    return composeChild(worldParent.position, worldParent.rotation, node.position, node.rotation)
+    return composeCabinetDuplicatePose(
+      worldParent.position,
+      worldParent.rotation,
+      node.position,
+      node.rotation,
+    )
   }
-  return {
-    position: [...node.position] as [number, number, number],
-    rotation: node.rotation,
-  }
+  return { position: node.position, rotation: node.rotation }
 }
 
 /**

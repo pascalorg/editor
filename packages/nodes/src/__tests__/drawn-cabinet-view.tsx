@@ -294,6 +294,7 @@ const recordings = {
   'wall-delete': '6c86a431a058af9a',
   'wall-edit': '9e0f11e00ad175bd',
   'wall-move': 'd5a8d254170cca1',
+  wallGoneLeg: '9bc2b104fd9e3b4e',
   wallHit: 'a222364237942633',
   wallIsland: 'bcace789609b849d',
   wallTop: '9ef09aa42703bbfd',

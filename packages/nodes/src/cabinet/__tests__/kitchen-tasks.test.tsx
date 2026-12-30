@@ -10,6 +10,7 @@ import {
   LevelNode,
   registerNode,
   SiteNode,
+  sceneRegistry,
   spatialGridManager,
   subscribeSceneCommits,
   useLiveNodeOverrides,
@@ -29,6 +30,7 @@ import { renderCurrentMarkup } from '../../../../editor/src/test-utils/render-cu
 import { installMountedScene, mount, paintFrame, settle } from '../../__tests__/harness'
 import { wallDefinition } from '../../wall/definition'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
+import { isCabinetRun } from '../definition.render'
 import { cabinetModuleFloorplanMoveTarget } from '../floorplan-move'
 import useCabinetPlacementStatus from '../placement-status'
 import useCabinetPlacementType from '../placement-type'
@@ -39,6 +41,7 @@ import {
   normalizeCabinetStack,
   resizeCabinetCompartmentStack,
 } from '../stack'
+import CabinetAnimationSystem from '../system'
 import CabinetTool from '../tool'
 
 let htmlChildren: ReactNode[] = []
@@ -565,6 +568,97 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       ).toHaveLength(1)
       await again.unmount()
     } finally {
+      await renderer.unmount()
+    }
+  })
+
+  test('a straight and corner beside a counter publish one edit each, including on undo', async () => {
+    const { run, extra } = makeStraightRunOnBackWall({ constrained: false })
+    makeBaseScene(extra)
+    useEditor.getState().setContinuation('cabinet', 'continuous')
+    const renderer = await mount(
+      <>
+        <CabinetTool />
+        <CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />
+      </>,
+    )
+    let writes = 0
+    const stop = subscribeSceneCommits(() => writes++)
+    const registered = sceneRegistry.byType.cabinet!
+    const tick = async () => {
+      for (const node of Object.values(useScene.getState().nodes))
+        if (isCabinetRun(node)) registered.add(node.id)
+      await settle(renderer)
+    }
+    try {
+      await tick()
+      await hover(2.75, 0.4)
+      await click(2.75, 0.4)
+      await hover(3.5, 0.4)
+      await click(3.5, 0.4)
+      await tick()
+      expect(writes).toBe(1)
+      await hover(4.1, 2.6)
+      await click(4.1, 2.6)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(2)
+      await tick()
+      expect(writes).toBe(2)
+      await act(async () => emitter.emit('tool:cancel'))
+      for (const n of [1, 0]) {
+        await act(async () => useScene.temporal.getState().undo())
+        const count = writes
+        await tick()
+        expect(writes).toBe(count)
+        expect(useScene.temporal.getState().pastStates).toHaveLength(n)
+      }
+      expect(useScene.getState().nodes[run.id]).toEqual(run)
+    } finally {
+      stop()
+      registered.clear()
+      await renderer.unmount()
+    }
+  })
+
+  test('the worktop watcher leaves one undo for an insertion beside another run', async () => {
+    const { run, extra } = makeStraightRunOnBackWall({ constrained: false })
+    const other = CabinetNode.parse({ parentId: LEVEL_ID, position: [2, 0, 1.5] })
+    makeBaseScene([...extra, other])
+    useEditor.getState().setSnappingMode('item', 'lines')
+    const renderer = await mount(
+      <>
+        <CabinetTool />
+        <CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />
+      </>,
+    )
+    const registered = sceneRegistry.byType.cabinet!
+    registered.add(run.id)
+    registered.add(other.id)
+    const writes: string[][] = []
+    const unsubscribe = subscribeSceneCommits(({ changedNodeIds }) =>
+      writes.push([...(changedNodeIds ?? [])]),
+    )
+    try {
+      await settle(renderer)
+      await hover(2.8, 0.42)
+      await click(2.8, 0.42)
+      const children = () => (useScene.getState().nodes[run.id] as CabinetNode).children
+      expect(children()).toHaveLength(3)
+      const saved = useScene.getState().nodes
+      await settle(renderer)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      expect(writes).toHaveLength(1)
+      expect(writes[0]).toContain(other.id)
+      expect(useScene.getState().nodes[other.id]).toEqual(saved[other.id])
+      await act(async () => useScene.temporal.getState().undo())
+      await settle(renderer)
+      expect(children()).toEqual(run.children)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      await act(async () => useScene.temporal.getState().redo())
+      expect(children()).toHaveLength(3)
+    } finally {
+      unsubscribe()
+      registered.delete(run.id)
+      registered.delete(other.id)
       await renderer.unmount()
     }
   })

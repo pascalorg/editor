@@ -12,7 +12,6 @@ import {
   nodeRegistry,
   opensHost,
   placementNeeds,
-  queryNodes,
   resolveBuildingForLevel,
   useDrawnOverrides,
   useScene,
@@ -99,19 +98,17 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       const child = contextNodes[id]
       return child ? [child] : []
     })
-    const siblings = queryNodes(nodes, { type: node.type, parentId: node.parentId }).filter(
-      (candidate) => candidate.id !== node.id,
-    )
-    const levelData = definition.computeFloorplanLevelData?.({
-      siblings: [node, ...siblings],
-      nodes: contextNodes,
-    })
+    let siblings: AnyNode[] | undefined
     const ctx: GeometryContext = {
       resolve: <N = AnyNode>(id: AnyNodeId) => contextNodes[id] as N | undefined,
       children,
-      siblings,
+      get siblings() {
+        siblings ??= useScene.document
+          .byParent(node.parentId)
+          .filter((n) => n.id !== node.id && n.type === node.type && n.parentId === node.parentId)
+        return siblings
+      },
       parent: resolvedParent,
-      levelData,
       sceneNodes: contextNodes,
       extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused } },
       viewState: renderContext
@@ -125,6 +122,12 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
           }
         : undefined,
     }
+    ctx.levelData = definition.computeFloorplanLevelData?.({
+      get siblings() {
+        return [node, ...ctx.siblings]
+      },
+      nodes: contextNodes,
+    })
 
     const built = (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(
       node,
@@ -160,13 +163,35 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     unit,
   ])
   if (!geometry) return null
+  // A composite preview can keep unchanged symbols across pointer moves.
+  const parts =
+    previewContextNodes.length &&
+    !transform &&
+    geometry.kind === 'group' &&
+    !geometry.transform &&
+    !geometry.metadata &&
+    geometry.children.every(
+      (c): c is FloorplanGeometry & { partId: string } => c.kind === 'group' && c.partId != null,
+    )
+      ? geometry.children
+      : null
 
   return (
     <g className={className} opacity={opacity} pointerEvents="none">
-      <FloorplanGeometryRenderer
-        geometry={transform ? { kind: 'group', transform, children: [geometry] } : geometry}
-        pointerEventsOverride="none"
-      />
+      {parts ? (
+        parts.map((part) => (
+          <FloorplanGeometryRenderer
+            key={part.partId}
+            geometry={part}
+            pointerEventsOverride="none"
+          />
+        ))
+      ) : (
+        <FloorplanGeometryRenderer
+          geometry={transform ? { kind: 'group', transform, children: [geometry] } : geometry}
+          pointerEventsOverride="none"
+        />
+      )}
     </g>
   )
 })

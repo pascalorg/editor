@@ -202,7 +202,7 @@ function cabinetLayoutRevision(metadata: CabinetNodeType['metadata']): unknown {
   return cabinetMetadataRecord(metadata).cabinetLayoutRevision ?? null
 }
 
-function cabinetAdjacencyRevision(metadata: CabinetNodeType['metadata']): unknown {
+export function cabinetAdjacencyRevision(metadata: CabinetNodeType['metadata']): unknown {
   return cabinetMetadataRecord(metadata).cabinetAdjacencyRevision ?? null
 }
 
@@ -249,6 +249,7 @@ export function bumpCabinetRunsNear(
   sceneApi: SceneApi,
   footprints: readonly CabinetRunFootprint[],
   moverIds: ReadonlySet<string>,
+  refreshed?: ReadonlySet<string>,
 ) {
   const nodes = sceneApi.nodes()
   const targets = new Set<AnyNodeId>()
@@ -280,6 +281,7 @@ export function bumpCabinetRunsNear(
   sceneApi.pauseHistory()
   try {
     for (const id of targets) {
+      if (refreshed?.has(id)) continue
       const run = sceneApi.get(id)
       if (!isCabinetRun(run)) continue
       const metadataRecord = cabinetMetadataRecord(run.metadata)
@@ -298,7 +300,10 @@ export function bumpCabinetRunsNear(
 }
 
 /** Inputs of a run that can change a NEIGHBOR's countertop join. */
-export function cabinetRunNeighborSignature(run: CabinetNodeType): string {
+export function cabinetRunNeighborSignature(
+  run: CabinetNodeType,
+  nodes: ReturnType<SceneApi['nodes']>,
+): string {
   return JSON.stringify([
     run.position[0],
     run.position[2],
@@ -308,10 +313,10 @@ export function cabinetRunNeighborSignature(run: CabinetNodeType): string {
     run.carcassHeight,
     run.runTier,
     run.countertopOverhang,
-    (run.children ?? []).filter(
-      (id) => id.startsWith('cabinet_') || id.startsWith('cabinet-module_'),
-    ),
-    cabinetLayoutRevision(run.metadata),
+    (run.children ?? []).flatMap((id) => {
+      const child = nodes[id]
+      return isCabinetModule(child) ? [child.position, child.width, child.depth] : []
+    }),
   ])
 }
 
