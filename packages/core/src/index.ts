@@ -1223,6 +1223,7 @@ export { levelLocalToWorldXZ } from './lib/terrain-support-query'
 export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
+  normalizeTreeForm,
   resolveTreeParameters,
   TREE_BARKS,
   TREE_DEFAULT_BRANCH_DENSITY,

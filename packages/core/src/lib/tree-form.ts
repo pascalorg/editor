@@ -63,6 +63,8 @@ type Habit = {
   leader: number
   rise: number
   pendulous: number
+  /** Keeps its leaves all year. */
+  evergreen: boolean
 }
 
 /** Fractions of the requested height and crown diameter. */
@@ -76,6 +78,7 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 0.87,
     rise: 0.25,
     pendulous: 0,
+    evergreen: false,
   },
   spreading: {
     spread: 1.2,
@@ -86,6 +89,7 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 0.82,
     rise: 0.23,
     pendulous: 0.18,
+    evergreen: false,
   },
   upright: {
     spread: 0.36,
@@ -96,6 +100,7 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 0.94,
     rise: 0.25,
     pendulous: 0,
+    evergreen: false,
   },
   conifer: {
     spread: 0.57,
@@ -106,6 +111,7 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 1,
     rise: 0,
     pendulous: 0.35,
+    evergreen: true,
   },
   weeping: {
     spread: 1.05,
@@ -116,6 +122,7 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 0.9,
     rise: 0.38,
     pendulous: 1,
+    evergreen: false,
   },
   multistem: {
     spread: 0.85,
@@ -126,17 +133,70 @@ export const TREE_HABITS: Readonly<Record<TreeForm, Habit>> = {
     leader: 0.86,
     rise: 0.24,
     pendulous: 0,
+    evergreen: false,
+  },
+  palm: {
+    spread: 0.44,
+    stems: 1,
+    stemVariation: 0,
+    scaffolds: 16,
+    clear: 0.82,
+    leader: 0.86,
+    rise: 0.14,
+    pendulous: 0.42,
+    evergreen: true,
+  },
+  cypress: {
+    spread: 0.18,
+    stems: 1,
+    stemVariation: 0,
+    scaffolds: 36,
+    clear: 0.06,
+    leader: 1,
+    rise: 0.55,
+    pendulous: 0,
+    evergreen: true,
+  },
+  umbrella: {
+    spread: 1.1,
+    stems: 1,
+    stemVariation: 0,
+    scaffolds: 14,
+    clear: 0.56,
+    leader: 0.88,
+    rise: 0.16,
+    pendulous: 0,
+    evergreen: true,
+  },
+  olive: {
+    spread: 0.95,
+    stems: 2,
+    stemVariation: 1,
+    scaffolds: 6,
+    clear: 0.18,
+    leader: 0.82,
+    rise: 0.22,
+    pendulous: 0.1,
+    evergreen: true,
   },
 }
 
+/** Scenes reach the builders without a schema pass, so a form this version does not know
+ * grows as a round tree instead of failing. */
+export function normalizeTreeForm(form: string): TreeForm {
+  return Object.hasOwn(TREE_HABITS, form) ? (form as TreeForm) : 'round'
+}
+
 export function defaultTreeSpread(form: TreeForm, heightM: number): number {
-  return heightM * TREE_HABITS[form].spread
+  return heightM * TREE_HABITS[normalizeTreeForm(form)].spread
 }
 
 export function resolveTreeParameters(input: TreeInput): TreeParameters {
+  const form = normalizeTreeForm(input.form)
   return {
     ...input,
-    spreadM: input.spreadM ?? defaultTreeSpread(input.form, input.heightM),
+    form,
+    spreadM: input.spreadM ?? defaultTreeSpread(form, input.heightM),
     branchDensity: input.branchDensity ?? TREE_DEFAULT_BRANCH_DENSITY,
     leafScale: input.leafScale ?? TREE_LEAF_SCALE.default,
     trunkThickness: input.trunkThickness ?? TREE_TRUNK_THICKNESS.default,

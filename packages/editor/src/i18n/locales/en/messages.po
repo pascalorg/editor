@@ -4364,6 +4364,10 @@ msgid "editor.inspector.option.cylinder.eol6vj"
 msgstr "Cylinder"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.cypress.1roy60g"
+msgstr "Cypress"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.damper.wgri80"
 msgstr "Damper"
 
@@ -4612,6 +4616,10 @@ msgid "editor.inspector.option.oak.30bb4i"
 msgstr "Oak"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.olive.4du25o"
+msgstr "Olive"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.omit.okcs7w"
 msgstr "Omit"
 
@@ -4626,6 +4634,10 @@ msgstr "Open rack"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Oval"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.palm.1un0tn1"
+msgstr "Palm"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.pear.f9cr65"
@@ -4918,6 +4930,10 @@ msgstr "Top"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "Transition"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.umbrella.1uf4xl1"
+msgstr "Umbrella"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.upright.136p3r6"

@@ -10848,6 +10848,16 @@ msgstr "弧形"
 msgid "editor.inspector.option.cylinder.eol6vj"
 msgstr "圆柱"
 
+# Source-Hash: 0b56aec680e60761
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cypress"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.cypress.1roy60g"
+msgstr "柏树"
+
 # Source-Hash: 53f224e2828d5ab7
 # Review: required
 # AI-Provider: claude-code
@@ -11474,6 +11484,16 @@ msgstr "无"
 msgid "editor.inspector.option.oak.30bb4i"
 msgstr "橡树"
 
+# Source-Hash: 9ad4e02255dfd3b8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Olive"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.olive.4du25o"
+msgstr "橄榄树"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -11513,6 +11533,16 @@ msgstr "开放式架"
 #, fuzzy
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "椭圆"
+
+# Source-Hash: e13b23a5792ab324
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Palm"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.palm.1un0tn1"
+msgstr "棕榈"
 
 # Source-Hash: 9c7957ed641f6c33
 # Review: required
@@ -12250,6 +12280,16 @@ msgstr "顶部"
 #, fuzzy
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "过渡"
+
+# Source-Hash: 1ed4ad7745acaa36
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Umbrella"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.umbrella.1uf4xl1"
+msgstr "伞形"
 
 # Source-Hash: 798f6822fbf3a89a
 # Review: required
