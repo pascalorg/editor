@@ -68,6 +68,11 @@ export type EnclosureContribution =
       part: 'opening'
       /** Seen through as it stands now. */
       open: boolean
+      /**
+       * Portal kind when the host boundary has a specialized closure proof (`'glass'` or `'door'`).
+       * Left out, an open contribution emits a conservative `'opening'` aperture.
+       */
+      portal?: 'glass' | 'door'
     }
   | {
       /** It covers every storey below it. A face of a roof declares `roofs` instead. */
