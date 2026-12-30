@@ -12,11 +12,12 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { RoofSystem, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import type { Mesh } from 'three'
 import { builtinPlugin } from '../index'
 import { RoofRenderer } from './renderer'
+import RoofSystems from './system'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame ??= () => 0
@@ -97,7 +98,7 @@ async function setup() {
   renderer = await create(
     <>
       <RoofRenderer node={roof} />
-      <RoofSystem />
+      <RoofSystems />
     </>,
     { camera: { position: [80, 50, 80] } },
   )

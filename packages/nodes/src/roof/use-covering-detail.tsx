@@ -3,7 +3,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  emitter,
   type RoofCovering,
   type RoofNode,
   type RoofSegmentNode,
@@ -16,6 +15,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Material, Mesh, Object3D } from 'three'
 import { getRoofCoveringCapSegment } from './covering-caps'
+import { registerCoveringCapture } from './covering-captures'
 import { RoofCoveringDetail } from './covering-detail'
 import type { ConeAxis } from './covering-surface'
 
@@ -103,17 +103,10 @@ export function useRoofCoveringDetail(
         restoreCapture.current = detail.current.beginCapture(getThree().camera)
       }
     }
-    // An export is static: its finish holds the near detail whatever the live camera distance.
-    // Ordinary thumbnails keep the viewport's own level of detail.
-    const before = () => {
-      if (useViewer.getState().isExporting) begin()
-    }
-    emitter.on('thumbnail:before-capture', before)
-    emitter.on('thumbnail:after-capture', finish)
+    const unregister = registerCoveringCapture({ begin, finish })
     return () => {
       finish()
-      emitter.off('thumbnail:before-capture', before)
-      emitter.off('thumbnail:after-capture', finish)
+      unregister()
     }
   }, [ref, materials, covering, enabled, childName, context, getThree])
   useFrame(() => {
