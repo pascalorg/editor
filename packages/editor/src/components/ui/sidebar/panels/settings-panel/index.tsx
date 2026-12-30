@@ -1,4 +1,4 @@
-import { type AnyNodeId, type BuildingNode, clearSceneHistory, getArtifactStore, getLevelDisplayName, getProjectFileSink, isNodeKindEnabled, type LevelNode, type MessageDescriptor, nodeRegistry, type ParsedBuildJson, usePascalI18n, useRegistryVersion, useScene, validateBuildJson, nodeAt } from '@pascal-app/core'
+import { type AnyNodeId, applySceneSnapshot, type BuildingNode, clearSceneHistory, getArtifactStore, getLevelDisplayName, getProjectFileSink, isNodeKindEnabled, type LevelNode, type MessageDescriptor, nodeRegistry, type ParsedBuildJson, type SceneSnapshot, usePascalI18n, useRegistryVersion, useScene, validateBuildJson, nodeAt } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
 import { Button, Switch } from '@pascal-app/viewer/ui'
 import { TreeView, VisualJson } from '@visual-json/react'
@@ -660,7 +660,7 @@ export function SettingsPanel({
   const installedPlugins = useScene((state) => state.installedPlugins)
   const materials = useScene((state) => state.materials)
   const collections = useScene((state) => state.collections)
-  const setScene = useScene((state) => state.setScene)
+  const readOnly = useScene((state) => state.readOnly)
   const clearScene = useScene((state) => state.clearScene)
   const resetSelection = useViewer((state) => state.resetSelection)
   const modelExport = useEditor((state) => state.modelExport)
@@ -863,25 +863,29 @@ export function SettingsPanel({
         .showNotice(refusedObjectsNotice(refusedIds.length, refusal, 'loaded'))
     }
     const currentScene = useScene.getState()
-    setScene(
-      parsed.nodes as Parameters<typeof setScene>[0],
-      parsed.rootNodeIds as Parameters<typeof setScene>[1],
-      {
-        // Without this, every `scene:<id>` slot ref in the imported file
-        // pointed at a material that no longer existed — custom finishes
-        // silently reverted to defaults on import.
-        familyVersions: parsed.familyVersions,
-        quarantine: parsed.quarantine,
-        materials: parsed.materials,
-        collections: parsed.collections,
-        installedPlugins: parsed.installedPlugins ?? currentScene.installedPlugins,
-        hasExplicitPluginInstallState:
-          parsed.installedPlugins !== undefined || currentScene.hasExplicitPluginInstallState,
-      },
-    )
-    // An import is a scene load: it becomes the undo floor. Without this,
-    // undo could step back into the pre-import scene state.
-    clearSceneHistory()
+    // A bare setScene hydrates the canvas without telling persistence about the replacement.
+    try {
+      applySceneSnapshot(
+        {
+          nodes: parsed.nodes as SceneSnapshot['nodes'],
+          rootNodeIds: parsed.rootNodeIds as AnyNodeId[],
+          familyVersions: parsed.familyVersions,
+          quarantine: parsed.quarantine,
+          materials: parsed.materials ?? {},
+          collections: parsed.collections ?? {},
+          installedPlugins: parsed.installedPlugins ?? currentScene.installedPlugins,
+        },
+        {
+          origin: 'local',
+          explicitPluginInstallState:
+            parsed.installedPlugins !== undefined || currentScene.hasExplicitPluginInstallState,
+        },
+      )
+    } catch (error) {
+      setPendingImport(null)
+      setSaveLoadError(error instanceof Error ? error.message : 'Could not load the build')
+      return
+    }
     resetSelection()
     setPhase('site')
     setPendingImport(null)
@@ -1142,7 +1146,7 @@ export function SettingsPanel({
               </Button>
               <Button
                 className="w-full justify-start gap-2"
-                disabled={arriving}
+                disabled={arriving || readOnly}
                 onClick={() => fileInputRef.current?.click()}
                 variant="outline"
               >
