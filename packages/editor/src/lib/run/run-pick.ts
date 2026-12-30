@@ -9,8 +9,8 @@ import {
 } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import { isSnappingOff } from '../../store/use-editor'
-import type { DrawingInput, DrawingPoint } from '../drawing-family'
-import type { Anchor, LegRecipe, LegSample } from '../drawing-recipe'
+import type { DrawingInput, DrawingPoint, DrawingPreview } from '../drawing-family'
+import type { Anchor, LegSample } from '../drawing-recipe'
 import { storeyPointer } from '../family-surface-point'
 import { getGridEventScreenProjection } from '../grid-event-presentation'
 import { dot, less } from '../placement-scene'
@@ -136,37 +136,26 @@ export const verticalRoute = (options: Settings, rise: number | null | undefined
   options.routingMode === 'vertical' || (rise !== undefined && !alt)
 
 export function pickLeg(
-  input: DrawingInput | null,
-  { recipe, kind, parentId }: { recipe: LegRecipe<unknown>; kind: string; parentId: string },
+  input: DrawingInput,
+  section: RunSection,
+  { kind, parentId }: { kind: string; parentId: string },
   nodes: Nodes,
   options: Settings,
   anchor: Anchor | null,
-  forced: RunPoint | undefined,
-  previous: RunPoint | undefined,
+  guide: RunGuide,
+  previous: DrawingPreview | null,
   rise: number | null | undefined,
-  select: (direction: RunPoint) => void,
-): { sample: LegSample | null; guide?: RunGuide } {
-  const section = recipe.section
-  if (!input || !section) return { sample: input?.sample ?? null }
+): LegSample {
+  let forced = guide.direction
   const levelId = parentId as AnyNodeId
   const { gridStep: step, angleSnap, alt, length } = input
   const event = input.event
   const start = anchor?.point
   const source = anchor?.connection?.port ?? null
-  const vertical = verticalRoute(options, rise, alt)
+  const vertical = guide.mode === 'vertical'
   const explicit = options.routingMode === 'horizontal' || vertical
   const elevation = start?.[1] ?? Number(options.elevation ?? 0)
   const pointer = input.screen
-  const guide: RunGuide = {
-    direction: forced,
-    select: vertical ? undefined : select,
-    mode: forced || angleSnap ? 'angle' : 'free',
-    source: explicit ? null : (source?.direction ?? null),
-    screen:
-      input.sample?.view === '2d' && pointer
-        ? { x: pointer[0], y: pointer[1], depth: 0 }
-        : undefined,
-  }
   const result = (
     point: DrawingPoint,
     surface: RunSurfaceTarget | null,
@@ -191,10 +180,9 @@ export function pickLeg(
       const required = section.clearance(options, true)
       if ([start, point].some((p) => Math.abs(gap(p) - required) > 1e-4)) surface = null
     }
-    return { sample: { ...input.sample!, point, surface, connection }, guide }
+    return { ...input.sample!, point, surface, connection }
   }
   if (start && vertical) {
-    guide.mode = 'vertical'
     const dy = rise == null ? 0 : rise - (input.screenY ?? rise)
     const y =
       Math.abs(dy) < 1
@@ -210,12 +198,11 @@ export function pickLeg(
   const sameWall = lock && isSameRunWallSurface(lock, event.surfaceHit)
   const leave = lock && !sameWall && ray && !pointsAtWallFace(lock, ray)
   const wall = leave ? null : lock
-  const onSurface = !explicit && !leave && (!start || !!event.surfaceHit || !ray)
+  // A ray projected onto the working plane has already had its clearance.
+  const working = start ?? previous?.cursor
+  const onSurface = !explicit && !leave && (!working || !!event.surfaceHit || !ray)
   const target = wall ?? (onSurface ? hit.target : null)
   const clearance = target ? section.clearance(options, 'bounds' in target) : 0
-  const working = wall
-    ? { ...wall.frame, origin: offsetRunPointFromSurface(wall.frame.origin, wall, clearance) }
-    : createRunSurfaceFrame([0, elevation, 0])
   const { point: raw, frame } = resolveRunCursorPlane({
     hit: wall
       ? sameWall
@@ -224,7 +211,9 @@ export function pickLeg(
       : onSurface
         ? hit
         : null,
-    working,
+    working: wall
+      ? { ...wall.frame, origin: offsetRunPointFromSurface(wall.frame.origin, wall, clearance) }
+      : createRunSurfaceFrame([0, explicit ? elevation : (working?.[1] ?? elevation), 0]),
     ray,
     clearance,
     fallback: explicit ? [...hit.point] : (start ?? hit.point),
@@ -307,7 +296,7 @@ export function pickLeg(
       !forced && pointer
         ? {
             pointer,
-            previous: previous ?? null,
+            previous: previous?.guide?.direction ?? null,
             clearance: constrained ? 0 : section.clearance(options, false),
             project: (p) => {
               const screen = project(p, false)

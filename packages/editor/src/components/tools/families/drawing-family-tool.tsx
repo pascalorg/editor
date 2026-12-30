@@ -420,6 +420,14 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const show = (next: DrawingPreview | null) => {
       erased = false
       if (!next) legEvent = undefined
+      const previous = useDrawingFamilyPreview.getState().preview
+      if (
+        section &&
+        next?.sample &&
+        previous?.sample &&
+        same({ ...previous, sample: { ...previous.sample, raw: next.sample.raw } }, next)
+      )
+        return
       useDrawingFamilyPreview.setState({ preview: next })
       highlight(next?.targetIds)
       if (section) {
@@ -456,7 +464,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       // Joined sides have their own outline, and a guide already carries the measurement.
       const drawn = shows && !joins && next.nodes.at(-1)
       if (!next) placement.clear()
-      else
+      else if (!section)
         placement.set(
           drawn || null,
           null,
@@ -530,7 +538,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
               usePlacementTyping.getState().clear()
               if (leave) finishTool()
               if (ids.length === 1) selectPlacedNode(ids[0] as AnyNodeId)
-              else useViewer.getState().setSelection({ selectedIds: [...ids] })
+              else if (ids.length || useViewer.getState().selection.selectedIds.length)
+                useViewer.getState().setSelection({ selectedIds: [...ids] })
             },
           },
         })
@@ -840,12 +849,13 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       } else cancel()
     }
     /** A leg of a line or an outline has a length and a direction to type; one going up, a length. */
+    const lengthOnly = () => !!recipe || controller.rising()
     const beginTyping = (activeField: PlacementTypingField) => {
       if (!(recipe?.takesLength ?? drawsByPoints(source)) || !controller.preview()?.points.length)
         return false
       const labels = PLACEMENT_TYPING_LENGTH_ANGLE
       usePlacementTyping.getState().begin({
-        labels: recipe || controller.rising() ? labels.slice(0, 1) : labels,
+        labels: lengthOnly() ? labels.slice(0, 1) : labels,
         activeField,
       })
       return true
@@ -911,6 +921,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         }
         return
       }
+      // A leading decimal comma opens a lone length, just like a decimal point.
+      if (event.key === ',' && !event.altKey && !typing.isActive && lengthOnly()) beginTyping(0)
       // Runs keep Tab for their arrows, including while a length is being entered.
       const typed =
         recipe && active && event.key === 'Tab'

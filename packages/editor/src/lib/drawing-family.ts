@@ -35,7 +35,7 @@ import {
 } from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
 import { worldRayOf } from './family-surface-point'
-import { checkedProposal, same, samePointer } from './gesture-changes'
+import { same, samePointer } from './gesture-changes'
 import { nodeWith } from './node-with'
 import type { PlacePointer } from './placement-scene'
 import { quantize } from './placement-snap'
@@ -188,7 +188,6 @@ export function createDrawingFamilyController(
   // Only the initial handle may supply a synthetic collar. Escape and a successful
   // leg both retire it, even while the same tool stays mounted.
   let armed = leg?.recipe.section && leg.options().continuation
-  let changed = checkedProposal()
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
@@ -245,7 +244,6 @@ export function createDrawingFamilyController(
   let writing: DrawingEdit | undefined
   const reset = () => {
     if (leg) {
-      changed = checkedProposal()
       draft.next = null
       forced = undefined
       draft.ids.clear()
@@ -512,7 +510,7 @@ export function createDrawingFamilyController(
     const start = draft.next?.start
     if (!start || snapshot === nodes) return true
     const { port, body } = start.connection ?? {}
-    const id = (port ?? body)?.nodeId ?? start.surface?.hostId
+    const id = (port ?? body)?.nodeId ?? start.surface?.hostId ?? committed.at(-1)
     const before = id && snapshot[id],
       now = id && nodes[id]
     snapshot = nodes
@@ -546,26 +544,40 @@ export function createDrawingFamilyController(
     const { nodes } = useScene.getState()
     const settings = options()
     const start = draft.next?.start ?? null
-    // Keep the new start at rest until the pointer moves or the user sets a length or direction.
-    const waiting =
-      resting &&
-      start &&
-      next &&
-      !typed(next) &&
-      !forced &&
-      !verticalRoute(settings, verticalOrigin, next.alt)
-    const { sample, guide } = pickLeg(
-      waiting ? { ...next, event: undefined, point: start.point } : next,
-      leg!,
-      nodes,
-      settings,
-      start,
-      forced,
-      preview?.guide?.direction,
-      verticalOrigin,
-      selectDirection,
-    )
-    if (waiting) return { sample, guide, reply: { accepted: true as const, next: draft.next } }
+    let sample = next?.sample ?? null
+    let guide: RunGuide | undefined
+    if (next && recipe.section) {
+      const vertical = verticalRoute(settings, verticalOrigin, next.alt)
+      const screen = sample?.view === '2d' && next.screen
+      const source = start?.connection?.port?.direction ?? null
+      guide = {
+        direction: forced,
+        select: vertical ? undefined : selectDirection,
+        mode: vertical ? 'vertical' : forced || next.angleSnap ? 'angle' : 'free',
+        source: vertical || settings.routingMode === 'horizontal' ? null : source,
+        screen: screen ? { x: screen[0], y: screen[1], depth: 0 } : undefined,
+      }
+      // After placing, wait for a new aim. A vertical target can already be above the start.
+      const atTarget =
+        verticalOrigin === undefined && start?.point[1] === Number(settings.targetElevation ?? 3)
+      if (resting && start && !typed(next) && !forced && (!vertical || atTarget))
+        return {
+          sample: { ...sample!, point: start.point, surface: null },
+          guide,
+          reply: { accepted: true as const, next: draft.next },
+        }
+      sample = pickLeg(
+        next,
+        recipe.section,
+        leg!,
+        nodes,
+        settings,
+        start,
+        guide,
+        preview,
+        verticalOrigin,
+      )
+    }
     const reply: ReturnType<LegRecipe<unknown>['plan']> =
       !nodes[parentId] || (sample?.host && !nodes[sample.host.id])
         ? { accepted: false }
@@ -584,26 +596,16 @@ export function createDrawingFamilyController(
           })
     return { reply, sample, guide }
   }
-  const checkLeg = (next: DrawingInput, shown?: ReturnType<typeof ask>) => {
-    const { nodes } = useScene.getState()
-    return changed(() => {
-      const { reply, sample } = shown ?? ask(next, 'replan')
-      if (!reply.accepted) return false
-      const { edit } = reply
-      return [
-        sample?.connection,
-        reply.next,
-        edit && editKey({ changes: placementEditChanges(edit) }, nodes),
-      ]
-    }, !shown)
-  }
+  const proposal = ({ reply, sample }: ReturnType<typeof ask>) =>
+    reply.accepted && [sample?.connection, reply.next, reply.preview?.() ?? reply.edit]
   let shown: ReturnType<typeof ask> | undefined
   const pointed = ({ screen, event }: DrawingInput) => ({
     screen,
     ray: event && worldRayOf(event, useScene.getState().nodes),
   })
-  let pointer: ReturnType<typeof pointed> | undefined
-  let resting: typeof pointer
+  type Aim = ReturnType<typeof pointed>
+  let pointer: (Aim & { nodes: typeof snapshot; shown: ReturnType<typeof ask> }) | undefined
+  let resting: Aim | undefined
   const showLeg = (next: DrawingInput) => {
     if (resting && !samePointer(resting, pointed(next))) resting = undefined
     const asked = ask(next, 'hover')
@@ -630,7 +632,10 @@ export function createDrawingFamilyController(
       checked.drafts = painted.draftNodes.slice(1)
       checked.overrides = painted.overrides
       args.onPreview(checked)
-      return painted
+      // The run draws its own fittings. Trims of stored neighbours belong to the commit.
+      return guide
+        ? { draftNodes: painted.draftNodes, inputIds: Object.keys(painted.overrides) }
+        : painted
     }
     const picture = reply.preview
     return picture ? () => draw(picture()) : draw(reply.accepted ? reply.edit : undefined)
@@ -680,10 +685,7 @@ export function createDrawingFamilyController(
     const gesture = begin()
     const previous = cursor
     gesture.preview(next)
-    if (leg && shown) {
-      pointer = pointed(next)
-      checkLeg(next, shown)
-    }
+    if (leg && shown) pointer = { ...pointed(next), nodes: useScene.getState().nodes, shown }
     if (
       heard &&
       !picks &&
@@ -732,21 +734,30 @@ export function createDrawingFamilyController(
   }
   const accept = (next: DrawingInput, action: 'click' | 'finish') => {
     if (writing || useScene.getState().readOnly) return []
-    const { placed } = leg!
+    const { placed, recipe } = leg!
     resting = undefined
-    // A tap elsewhere can arrive without a preceding move.
-    if (pointer && samePointer(pointer, pointed(next)) && checkLeg(next)) {
-      sayChanged()
-      move(next)
-      return []
+    const { nodes } = useScene.getState()
+    const asked = ask(next, action)
+    const { reply, guide } = asked
+    const proposed = reply.accepted ? reply.edit : undefined
+    // A tap elsewhere can arrive without a preceding move. Check the drawing and anything the
+    // live edit would remove against what stood there when the pointer last moved.
+    if (pointer && pointer.nodes !== nodes && samePointer(pointer, pointed(next))) {
+      const live = recipe.section ? asked : ask(next, 'replan')
+      const removed =
+        proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
+      const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
+      if (!same(proposal(pointer.shown), proposal(live)) || gone(pointer.nodes) !== gone(nodes)) {
+        sayChanged()
+        move(next)
+        return []
+      }
     }
-    const { reply, guide } = ask(next, action)
     if (!reply.accepted) {
       if (preview?.valid && !reply.refusal && action === 'click') sayChanged()
       if (action === 'click' || reply.refusal) move(next)
       return []
     }
-    const proposed = reply.edit
     if (proposed) {
       const gesture = begin()
       writing = proposed
@@ -767,9 +778,10 @@ export function createDrawingFamilyController(
     armed = undefined
     forced = undefined
     verticalOrigin = undefined
+    committed = proposed?.node && reply.next ? [proposed.node.id] : []
     draft.next = reply.next
     points = [...(reply.next?.points ?? [])]
-    changed = checkedProposal()
+    pointer = undefined
     resting = guide && reply.next ? pointed(next) : undefined
     if (reply.defaults) leg!.defaults(reply.defaults)
     if (!reply.leave) move({ ...next, length: null, heading: null })

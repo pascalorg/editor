@@ -458,6 +458,7 @@ const whenHeldBy = (...kinds: LeanToExtensionNode['hostKind'][]): ToolHint['visi
 
 export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanToExtensionNode> = {
   snapProfile: 'structural',
+  drafting: { cancelOnHistoryJump: true },
   extensions: {
     [DRAWING_LEG_EXTENSION_KEY]: {
       recipe: drawLeanTo,

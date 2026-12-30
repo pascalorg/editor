@@ -8,7 +8,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { Vector3 } from 'three'
-import { clearPlacementSurface, publishPlacementSurface } from '../active-placement-surface'
+import { publishPlacementSurface } from '../active-placement-surface'
 import { along, between, dot, less } from '../placement-scene'
 import { quantize } from '../placement-snap'
 import {
@@ -268,21 +268,17 @@ export function publishRunSurface(
   point: RunPoint,
   activeLevelId: AnyNodeId | null,
 ): void {
-  if (!target) {
-    clearPlacementSurface()
-    return
-  }
+  const frame = target?.frame ?? createRunSurfaceFrame(point)
   const building = activeLevelId ? sceneRegistry.nodes.get(activeLevelId) : null
   const worldPoint = vector(point),
-    worldAnchor = vector(target.frame.origin),
-    worldNormal = vector(target.frame.normal)
+    worldAnchor = vector(frame.origin),
+    worldNormal = vector(frame.normal)
   if (building) {
     building.localToWorld(worldPoint)
     building.localToWorld(worldAnchor)
     worldNormal.transformDirection(building.matrixWorld)
   }
-  // The grid shows the centreline. Projecting the next hit onto it would add clearance again.
-  publishPlacementSurface(worldPoint, worldNormal, 'surface', worldAnchor)
+  publishPlacementSurface(worldPoint, worldNormal, 'fixed-plane', worldAnchor)
 }
 
 export function surfacePointFromEvent(event: GridEvent, activeLevelId: AnyNodeId) {

@@ -1,9 +1,14 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  applySceneSnapshot,
+  beginScenePreview,
+  getSceneDocument,
+  nodeRegistry,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
+  useDrawnOverrides,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -13,12 +18,14 @@ import {
   useInteractionScope,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { useNodeEvents } from '@pascal-app/viewer'
+import { useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { isValidElement, type ReactNode } from 'react'
 import { Group, Ray, Vector3 } from 'three'
+import { drawPipe } from '../pipe-segment/draw-plan'
+import * as caps from '../shared/automatic-run-end-cap'
 import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
-import { installEditorScene, level } from './editor-scene'
+import { installEditorScene, level, site } from './editor-scene'
 import { paintFrame, stubHtml } from './harness'
 
 type At = [number, number]
@@ -42,9 +49,10 @@ const remove = (node: AnyNode) =>
     const parent = nodes[level.id] as typeof level
     parent.children = parent.children.filter((id) => id !== node.id)
   })
-let view: DrawnView
+let view: DrawnView | undefined
 afterEach(async () => {
   await view?.close()
+  view = undefined
 })
 installEditorScene()
 
@@ -54,6 +62,7 @@ async function open(
   nodes: AnyNode[] = [],
   chain = false,
 ) {
+  await view?.close()
   storey(nodes, layout)
   useEditor.getState().setContinuation('canopy', chain ? 'continuous' : 'single')
   useEditor.getState().setSnappingMode('wall', 'grid')
@@ -293,4 +302,214 @@ test('a comma is decimal for a run, and goes on to the angle for a wall', async 
   const { end } = await draw('wall')
   expect(Math.hypot(end[0]!, end[1]!)).toBeCloseTo(1)
   expect(Math.abs(Math.atan2(end[1]!, end[0]!))).toBeCloseTo((5 * Math.PI) / 180)
+})
+
+for (const tool of [canopy, 'column'])
+  test(`a still click after confirmation takes the nearest mesh for ${tool}`, async () => {
+    const v = await open(tool, '3d', [near, far])
+    const at =
+      tool === canopy
+        ? v.canvas!.pointAt(near, new Vector3(-1, 1.2, 0.1))
+        : v.canvas!.pointAt(site, new Vector3(1, 0, 3))
+    await v.hover(at)
+    const shown = usePlacementPreview.getState().node
+    expect(shown?.parentId).toBe(tool === canopy ? near.id : level.id)
+    if (tool === canopy) expect(preview()?.sample?.host?.id).toBe(near.id)
+    await rename()
+    await v.pressHere(at)
+    expect(placed(tool)).toMatchObject([{ position: positionOf(shown), parentId: shown!.parentId }])
+  })
+
+for (const tool of ['pipe-segment', 'duct-segment'])
+  for (const layout of ['2d', '3d'] as const)
+    test(`${layout} ${tool} takes the second and third legs after confirmation`, async () => {
+      const v = await open(tool, layout, [far])
+      await v.click([-3, 2])
+      await v.click([0, 2])
+      await v.hover([2, 2])
+      await peerEdit(({ nodes }) => {
+        const leg = nodes[placed(tool)[0]!.id]!
+        Reflect.deleteProperty(leg, 'containedIn')
+        nodes[leg.id] = nodeRegistry.forNode(leg)!.schema.parse(leg) as AnyNode
+      })
+      await v.pressHere([2, 2])
+      expect(placed(tool)).toHaveLength(2)
+      await v.hover([4, 2])
+      await rename()
+      await v.pressHere([4, 2])
+      expect(placed(tool)).toHaveLength(3)
+    })
+
+test('undo takes back a canopy side with the tool still armed', async () => {
+  const v = await open(canopy, '2d', [], true)
+  await v.click([-3, -2])
+  await v.click([3, -2])
+  expect(placed(canopy)).toHaveLength(1)
+  await v.key('z', { metaKey: true, code: 'KeyZ' })
+  expect(placed(canopy)).toHaveLength(0)
+  expect(useEditor.getState().tool).toBe(canopy)
+  expect(preview()?.points ?? []).toEqual([])
+})
+
+for (const tool of ['pipe-segment', 'duct-segment']) {
+  test(`${tool} can aim and place above the horizon`, async () => {
+    const v = await open(tool, '3d')
+    const { camera } = v.canvas!
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld()
+    await act(async () =>
+      useEditor.getState().setToolDefaults(tool, { routingMode: 'horizontal', elevation: 3 }),
+    )
+    await v.click([0, 0])
+    const above = { clientX: 740, clientY: 300 }
+    await v.move([0, 0], above)
+    const end = preview()?.cursor
+    expect(end?.[1]).toBe(3)
+    await v.pressHere([0, 0], above)
+    expect(placed(tool)).toMatchObject([{ path: [[0, 3, 0], end] }])
+  })
+
+  test(`${tool} reads a leading decimal comma`, async () => {
+    const v = await open(tool, '2d')
+    await v.click([0, 0])
+    await v.move([3, 0])
+    for (const key of [',', '5', 'Enter']) await v.key(key)
+    expect(placed(tool)).toMatchObject([
+      {
+        path: [
+          [0, expect.any(Number), 0],
+          [0.5, expect.any(Number), 0],
+        ],
+      },
+    ])
+  })
+
+  test(`${tool} publishes one changed side and clears it on leave`, async () => {
+    const v = await open(tool, '3d')
+    await v.click([0, 2])
+    const frames: boolean[] = []
+    const publish = () => frames.push(!!preview()?.nodes.length)
+    const stops = [
+      useDrawingFamilyPreview.subscribe(publish),
+      usePlacementPreview.subscribe(publish),
+    ]
+    try {
+      for (let i = 0; i < 6; i++) await v.move([2 + i / 100, 2])
+      await v.event('pointerleave', [2, 2])
+      expect(frames).toEqual([true, false])
+    } finally {
+      for (const stop of stops) stop()
+    }
+  })
+}
+
+for (const tool of ['pipe-segment', canopy])
+  test(`loading a different scene on the same storey ends the ${tool} draft`, async () => {
+    const v = await open(tool, '2d', [far], true)
+    await v.click([-3, 2])
+    await v.move([0, 2])
+    expect(preview()?.points).toHaveLength(1)
+    const other = structuredClone(getSceneDocument())
+    other.nodes[far.id]!.name = 'Other scene'
+    await act(async () => {
+      applySceneSnapshot(other, { origin: 'load' })
+      await Promise.resolve()
+      paintFrame()
+    })
+    expect(preview()?.points ?? []).toEqual([])
+    await v.pressHere([0, 2])
+    expect(placed(tool)).toHaveLength(0)
+  })
+
+test('a canopy chain loses its start when a peer removes the last side', async () => {
+  const v = await open(canopy, '2d', [far], true)
+  const before = structuredClone(getSceneDocument())
+  await v.click([-3, 2])
+  await v.click([0, 2])
+  await v.move([0, 4])
+  await rename()
+  expect(preview()?.points).toEqual([[0, 0, 2]])
+  await peerEdit((scene) => Object.assign(scene, before))
+  expect(preview()?.points ?? []).toEqual([])
+  await v.pressHere([0, 4])
+  expect(placed(canopy)).toHaveLength(0)
+})
+
+test('a confirmed plan elbow checks one leg without disturbing selection or live siblings', async () => {
+  const v = await open('pipe-segment', '2d')
+  await v.click([-3, 2])
+  await v.click([0, 2])
+  let overrides = 0
+  const stop = useDrawnOverrides.subscribe(() => overrides++)
+  const picks = spyOn(drawPipe.section!, 'freeEnd')
+  const plans = spyOn(drawPipe, 'plan')
+  const ends = spyOn(caps, 'runEndCapEdits')
+  const selection = spyOn(useViewer.getState(), 'setSelection')
+  try {
+    await v.move([0, 4])
+    await peerEdit(() => {})
+    for (const spy of [picks, plans, ends, selection]) spy.mockClear()
+    await v.pressHere([0, 4])
+    expect(placed('pipe-segment')).toHaveLength(2)
+    expect({
+      overrides,
+      picks: picks.mock.calls.length,
+      plans: plans.mock.calls.length,
+      caps: ends.mock.calls.length,
+      selection: selection.mock.calls.length,
+    }).toEqual({ overrides: 0, picks: 1, plans: 1, caps: 1, selection: 0 })
+  } finally {
+    stop()
+    for (const spy of [picks, plans, ends, selection]) spy.mockRestore()
+  }
+})
+
+test('swapping to a scene preview ends the active run', async () => {
+  const v = await open('pipe-segment', '2d', [far])
+  await v.click([-3, 2])
+  await v.move([0, 2])
+  const other = structuredClone(getSceneDocument())
+  other.nodes[far.id]!.name = 'Another version'
+  await act(async () => {
+    const swap = beginScenePreview(other)
+    expect(swap).not.toBeNull()
+    swap!.end()
+  })
+  expect(preview()?.points ?? []).toEqual([])
+})
+
+test('a vertical plan click stops at the target without planning an extra leg', async () => {
+  const tool = 'pipe-segment'
+  const v = await open(tool, '2d')
+  await act(async () =>
+    useEditor.getState().setToolDefaults(tool, { routingMode: 'vertical', targetElevation: 3 }),
+  )
+  await v.click([0, 2])
+  await v.move([1, 2])
+  const plans = spyOn(drawPipe, 'plan')
+  try {
+    await v.pressHere([1, 2])
+    expect(placed(tool)).toHaveLength(1)
+    expect(plans).toHaveBeenCalledTimes(1)
+    expect(preview()?.reason).toBeUndefined()
+  } finally {
+    plans.mockRestore()
+  }
+})
+
+test('a vertical drag can cross the horizon', async () => {
+  const v = await open('pipe-segment', '3d')
+  const { camera } = v.canvas!
+  camera.position.set(0, 1.5, 6)
+  camera.lookAt(0, 1.5, 0)
+  camera.updateMatrixWorld()
+  await v.click([0, 0])
+  await v.key('v')
+  const above = { clientX: 500, clientY: 300 }
+  await v.move([0, 0], above)
+  const end = preview()?.cursor
+  expect(end?.[1]).toBeGreaterThan(3)
+  await v.pressHere([0, 0], above)
+  expect(placed('pipe-segment')).toMatchObject([{ path: [[0, 0.0254, 0], end] }])
 })

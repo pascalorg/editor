@@ -25,13 +25,13 @@ import {
   useMovingNode,
   visibleScene,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { _roots, createRoot, type RootState, useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import { Fragment, type ReactNode, StrictMode } from 'react'
 import { createRoot as createDomRoot } from 'react-dom/client'
-import { Group, PerspectiveCamera, Vector3, type WebGLRenderer } from 'three'
+import { Group, PerspectiveCamera, Ray, Vector3, type WebGLRenderer } from 'three'
 import { FloorplanPanel } from '../../../editor/src/components/editor/floorplan-panel'
 import { EditorThreeContextBridge } from '../../../editor/src/components/editor/three-context-bridge'
 import { watchQuestion } from '../../../editor/src/lib/edit-consent'
@@ -47,9 +47,18 @@ export type DrawnView = Awaited<ReturnType<typeof openView>>
 export async function peerEdit(edit: (scene: ReturnType<typeof getSceneDocument>) => void) {
   const scene = structuredClone(getSceneDocument())
   edit(scene)
+  const saved = JSON.stringify(scene, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
+      : value,
+  )
   const token = useScene.editToken()
   await act(async () => {
-    applySceneSnapshot(scene, { origin: 'host', explicitPluginInstallState: true })
+    applySceneSnapshot(JSON.parse(saved), { origin: 'host', explicitPluginInstallState: true })
     useScene.resumeEdit(token)
     await Promise.resolve()
     paintFrame()
@@ -221,7 +230,9 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
   }
   camera.updateMatrixWorld()
   // The site renderer is absent here. Keep the real grid's projection, ray and native event.
+  let mesh: ((event: Event) => void) | undefined
   const siteHit = (event: GridEvent) => {
+    if (mesh) return
     if (!event.surfaceHit && event.localRay && Math.abs(event.position[1]) < 1e-8) {
       event.surfaceHit = { hostId: site.id, face: 'top' } as GridEvent['surfaceHit']
       event.surfaceNormal = [0, 1, 0]
@@ -284,6 +295,46 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
   }
   return {
     scene: () => state.scene,
+    camera,
+    /** R3F bubbles the first intersection through its parents, then reports the site behind it. */
+    pointAt(node: AnyNode, point: Vector3): At {
+      const object = new Group()
+      if ('start' in node && Array.isArray(node.start))
+        object.position.set(node.start[0], 0, node.start[1])
+      const ray = new Ray(camera.position, point.clone().sub(camera.position).normalize())
+      const floor = ray.at(-camera.position.y / ray.direction.y, new Vector3())
+      const targets = node === site ? [site] : [node, level, building, site, site]
+      mesh = (nativeEvent) => {
+        const { clientX, clientY } = nativeEvent as PointerEvent
+        const direction = new Vector3(clientX / 500 - 1, 1 - clientY / 500, 0)
+          .unproject(camera)
+          .sub(camera.position)
+          .normalize()
+        const ray = new Ray(camera.position, direction)
+        const axis = node === site ? 'y' : 'z'
+        const hit = ray.at((point[axis] - camera.position[axis]) / direction[axis], new Vector3())
+        let stopped = false
+        for (const target of targets) {
+          const handlers = useNodeEvents(target, target.type)
+          const event = {
+            nativeEvent,
+            point: hit,
+            object,
+            ray,
+            button: 0,
+            face: { normal: node === site ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1) },
+            stopPropagation() {
+              stopped = true
+            },
+          } as never
+          if (nativeEvent.type === 'pointermove') handlers.onPointerMove(event)
+          if (nativeEvent.type === 'pointerdown') handlers.onPointerDown(event)
+          if (nativeEvent.type === 'pointerup') handlers.onPointerUp(event)
+          if (stopped) break
+        }
+      }
+      return [floor.x, floor.z]
+    },
     screen,
     async event(type: string, at: At, extra: Extra = {}) {
       const init = {
@@ -297,7 +348,9 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
       const make = (Kind = Event) =>
         Object.assign(new Kind(type, { bubbles: true, cancelable: true }), init)
       await act(async () => {
-        canvas.dispatchEvent(make())
+        const native = make()
+        canvas.dispatchEvent(native)
+        mesh?.(native)
         // A canvas event bubbles to the window; the fake canvas has no parent to do it.
         if (type.startsWith('pointer')) {
           // Beside the plan, the window is the plan's and takes only its own events.
