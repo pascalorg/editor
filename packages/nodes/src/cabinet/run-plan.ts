@@ -32,7 +32,7 @@ import {
   getCabinetPlacementCoordinates,
   resolveCabinetTypedPlacementPosition,
 } from './placement-dimensions'
-import { planToRunLocal, runLocalToPlan } from './run-layout'
+import { planToRunLocal, runLocalToPlan, runWalls } from './run-layout'
 import {
   addCabinetModuleSide,
   addCornerRun,
@@ -166,6 +166,7 @@ export function planCabinetLeg(
   let runId: AnyNodeId | undefined
   const built: CabinetModuleNode[] = []
   const staged = stageSceneEdit(nodes, (sceneApi) => {
+    runWalls(nodes, levelId, sceneApi.nodes())
     if (!chain) {
       const { run, moduleAt } = cabinetRunDraft(item, module, {
         levelId,
@@ -177,7 +178,7 @@ export function planCabinetLeg(
         centerZ: 0,
         depth: module.depth,
         desiredWidth: stretch.length,
-        nodes,
+        nodes: sceneApi.nodes(),
         run,
         side,
         sourceNode: run,

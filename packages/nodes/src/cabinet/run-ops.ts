@@ -5,12 +5,9 @@ import {
   type CabinetModuleNode,
   type CabinetNode,
   cloneNodesInto,
-  getCachedLevelMiters,
-  getWallPlanFootprint,
   isCurvedWall,
   nodeRegistry,
   queryNodes,
-  queryWalls,
   resolveLevelId,
   type SceneApi,
   selectionProxyIdFromMetadata,
@@ -26,6 +23,7 @@ import {
   runLocalToPlan,
   runLocalXExtent,
   runWallConstraints,
+  runWalls,
   sideInsertX,
   sortRunModules,
 } from './run-layout'
@@ -1477,21 +1475,11 @@ function overlappingPolygonXRangeWithinStrip(
   }
 }
 
-const footprints = new WeakMap<object, ReturnType<typeof getWallPlanFootprint>[]>()
-
 function wallPlans(
   source: CabinetNode | CabinetModuleNode,
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
 ) {
-  const level = resolveCabinetHostLevelId(source, nodes)
-  if (!level) return []
-  const walls = queryWalls(nodes).filter(
-    (wall) => resolveLevelId(wall, nodes as Record<string, AnyNode>) === level,
-  )
-  const miters = getCachedLevelMiters(level, walls)
-  const shapes = footprints.get(miters) ?? walls.map((wall) => getWallPlanFootprint(wall, miters))
-  footprints.set(miters, shapes)
-  return walls.map((wall, i) => ({ wall, footprint: shapes[i]! }))
+  return runWalls(nodes, resolveLevelId(source, nodes as Record<string, AnyNode>)).plans
 }
 
 function resolveWallLimitedWidth({
@@ -1583,6 +1571,7 @@ export function resolveSideAddedModuleWidth({
   const edge = centerX - (sign * desiredWidth) / 2
   const strip = depth / 2 - (firstWidth ? 2 * WALL_CLEARANCE_EPSILON : 0)
   const face = depth / 2 + WALL_CLEARANCE_EPSILON
+  let crossingEnd = -Infinity
   let cappedWidth = desiredWidth
 
   for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
@@ -1600,20 +1589,21 @@ export function resolveSideAddedModuleWidth({
     if (firstWidth == null) continue
     // Only walls crossing the start can be behind the first centre or alongside the row.
     if (overlap.minX >= -WALL_CLEARANCE_EPSILON) return 0
-    if (overlap.maxX < firstWidth / 2 - WALL_CLEARANCE_EPSILON) continue
-    if (isCurvedWall(wall)) return 0
     const dx = wall.end[0] - wall.start[0]
     const dz = wall.end[1] - wall.start[1]
     const across = dx * Math.sin(run.rotation) + dz * Math.cos(run.rotation)
-    if (Math.abs(across) >= WALL_CLEARANCE_EPSILON) return 0
-    const zs = local.map(({ z }) => z)
-    const low = Math.min(...zs)
-    const high = Math.max(...zs)
-    if ((low < -face && high < 0) || (high > face && low > 0)) continue
-    return 0
+    if (!isCurvedWall(wall) && Math.abs(across) < WALL_CLEARANCE_EPSILON) {
+      const zs = local.map(({ z }) => z)
+      const low = Math.min(...zs)
+      const high = Math.max(...zs)
+      if ((low < -face && high < 0) || (high > face && low > 0)) continue
+    }
+    crossingEnd = Math.max(crossingEnd, overlap.maxX)
   }
 
-  return cappedWidth
+  // A wall ahead can shorten the first cabinet after we have passed the starting wall.
+  const width = Math.min(firstWidth ?? desiredWidth, cappedWidth)
+  return crossingEnd >= width / 2 - WALL_CLEARANCE_EPSILON ? 0 : cappedWidth
 }
 
 function resolveCornerSourceSideWallLimitedWidth({
@@ -1863,30 +1853,15 @@ function resolveCornerAdditionLayout({
   const initialSourceModule = sourceWasSideWallTrimmed
     ? adjustedCornerSourceModule(module, endSide, Number(maxSourceWidth.toFixed(4)))
     : module
-  const directLayout = computeCornerRunLayout({
-    baseLegDepthOverride: depth,
-    clip: depth != null,
-    module,
-    run,
-    nodes,
-    side: endSide,
-    turnSide,
-    sourceModuleOverride: initialSourceModule,
-    minConnectedWidth,
-  })
-  if (directLayout)
-    return { sourceModule: initialSourceModule, layout: directLayout, endSide, turnSide }
-
   for (
-    let sourceWidth = initialSourceModule.width - CORNER_WIDTH_SEARCH_STEP;
+    let sourceWidth = initialSourceModule.width;
     sourceWidth >= minConnectedWidth - WALL_CLEARANCE_EPSILON;
     sourceWidth -= CORNER_WIDTH_SEARCH_STEP
   ) {
-    const candidateModule = adjustedCornerSourceModule(
-      module,
-      endSide,
-      Number(sourceWidth.toFixed(4)),
-    )
+    const candidateModule =
+      sourceWidth === initialSourceModule.width
+        ? initialSourceModule
+        : adjustedCornerSourceModule(module, endSide, Number(sourceWidth.toFixed(4)))
     const layout = computeCornerRunLayout({
       baseLegDepthOverride: depth,
       clip: depth != null,
@@ -2782,10 +2757,10 @@ export function addCornerRun({
   const { layout, sourceModule: resolvedSourceModule, endSide, turnSide } = resolved
   let sourceModule = liveModule
   let sourceRun = liveRun
-  if (
+  const trimmed =
     resolvedSourceModule.width < liveModule.width - CABINET_EDGE_EPSILON ||
     layout.connectedWidth < liveModule.width - CABINET_EDGE_EPSILON
-  ) {
+  if (trimmed) {
     const sourcePatch = cornerSourceModulePatch({
       module: liveModule,
       side: endSide,
@@ -2794,30 +2769,28 @@ export function addCornerRun({
     sceneApi.update(liveModule.id as AnyNodeId, sourcePatch as Partial<AnyNode>)
     const existingWallTop = wallChildOf(liveModule, sceneApi.nodes())
     if (existingWallTop) {
-      sceneApi.update(
-        existingWallTop.id as AnyNodeId,
-        {
-          width: layout.connectedWidth,
-        } as Partial<AnyNode>,
-      )
+      sceneApi.update(existingWallTop.id as AnyNodeId, { width: layout.connectedWidth })
     }
     sourceModule = sceneApi.get<CabinetModuleNode>(liveModule.id as AnyNodeId) ?? liveModule
     sourceRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
   }
-  const resolvedLayout = computeCornerRunLayout({
-    requestedWidth,
-    baseLegDepthOverride: depth,
-    clip: depth != null,
-    module: sourceModule,
-    run: sourceRun,
-    nodes: sceneApi.nodes(),
-    side: endSide,
-    turnSide,
-    minConnectedWidth:
-      sourceModule.width < MIN_CORNER_CONNECTED_WIDTH - CABINET_EDGE_EPSILON
-        ? MIN_TRIMMED_CORNER_CONNECTED_WIDTH
-        : MIN_CORNER_CONNECTED_WIDTH,
-  })
+  const resolvedLayout =
+    !trimmed && (requestedWidth ?? liveModule.width) === liveModule.width
+      ? layout
+      : computeCornerRunLayout({
+          requestedWidth,
+          baseLegDepthOverride: depth,
+          clip: depth != null,
+          module: sourceModule,
+          run: sourceRun,
+          nodes: sceneApi.nodes(),
+          side: endSide,
+          turnSide,
+          minConnectedWidth:
+            sourceModule.width < MIN_CORNER_CONNECTED_WIDTH - CABINET_EDGE_EPSILON
+              ? MIN_TRIMMED_CORNER_CONNECTED_WIDTH
+              : MIN_CORNER_CONNECTED_WIDTH,
+        })
   if (!resolvedLayout) return null
   const {
     baseRunPosition,

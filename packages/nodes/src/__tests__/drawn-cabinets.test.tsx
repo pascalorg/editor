@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   CabinetModuleNode,
   CabinetNode,
@@ -2012,6 +2013,42 @@ for (const [layout, x, endX, cornerX, z] of [
     await v.press(at)
     expect(runs()[1]!.children).toHaveLength(3)
   })
+
+for (const [layout, sign, gap] of [
+  ['2d', 1, 0.05],
+  ['3d', -1, 0],
+] as const)
+  test(`the clipped first centre must clear the starting wall in ${layout}`, async () => {
+    const across = (x: number) => wall([x, -2], [x, 3])
+    const obstacles = [across(0), across(sign * (0.2 + gap))]
+    const v = await open(layout, sign > 0 ? obstacles : obstacles.reverse())
+    useEditor.getState().setSnappingMode('item', 'off')
+    await v.click([sign * 0.25, 1])
+    await v.move([sign * 3, 1])
+    expect(preview().valid).toBe(false)
+    await v.press([sign * 3, 1])
+    expect(parts()).toHaveLength(0)
+  })
+
+test('a leg reads the walls once, including its first return, until a peer changes them', async () => {
+  const limit = wall([0, 4], [6, 4])
+  const v = await open('split', [back, limit])
+  await line(v)
+  const reads = spyOn(core, 'queryWalls')
+  try {
+    await v.move(turn)
+    await v.move([3.3, 3.5])
+    await v.move([5, 0.4])
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(1)
+    await change(limit, { start: [0, 1.7], end: [6, 1.7] })
+    await v.move(turn)
+    expect(ghost()?.width).toBeCloseTo(1.5)
+    await v.press(turn)
+    expect(runs()[1]?.children).toHaveLength(3)
+  } finally {
+    reads.mockRestore()
+  }
+})
 
 test('a free row can leave a wall behind its starting edge', async () => {
   const v = await open('2d', [wall([0.5, 0], [0.5, 3])])

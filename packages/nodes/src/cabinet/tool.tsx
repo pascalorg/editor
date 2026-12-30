@@ -17,7 +17,6 @@ import {
   type PlacedDefinition,
   placementEditChanges,
   placementEditPreview,
-  queryWalls,
   randomId,
   recordBase,
   TUNING,
@@ -97,7 +96,7 @@ import {
 } from './placement-dimensions'
 import useCabinetPlacementStatus from './placement-status'
 import useCabinetPlacementType from './placement-type'
-import { runLocalToPlan } from './run-layout'
+import { runLocalToPlan, snapWalls } from './run-layout'
 import { type CabinetProposal, cabinetStart, planCabinetLeg, type Start } from './run-plan'
 import { isHoodCompartmentType } from './stack'
 
@@ -979,7 +978,7 @@ function Ghosts({
           if (id !== levelId) return scene[id]
           // Only a hood needs the storey's walls to find its duct height.
           if (!node.stack?.some(({ type }) => isHoodCompartmentType(type))) return
-          return { ...(scene[id] as LevelNode), children: queryWalls(scene, id).map((w) => w.id) }
+          return { ...(scene[id] as LevelNode), children: snapWalls(scene, id).map((w) => w.id) }
         }
         const context = {
           ...ctx,

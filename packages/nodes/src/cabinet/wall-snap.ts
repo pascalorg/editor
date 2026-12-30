@@ -10,13 +10,12 @@ import {
   getWallPlanFootprint,
   isCurvedWall,
   queryNodes,
-  queryWalls,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import type { WallHit } from '../shared/wall-attach-target'
 import { snapCabinetFootprintCenter } from './placement-snap'
-import { planToRunLocal, runLocalToPlan } from './run-layout'
+import { planToRunLocal, runLocalToPlan, snapWalls } from './run-layout'
 
 const FACE_MATCH_THRESHOLD = 0.12
 const YAW_MATCH_THRESHOLD = 0.08
@@ -204,7 +203,7 @@ export function findClosestCabinetWallInPlan({
       }
     | undefined
 
-  for (const wall of queryWalls(nodes, parentLevelId)) {
+  for (const wall of snapWalls(nodes, parentLevelId)) {
     if (excluded.has(wall.id as AnyNodeId)) continue
     const closest = isCurvedWall(wall)
       ? closestCurvedWallPoint(wall, planPoint)
@@ -307,7 +306,7 @@ function resolveCabinetWallUsableSpan({
 }): { end: number; start: number } {
   if (isCurvedWall(hit.wall)) return { start: 0, end: hit.wallLength }
 
-  const walls = queryWalls(nodes, parentLevelId)
+  const walls = snapWalls(nodes, parentLevelId)
   const miterData = getCachedLevelMiters(parentLevelId, walls)
   const excluded = new Set(excludeIds)
   const frontNormal = [-hit.dirY, hit.dirX] as const
@@ -385,7 +384,7 @@ export function resolveCabinetWallFaceOffset({
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
   }
 
-  const walls = queryWalls(nodes, parentLevelId)
+  const walls = snapWalls(nodes, parentLevelId)
   if (walls.length === 0) {
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
   }
