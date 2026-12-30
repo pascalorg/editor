@@ -60,13 +60,14 @@ export function GlbSelectionCallout({
   const walkthrough = useViewer((s) => s.walkthroughMode)
   const id = selectedIds.length === 1 ? selectedIds[0]! : null
   const object = id ? identity.get(id) : undefined
-  const interactive = useInteractive()
+  // Doors publish a pose each frame: nothing to follow while there is no callout to draw.
+  const interactive = useInteractive((state) => (walkthrough || !object ? null : state))
   const dismiss = useCallback(() => {
     const { selection, setSelection } = useViewer.getState()
     if (id && selection.selectedIds.includes(id)) setSelection({ selectedIds: [] })
   }, [id])
 
-  if (walkthrough || !id || !object) return null
+  if (!interactive || !id || !object) return null
   const extras = object.userData as BakedExtras
   if (!hasCallout(extras.kind)) return null
   const node = sceneNodes?.[id]

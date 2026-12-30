@@ -781,7 +781,7 @@ test('a car with lamps that drives itself rebuilds nothing; one that is dragged 
   expect(tasks.length).toBeGreaterThan(queued)
 })
 
-test('steady daylight frames do no door lookups and a transient swing updates immediately', async () => {
+test('steady daylight frames do no door lookups and a transient pose updates at once, a swing when it lands', async () => {
   const scene = await mountedRooms('live', 'stacked')
   const id = 'door_rooms_0'
   await scene.renderer.advanceFrames(20, 0.016)
@@ -795,6 +795,20 @@ test('steady daylight frames do no door lookups and a transient swing updates im
   await scene.renderer.advanceFrames(1, 0.016)
   expect(daylightRooms.portals.find((p) => p.doorId === id)?.gain).toBeLessThan(1)
   expect(updates).toHaveBeenCalledTimes(2)
+  const { lightingRevision } = daylightRooms
+  const store = useInteractive.getState()
+  const run = { field: 'swingAngle', from: 0, to: 1.5, startedAt: 0, durationMs: 520 } as const
+  store.startDoorAnimation(id, { ...run, persist: false })
+  for (let i = 1; i <= 8; i++) {
+    store.setDoorOpenState(id, { swingAngle: i / 6 })
+    await scene.renderer.advanceFrames(1, 0.016)
+  }
+  expect(daylightRooms.lightingRevision).toBe(lightingRevision)
+  store.cancelDoorAnimation(id)
+  await scene.renderer.advanceFrames(4, 0.016)
+  expect(updates).toHaveBeenCalledTimes(3)
+  expect(daylightRooms.lightingRevision).toBe(lightingRevision + 1)
+  store.removeDoorOpenState(id)
 })
 
 test('live to baked opens doors fully only when the replacement commits', async () => {

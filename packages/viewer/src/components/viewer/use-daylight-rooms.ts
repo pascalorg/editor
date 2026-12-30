@@ -38,6 +38,7 @@ import {
   subscribeRoomMaterials,
 } from '../../lib/daylight/material-events'
 import { liveOpeningGlassRoots, syncOpeningGlassMaterials } from '../../lib/daylight/opening-glass'
+import { openingsSwinging } from '../../lib/daylight/opening-swing'
 import { RoomBakeBudget } from '../../lib/daylight/room-bake-budget'
 import { DEFAULT_TEXTURE_LIMIT } from '../../lib/daylight/room-map'
 import {
@@ -887,8 +888,7 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       syncLampEmitters()
       invalidateHistory(camera, 'lighting')
     }
-    // liveDoorOpenness reads only the immutable authored nodes and transient door
-    // states. A new portal list also needs every gain, even at the same revision.
+    // Gains restart GI and every reflection: once, when a door lands, or for a new portal list.
     const nodes = useScene.document.retainedView().nodes
     const doors = useInteractive.getState().doors
     const { portals } = daylightRooms
@@ -898,7 +898,7 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       !previous ||
       portals !== previous.portals ||
       live !== previous.live ||
-      (live && (doors !== previous.doors || nodes !== previous.nodes))
+      (live && !openingsSwinging() && (doors !== previous.doors || nodes !== previous.nodes))
     ) {
       daylightRooms.updateDoors(live ? liveDoorOpenness : null, affected)
       s.doorInputs = { nodes, doors, portals, live }

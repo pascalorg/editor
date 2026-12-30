@@ -48,6 +48,7 @@ import { liveTransformEdits } from '../live-edits'
 import { getMaterialTextureVersion, materialTextureLoadState } from '../materials'
 import { sectionActive, sectionSignature } from '../section'
 import { viewerShadowSignature } from '../xray'
+import { DrawnPoses, openingsSwinging } from './opening-swing'
 import { probePublication } from './probe-publication'
 import {
   captureReflection,
@@ -166,6 +167,7 @@ export function createPlanarMirrorMaterial({
   let capturedCamera: Camera | null = null
   let capturedExposure = 0
   let capturedInputs: unknown[] = []
+  const drawnPoses = new DrawnPoses()
   let capturedRoomVersion = -1
   let capturedScale = 1
   let loggedError = false
@@ -205,12 +207,11 @@ export function createPlanarMirrorMaterial({
     previousView.copy(camera.matrixWorld)
     lastCamera = camera
     const live = liveTransformEdits() > 0 || useDrawnOverrides.getState().overrides.size > 0
-    const animated = activeItemAnimationCount() > 0
-    const scale = Math.min(maxResolutionScale, moving || live || animated ? BUSY_SCALE : 1)
     const interaction = useInteractive.getState()
+    const animated = activeItemAnimationCount() > 0 || openingsSwinging(interaction)
+    const scale = Math.min(maxResolutionScale, moving || live || animated ? BUSY_SCALE : 1)
     renderer.getDrawingBufferSize(drawSize)
     const inputs = [
-      viewer.geometryRevision,
       useScene.getState().nodes,
       sceneRegistry.revision,
       getMaterialTextureVersion(),
@@ -230,9 +231,6 @@ export function createPlanarMirrorMaterial({
       drawSize.y,
       sectionActive(viewer) ? sectionSignature(viewer) : '',
       viewerShadowSignature(viewer),
-      interaction.doors,
-      interaction.doorAnimations,
-      interaction.windowAnimations,
       daylightRooms.lightingRevision,
       daylightRooms.skyVersion,
       interaction.lampDefault,
@@ -248,6 +246,7 @@ export function createPlanarMirrorMaterial({
       Math.abs(renderer.toneMappingExposure - capturedExposure) <= 0.001 * capturedExposure &&
       // While a new room bake fades in, wait: one pass once it has settled.
       (capturedRoomVersion === daylightRooms.dataVersion || daylightRooms.gi.blend.value < 1) &&
+      drawnPoses.current(interaction, viewer.geometryRevision) &&
       inputs.every((value, i) => value === capturedInputs[i])
     ) {
       const age = frame.frameId - lastCaptureFrame
@@ -308,6 +307,7 @@ export function createPlanarMirrorMaterial({
           camera.getWorldQuaternion(captureRotation)
           capturedExposure = renderer.toneMappingExposure
           capturedInputs = inputs
+          drawnPoses.take(interaction, viewer.geometryRevision)
           capturedRoomVersion = daylightRooms.gi.blend.value < 1 ? -1 : daylightRooms.dataVersion
         }
         return rendered

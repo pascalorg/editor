@@ -4,6 +4,7 @@ import { Color, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { NodeFrame, PassNode, type WebGPURenderer } from 'three/webgpu'
 import useViewer from '../../store/use-viewer'
 import { scenePendingWork } from '../perf-pending-work'
+import { swingDoor } from './__tests__/swing-door'
 import { createSdfVolume } from './ultra-sdf-volume'
 
 const LATE = 'item_lateStorey' as AnyNodeId
@@ -120,4 +121,20 @@ test('the cascades come along on a walk without starting the filtered light over
   expect(refreshed).toBeGreaterThan(3)
   expect(ctx.volume.revision).toBe(revision)
   expect(ctx.volume.lampRevision).toBe(lampRevision + refreshed)
+})
+
+test('the volume lights a swinging door once, where it lands', async () => {
+  const { revision, lampRevision } = ctx.volume
+  for (const frame of await Promise.all(swingDoor(() => ctx.step())))
+    expect(frame.dispatches).toBe(0)
+  expect(ctx.volume.revision).toBe(revision)
+  expect((await ctx.step()).dispatches).toBe(2)
+  expect(ctx.volume.revision).toBe(revision + 1)
+  for (let i = 0; i < 8; i++) expect((await ctx.step()).dispatches).toBe(0)
+  // A walk takes the cascades along in the meantime. That does not count as the landing.
+  await Promise.all(swingDoor(() => ctx.step(0.2)))
+  expect(ctx.volume.lampRevision).toBeGreaterThan(lampRevision)
+  expect(ctx.volume.revision).toBe(revision + 1)
+  await ctx.step()
+  expect(ctx.volume.revision).toBe(revision + 2)
 })
