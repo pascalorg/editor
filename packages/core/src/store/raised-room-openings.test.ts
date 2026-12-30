@@ -23,9 +23,14 @@ import {
 } from '../schema'
 import { generateId } from '../schema/base'
 import { authorStairOpeningPatches, planOwnedFloorOpenings } from '../systems/owned-floor-openings'
+import { type SceneCommit, subscribeSceneCommits } from './history-control'
 import useLiveNodeOverrides from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
-import useScene, { clearSceneHistory, runSceneHistoryDraftWrite } from './use-scene'
+import useScene, {
+  applySceneSnapshot,
+  clearSceneHistory,
+  runSceneHistoryDraftWrite,
+} from './use-scene'
 
 afterEach(closeLiveScene)
 const scene = () => useScene.getState()
@@ -146,6 +151,37 @@ test.each(kinds)('a %s in a room open to the storey above cuts no floor there', 
   set(room(0), high)
   await settle()
   expect(holes()).toEqual(inHighRoom)
+})
+
+test.each(kinds)('a local replacement includes the openings of a loaded %s', async (kind) => {
+  await storeys([[box(0, 8)], [box(0, 8)]])
+  const saved = structuredClone(nodes())
+  await wayUp(kind, 'level_1')
+  // Older builds can have the owner but no cuts. Add just the owner and its children.
+  for (const node of Object.values(nodes())) {
+    if (node.type !== 'stair' && node.type !== 'stair-segment' && node.type !== 'elevator') continue
+    saved[node.id] = node
+    const parent = saved[node.parentId!] as BuildingNode | LevelNode
+    if (node.type !== 'stair-segment') (parent.children as string[]).push(node.id)
+  }
+  await openLiveScene(snapshotOf({ nodes: {}, rootNodeIds: [] }))
+  const commits: SceneCommit[] = []
+  const stop = subscribeSceneCommits((commit) => commits.push(commit))
+  try {
+    applySceneSnapshot(
+      {
+        ...snapshotOf({ nodes: saved, rootNodeIds: ['building_f'] }),
+        familyVersions: scene().familyVersions,
+      },
+      { origin: 'local' },
+    )
+    await settle()
+    expect(holes()).toHaveLength(2)
+    expect(commits.map((c) => c.origin)).toEqual(['local'])
+    expect(commits[0]!.current.nodes).toEqual(nodes())
+  } finally {
+    stop()
+  }
 })
 
 test('a stair half in a high room opens the floor beside it', async () => {

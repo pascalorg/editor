@@ -1379,6 +1379,20 @@ describe('scene commit boundary', () => {
     expect(useLiveTransforms.getState().get(LEVEL_ID)).toBeUndefined()
   })
 
+  test('a read-only scene can receive a host snapshot but not a local replacement', () => {
+    const before = currentSnapshot()
+    const empty = { ...before, nodes: {}, rootNodeIds: [] }
+    const release = acquireSceneReadOnlyLease()
+    try {
+      expect(() => applySceneSnapshot(empty, { origin: 'local' })).toThrow('read-only')
+      expect(currentSnapshot()).toEqual(before)
+      expect(applySceneSnapshot(empty, { origin: 'host' })).toBe(true)
+      expect(useScene.getState().rootNodeIds).toEqual([])
+    } finally {
+      release()
+    }
+  })
+
   test('rejects snapshot replacement during a paused interaction', () => {
     const snapshot = currentSnapshot()
     snapshot.nodes = {

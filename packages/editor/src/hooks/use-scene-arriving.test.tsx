@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { type AnyNode, BuildingNode, LevelNode, useScene, WallNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  BuildingNode,
+  LevelNode,
+  type SceneCommit,
+  subscribeSceneCommits,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
 import { loadSceneProgressively } from '@pascal-app/core/document'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { EditorCommands } from '../components/ui/command-palette/editor-commands'
 import { SettingsPanel } from '../components/ui/sidebar/panels/settings-panel'
+import { addStoreyOnTop } from '../lib/add-storey'
 import { useCommandRegistry } from '../store/use-command-registry'
 import { isSceneArriving, isSceneIncomplete, startSceneLoad } from './use-scene-arriving'
 
@@ -161,23 +170,48 @@ const press = (label: string) =>
     button!.click()
   })
 
+async function replaceBuild() {
+  const { nodes, rootNodeIds } = whole()
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+  const file = new File([JSON.stringify({ nodes, rootNodeIds })], 'build.json')
+  Object.defineProperty(input, 'files', { value: [file] })
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await Bun.sleep(20)
+  })
+  await press('Replace current scene')
+  await act(async () => Bun.sleep(20))
+}
+
+test('Load build submits the replacement before the first floor edit', async () => {
+  await act(async () => root.render(<SettingsPanel />))
+  await land()
+  const original = useScene.getState().rootNodeIds
+  const commits: SceneCommit[] = []
+  const stop = subscribeSceneCommits((commit) => {
+    if (commit.origin === 'local') commits.push(commit)
+  })
+  try {
+    await press('Load build')
+    await replaceBuild()
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    await act(async () => {
+      expect(addStoreyOnTop('building_a')).not.toBeNull()
+    })
+    expect(commits).toHaveLength(2)
+    expect(commits[0]!.before.rootNodeIds).toEqual(original)
+    expect(commits[0]!.current.rootNodeIds).toEqual(['building_a'])
+    expect(commits[0]!.patch.nodeCreates.map(({ node }) => node.id)).toContain('wall_a')
+    expect(commits[1]!.before.nodes).toEqual(commits[0]!.current.nodes)
+    expect(commits[1]!.patch.nodeCreates[0]?.node.parentId).toBe('building_a')
+  } finally {
+    stop()
+  }
+})
+
 test.each([
   ['Clear and start new', async () => {}],
-  [
-    'Load build',
-    async () => {
-      const { nodes, rootNodeIds } = whole()
-      const input = container.querySelector<HTMLInputElement>('input[type=file]')!
-      const file = new File([JSON.stringify({ nodes, rootNodeIds })], 'build.json')
-      Object.defineProperty(input, 'files', { value: [file] })
-      await act(async () => {
-        input.dispatchEvent(new Event('change', { bubbles: true }))
-        await Bun.sleep(20)
-      })
-      await press('Replace current scene')
-      await act(async () => Bun.sleep(20))
-    },
-  ],
+  ['Load build', replaceBuild],
 ])('after a failed load, %s brings a scene that can be saved and exported', async (road, rest) => {
   await act(async () =>
     root.render(
