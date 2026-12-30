@@ -38,7 +38,6 @@ import {
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
 import { worldRayOf } from './family-surface-point'
 import { same, samePointer } from './gesture-changes'
-import { getGridEventScreenProjection } from './grid-event-presentation'
 import { nodeWith } from './node-with'
 import { type PlacePointer, poseOf } from './placement-scene'
 import { quantize } from './placement-snap'
@@ -192,6 +191,12 @@ export function createDrawingFamilyController(
   // Only the initial handle may supply a synthetic collar. Escape and a successful
   // leg both retire it, even while the same tool stays mounted.
   let armed = leg?.recipe.section && leg.options().continuation
+  const disarm = () => {
+    // Retire our socket before notifying the tool. The inspector may already have chosen another.
+    const seed = armed
+    armed = undefined
+    if (leg && seed && leg.options().continuation === seed) clearDrawingContinuation(leg.kind)
+  }
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
@@ -268,11 +273,7 @@ export function createDrawingFamilyController(
     base = null
     preview = null
     args.onPreview(null)
-    if (leg && armed) {
-      // An inspector can already have handed the next draft a different socket.
-      if (leg.options().continuation === armed) clearDrawingContinuation(leg.kind)
-      armed = undefined
-    }
+    disarm()
   }
   const nodesFor = (vertices: DrawingPoint[]): AnyNode[] => {
     const context = { nodes: useScene.getState().nodes, supportElevation, storeyElevation }
@@ -638,29 +639,7 @@ export function createDrawingFamilyController(
     const asked = ask(next, 'hover')
     shown = asked
     const { reply, sample, guide } = asked
-    const aim = reply.accepted ? reply.next?.start : undefined
-    cursor = aim?.point ?? sample?.point ?? next.point
-    // A recipe can resolve a body at another depth, or leave a nearby end free.
-    const resolved = aim && aim !== draft.next?.start && aim.connection !== sample?.connection
-    const missed = !reply.accepted && !reply.refusal
-    if (guide?.screen && sample && (resolved || missed)) {
-      const body = aim?.connection?.body
-      const plan = body && next.event && getGridEventScreenProjection(next.event)
-      if (body && plan) {
-        const [a, b, c, d, e, f] = plan.localToScreen
-        const [x, y, z] = body.point
-        guide.mode = 'snap'
-        guide.port = null
-        guide.body = true
-        guide.snap = { x: a * x + c * z + e, y: b * x + d * z + f, depth: -y }
-      } else if (guide.body || (guide.port && !same(sample.point, cursor))) {
-        if (missed) cursor = sample.raw
-        guide.port = null
-        guide.snap = undefined
-        guide.body = false
-        guide.mode = forced || next.angleSnap ? 'angle' : 'free'
-      }
-    }
+    cursor = (reply.accepted && reply.next?.start.point) || sample?.point || next.point
     const checked: DrawingPreview = {
       points: [...points],
       cursor,
@@ -849,8 +828,7 @@ export function createDrawingFamilyController(
     } else if (!draft.next && reply.next)
       triggerSFX(guide ? 'sfx:grid-snap' : 'sfx:structure-build-start')
     snapshot = useScene.getState().nodes
-    if (armed) clearDrawingContinuation(leg!.kind)
-    armed = undefined
+    disarm()
     forced = undefined
     verticalOrigin = undefined
     committed = proposed?.node && reply.next ? [proposed.node.id] : []
@@ -908,12 +886,12 @@ export function createDrawingFamilyController(
       points = [...reply.next.points]
       if (reply.defaults) leg!.defaults(reply.defaults)
       aimFromStart()
-    } else {
-      armed = undefined
-      clearDrawingContinuation(leg!.kind)
-    }
+    } else disarm()
   }
   return {
+    get continuation() {
+      return armed
+    },
     hostMoved,
     move,
     leave,

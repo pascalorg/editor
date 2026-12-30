@@ -53,6 +53,8 @@ export type RunSection = {
   systems: readonly string[]
   sizes: readonly number[]
   radius: number
+  /** Pick sides at their own elevation in plan, excluding the run this branch leaves. */
+  allHeightsInPlan?: boolean
   minimum: number
   clearance: (options: Settings, wall: boolean) => number
   freeEnd: (
@@ -192,6 +194,14 @@ export function pickLeg(
   }
   if (!event) return result(input.point, null)
   const hit = surfacePointFromEvent(event, levelId)
+  const plan = section.allHeightsInPlan && getGridEventScreenProjection(event)
+  const branch = plan ? anchor?.connection?.body : null
+  const excludeNodeId = plan ? (branch ?? source)?.nodeId : undefined
+  // In plan the pointer has no height. Measure angles and lengths on the starting plane.
+  if (plan && start) {
+    hit.point[1] = elevation
+    hit.frame.origin[1] = elevation
+  }
   const ray = event.localRay
   const held = wallForStart(anchor?.surface)
   const lock = !explicit && held && nodes[held.hostId] ? held : null
@@ -231,7 +241,8 @@ export function pickLeg(
   const aim = off ? storeyPointer(event, levelId, nodes, input.sample?.view === '2d') : null
   if (pointer && !alt) {
     const ports = portsFor(nodes, levelId, section).filter(
-      ({ position }) =>
+      ({ position, nodeId }) =>
+        nodeId !== excludeNodeId &&
         onRoute(position) &&
         (!aim ||
           mayJoin(
@@ -250,9 +261,12 @@ export function pickLeg(
     if (alt || off || !pointer || options.crossingMode === 'cross') return
     const body = findNearestRunBody(
       explicit ? [point[0], routeHeight(point), point[2]] : point,
-      section.radius,
-      { kinds: [kind], levelId },
+      plan
+        ? TUNING.run.joinedPx / Math.hypot(plan.localToScreen[0], plan.localToScreen[1])
+        : section.radius,
+      { kinds: [kind], levelId, excludeNodeId },
       nodes,
+      !!plan,
     )
     if (!body || !onRoute(body.point)) return
     if (body.nodeId === source?.nodeId) {
@@ -265,8 +279,10 @@ export function pickLeg(
         return
     }
     const at = project(body.point)
-    if (at && Math.hypot(at.x - pointer[0], at.y - pointer[1]) <= TUNING.run.joinedPx)
+    if (at && Math.hypot(at.x - pointer[0], at.y - pointer[1]) <= TUNING.run.joinedPx) {
+      if (plan) guide.snap = at
       return result(body.point, surface, { port: null, body })
+    }
   }
   const body = bodyAt(raw)
   if (body) return body
@@ -276,8 +292,20 @@ export function pickLeg(
   if (explicit && forced && Math.abs(forced[1]) > 1e-6) forced = undefined
   if (forced) {
     point = projectRunToDirection(start, raw, forced)
-  } else if (angleSnap && runDistanceSquared(start, projectRunPointToSurface(start, frame)) < 1e-6)
+  } else if (
+    angleSnap &&
+    runDistanceSquared(start, projectRunPointToSurface(start, frame)) < 1e-6
+  ) {
     point = projectRunToSurfaceAngleLock(start, raw, frame)
+    // A branch cannot leave its starting segment along the segment's own axis.
+    const owner = branch && nodes[branch.nodeId]
+    if (branch && owner && 'path' in owner) {
+      const path = owner.path as RunPoint[]
+      const [x, , z] = less(path[branch.segmentIndex + 1]!, path[branch.segmentIndex]!)
+      const [dx, , dz] = less(point, start)
+      if (Math.abs(x * dz - z * dx) < 1e-8) point = raw
+    }
+  }
   if (step) point = snapRunLength(start, point, step)
   if (ray && !alt && (forced || angleSnap)) {
     const dirs = forced

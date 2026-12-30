@@ -415,9 +415,10 @@ async function drawPipe(
   view: '2d' | '3d',
   options: Record<string, unknown>,
   draw: (
-    point: (x: number, z: number, click?: boolean) => Promise<void>,
+    point: (x: number, z: number, click?: boolean, y?: number) => Promise<void>,
     status: () => { pane: string; text: string } | undefined,
   ) => Promise<void>,
+  pixels = 100,
 ) {
   const editor = useEditor.getState(),
     viewer = useViewer.getState()
@@ -458,8 +459,8 @@ async function drawPipe(
     useEditor.getState().showView(view)
     useEditor.getState().setToolDefaults(pipeTool, options)
     useEditor.getState().setTool(pipeTool)
-    // The camera and the plan both look down on the storey at 100 pixels per metre.
-    const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
+    const extent = 500 / pixels
+    const camera = new OrthographicCamera(-extent, extent, extent, -extent, 0.1, 100)
     Object.assign(camera, { manual: true })
     camera.position.y = 10
     camera.rotation.x = -Math.PI / 2
@@ -475,18 +476,18 @@ async function drawPipe(
         })
       },
     })
-    const point = async (x: number, z: number, click = false) => {
-      const clientX = 500 + x * 100,
-        clientY = 500 + z * 100
+    const point = async (x: number, z: number, click = false, y = 0) => {
+      const clientX = 500 + x * pixels,
+        clientY = 500 + z * pixels
       await act(async () => {
         if (click) window.dispatchEvent(new Event('pointerdown'))
         emitter.emit(click ? 'grid:click' : 'grid:move', {
-          position: [x, 0, z],
-          localPosition: [x, 0, z],
+          position: [x, y, z],
+          localPosition: [x, y, z],
           nativeEvent: { clientX, clientY },
           screenProjection:
             view === '2d'
-              ? { pointer: [clientX, clientY], localToScreen: [100, 0, 0, 100, 500, 500] }
+              ? { pointer: [clientX, clientY], localToScreen: [pixels, 0, 0, pixels, 500, 500] }
               : undefined,
         } as never)
       })
@@ -586,22 +587,222 @@ test.each([-0.6, -0.1])('landscape: an end beside a pipe at y=%f stays free in p
   const trunk = buriedPipe(y)
   open([trunk, head(0, 2)], false)
   const before = runs()[0]
-  await drawPipe('2d', {}, async (point) => {
-    await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
-    await point(0, 0.05)
-    expect(preview()?.guide?.mode).not.toBe('snap')
-    await point(0, 2, true)
-    await point(0, 0.2)
-    expect(preview()?.drafts).toEqual([])
-    await point(0, 0.05)
-    expect(preview()?.guide?.mode).not.toBe('snap')
-    expect(preview()?.cursor?.[2]).toBeCloseTo(0.05)
-    await point(0, 0.05, true)
-    expect(runs()).toHaveLength(2)
-    expect(runs()[0]).toEqual(before)
-    expect(useEditor.getState().tool).toBe(pipeTool)
-  })
+  // At this zoom the nearer free end is still 15 px from the pipe.
+  await drawPipe(
+    '2d',
+    {},
+    async (point) => {
+      await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+      await point(0, 0.05)
+      expect(preview()?.guide?.mode).not.toBe('snap')
+      await point(0, 2, true)
+      await point(0, 0.2)
+      expect(preview()?.drafts).toEqual([])
+      await point(0, 0.05)
+      expect(preview()?.guide?.mode).not.toBe('snap')
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.05)
+      await point(0, 0.05, true)
+      expect(runs()).toHaveLength(2)
+      expect(runs()[0]).toEqual(before)
+      expect(useEditor.getState().tool).toBe(pipeTool)
+    },
+    300,
+  )
 })
+
+test.each([
+  [-0.05, 100, '2d'],
+  [-0.6, 100, '2d'],
+  [-0.6, 50, 'split'],
+  [-0.6, 25, '2d'],
+] as const)(
+  'landscape: the plan catches a pipe at %f m within 12 pixels at %f px/m in %s',
+  async (y, pixels, layout) => {
+    await plugins()
+    open([buriedPipe(y), head(0, 2)], false)
+    await drawPipe(
+      '2d',
+      {},
+      async (point) => {
+        await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+        await act(async () => useEditor.getState().setViewMode(layout))
+        await point(0, 13 / pixels)
+        expect(preview()?.guide?.mode).not.toBe('snap')
+        await point(0, 12 / pixels)
+        expect(preview()?.guide).toMatchObject({
+          mode: 'snap',
+          body: true,
+          snap: { x: 500, y: 500 },
+        })
+        await point(0, 2, true)
+        await point(0, 20 / pixels)
+        expect(preview()?.drafts).toEqual([])
+        await point(0.03, 0.08)
+        expect(preview()?.guide).toMatchObject({
+          mode: 'snap',
+          body: true,
+          snap: { x: 500 + 0.03 * pixels, y: 500 },
+        })
+        expect(preview()?.cursor?.[1]).toBe(y)
+        await point(0, 13 / pixels)
+        expect(preview()?.guide?.mode).toBe('angle')
+        expect(preview()?.cursor?.[2]).toBeCloseTo(13 / pixels)
+        await point(0, 11 / pixels, true)
+        expect(runs()).toHaveLength(3)
+        expect(useEditor.getState().tool).toBeNull()
+      },
+      pixels,
+    )
+  },
+)
+
+test.each(['2d', '3d'] as const)(
+  'landscape: a zero-length click in %s explains the refusal until the next move',
+  async (view) => {
+    await plugins()
+    open([head(0)], false)
+    await drawPipe(view, {}, async (point, status) => {
+      await point(0, 0, true)
+      expect(preview()?.reason).toBeUndefined()
+      for (let i = 0; i < 2; i++) {
+        await point(0, 0, true)
+        expect(preview()?.valid).toBe(false)
+        expect(status()?.text).toContain('Enter a pipe length of at least 0.05 m.')
+        expect(runs()).toHaveLength(0)
+      }
+      await point(0, 1)
+      expect(preview()?.reason).toBeUndefined()
+      await point(0, 1, true)
+      expect(runs()).toHaveLength(1)
+    })
+  },
+)
+
+test.each(['2d', '3d'] as const)(
+  'landscape: Draw a branch in the split %s pane drops the inspector socket',
+  async (view) => {
+    await plugins()
+    const trunk = buriedPipe(-0.3)
+    open([trunk], false)
+    await drawPipe(view, { continuation: { nodeId: trunk.id, portId: 'end' } }, async (point) => {
+      await act(async () => useEditor.getState().setViewMode('split'))
+      expect(preview()?.points).toEqual([[2, -0.3, 0]])
+      await point(3, 0)
+      await act(async () => {
+        const editor = useEditor.getState()
+        editor.setToolDefaults(pipeTool, {})
+        editor.setMode('build')
+        editor.setTool(pipeTool)
+      })
+      expect(preview()?.points ?? []).toEqual([])
+      expect(usePlacementPreview.getState().node).toBeNull()
+      await point(0, 0, true)
+      expect(preview()?.points).toEqual([[0, -0.3, 0]])
+      await point(0, 1, true)
+      expect(runs()).toHaveLength(3)
+    })
+  },
+)
+
+test('landscape: free plan ends keep angle and grid snap beside a shallow pipe', async () => {
+  await plugins()
+  open([buriedPipe(-0.05), head(0, 2)], false)
+  await drawPipe(
+    '2d',
+    {},
+    async (point) => {
+      await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+      await point(0, 2, true)
+      await point(0.03, 0.08)
+      expect(preview()?.guide?.mode).toBe('angle')
+      expect(preview()?.cursor?.[0]).toBeCloseTo(0)
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.08)
+      await act(async () => {
+        useEditor.getState().setGridSnapStep(0.5)
+        useEditor.getState().setSnappingMode('wall', 'grid')
+      })
+      await point(0.03, 0.35)
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.5)
+    },
+    200,
+  )
+})
+
+test.each([-0.05, -0.45])(
+  'landscape: a plan branch snaps along the grid at its start depth of %f m',
+  async (y) => {
+    await plugins()
+    open([buriedPipe(y)], false)
+    await drawPipe('2d', { depth: -y }, async (point) => {
+      await act(async () => {
+        useEditor.getState().setGridSnapStep(0.5)
+        useEditor.getState().setSnappingMode('wall', 'grid')
+      })
+      await point(0, 0, true)
+      await point(0.03, 0.08)
+      expect(preview()?.guide?.mode).not.toBe('snap')
+      expect(preview()?.cursor).toEqual([0, y, 0])
+      await point(0.03, 0.35)
+      expect(preview()?.cursor?.[0]).toBeCloseTo(0)
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.5)
+      await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+      await point(0.03, 0.08)
+      expect(preview()?.guide?.mode).toBe('angle')
+      expect(preview()?.cursor?.[0]).toBeCloseTo(0.022, 3)
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.082, 3)
+      await point(0, 0.08, true)
+      expect(runs()).toHaveLength(3)
+    })
+  },
+)
+
+test('landscape: a short end outside the plan snap radius shows the refusal at the pointer', async () => {
+  await plugins()
+  open([buriedPipe(-0.05), head(0, 0.06)], false)
+  await drawPipe(
+    '2d',
+    {},
+    async (point) => {
+      await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+      await point(0, 0.06, true)
+      await point(0, 0.04)
+      expect(preview()?.guide?.body).toBeFalsy()
+      expect(preview()?.guide?.mode).toBe('angle')
+      expect(preview()?.cursor?.[2]).toBeCloseTo(0.04)
+      expect(preview()?.reason).toContain('at least 0.05 m')
+    },
+    400,
+  )
+})
+
+test.each([
+  [0, 0.08, 100, '3d'],
+  [0.1, 0.08, 100, '3d'],
+  [0, 0.2, 50, 'split'],
+] as const)(
+  'landscape: a 3D branch at (%f, %f) distinguishes the pipe from the floor at %f px/m in %s',
+  async (x, z, pixels, layout) => {
+    await plugins()
+    open([buriedPipe(-0.45)], false)
+    await drawPipe(
+      '3d',
+      { depth: 0.45 },
+      async (point) => {
+        await act(async () => useEditor.getState().setSnappingMode('wall', 'angles'))
+        await act(async () => useEditor.getState().setViewMode(layout))
+        await point(0, 0, true, -0.45)
+        expect(preview()?.points).toEqual([[0, -0.45, 0]])
+        await point(x, z, true, -0.45)
+        expect(preview()?.guide?.body).toBe(true)
+        expect(preview()?.reason).toContain(x ? 'Draw the branch away' : 'at least 0.05 m')
+        expect(runs()).toHaveLength(1)
+        await point(x, z, true)
+        expect(runs()).toHaveLength(3)
+      },
+      pixels,
+    )
+  },
+)
 
 test('landscape: start a branch on a buried pipe in plan and undo the split with the new pipe', async () => {
   await plugins()
@@ -668,8 +869,12 @@ test.each(['2d', '3d'] as const)(
       expect(preview()?.points).toEqual([[2, -0.45, 0]])
       await point(4, 0, true)
       expect(runs()).toHaveLength(2)
+      const next = runs().at(-1)!
+      expect(preview()?.points).toHaveLength(1)
       expect(useEditor.getState().toolDefaults[pipeTool]?.continuation).toBeUndefined()
       expect(useViewer.getState().selection.selectedIds).toEqual([trunk.id])
+      await point(6, 0, true)
+      expect(runs().at(-1)).toMatchObject({ startConnection: { nodeId: next.id, portId: 'end' } })
     })
   },
 )

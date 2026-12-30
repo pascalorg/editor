@@ -4,12 +4,12 @@ import {
   type AnyNodeId,
   BuildingNode,
   createSceneApi,
-  type DuctSegmentNode,
+  DuctSegmentNode,
   DuctTerminalNode,
   emitter,
   LevelNode,
   type PipeFittingNode,
-  type PipeSegmentNode,
+  PipeSegmentNode,
   PipeTrapNode,
   registerNode,
   useScene,
@@ -18,6 +18,7 @@ import {
   type EditorGridEvent,
   PlacementFamilyTool,
   RegistryToolProvider,
+  useDrawingFamilyPreview,
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
@@ -197,6 +198,70 @@ afterEach(() => {
     else Reflect.deleteProperty(globalThis, name)
   })
 })
+
+const run = {
+  parentId: level.id,
+  path: [
+    [0, 0, 2],
+    [2, 0, 2],
+  ],
+}
+const duct = DuctSegmentNode.parse({ ...run, shape: 'round', diameter: 0.2032 })
+const pipe = PipeSegmentNode.parse({ ...run, diameter: 0.0762 })
+const outlet = PipeTrapNode.parse({ parentId: level.id, position: [1.83744, -0.04064, 2] })
+const register = DuctTerminalNode.parse({
+  parentId: level.id,
+  mount: 'wall',
+  position: [2, 0, 2.12],
+})
+
+for (const layout of ['2d', 'split'] as const)
+  for (const [tool, target, port, inches, from, cursor, feedback] of [
+    ['pipe-segment', pipe, 'end', 3, [2, 4], [2, 0, 2.08382], 'Matching system and size: waste'],
+    ['pipe-segment', outlet, 'outlet', 4, [4, 2], [2.22352, 0, 2], 'Reducer needed: 4″ / 2″'],
+    ['duct-segment', duct, 'end', 8, [2, 4], [2, 0, 2.254], 'Matching system and size: supply'],
+    ['duct-segment', duct, 'end', 6, [4, 2], [2.508, 0, 2], 'Reducer needed: 6″ / 8″'],
+    [
+      'duct-segment',
+      DuctSegmentNode.parse({ ...run, shape: 'rect' }),
+      'end',
+      6,
+      [4, 2],
+      [2.758294307823114, 0, 2],
+      '14 × 8 in rect → Ø6 in',
+    ],
+    ['duct-segment', register, 'collar', 8, [2, 0], [2, 0, 1.619], 'Reducer needed: 8″ / 6″'],
+  ] as const)
+    test(`${layout} plan keeps the ${inches}″ ${tool} snap on the ${target.type} ${port} with ${feedback}`, async () => {
+      useScene.getState().createNode(target, level.id)
+      useEditor.getState().setViewMode(layout)
+      useEditor.getState().setSnappingMode('wall', 'angles')
+      useEditor.setState({ tool })
+      useEditor.getState().setToolDefaults(tool, {
+        routingMode: 'horizontal',
+        elevation: 0,
+        diameter: inches * 0.0254,
+        shape: 'round',
+      })
+      const renderer = await mountTool(<PlacementFamilyTool />)
+      try {
+        expect(useDrawingFamilyPreview.getState().preview).toBeNull()
+        await click(from[0], from[1])
+        labels.length = 0
+        await move(2, 2)
+        const preview = useDrawingFamilyPreview.getState().preview!
+        expectPoint(preview.cursor!, cursor)
+        expect(preview.guide).toMatchObject({
+          mode: 'snap',
+          port: { nodeId: target.id, id: port },
+          snap: { x: 200, y: 200 },
+        })
+        expect(shown()).toContain(feedback)
+        expect(renderer.scene.findAllByProps({ color: '#22c55e' }).length).toBeGreaterThan(0)
+      } finally {
+        await renderer.unmount()
+      }
+    })
 
 test('a pipe run from a fixed collar leaves along its axis, then takes the chosen grade', async () => {
   const [x, y, z] = trapPort('outlet').position

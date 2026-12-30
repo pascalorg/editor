@@ -1047,7 +1047,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (recipe) {
         if (visibleScene(state) !== visibleScene(before)) pointerGone()
         const seed = state.toolDefaults[tool!]?.continuation
-        if (section && seed && seed !== before.toolDefaults[tool!]?.continuation) {
+        if (section && seed !== before.toolDefaults[tool!]?.continuation) {
+          if (!seed && 'continuation' in controller && !controller.continuation) return
           drop()
           last = null
           controller = make()
