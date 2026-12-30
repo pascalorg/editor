@@ -447,9 +447,8 @@ export function collectPrototypeSnapshot(
             }
           }
         }
-        // A changed zone/plate can invalidate the pooled gate even when
-        // geometry and transforms are still identical.
-        if (detail?.plates) parts.push(String(resourceId(detail.plates)))
+        // A changed zone/plate or detail-culling capability invalidates the pooled gate.
+        if (detail) parts.push(`detail:${detail.plates ? resourceId(detail.plates) : ''}`)
         drawables.push({
           detail,
           source: mesh,
@@ -511,7 +510,7 @@ export function collectPrototypeSnapshot(
     furniture,
     sources,
     version: 0,
-    fingerprint: `${parts.length}#${parts.join(';')}`,
+    fingerprint: `${registryVersion}@${parts.length}#${parts.join(';')}`,
     drawables,
   }
 }

@@ -1,4 +1,5 @@
 import {
+  getRegistryVersion,
   type LevelNode,
   resolveLinkedLevelPrototype,
   sceneRegistry,
@@ -121,6 +122,7 @@ export function syncLinkedLevels(
   const captureActive = capture || interiorCullSuspended()
   const inputs = [
     nodes,
+    getRegistryVersion(),
     sceneRegistry.revision,
     levelIds?.size,
     viewerState.geometryRevision,

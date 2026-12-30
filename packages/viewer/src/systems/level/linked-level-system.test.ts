@@ -8,6 +8,7 @@ import {
   emitter,
   ItemNode,
   LevelNode,
+  nodeRegistry,
   SlabNode,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -2017,5 +2018,95 @@ test('single-shape compiler pages keep source visibility, paint and linked ident
     geometry.dispose()
     material.dispose()
     paint.dispose()
+  }
+})
+
+test('registry capability removal invalidates cached linked prototype snapshots and detail gates on unchanged inputs', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const state = createLinkedLevelSyncState()
+  const bldg = BuildingNode.parse({ id: 'building_reg', children: ['level_reg_p', 'level_reg_l'] })
+  const proto = LevelNode.parse({
+    id: 'level_reg_p',
+    parentId: bldg.id,
+    level: 0,
+    children: ['custom_trim_1'],
+  })
+  const linked = LevelNode.parse({
+    id: 'level_reg_l',
+    parentId: bldg.id,
+    level: 1,
+    instanceOf: { prototypeLevelId: proto.id, rotationDeg: 0, mirrorAxis: 'none' },
+  })
+  const customTrim = {
+    id: 'custom_trim_1',
+    object: 'node',
+    type: 'custom:trim',
+    parentId: proto.id,
+    visible: true,
+  } as unknown as AnyNode
+
+  const bldgGroup = new THREE.Group()
+  const protoGroup = new THREE.Group()
+  const linkedGroup = new THREE.Group()
+  linkedGroup.position.y = 3
+  const geometry = new THREE.BoxGeometry(0.1, 0.1, 0.1)
+  const material = new THREE.MeshStandardMaterial()
+  const trimMesh = new THREE.Mesh(geometry, material)
+  trimMesh.castShadow = false
+  trimMesh.userData.nodeId = customTrim.id
+  protoGroup.add(trimMesh)
+  bldgGroup.add(protoGroup, linkedGroup)
+  bldgGroup.updateMatrixWorld(true)
+
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500)
+  camera.position.set(0, 2, 10)
+  camera.lookAt(0, 2, 0)
+  camera.updateMatrixWorld(true)
+
+  const prevNodes = useScene.getState().nodes
+  try {
+    nodeRegistry._register({
+      kind: 'custom:trim',
+      schemaVersion: 1,
+      capabilities: { cullableDetail: true },
+    } as never)
+    sceneRegistry.nodes.set(bldg.id, bldgGroup)
+    sceneRegistry.nodes.set(proto.id, protoGroup)
+    sceneRegistry.nodes.set(linked.id, linkedGroup)
+    sceneRegistry.byType.level.add(proto.id)
+    sceneRegistry.byType.level.add(linked.id)
+    useScene.setState({
+      nodes: {
+        [bldg.id]: bldg,
+        [proto.id]: proto,
+        [linked.id]: linked,
+        [customTrim.id]: customTrim,
+      } as Record<AnyNodeId, AnyNode>,
+    })
+
+    syncLinkedLevels(state, camera, 800)
+    const first = state.prototypes.get(proto.id)!.snapshot
+    expect(first.version).toBe(1)
+    expect(first.drawables.some((d) => d.detail !== undefined)).toBe(true)
+
+    // Remove cullableDetail via plugin re-registration while scene inputs stay completely unchanged.
+    nodeRegistry._register({
+      kind: 'custom:trim',
+      schemaVersion: 1,
+      capabilities: {},
+    } as never)
+
+    syncLinkedLevels(state, camera, 800)
+    const second = state.prototypes.get(proto.id)!.snapshot
+    expect(second).not.toBe(first)
+    expect(second.version).toBe(2)
+    expect(second.drawables.some((d) => d.detail !== undefined)).toBe(false)
+  } finally {
+    restoreRegistry()
+    sceneRegistry.clear()
+    useScene.setState({ nodes: prevNodes })
+    syncLinkedLevels(state)
+    geometry.dispose()
+    material.dispose()
   }
 })
