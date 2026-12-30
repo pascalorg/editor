@@ -443,7 +443,6 @@ export function startRainPipelinePrewarm({
    */
   const compileAll = async (candidates: Fresh[], work: Work, until = Number.POSITIVE_INFINITY) => {
     if (stopped()) return
-    for (const { material } of candidates) live.add(material)
     const jobs: unknown[] = []
     let own: unknown[] = []
     for (const [i, candidate] of candidates.entries()) {
@@ -469,7 +468,7 @@ export function startRainPipelinePrewarm({
       known.add(material)
       jobs.push(
         Promise.all(own).then((works) => {
-          if (!program || !works.includes(false)) compiled.push(material)
+          if (live.has(material) && (!program || !works.includes(false))) compiled.push(material)
           else live.delete(material)
         }),
       )
@@ -515,6 +514,7 @@ export function startRainPipelinePrewarm({
       const panes = new Set(candidates.flatMap((c) => (c.material.transparent ? c.material : [])))
       const [first, others] = splitAfter(candidates, panes.size + FIRST_MATERIALS)
       left -= new Set(candidates.map(({ material }) => material)).size
+      for (const { material } of candidates) live.add(material)
       await compileAll(first, work)
       firstDone = true
       if (program) hand()
@@ -531,6 +531,7 @@ export function startRainPipelinePrewarm({
     stats.skipped += close.length
     // Whatever that leaves, nothing goes on after it: a build takes a whole frame, and a tower has
     // enough of them to take every frame for minutes.
+    for (const { material } of taken) live.add(material)
     await compileAll(taken, work, performance.now() + UNDRAWN_BUDGET_MS)
     // The camera may have gone somewhere else meanwhile.
     await compileDrawn()
@@ -549,6 +550,7 @@ export function startRainPipelinePrewarm({
     const drawn = drawnCandidates(work, (material) => waiting.has(material) && rains(material))
     const candidates = fresh(newcomers.pick(drawn, work.draws, MAX_MATERIALS), work)
     newcomers.settle(candidates)
+    for (const { material } of candidates) live.add(material)
     await compileAll(candidates, work)
   }
   let busy = true

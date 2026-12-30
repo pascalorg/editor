@@ -377,3 +377,65 @@ test('nothing listens to a material any more once it is dry', async () => {
   surfaces = null
   expect(own([door, ...meshes].map(listeners))).toEqual(after.map(() => 0))
 })
+
+test('second-batch materials disposed while the first batch compiles never enter wet or keep rain listeners', async () => {
+  let batches!: Mesh<BoxGeometry, MeshStandardMaterial>[]
+  arms = await createSettledArms(
+    () => {
+      const world = retainedWorld()
+      batches = crowd(world, 24)
+      for (const [i, mesh] of batches.entries()) {
+        mesh.position.set((i % 8) * 0.4 - 1.4, Math.floor(i / 8) * 0.4 - 1, 5 - i * 0.05)
+        mesh.material.roughness = 0.2 + (i % 5) * 0.15
+      }
+      return world
+    },
+    (renderer) => setDaylightRenderer(renderer as never, true),
+  )
+  const { retained } = arms
+  const { gpu, renderer, world } = retained
+  const { createRenderPipeline } = gpu.device
+  gpu.device.createRenderPipelineAsync = async (descriptor: Any) => createRenderPipeline(descriptor)
+  drawBoth(arms)
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  let pendingFrames = 0
+  const rain = new RainSurfaces(
+    world.scene,
+    renderer,
+    () => {},
+    (options) =>
+      startRainPipelinePrewarm({
+        ...options,
+        requestFrame: (next) => {
+          pendingFrames++
+          if (pendingFrames === 1) void firstGate.then(() => setTimeout(next, 0))
+          else setTimeout(next, 0)
+        },
+      }),
+  )
+  surfaces = rain
+  const kept = batches.slice(0, 8)
+  const dropped = batches.slice(8)
+  // Start compileDrawn so it splits into first + others and pauses inside first batch.
+  rain.step('rain', world.camera, passOf(retained))
+  retained.frame()
+  // Dispose the entire second batch while the first batch is awaiting compilation.
+  vacate(dropped)
+  releaseFirst()
+  for (let i = 0; i < 160; i++) {
+    rain.step('rain', world.camera, passOf(retained))
+    retained.frame()
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+  const wet = wetOf(rain)
+  for (const mesh of kept) expect(finish(mesh.material)).not.toBe('')
+  expect(dropped.filter((mesh) => wet.has(mesh.material))).toEqual([])
+  expect(dropped.filter((mesh) => finish(mesh.material) !== '')).toEqual([])
+  const leakedListeners = dropped.map(
+    (mesh) => (mesh.material as Any)._listeners?.dispose?.length ?? 0,
+  )
+  expect(leakedListeners).toEqual(dropped.map(() => 0))
+})
