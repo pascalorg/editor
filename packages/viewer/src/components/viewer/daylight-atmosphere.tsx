@@ -191,6 +191,7 @@ export function DaylightAtmosphere() {
   const meter = useRef({
     ev: 0,
     target: 0,
+    place: -1,
     keyE: 0,
     night: 0,
     skyLum: 0,
@@ -419,21 +420,23 @@ export function DaylightAtmosphere() {
       ? indoorEV(viewed.sceneE) + lampMood(daylightRooms, room)
       : meterEV(viewed.sceneE)
     // The eye follows the running day all along. Easing after each of its steps would have the
-    // picture dip and recover a few times a second.
-    if (dayNightClock.stepped) meter.current.ev += target - meter.current.target
-    meter.current.target = target
+    // picture dip and recover a few times a second. Through a doorway it does ease.
+    const place = inside ? room : -1
+    if (dayNightClock.stepped && place === meter.current.place)
+      meter.current.ev += target - meter.current.target
+    Object.assign(meter.current, { target, place })
     meter.current.ev = adaptAndSnapDaylightValue(
       meter.current.ev,
       target,
       gain,
       DAYLIGHT_EV_SETTLE_EPS,
     )
-    const lift = openDimRoom(daylightRooms, inside ? room : -1, viewed.sceneE, gain)
+    const lift = openDimRoom(daylightRooms, place, viewed.sceneE, gain)
     const roomEv = meter.current.ev + lift.stops
     // On top of the meter, so that the sky's own gain comes down with the exposure and not after it.
     const eye = indoorEye.update(daylightRooms, {
       ultra: isUltra,
-      room: inside ? room : -1,
+      room: place,
       camera: camera as PerspectiveCamera,
       ev: roomEv,
       outdoorE: meter.current.keyE + skyE,
