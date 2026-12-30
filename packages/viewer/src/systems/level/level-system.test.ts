@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core'
-import { getLevelElevations, sceneRegistry, useScene } from '@pascal-app/core'
+import { getLevelElevations, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   BATCHED_LAYER,
   hideFromScene,
@@ -1063,6 +1063,100 @@ describe('transversal item presentation visibility', () => {
       }
     } finally {
       await renderer.unmount()
+    }
+  })
+
+  test('plugin kinds declaring the transversal capability participate in presentation, slicing and captures', () => {
+    const { nodes, l0, l1 } = setupTransversalScene()
+    const buildingId = l0.parentId
+    const pluginKind = 'custom:atrium-core'
+    const coreNode = {
+      object: 'node',
+      id: 'custom_atrium_core_1',
+      type: pluginKind,
+      parentId: buildingId,
+      visible: true,
+      metadata: {},
+      children: [],
+      baseY: 0,
+      spanHeight: 8,
+    } as unknown as AnyNode
+
+    const restoreRegistry = nodeRegistry._snapshot()
+    const clipGroup = new ClippingGroup()
+    clipGroup.clippingPlanes = [
+      new Plane(new Vector3(0, -1, 0), 1e6),
+      new Plane(new Vector3(0, 1, 0), 1e6),
+    ]
+    const root = new Object3D()
+    root.userData.transversalClipGroup = clipGroup
+    const mesh = new Mesh(new BoxGeometry(1, 8, 1).translate(0, 4, 0))
+    root.add(clipGroup)
+    clipGroup.add(mesh)
+
+    try {
+      nodeRegistry._register({
+        kind: pluginKind,
+        schemaVersion: 1,
+        capabilities: {
+          transversal: (raw) => {
+            const custom = raw as unknown as { baseY: number; spanHeight: number }
+            return {
+              bottomY: custom.baseY,
+              topY: custom.baseY + custom.spanHeight,
+              exploded: 'whole',
+              sliceable: true,
+            }
+          },
+        },
+      } as never)
+
+      const updatedNodes = {
+        ...nodes,
+        [coreNode.id]: coreNode,
+      } as Record<AnyNodeId, AnyNode>
+      useScene.setState({ nodes: updatedNodes })
+      for (const level of [l0, l1]) {
+        sceneRegistry.nodes.set(level.id as AnyNodeId, new Object3D())
+        sceneRegistry.byType.level!.add(level.id as AnyNodeId)
+      }
+      sceneRegistry.nodes.set(coreNode.id, root)
+      sceneRegistry.byType[pluginKind]!.add(coreNode.id)
+
+      // Presentation band matches building Y (36) + L1 [3.6, 6.8] → [39.6, 42.8].
+      const solo = resolveTransversalPresentation(coreNode, updatedNodes, {
+        levelMode: 'solo',
+        hideAbove: false,
+        selectedLevelId: l1.id,
+      })
+      expect(solo.visible).toBe(true)
+      expect(solo.clipBand?.minY).toBeCloseTo(39.6, 9)
+      expect(solo.clipBand?.maxY).toBeCloseTo(42.8, 9)
+      expect(
+        resolveTransversalPresentation(coreNode, updatedNodes, {
+          levelMode: 'exploded',
+          hideAbove: false,
+          selectedLevelId: null,
+        }),
+      ).toEqual({ visible: true, clipBand: null })
+
+      // Capture presentation slices the plugin node across storeys without built-in kind checks.
+      const restoreSolo = presentSourceLevelsForCapture({ mode: 'solo', levelId: l1.id })
+      expect(
+        mesh.children
+          .filter((child) => child.visible && child.layers.isEnabled(SCENE_LAYER))
+          .map((child) => child.userData.storeyId),
+      ).toEqual([l1.id])
+
+      // Full-building snap suspends slices and restores authored mesh visibility.
+      const restoreSnap = snapLevelsToTruePositions()
+      expect(mesh.children).toHaveLength(0)
+      expect(root.visible).toBe(true)
+      restoreSnap()
+      restoreSolo()
+    } finally {
+      restoreRegistry()
+      mesh.geometry.dispose()
     }
   })
 })

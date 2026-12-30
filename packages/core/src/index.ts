@@ -1356,6 +1356,12 @@ export {
   furnishingOf,
 } from './registry/enclosure'
 export { capabilityOf, declaredClass, perRegistry } from './registry/registry'
+export {
+  type TransversalCapability,
+  type TransversalSpan,
+  transversalKinds,
+  transversalSpanOf,
+} from './registry/transversal'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
