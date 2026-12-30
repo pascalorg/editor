@@ -154,6 +154,7 @@ export function planCabinetLeg(
   const stretch = planCabinetContinuousStretch({
     anchor,
     previewWidth: chain ? CABINET_BASE_WIDTH : module.width,
+    connectedWidth: anchor.leadingWidth && isCabinetModule(end) ? end.width : undefined,
     rawPlanPosition: raw,
     typedLength,
   })
@@ -203,6 +204,7 @@ export function planCabinetLeg(
           side,
           depth: module.depth,
           includeUpper: !item.island,
+          requestedWidth: stretch.modules[1]!.width,
         })
         if (!connected) return
         last = sceneApi.get<CabinetModuleNode>(connected)!
@@ -216,14 +218,16 @@ export function planCabinetLeg(
       }
       const run = sceneApi.get<CabinetNode>(runId)!
       for (const { width } of stretch.modules.slice(built.length)) {
-        const id = addCabinetModuleSide({ anchorModule: last, run, sceneApi, side, clip: true })
+        const id = addCabinetModuleSide({
+          anchorModule: last,
+          run,
+          sceneApi,
+          side,
+          clip: true,
+          preset: { ...module, width },
+        })
         if (!id) break
         last = sceneApi.get<CabinetModuleNode>(id)!
-        if (width < last.width - 1e-4) {
-          const [x, y, z] = last.position
-          sceneApi.update(id, { width, position: [x + (sign * (width - last.width)) / 2, y, z] })
-          last = sceneApi.get<CabinetModuleNode>(id)!
-        }
         built.push(last)
         if (last.width < width - 1e-4) break
       }

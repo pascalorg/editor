@@ -12,6 +12,7 @@ import {
   nodeRegistry,
   opensHost,
   placementNeeds,
+  queryNodes,
   resolveBuildingForLevel,
   useDrawnOverrides,
   useScene,
@@ -98,14 +99,9 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       const child = contextNodes[id]
       return child ? [child] : []
     })
-    const siblings = useScene.document
-      .byParent(node.parentId)
-      .filter(
-        (candidate) =>
-          candidate.id !== node.id &&
-          candidate.type === node.type &&
-          candidate.parentId === node.parentId,
-      )
+    const siblings = queryNodes(nodes, { type: node.type, parentId: node.parentId }).filter(
+      (candidate) => candidate.id !== node.id,
+    )
     const levelData = definition.computeFloorplanLevelData?.({
       siblings: [node, ...siblings],
       nodes: contextNodes,

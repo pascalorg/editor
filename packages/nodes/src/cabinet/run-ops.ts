@@ -1690,6 +1690,7 @@ function resolveCornerSourceSideWallLimitedWidth({
 }
 
 function computeCornerRunLayout({
+  requestedWidth,
   clip,
   module,
   run,
@@ -1709,6 +1710,7 @@ function computeCornerRunLayout({
   clip?: boolean
   baseLegDepthOverride?: number
   minConnectedWidth?: number
+  requestedWidth?: number
 }) {
   const sourceModule = sourceModuleOverride ?? module
   const sourceDepth = sourceModule.depth
@@ -1750,14 +1752,18 @@ function computeCornerRunLayout({
             shiftedCorner[0] - legAxis[0] * (sourceDepth + sourceModule.width),
             shiftedCorner[1] - legAxis[1] * (sourceDepth + sourceModule.width),
           ],
-    desiredWidth: sourceModule.width,
+    desiredWidth: requestedWidth ?? sourceModule.width,
     depth: baseLegDepth,
     leadingOffset: sourceDepth,
     nodes,
     rotation: legRotation,
     sourceNode: sourceModule,
   })
-  if (connectedWidth < minConnectedWidth - WALL_CLEARANCE_EPSILON) return null
+  if (
+    connectedWidth <
+    Math.min(requestedWidth ?? Infinity, minConnectedWidth) - WALL_CLEARANCE_EPSILON
+  )
+    return null
   const connectedShelfCount = inheritedShelfCount(module)
 
   const baseLegLength = sourceDepth + connectedWidth
@@ -2586,62 +2592,67 @@ export function previewCornerRunsFromRunSources({
  */
 export function planCabinetModuleSideAddition({
   clip,
+  preset,
   anchorModule,
   nodes,
   run,
   side,
 }: {
   clip?: boolean
+  preset?: CabinetModuleNode
   anchorModule: CabinetModuleNode | null
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
   run: CabinetNode
   side: 'left' | 'right'
 }): CabinetModuleNode | null {
   const modules = cabinetModulesForRun(run, nodes)
+  const desiredWidth = preset?.width ?? CABINET_BASE_WIDTH
   const directX = sideInsertX({
     anchorModule,
     modules,
     side,
-    width: CABINET_BASE_WIDTH,
+    width: desiredWidth,
     epsilon: CABINET_EDGE_EPSILON,
   })
   const x =
     directX ??
     (anchorModule
       ? side === 'left'
-        ? moduleMinX(anchorModule) - CABINET_BASE_WIDTH / 2
-        : moduleMaxX(anchorModule) + CABINET_BASE_WIDTH / 2
+        ? moduleMinX(anchorModule) - desiredWidth / 2
+        : moduleMaxX(anchorModule) + desiredWidth / 2
       : null)
   if (x == null) return null
   const sortedModules = sortRunModules(modules)
   const depthSource =
     anchorModule ?? (side === 'left' ? sortedModules[0] : sortedModules.at(-1)) ?? null
-  const depth = depthSource?.depth ?? run.depth
+  const depth = preset?.depth ?? depthSource?.depth ?? run.depth
   const z = depthSource ? backAnchoredModuleZ(depthSource.position[2], depthSource.depth, depth) : 0
-  const structureSource = anchorModule ?? depthSource
+  const structureSource = preset ?? depthSource
   const width = resolveSideAddedModuleWidth({
     clip,
     centerX: x,
     centerZ: z,
     depth,
-    desiredWidth: CABINET_BASE_WIDTH,
+    desiredWidth,
     nodes,
     run,
     side,
     sourceNode: depthSource ?? run,
   })
-  if (width < MIN_CORNER_CONNECTED_WIDTH - WALL_CLEARANCE_EPSILON) return null
+  if (width < Math.min(desiredWidth, MIN_CORNER_CONNECTED_WIDTH) - WALL_CLEARANCE_EPSILON)
+    return null
   const module = CabinetModuleNodeSchema.parse({
-    name: `Base Cabinet ${modules.length + 1}`,
+    name: `${preset?.name ?? 'Base Cabinet'} ${modules.length + 1}`,
+    cabinetType: preset?.cabinetType,
     parentId: run.id,
     position: [
-      side === 'left' ? x + (CABINET_BASE_WIDTH - width) / 2 : x - (CABINET_BASE_WIDTH - width) / 2,
+      side === 'left' ? x + (desiredWidth - width) / 2 : x - (desiredWidth - width) / 2,
       runModuleBaseY(run),
       z,
     ],
     width,
     depth,
-    carcassHeight: run.carcassHeight,
+    carcassHeight: preset?.carcassHeight ?? run.carcassHeight,
     plinthHeight: run.plinthHeight,
     toeKickDepth: run.toeKickDepth,
     countertopThickness: 0,
@@ -2653,7 +2664,9 @@ export function planCabinetModuleSideAddition({
     frontOverlay: structureSource?.frontOverlay ?? run.frontOverlay,
     handleStyle: structureSource?.handleStyle ?? run.handleStyle,
     handlePosition: structureSource?.handlePosition ?? run.handlePosition,
-    ...(structureSource ? { stack: sideAdditionStack(structureSource) } : {}),
+    ...(structureSource
+      ? { stack: preset ? cloneCabinetStack(preset) : sideAdditionStack(structureSource) }
+      : {}),
   })
   if (directX == null && anchorModule) {
     const insertionPlan = planRunModuleInsertion({
@@ -2678,12 +2691,14 @@ export function planCabinetModuleSideAddition({
 
 export function addCabinetModuleSide({
   clip,
+  preset,
   anchorModule,
   run,
   sceneApi,
   side,
 }: {
   clip?: boolean
+  preset?: CabinetModuleNode
   anchorModule: CabinetModuleNode | null
   run: CabinetNode
   sceneApi: SceneApi
@@ -2695,11 +2710,12 @@ export function addCabinetModuleSide({
     anchorModule,
     modules,
     side,
-    width: CABINET_BASE_WIDTH,
+    width: preset?.width ?? CABINET_BASE_WIDTH,
     epsilon: CABINET_EDGE_EPSILON,
   })
   const module = planCabinetModuleSideAddition({
     clip,
+    preset,
     anchorModule,
     nodes,
     run,
@@ -2748,6 +2764,7 @@ export function addCabinetModuleSide({
  * read empty.
  */
 export function addCornerRun({
+  requestedWidth,
   depth,
   includeUpper = true,
   module,
@@ -2755,6 +2772,7 @@ export function addCornerRun({
   sceneApi,
   side,
 }: {
+  requestedWidth?: number
   depth?: number
   includeUpper?: boolean
   module: CabinetModuleNode
@@ -2802,6 +2820,7 @@ export function addCornerRun({
     sourceRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
   }
   const resolvedLayout = computeCornerRunLayout({
+    requestedWidth,
     baseLegDepthOverride: depth,
     clip: depth != null,
     module: sourceModule,

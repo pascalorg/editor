@@ -38,23 +38,30 @@ export function isForcePlacementEvent(event: { nativeEvent?: { altKey?: boolean 
   return event.nativeEvent?.altKey === true
 }
 
-// Fill a span with standard-width modules; the remainder becomes a narrower
-// end module (dropped entirely below MIN_END_MODULE_WIDTH).
-export function fillCabinetContinuousSpan(length: number): number[] {
-  const full = Math.max(1, Math.floor((length + 1e-6) / CABINET_BASE_WIDTH))
-  const widths: number[] = new Array(full).fill(CABINET_BASE_WIDTH)
-  const remainder = length - full * CABINET_BASE_WIDTH
+// Pointing drops a tiny tail. For an exact span, borrow from its neighbour instead.
+export function fillCabinetContinuousSpan(length: number, first?: number): number[] {
+  const widths = first == null ? [] : [Math.min(first, Math.max(MIN_END_MODULE_WIDTH, length))]
+  const rest = length - (widths[0] ?? 0)
+  const full = Math.max(first == null ? 1 : 0, Math.floor((rest + 1e-6) / CABINET_BASE_WIDTH))
+  for (let i = 0; i < full; i++) widths.push(CABINET_BASE_WIDTH)
+  const remainder = rest - full * CABINET_BASE_WIDTH
   if (remainder >= MIN_END_MODULE_WIDTH) widths.push(remainder)
+  else if (first != null && remainder > 1e-6) {
+    widths[widths.length - 1]! -= MIN_END_MODULE_WIDTH - remainder
+    widths.push(MIN_END_MODULE_WIDTH)
+  }
   return widths
 }
 
 export function planCabinetContinuousStretch({
   anchor,
+  connectedWidth,
   previewWidth,
   rawPlanPosition,
   typedLength,
 }: {
   anchor: StretchAnchor
+  connectedWidth?: number
   previewWidth: number
   rawPlanPosition: [number, number, number]
   typedLength?: number | null
@@ -64,13 +71,19 @@ export function planCabinetContinuousStretch({
   const dir: 1 | -1 = anchor.forcedDirection ?? (localX >= 0 ? 1 : -1)
   const firstWidth = anchor.leadingWidth ?? previewWidth
   const halfFirst = firstWidth / 2
-  const hasLeadingWidth = anchor.leadingWidth != null
   const projected = anchor.forcedDirection ? Math.max(0, localX * dir) : Math.abs(localX)
-  const minTotalLength = hasLeadingWidth ? firstWidth + previewWidth : firstWidth
-  const length = Math.max(typedLength ?? projected + halfFirst, minTotalLength)
-  const trailingLength = Math.max(0, length - firstWidth)
-  const trailingWidths = trailingLength <= 1e-6 ? [] : fillCabinetContinuousSpan(trailingLength)
-  const widths = [firstWidth, ...trailingWidths]
+  const tail = projected - halfFirst
+  const filler = anchor.leadingWidth
+  let widths: number[]
+  if (typedLength != null)
+    widths = fillCabinetContinuousSpan(typedLength - (filler ?? 0), connectedWidth ?? previewWidth)
+  else if (connectedWidth != null)
+    widths = fillCabinetContinuousSpan(
+      Math.max(tail, Math.min(CABINET_BASE_WIDTH, connectedWidth)),
+      connectedWidth,
+    )
+  else widths = tail > 1e-6 || filler != null ? fillCabinetContinuousSpan(tail) : []
+  if (filler != null || typedLength == null) widths.unshift(firstWidth)
   const total = widths.reduce((sum, width) => sum + width, 0)
   let cum = 0
   const modules = widths.map((width) => {

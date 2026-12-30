@@ -681,7 +681,7 @@ test('labels, guide colours and sounds', async () => {
 })
 for (const layout of layouts)
   test(`2,000 nodes per move ${layout}`, async () => {
-    await measureHover(layout, async (count, v) => {
+    await measureHover(layout, async (count, v, oscillate) => {
       // Ray-box picks, scene raycasts, staged plans, span plans, full Object.values scans, store writes.
       expect(await count(start)).toEqual([2, 0, 1, 0, 1, [0, 0, 0, 1, 0, 1, 1, 1]])
       expect(await count([0.85, 0.4])).toEqual([2, 0, 1, 0, 0, [0, 0, 0, 1, 0, 1, 1, 0]])
@@ -690,10 +690,16 @@ for (const layout of layouts)
       await v.click([3.25, 0.4])
       const leg = [0, 0, 1, 1, 0, [0, 0, 0, 1, 0, 0, 1, 0]]
       expect(await count([4.5, 0.4])).toEqual(leg)
+      await oscillate([4.2, 0.4], [4.7, 0.4])
+      await v.move([4.5, 0.4])
       await v.press([4.5, 0.4])
+      // Moving between legs changes the stored parts hidden by the ghost once.
+      await v.move([4.8, 2.1])
       leg[5] = [0, 0, 0, 1, 0, 0, 1, 1]
       expect(await count([5.5, 0.4])).toEqual(leg)
+      await oscillate([5.5, 0.4], [5.7, 0.4])
       expect(await count([4.8, 2.7])).toEqual(leg)
+      await oscillate([4.8, 2.1], [4.8, 2.6])
     })
   }, 20000)
 for (const layout of layouts)
@@ -1055,6 +1061,11 @@ for (const layout of layouts)
         expectSave(island ? 'islandLine' : 'line')
         await v.move(turn)
         expect(preview().valid).toBe(true)
+        // The island starts 20 mm further along the grid and ends with a 480 mm module.
+        // Check the pointer first, then point at the recorded span for the graph comparison.
+        expect(ghost()!.width).toBeCloseTo(island ? 2.4 : 2.6, 6)
+        const at: [number, number] = island ? [turn[0], 2.68] : turn
+        if (island) await v.move(at)
         expect(ghost()!.width).toBeCloseTo(island ? 2.38 : 2.6)
         const children = preview().contextNodes.filter(
           (n) => n.parentId === ghost()!.id && 'moduleKind' in n,
@@ -1076,7 +1087,7 @@ for (const layout of layouts)
         })
         for (const part of preview().contextNodes)
           if ('moduleKind' in part && !nodes()[part.id]) expect(meshes.has(part.id)).toBe(true)
-        await v.press(turn)
+        await v.press(at)
         expectSave(island ? 'islandCorner' : 'L')
         const uppers = runs().filter((r) => r.runTier === 'wall')
         expect(uppers.map((r) => r.name)).toEqual(
@@ -1353,4 +1364,220 @@ test('many moves in one frame stage and publish the last position once', async (
     plans.mockRestore()
     draws.mockRestore()
   }
+})
+
+for (const layout of layouts)
+  describe(`continuous row in ${layout}`, () => {
+    for (const patch of [movedWall, { name: 'Renamed' }])
+      test(`queued move survives a wall ${'name' in patch ? 'rename' : 'move'}`, async () => {
+        const v = await open(layout, [back])
+        await v.click(start)
+        await (layout === '2d' ? v.plan! : v.canvas!).event('pointermove', end)
+        await change(back, patch)
+        const z = 'name' in patch ? 0.4 : 2.4
+        expect(clean(ghost())).toMatchObject({ width: 2.5, position: [1.75, 0, z] })
+        await v.press(end)
+        expect(steps()).toBe(1)
+        expect(runs()[0]!.position[2]).toBeCloseTo(z)
+      })
+
+    test('a click before paint cannot save a changed wall placement', async () => {
+      const v = await open(layout, [back])
+      await v.click(start)
+      await v.move(end)
+      await change(back, movedWall)
+      const input = layout === '2d' ? v.plan! : v.canvas!
+      await input.event('pointermove', end)
+      for (const type of ['pointerdown', 'pointerup', 'click'])
+        await input.event(type, end, { detail: 1, buttons: type === 'pointerdown' ? 1 : 0 })
+      expect(steps()).toBe(0)
+      expect(ghost()!.position[2]).toBeCloseTo(2.4)
+      await v.press(end)
+      expect(steps()).toBe(1)
+    })
+
+    for (const via of ['key', 'chip', 'setting'])
+      test(`single via ${via} drops the loose leg before the next input`, async () => {
+        const v = await open(layout, [back])
+        await v.click(start)
+        await v.move(end)
+        if (via === 'key') await v.key('c')
+        else {
+          await v.key('2')
+          await act(async () => {
+            const editor = useEditor.getState()
+            if (via === 'chip') editor.cycleContinuation('cabinet')
+            else editor.setContinuation('cabinet', 'single')
+          })
+        }
+        expect(typing().isActive).toBe(false)
+        expect(ghost()?.children).toHaveLength(1)
+        await v.key('Enter')
+        expect(saved()).toEqual(v.before)
+        await v.press(end)
+        expect(parts()).toHaveLength(1)
+        selected()
+      })
+
+    test('a continuation offers no field that moves the start of the leg', async () => {
+      const v = await open(layout, [back])
+      await line(v)
+      await v.move([4.5, 0.4])
+      expect(dims()).toEqual([])
+      await v.key('Tab')
+      expect(preview().activeDimensionId).toBeNull()
+      await v.press([4.5, 0.4])
+      expect(runs()).toHaveLength(1)
+      expect(parts()).toHaveLength(8)
+    })
+
+    for (const [leg, input, length] of [
+      ['first', '0.75', 0.75],
+      ['first', '0.35', 0.35],
+      ['straight', '2ft 6in', 0.762],
+      ['straight', '1.05', 1.05],
+      ['corner', '0.95', 0.95],
+      ['corner', '1.35', 1.35],
+      ['corner', '1.65', 1.65],
+    ] as const)
+      test(`builds ${input} exactly on the ${leg} leg`, async () => {
+        const v = await open(layout, [back])
+        if (leg === 'first') await v.click(start)
+        else await line(v)
+        const before = parts().length
+        await v.move(leg === 'first' ? end : leg === 'corner' ? turn : [4.5, 0.4])
+        await v.keys(...input)
+        const shown = ghost()!
+        expect(shown.width).toBeCloseTo(length, 6)
+        if (leg !== 'corner')
+          expect(shown.position[0] - shown.width / 2).toBeCloseTo(before ? 3 : 0.5)
+        await v.key('Enter')
+        expect(
+          parts()
+            .slice(before)
+            .filter((m) => m.parentId === shown.id)
+            .reduce((sum, m) => sum + m.width, 0),
+        ).toBeCloseTo(length, 6)
+      })
+
+    for (const width of [0.9, 0.8, 0.35])
+      test(`pointed and typed return after a ${width} m cabinet`, async () => {
+        const v = await open(layout, [back], true, width === 0.8 ? 'sink-base' : 'base-door')
+        await v.move(start)
+        if (width === 0.9) await v.keys('Tab', 'Tab', ...'0.9', 'Enter')
+        await v.press(start)
+        await v.click(width === 0.35 ? [3.35, 0.4] : start)
+        const last = parts().at(-1)!
+        expect(last.width).toBeCloseTo(width)
+        await v.move([runs()[0]!.position[0] + last.position[0] + width / 2 + 0.3, 2.1])
+        expect(ghost()!.width).toBeCloseTo(2)
+        await v.keys('2')
+        expect(ghost()!.width).toBeCloseTo(2)
+        await v.key('Enter')
+        expect(
+          parts()
+            .filter((m) => m.parentId === runs()[1]!.id)
+            .reduce((sum, m) => sum + m.width, 0),
+        ).toBeCloseTo(2)
+      })
+  })
+
+for (const [id, width, depth, height] of presets)
+  test(`first, return and straight with ${id}`, async () => {
+    const v = await open('3d', [back], true, id)
+    await v.click(start)
+    await v.click([ghost()!.position[0] + 0.01, 0.4])
+    const first = parts()[0]!
+    expect(first).toMatchObject({ width, depth, carcassHeight: height })
+    await v.move([1.5, 2.1])
+    if (first.cabinetType === 'tall' || runs()[0]!.runTier === 'wall')
+      expect(preview().reason).toBe(cornerReason)
+    else {
+      expect(preview().valid).toBe(true)
+      await v.key('2')
+      expect(ghost()!.width).toBeCloseTo(2)
+      await v.key('Escape')
+    }
+    await v.click([3.8, 0.4])
+    expect(runs()).toHaveLength(1)
+    expect(parts().length).toBeGreaterThan(1)
+    for (const part of parts()) {
+      expect(part).toMatchObject({
+        cabinetType: first.cabinetType,
+        depth,
+        carcassHeight: height,
+      })
+      expect(part.name?.replace(/ \d+$/, '')).toBe(first.name)
+      expect(part.stack?.map((s) => s.type)).toEqual(first.stack?.map((s) => s.type))
+    }
+  })
+
+for (const setting of ['size', 'preset', 'island', 'level', 'view'])
+  test(`changing ${setting} during a typed return`, async () => {
+    const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+    const v = await open('split', [back, upper])
+    await line(v)
+    await v.move(turn)
+    await v.keys(...'1.25')
+    const before = saved()
+    await act(async () => {
+      const editor = useEditor.getState()
+      if (setting === 'size')
+        editor.setToolDefaults('cabinet', { ...editor.toolDefaults.cabinet, width: 0.9 })
+      if (setting === 'preset') beginKitchenPlacement('fridge-single')
+      if (setting === 'island') islandChip().cycle()
+      if (setting === 'level') useViewer.getState().setSelection({ levelId: upper.id })
+      if (setting === 'view') editor.setViewLayout(sceneLayout('2d'))
+    })
+    expect(saved()).toEqual(before)
+    if (setting === 'view') {
+      expect(ghost()?.width).toBeCloseTo(1.25)
+      await v.key('Enter')
+      expect(steps()).toBe(2)
+      expect(runs()[1]?.parentId).toBe(runs()[0]!.id)
+    } else {
+      expect(typing().isActive).toBe(false)
+      expect(ghost()).toBeNull()
+      await v.key('Enter')
+      expect(saved()).toEqual(before)
+      await v.move(free)
+      if (setting === 'size') expect(ghost()?.width).toBeCloseTo(0.9)
+      if (setting === 'preset') expect(ghost()?.width).toBeCloseTo(0.76)
+      if (setting === 'island') expect(ghost()?.withFinishedBack).toBe(true)
+      if (setting === 'level') expect(ghost()?.parentId).toBe(upper.id)
+    }
+  })
+
+test('a typed tail fits between the last full cabinet and a wall', async () => {
+  const v = await open('3d', [back, wall([3.85, 0], [3.85, 2])])
+  await line(v)
+  await v.move([4, 0.4])
+  await v.keys(...'0.75')
+  expect(ghost()!.width).toBeCloseTo(0.75)
+  await v.key('Enter')
+  expect(
+    parts()
+      .slice(5)
+      .map((m) => m.width),
+  ).toEqual([0.5, 0.25])
+})
+
+test('a short pointed turn is measured from the back of a wide end cabinet', async () => {
+  const v = await open('3d', [back], true, 'sink-base')
+  await v.click(start)
+  await v.click([ghost()!.position[0] + 0.01, 0.4])
+  await v.move([1.5, 1.3])
+  expect(ghost()!.width).toBeCloseTo(1.2)
+  await v.key('Enter')
+  expect(steps()).toBe(2)
+})
+
+test('a wall trimming the source does not shorten the typed return', async () => {
+  const v = await open('3d', [back, wall([3.55, 0], [3.55, 4])])
+  await line(v)
+  await v.move([3.15, 2.1])
+  await v.key('2')
+  expect(ghost()!.width).toBeCloseTo(2)
+  await v.key('Enter')
+  expect(steps()).toBe(2)
 })

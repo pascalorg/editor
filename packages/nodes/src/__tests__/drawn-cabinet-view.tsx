@@ -11,6 +11,7 @@ import {
   nodeRegistry,
   recordBase,
   SlabNode,
+  useDrawnOverrides,
   useLiveNodeOverrides,
   useScene,
   WallNode,
@@ -30,6 +31,7 @@ import { act } from '@react-three/test-renderer'
 import { isValidElement, type ReactNode } from 'react'
 import { type Mesh, Ray, Raycaster } from 'three'
 import * as stretch from '../cabinet/continuous-placement'
+import * as geometry from '../cabinet/geometry'
 import { beginKitchenPlacement } from '../cabinet/kitchen-placement'
 import status from '../cabinet/placement-status'
 import placementType from '../cabinet/placement-type'
@@ -359,6 +361,7 @@ export async function measureHover(
   check: (
     count: (at: At) => Promise<unknown[]>,
     v: Awaited<ReturnType<typeof open>>,
+    oscillate: (a: At, b: At) => Promise<void>,
   ) => Promise<void>,
 ) {
   const items = Array.from({ length: 1993 }, (_, i) =>
@@ -392,7 +395,15 @@ export async function measureHover(
       writes[i]!++
     }),
   )
-  const spies = [picks, rays, plans, spans, scans]
+  const builds = spyOn(geometry, 'buildCabinetGeometry')
+  const siblings = spyOn(useScene.document, 'byParent')
+  let invalidations = 0
+  stops.push(
+    useDrawnOverrides.subscribe((now, before) => {
+      if (now.overrides !== before.overrides) invalidations++
+    }),
+  )
+  const spies = [picks, rays, plans, spans, scans, builds, siblings]
   try {
     const count = async (at: At) => {
       const scene = useScene.getState().nodes
@@ -408,7 +419,25 @@ export async function measureHover(
         [...writes],
       ]
     }
-    await check(count, v)
+    const costs: { invalidations: number; builds: number }[] = []
+    await check(count, v, async (a, b) => {
+      await v.move(a)
+      const short = ghost()!.children.length
+      await v.move(b)
+      const long = ghost()!.children.length
+      expect(long).toBeGreaterThan(short)
+      for (const [at, length] of [
+        [a, short],
+        [b, long],
+      ] as const) {
+        invalidations = 0
+        expect((await count(at)).slice(0, 5)).toEqual([0, 0, 1, 1, 0])
+        expect(ghost()!.children).toHaveLength(length)
+        expect(siblings.mock.calls.filter(([id]) => id === level.id)).toHaveLength(0)
+        costs.push({ invalidations, builds: builds.mock.calls.length })
+      }
+    })
+    expect(costs).toEqual(Array(6).fill({ invalidations: 0, builds: 0 }))
   } finally {
     for (const stop of stops) stop()
     for (const spy of spies) spy.mockRestore()

@@ -192,8 +192,8 @@ export function cabinetClicks(click: (event: Hit) => void, doubleClick: (event: 
 }
 
 function pictureKey(p: CabinetProposal) {
-  const { position, yaw, valid, wallId, stretch, edit, join, run } = p
-  return [position, yaw, valid, wallId, stretch, join?.run.id, run?.position, run?.rotation, edit]
+  const { position, yaw, wallId, stretch, edit, join, run } = p
+  return [position, yaw, wallId, stretch, join?.run.id, run?.position, run?.rotation, edit]
 }
 
 function CabinetPlacementTool() {
@@ -209,6 +209,10 @@ function CabinetPlacementTool() {
     placing: ReturnType<typeof createCabinetPlacement>
     drafts: (CabinetNode | CabinetModuleNode)[]
   } | null>(null)
+  const painted = useRef<CabinetProposal | null>(null)
+  useLayoutEffect(() => {
+    if (shown) painted.current = shown.placement
+  }, [shown])
   const guide = useRef<Group>(null)
   useFrame(() => {
     if (!guide.current || !shown) return
@@ -256,7 +260,7 @@ function CabinetPlacementTool() {
     let placing = makePlacement()
     const press = onePress()
     const forget = () => {
-      start = current = sampleAt = pending = typedHit = null
+      painted.current = start = current = sampleAt = pending = typedHit = null
       picture = undefined
       placing.pin(null)
       ids = []
@@ -373,31 +377,22 @@ function CabinetPlacementTool() {
       const center = cabinetSpanCenter(next, stretch)
       const width = stretch?.length ?? module.width
       const depth = join?.end?.depth ?? module.depth
-      const dims = item.island
-        ? []
-        : resolveCabinetPlacementDimensions({
-            depth,
-            levelId,
-            nodes: seen,
-            position: center,
-            rotation: next.yaw,
-            wallId: next.wallId,
-            width,
-            providedWallHit:
-              typedHit && next.wallLocalX != null
-                ? { ...typedHit, localX: next.wallLocalX }
-                : undefined,
-          })
+      const span = { depth, width, position: center, rotation: next.yaw }
+      const dims =
+        item.island || (start && 'root' in start)
+          ? []
+          : resolveCabinetPlacementDimensions({
+              ...span,
+              levelId,
+              nodes: seen,
+              wallId: next.wallId,
+              providedWallHit:
+                typedHit && next.wallLocalX != null
+                  ? { ...typedHit, localX: next.wallLocalX }
+                  : undefined,
+            })
       if (!start && !item.island)
-        dims.push(
-          ...buildCabinetPlacementSizeDimensions({
-            depth,
-            height: module.carcassHeight,
-            position: center,
-            rotation: next.yaw,
-            width,
-          }),
-        )
+        dims.push(...buildCabinetPlacementSizeDimensions({ ...span, height: module.carcassHeight }))
       const reason = valid ? null : (next.reason ?? cabinetPlacementRefusal(next))
       useCabinetPlacementStatus.setState({
         blocked: !valid,
@@ -422,8 +417,10 @@ function CabinetPlacementTool() {
       // worktop and trim while its original modules stay visible and can shift.
       for (const part of drafts) {
         if (!isCabinetRun(part) || !seen[part.id]) continue
+        // Draft child ids and layout revisions belong to the ghost alone.
+        const { children, metadata, ...patch } = picture.overrides[part.id] ?? {}
         picture.overrides[part.id] = {
-          ...picture.overrides[part.id],
+          ...patch,
           withCountertop: false,
           showPlinth: false,
           withWaterfall: false,
@@ -455,7 +452,6 @@ function CabinetPlacementTool() {
       const event = pending
       pending = null
       if (event) {
-        if (start && !continuous()) start = null
         placing.pin(null)
         sampleAt = sample(event, levelId, item.island)
       }
@@ -474,6 +470,7 @@ function CabinetPlacementTool() {
         picture &&
         previous === seen &&
         (current.join || current.stretch) &&
+        current.valid === proposal.valid &&
         same(pictureKey(current), pictureKey(proposal))
       )
         return picture
@@ -495,6 +492,7 @@ function CabinetPlacementTool() {
             keepSelection: true,
             hovering: () => !start || isApplyingRemoteSceneChange('host'),
             refresh() {
+              if (pending) return gesture?.preview(true)
               // Keep the last proposal for comparison even after the document withdrew its gap.
               if (current?.join) {
                 setShown(null)
@@ -522,14 +520,11 @@ function CabinetPlacementTool() {
     }
     const accept = (finish = false) => {
       if (useScene.getState().readOnly || typedPlacementValues().includes(undefined)) return
-      flush()
+      const before = painted.current
+      if (pending || seen !== useScene.getState().nodes) show()
       if (!current || !sampleAt) return
-      if (seen !== useScene.getState().nodes) {
-        const before = pictureKey(current)
-        show()
-        if (!current || !same(before, pictureKey(current))) return
-      }
       const next = current
+      if (before && before !== next && !same(pictureKey(before), pictureKey(next))) return
       if (!next.valid || !next.edit || !gesture?.active) return
       const at = sampleAt
       if (!start && continuous()) {
@@ -549,7 +544,7 @@ function CabinetPlacementTool() {
       }
       triggerSFX('sfx:item-place')
       const single = !start
-      start = typedHit = null
+      painted.current = start = typedHit = null
       typing().clear()
       ids = []
       if (single) {
@@ -628,7 +623,7 @@ function CabinetPlacementTool() {
     }
     const applyDimension = () => {
       const { activeDimensionId, dimensionInput } = preview()
-      if (!activeDimensionId || !dimensionInput || !current) return
+      if (!activeDimensionId || !dimensionInput || !current || (start && 'root' in start)) return
       const { unit, metricNotation } = useViewer.getState()
       const value = parseMeasurement(
         dimensionInput,
@@ -772,6 +767,12 @@ function CabinetPlacementTool() {
       }),
       useEditor.subscribe((now, before) => {
         if (!now.isFloorplanHovered && before.isFloorplanHovered) leave()
+        if (start && !continuous()) {
+          start = typedHit = null
+          typing().clear()
+          placing.pin(null)
+          show()
+        }
       }),
       useViewer.subscribe((now, before) => {
         if (now.unit !== before.unit || now.metricNotation !== before.metricNotation)
@@ -875,9 +876,7 @@ function CabinetPlacementTool() {
         rotation={[0, placement.yaw, 0]}
       />
       <group position-y={lift}>
-        {drafts.map((node) => (
-          <Ghost levelId={activeLevelId} key={node.id} node={node} scene={scene} />
-        ))}
+        <Ghosts levelId={activeLevelId} drafts={drafts} scene={scene} />
       </group>
       <PlacementTypingEntry
         position={[
@@ -913,28 +912,20 @@ export default function CabinetTool() {
   return <CabinetPlacementTool key={String(preset ?? 'base-door')} />
 }
 
-function Ghost({
+function Ghosts({
   levelId,
-  node,
+  drafts,
   scene,
 }: {
   levelId: AnyNodeId
-  node: CabinetNode | CabinetModuleNode
+  drafts: (CabinetNode | CabinetModuleNode)[]
   scene: CabinetProposal['scene']
 }) {
-  const { position, rotation } = resolveCabinetWorldTransform(node, scene)
-  // Scrubbing back across a joint repeatedly asks for the same sizes. Keep a small
-  // number of exact meshes with this ghost, disposed together on a new scene or leg.
-  const ghost = usePreviewObject3D(() => new Group(), [])
-  const previous = useRef(recordBase(scene))
+  // One pool per shape. Copies share geometry and materials, and are disposed together.
+  const base = recordBase(scene)
+  const ghost = usePreviewObject3D(() => Object.assign(new Group(), { base }), [base])
   useLayoutEffect(() => {
-    if (!ghost) return
-    const base = recordBase(scene)
-    if (base !== previous.current) {
-      disposeObject3DResources(ghost)
-      ghost.clear()
-      previous.current = base
-    }
+    if (!ghost || ghost.base !== base) return
     const resolve = (id: AnyNodeId) => {
       const current = scene[id]
       // The recipe only consults the storey for its walls (hood heights).
@@ -942,39 +933,60 @@ function Ghost({
         ? { ...(current as LevelNode), children: queryWalls(scene, levelId).map((w) => w.id) }
         : current
     }
-    const context = () => ({
-      children: node.children.flatMap((id) => scene[id] ?? []),
-      parent: node.parentId ? (scene[node.parentId] ?? null) : null,
-      siblings: isCabinetRun(node)
-        ? queryNodes(scene, { parentId: node.parentId, type: node.type })
-        : [],
-      resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
-    })
-    const ctx = isCabinetRun(node) ? context() : undefined
-    const key = isCabinetRun(node)
-      ? JSON.stringify([
-          cabinetDefinition.geometryKey!(node),
-          getCabinetCountertopLayout(node, ctx).map(({ span, ends, sinkCuts }) => [
-            span,
-            ends,
-            sinkCuts,
-          ]),
-        ])
-      : cabinetModuleDefinition.geometryKey!(node)
-    for (const child of ghost.children) child.visible = child.userData.geometryKey === key
-    if (ghost.children.some((child) => child.visible)) return
-    if (ghost.children.length >= 16) {
-      const oldest = ghost.children[0]!
-      ghost.remove(oldest)
-      disposeObject3DResources(oldest)
+    for (const shape of ghost.children) shape.userData.used = 0
+    for (const node of drafts) {
+      const { position, rotation } = resolveCabinetWorldTransform(node, scene)
+      const ctx = {
+        children: node.children.flatMap((id) => scene[id] ?? []),
+        parent: node.parentId ? (resolve(node.parentId) ?? null) : null,
+        siblings: isCabinetRun(node)
+          ? queryNodes(scene, { parentId: node.parentId, type: node.type })
+          : [],
+        resolve: <N,>(id: AnyNodeId) => resolve(id) as N | undefined,
+      }
+      const key = isCabinetRun(node)
+        ? JSON.stringify([
+            cabinetDefinition.geometryKey!(node),
+            getCabinetCountertopLayout(node, ctx).map(({ span, ends, sinkCuts }) => [
+              span,
+              ends,
+              sinkCuts,
+            ]),
+          ])
+        : cabinetModuleDefinition.geometryKey!({
+            ...node,
+            stack: node.stack?.map((part) => ({ ...part, id: '' })),
+          })
+      let shape = ghost.children.find((child) => child.name === key)
+      if (!shape) {
+        shape = new Group()
+        shape.name = key
+        const group = buildCabinetGeometry(node, ctx)
+        prepareTranslucentPreview(group, { opacity: 0.55, layer: EDITOR_LAYER })
+        shape.userData.used = 0
+        shape.add(group)
+        ghost.add(shape)
+      }
+      let copy = shape.children[shape.userData.used++]
+      if (!copy) {
+        copy = shape.children[0]!.clone()
+        shape.add(copy)
+      }
+      if (copy.userData.nodeId !== node.id)
+        copy.traverse((child) => {
+          child.userData.nodeId = node.id
+          child.raycast = () => {}
+        })
+      copy.visible = true
+      copy.position.fromArray(position)
+      copy.rotation.y = rotation
     }
-    const group = buildCabinetGeometry(node, {
-      ...(ctx ?? context()),
-      parent: node.parentId ? resolve(node.parentId) : null,
-    })
-    prepareTranslucentPreview(group, { opacity: 0.55, layer: EDITOR_LAYER })
-    group.userData.geometryKey = key
-    ghost.add(group)
-  }, [ghost, levelId, node, scene])
-  return ghost ? <primitive object={ghost} position={position} rotation={[0, rotation, 0]} /> : null
+    for (const shape of ghost.children)
+      for (const copy of shape.children.slice(shape.userData.used)) copy.visible = false
+    for (const old of ghost.children.filter((s) => !s.userData.used).slice(0, -16)) {
+      ghost.remove(old)
+      disposeObject3DResources(old)
+    }
+  }, [ghost, base, levelId, drafts, scene])
+  return ghost ? <primitive object={ghost} /> : null
 }
