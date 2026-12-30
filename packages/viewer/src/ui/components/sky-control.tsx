@@ -204,15 +204,18 @@ function useSky() {
 
 /**
  * The chip and its panel, absolutely placed by the caller (the scene's bottom-left corner, beside
- * the compass). `dark` for the viewer's dark chrome.
+ * the compass). `dark` for the viewer's dark chrome; `compact` keeps it to the swatch, the clock
+ * and the weather icon where it sits against another bar and has no room for its labels.
  */
 export function SkyControl({
   className,
+  compact: alwaysCompact = false,
   dark = false,
   height,
   style,
 }: {
   className?: string
+  compact?: boolean
   dark?: boolean
   /** The dock's height beside it, so the two line up. */
   height: number
@@ -225,7 +228,8 @@ export function SkyControl({
   const nextWeather =
     WEATHERS[(WEATHERS.findIndex((w) => w.id === sky.weather) + 1) % WEATHERS.length]!
   const chip = useRef<HTMLDivElement | null>(null)
-  const compact = useClearOfDock(chip)
+  const crowded = useClearOfDock(chip)
+  const compact = alwaysCompact || crowded
 
   useEffect(() => {
     useSkyPanel.setState((s) => ({ hosts: s.hosts + 1 }))

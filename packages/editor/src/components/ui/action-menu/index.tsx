@@ -4,15 +4,16 @@ import { useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { motion } from 'motion/react'
 import type { ReactNode } from 'react'
-import { FLOATING_SURFACE, TooltipProvider } from '@pascal-app/viewer/ui'
+import { FLOATING_SURFACE, FollowPascalToggle, TooltipProvider } from '@pascal-app/viewer/ui'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { useReducedMotion } from './../../../hooks/use-reduced-motion'
 import { shouldShowEditingControls } from './../../../lib/interaction/overlay-policy'
 import { cn } from './../../../lib/utils'
 import useEditor from './../../../store/use-editor'
+import { usePointAsk } from './../../../store/use-point-ask'
 import { CameraActions } from './camera-actions'
 import { ControlModes } from './control-modes'
-import { FollowPascalPill } from './follow-pascal-pill'
+import { DOCK_BUTTON } from './dock-styles'
 import { type ActionMenuPlacement, ActionMenuPlacementProvider } from '@pascal-app/viewer/ui'
 import { SecondaryToggles } from './view-toggles'
 
@@ -42,6 +43,7 @@ export function ActionMenu({
     (s) => isMobile && CONTEXTUAL_TABS.has(s.activeSidebarPanel),
   )
   const reducedMotion = useReducedMotion()
+  const turnRuns = usePointAsk((state) => state.busy)
 
   // On mobile, defer the bottom rail to the selection bar when something
   // is selected — the contextual actions take priority over mode controls.
@@ -67,7 +69,6 @@ export function ActionMenu({
   return (
     <ActionMenuPlacementProvider value={effectivePlacement}>
       <TooltipProvider>
-        <FollowPascalPill />
         <motion.div
           data-surface="tool-dock"
           className={cn(
@@ -97,6 +98,11 @@ export function ActionMenu({
               {/* Row 2: secondary toggles (orbit + top view hidden) */}
               <div className="flex items-center justify-center gap-1 border-border border-t pt-1">
                 <SecondaryToggles />
+                <FollowPascalToggle
+                  className={cn('rounded-full', DOCK_BUTTON)}
+                  onlyToResume
+                  turnRuns={turnRuns}
+                />
               </div>
             </div>
           ) : (
