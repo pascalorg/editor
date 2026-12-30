@@ -206,6 +206,7 @@ const contributions: Record<string, Capabilities> = {
     slots: (node) => ceilingSlots(node as CeilingNode),
   },
   column: {
+    cullableDetail: true,
     surfaceHost: columnSurfaceHost,
     levelCopy: finish,
     sceneBounds(raw, y) {
@@ -238,6 +239,7 @@ const contributions: Record<string, Capabilities> = {
   cupola: { levelCopy: structure, slots: cupolaSlots },
   door: {
     encloses: doorEncloses,
+    cullableDetail: true,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace'],
     levelCopy: finish,
     slots: (node) => doorSlots(node as DoorNode),
@@ -467,6 +469,7 @@ const contributions: Record<string, Capabilities> = {
   },
   wall: {
     encloses: wallEncloses,
+    cullableDetail: true,
     surfaceHost: wallSurfaceHost,
     levelCopy: { ...structure, materials: ['material', 'interiorMaterial', 'exteriorMaterial'] },
     boundsRooms: 'body',
@@ -489,6 +492,7 @@ const contributions: Record<string, Capabilities> = {
   },
   window: {
     encloses: windowEncloses,
+    cullableDetail: true,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'],
     levelCopy: finish,
     slots: windowSlots,

@@ -1,7 +1,9 @@
 import {
   type AnyNode,
+  capabilityOf,
+  enclosureOf,
   furnishingOf,
-  isNativeSlab,
+  getRegistryVersion,
   type LevelNode,
   sceneRegistry,
 } from '@pascal-app/core'
@@ -66,10 +68,13 @@ export function collectPrototypeSnapshot(
   const sourceNodes = new Map<string, AnyNode | undefined>([[prototype.id, prototype]])
   // Cluster only draws with the same owners. One visible gallery, an
   // oversized bed or a selected chair must not reopen an entire storey.
+  const registryVersion = getRegistryVersion()
   const furniture = new Map<string, FurnitureCluster>()
-  const enclosedFloorPlatesAvailable = prototype.children.some(
-    (id) => nodes[id]?.type === 'slab' || nodes[id]?.type === 'ceiling',
-  )
+  const enclosedFloorPlatesAvailable = prototype.children.some((id) => {
+    const node = nodes[id]
+    const enc = node ? enclosureOf(node, nodes) : null
+    return enc?.part === 'floor' || enc?.part === 'ceiling'
+  })
   const building = prototype.parentId && sceneRegistry.nodes.get(prototype.parentId)
   const indoorKey = (ids: string[]) => {
     if (
@@ -133,8 +138,7 @@ export function collectPrototypeSnapshot(
   }
   for (const id of prototype.children) {
     const node = nodes[id]
-    if (node?.type === 'zone' || node?.type === 'slab' || node?.type === 'ceiling')
-      sourceNodes.set(id, node)
+    if (node && enclosureOf(node, nodes)) sourceNodes.set(id, node)
   }
   const walk = (obj: THREE.Object3D, ignoreSelfVisibility: boolean, owner = '', moving = false) => {
     // The local batch covers the prototype only. Each physical floor's
@@ -150,10 +154,15 @@ export function collectPrototypeSnapshot(
     const id = obj.userData.nodeId ?? obj.name
     if (typeof id === 'string' && id) sourceNodes.set(id, nodes[id])
     const nodeId = obj.userData.nodeId ?? (nodes[id] ? id : owner)
+    const ownerNode = nodes[nodeId]
+    const ownerEnclosure = ownerNode ? enclosureOf(ownerNode, nodes) : null
     // A door leaf is a rigid group. The pose watcher below invalidates
     // its placement on rotation, while the actual panel and pull stay static.
     const swing =
-      obj instanceof THREE.Group && obj.userData.pascalSwingLeaf && nodes[nodeId]?.type === 'door'
+      obj instanceof THREE.Group &&
+      Boolean(obj.userData.pascalSwingLeaf) &&
+      ownerEnclosure?.part === 'opening' &&
+      ownerEnclosure.portal === 'door'
     const dynamic = !!(
       moving ||
       (!swing && (obj.userData.pascalSwingLeaf || obj.userData.dynamicPart)) ||
@@ -202,7 +211,7 @@ export function collectPrototypeSnapshot(
         const { start, count: drawCount } = geometry.drawRange
         const palette = Array.isArray(material) ? [...material] : [material]
         const watchGroups = Array.isArray(material) && mesh.constructor === THREE.Mesh
-        if (nodes[nodeId]?.type === 'slab' || nodes[nodeId]?.type === 'ceiling') {
+        if (ownerEnclosure?.part === 'floor' || ownerEnclosure?.part === 'ceiling') {
           const opaque = palette.every(opaqueFloorMaterial)
           checks.push(() => palette.every(opaqueFloorMaterial) !== opaque)
         }
@@ -387,7 +396,6 @@ export function collectPrototypeSnapshot(
         // Use the physical submitted vertices. An authored room polygon can
         // include an atrium opening, a clipped corner or an unbuilt floor.
         let detail: StructureDetail | undefined
-        const kind = nodes[nodeId]?.type
         if (
           !isInstanced &&
           !isBatched &&
@@ -410,7 +418,7 @@ export function collectPrototypeSnapshot(
           material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
         ) {
           if (
-            kind === 'slab' &&
+            ownerEnclosure?.part === 'floor' &&
             !dynamic &&
             mesh.userData.slotId !== 'glass' &&
             !mesh.userData.isGlass &&
@@ -418,10 +426,7 @@ export function collectPrototypeSnapshot(
             _localMatrix.determinant() > 0
           ) {
             collectSlabFaces(faces, geometry, material, _localMatrix)
-          } else if (
-            !mesh.castShadow &&
-            (kind === 'door' || kind === 'window' || kind === 'wall' || kind === 'column')
-          ) {
+          } else if (!mesh.castShadow && ownerNode && capabilityOf(ownerNode, 'cullableDetail')) {
             const { depthTest, depthFunc, polygonOffset } = material
             checks.push(
               () =>
@@ -467,11 +472,13 @@ export function collectPrototypeSnapshot(
     compiled.updateWorldMatrix(true, true, true)
     walk(compiled, true)
   }
-  // A page mixes nodes: the floors behind which a detail hides are read from the slabs themselves.
+  // A page mixes nodes: the floors behind which a detail hides are read from the floor plates themselves.
   for (const id of prototype.children) {
-    const slab = isNativeSlab(nodes[id]) && sceneRegistry.nodes.get(id)
-    if (!(slab instanceof CompilerStandIn)) continue
-    for (const { geometry, matrix, slotId, materials } of compiledSurfaces(slab)) {
+    const child = nodes[id]
+    const floor =
+      child && enclosureOf(child, nodes)?.part === 'floor' && sceneRegistry.nodes.get(id)
+    if (!(floor instanceof CompilerStandIn)) continue
+    for (const { geometry, matrix, slotId, materials } of compiledSurfaces(floor)) {
       const [material] = materials
       if (!material || slotId === 'glass' || materials.some((other) => other !== material)) continue
       _localMatrix.multiplyMatrices(_invProtoWorld, matrix)
@@ -492,6 +499,7 @@ export function collectPrototypeSnapshot(
   return {
     watch,
     changed: () =>
+      getRegistryVersion() !== registryVersion ||
       (!!prototype.parentId && building !== sceneRegistry.nodes.get(prototype.parentId)) ||
       watch.changed(),
     sourceNodesChanged(current) {
