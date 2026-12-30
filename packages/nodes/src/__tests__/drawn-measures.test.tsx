@@ -1,0 +1,912 @@
+import { afterEach, expect, spyOn, test } from 'bun:test'
+import {
+  type AnyNode,
+  ItemNode,
+  LevelNode,
+  type MeasurementFeatureAnchor,
+  type MeasurementNode,
+  nodeRegistry,
+  RoofNode,
+  RoofSegmentNode,
+  SlabNode,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+  WallNode,
+  ZoneNode,
+} from '@pascal-app/core'
+import {
+  getSavedSceneDocument,
+  type SnappingMode,
+  ToolManager,
+  useAlignmentGuides,
+  useEditor,
+  useMeasurementDraft,
+  useQuickMeasurementHud,
+  useWallSnapIndicator,
+} from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { useThree } from '@react-three/fiber'
+import { act } from '@react-three/test-renderer'
+import { isValidElement, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+
+import Selection from '../measurement/selection'
+import { type DrawnView, openView, peerEdit, storey } from './drawn-views'
+import { building, installEditorScene, level } from './editor-scene'
+import { boxAsset, paintFrame, stubHtml } from './harness'
+
+let canvas: HTMLCanvasElement
+function Capture() {
+  canvas = useThree((s) => s.gl.domElement)
+  return null
+}
+
+type At = [number, number]
+type Point = [number, number, number]
+type Pane = '3d' | '2d'
+type Layout = Pane | 'split'
+let view: DrawnView
+const originalSelect = Object.getOwnPropertyDescriptor(globalThis, 'HTMLSelectElement')
+const originalPoint = Object.getOwnPropertyDescriptor(globalThis, 'DOMPoint')
+const errors: unknown[] = []
+afterEach(async () => {
+  await view?.close()
+  useMeasurementDraft.getState().reset()
+  if (originalSelect) Object.defineProperty(globalThis, 'HTMLSelectElement', originalSelect)
+  else Reflect.deleteProperty(globalThis, 'HTMLSelectElement')
+  if (originalPoint) Object.defineProperty(globalThis, 'DOMPoint', originalPoint)
+  else Reflect.deleteProperty(globalThis, 'DOMPoint')
+  expect(errors.splice(0)).toEqual([])
+})
+installEditorScene()
+const draft = useMeasurementDraft.getState
+const tool = 'measurement'
+const wall = WallNode.parse({
+  parentId: level.id,
+  start: [0, 0],
+  end: [4, 0],
+  thickness: 0.2,
+  height: 3,
+})
+const slab = SlabNode.parse({
+  parentId: level.id,
+  elevation: 0,
+  polygon: [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4],
+  ],
+})
+const base = [
+  [0, 0, 0],
+  [4, 0, 0],
+  [4, 0, 3],
+  [0, 0, 3],
+]
+const clean = (value: unknown) =>
+  JSON.parse(JSON.stringify(value, (_, v) => (typeof v === 'number' ? +v.toFixed(6) : v)))
+const saved = () =>
+  Object.values(getSavedSceneDocument().nodes).filter((n): n is MeasurementNode => n.type === tool)
+function placed(measurement: unknown, parentId = level.id) {
+  expect(saved()).toHaveLength(1)
+  const node = saved()[0]!
+  expect(clean(node)).toEqual({
+    object: 'node',
+    id: node.id,
+    type: tool,
+    name: 'Measurement 1',
+    parentId,
+    visible: true,
+    metadata: {},
+    measurement,
+  })
+  expect(draft().points).toEqual([])
+  expect(draft().owner).toBeNull()
+  return node
+}
+function box(size: Point, position: Point, node?: AnyNode) {
+  const mesh = new Mesh(new BoxGeometry(...size), new MeshBasicMaterial())
+  mesh.position.set(...position)
+  if (node) sceneRegistry.nodes.set(node.id, mesh)
+  else mesh.userData.measurementSurface = true
+  view.canvas!.scene().add(mesh)
+  mesh.updateMatrixWorld()
+  return mesh
+}
+async function open(
+  layout: Layout,
+  kind = 'distance',
+  entries: AnyNode[] = [],
+  snap: SnappingMode = 'lines',
+) {
+  storey(entries, layout)
+  if (layout === '3d') {
+    // The canvas harness supplies a window but its document has no event target.
+    Object.assign(window, { cancelAnimationFrame: globalThis.cancelAnimationFrame })
+    const doc = new EventTarget()
+    Object.assign(document, {
+      addEventListener: doc.addEventListener.bind(doc),
+      removeEventListener: doc.removeEventListener.bind(doc),
+      dispatchEvent: doc.dispatchEvent.bind(doc),
+      elementFromPoint: () => null,
+    })
+  }
+  useEditor.setState({
+    toolDefaults: { measurement: { kind } },
+    isFloorplanHovered: layout === '2d',
+    magneticSnap: true,
+    gridSnapStep: 0.5,
+  })
+  useEditor.getState().setSnappingMode('wall', snap)
+  useEditor.getState().setSnappingMode('polygon', snap)
+  useEditor.getState().armToolMode({ mode: 'build', tool })
+  useViewer.setState({ showMeasurements: true })
+  view = await openView(layout, {
+    also: (
+      <>
+        <Capture />
+        <ToolManager />
+        <Selection />
+      </>
+    ),
+  })
+  if (view.plan) {
+    Object.assign(globalThis, {
+      DOMPoint: view.plan.dom.DOMPoint,
+      HTMLSelectElement: view.plan.dom.HTMLSelectElement,
+    })
+    view.plan.dom.addEventListener('error', (e) => errors.push('error' in e ? e.error : e))
+  }
+  if (view.canvas) sceneRegistry.nodes.get(level.id)!.add(box([20, 1, 20], [0, -0.5, 0]))
+}
+const frame = () => act(async () => paintFrame())
+function pane(side: Pane) {
+  const send = side === '2d' ? view.plan!.event : view.canvas!.event
+  const event = async (type: string, at: At, extra = {}) => {
+    await send(type, at, { detail: 1, buttons: type === 'pointerdown' ? 1 : 0, ...extra })
+    await frame()
+  }
+  const click = async (at: At, extra = {}) => {
+    for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click'])
+      await event(type, at, extra)
+  }
+  const key = async (key: string) => {
+    if (key === 'Escape') return view.key(key)
+    const event = (view.plan ?? view.canvas)!.keyEvent('keydown', key, {})
+    await act(async () => {
+      document.dispatchEvent(event)
+    })
+  }
+  const triangle = async () => {
+    await click([0, 0])
+    await click([4, 0])
+    await click([4, 3])
+  }
+  return { click, event, key, triangle }
+}
+const cases = [
+  ['3d', '3d'],
+  ['2d', '2d'],
+  ['split', '2d'],
+  ['split', '3d'],
+] as const
+for (const [layout, side] of cases) {
+  for (const kind of ['distance', 'angle', 'area', 'perimeter']) {
+    test(`${layout} ${side}: ${kind}, complete points in order and keep measuring`, async () => {
+      await open(layout, kind)
+      const { click, event } = pane(side)
+      await event('pointermove', [0, 0])
+      expect(clean(draft().hover?.point)).toEqual(base[0])
+      await click([0, 0])
+      await click([4, 0])
+      if (kind !== 'distance') await click([4, 3])
+      if (kind === 'area' || kind === 'perimeter') {
+        await click([0, 3])
+        if (kind === 'area') await click([0, 0])
+        else await event('dblclick', [0, 3], { detail: 2 })
+        placed({ kind, base })
+      } else placed({ kind, points: base.slice(0, kind === 'distance' ? 2 : 3) })
+      expect(useEditor.getState().tool).toBe(tool)
+      expect(useViewer.getState().selection.selectedIds).toEqual([])
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    })
+  }
+  test(`${layout} ${side}: drag a vertex, cancel then insert a midpoint`, async () => {
+    await open(layout, 'area')
+    const { triangle, event, click } = pane(side)
+    await triangle()
+    const drag = async (from: At, to: At, cancel = false) => {
+      // Its capture listener consumes this press. Replaying it on the window would be a second down.
+      if (side === '3d')
+        await act(async () => {
+          canvas.dispatchEvent(
+            Object.assign(
+              new Event('pointerdown', { cancelable: true }),
+              view.canvas!.screen(from),
+              { pointerId: 1, button: 0, buttons: 1 },
+            ),
+          )
+        })
+      else await event('pointerdown', from)
+      await event('pointermove', to, { buttons: 1, altKey: true })
+      expect(draft().vertexDrag).toBeTruthy()
+      await event(cancel ? 'pointercancel' : 'pointerup', to)
+      expect(draft().vertexDrag).toBeNull()
+    }
+    await drag([4, 3], [4, 4])
+    await drag([2, 0], [2, 1], true)
+    expect(clean(draft().points)).toEqual([...base.slice(0, 2), [4, 0, 4]])
+    await drag([2, 0], [2, 1])
+    await click([0, 0])
+    placed({ kind: 'area', base: [base[0], [2, 0, 1], base[1], [4, 0, 4]] })
+  })
+}
+for (const side of ['2d', '3d'] as const) {
+  test(`split: a ${side} draft ignores the other view and Enter finishes in its owner`, async () => {
+    await open('split', 'perimeter')
+    const { click, key } = pane(side)
+    await click([0, 0])
+    await pane(side === '2d' ? '3d' : '2d').click([1, 2])
+    expect(clean(draft().points)).toEqual([base[0]])
+    await click([2, 2])
+    await key('Backspace')
+    await click([4, 0])
+    await click([4, 3])
+    await key('Enter')
+    placed({ kind: 'perimeter', base: base.slice(0, 3) })
+  })
+  test(`${side}: Escape saves a valid area, stays armed and exits on a second Escape`, async () => {
+    await open(side === '3d' ? '3d' : 'split', 'area')
+    const { key, triangle } = pane(side)
+    await triangle()
+    await key('Escape')
+    placed({ kind: 'area', base: base.slice(0, 3) })
+    expect(useEditor.getState().tool).toBe(tool)
+    await key('Escape')
+    expect(useEditor.getState().tool).toBeNull()
+  })
+}
+for (const layout of ['3d', 'split'] as const)
+  test(`${layout}: pull the volume up in the canvas`, async () => {
+    await open(layout, 'volume', [], 'grid')
+    const { triangle, key, click } = pane('3d')
+    await triangle()
+    await key('Enter')
+    expect(draft().stage).toBe('extruding')
+    await key('Enter')
+    expect(saved()).toEqual([])
+    const p = new Vector3(8 / 3, 2.12, 1).project(view.canvas!.camera)
+    await click([0, 0], { clientX: (p.x + 1) * 500, clientY: (1 - p.y) * 500 })
+    placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, 2, 0] })
+  })
+for (const layout of ['2d', 'split'] as const)
+  test(`${layout}: type a volume height in the plan`, async () => {
+    await open(layout, 'volume')
+    const { triangle, click } = pane('2d')
+    await triangle()
+    await click([0, 0])
+    await typeHeight()
+    const dom = view.plan!.dom
+    await act(async () => {
+      dom.document
+        .querySelector('[data-measurement-extrusion-control] button')!
+        .dispatchEvent(new dom.MouseEvent('click', { bubbles: true }))
+    })
+    placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, 2.5, 0] })
+  })
+async function typeHeight() {
+  const dom = view.plan!.dom
+  const input = dom.document.querySelector('input[aria-label="Extrusion height"]')!
+  // React DOM loaded before the page and listens for changes on keyup in this harness.
+  Object.assign(input, { attachEvent() {}, detachEvent() {} })
+  const type = async (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(
+        input,
+        value,
+      )
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }))
+      input.dispatchEvent(new dom.KeyboardEvent('keyup', { bubbles: true, key: value.at(-1) }))
+    })
+  await act(async () => {
+    input.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }))
+  })
+  await type('bad')
+  expect(draft().extrusionHeight).toBe(0)
+  await type('2.5')
+  expect(draft().extrusionHeight).toBe(2.5)
+  await act(async () => {
+    input.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }))
+  })
+}
+// The canvas harness normally discards drei's Html. Mount the actual height field on the
+// adjoining page and refresh it with the tool's latest render before pressing Enter.
+test('split: entering a canvas height preserves the signed normal of the base', async () => {
+  await open('split', 'volume')
+  const dom = view.plan!.dom
+  const label = createRoot(
+    dom.document.body.appendChild(dom.document.createElement('div')) as never,
+  )
+  let control: ReactNode
+  stubHtml(({ children }) => {
+    if (
+      isValidElement(children) &&
+      children.props &&
+      'data-measurement-extrusion-control' in (children.props as object)
+    )
+      control = children
+    return null
+  })
+  try {
+    const { triangle, key } = pane('3d')
+    await triangle()
+    await key('Enter')
+    await act(async () => label.render(control))
+    await typeHeight()
+    await act(async () => label.render(control))
+    const input = dom.document.querySelector('input[aria-label="Extrusion height"]')!
+    await act(async () => {
+      input.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }))
+      input.dispatchEvent(new dom.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
+      input.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }))
+    })
+    placed({ kind: 'volume', base: base.slice(0, 3), extrusion: [0, -2.5, 0] })
+  } finally {
+    await act(async () => label.unmount())
+  }
+})
+const wallBox = () => box([4, 3, 0.2], [2, 1.5, 0], wall)
+const onSurface = ([x, y, z]: Point): At => {
+  const ray = new Vector3(x, y, z).sub(view.canvas!.camera.position)
+  const floor = ray
+    .multiplyScalar(-view.canvas!.camera.position.y / ray.y)
+    .add(view.canvas!.camera.position)
+  return [floor.x, floor.z]
+}
+for (const [layout, side] of cases)
+  test(`${layout} ${side}: Smart hover, pin, leave, peer edit and removal`, async () => {
+    await open(layout, 'smart', [wall])
+    if (view.canvas) wallBox()
+    const hud = () => useQuickMeasurementHud.getState().sources[side]
+    const event = async (type: string) => {
+      if (side === '3d') await pane(side).event(type, onSurface([2, 3, 0]))
+      else
+        await view.plan!.event(
+          type,
+          [2, 0],
+          {},
+          view.plan!.root().querySelector(`[data-node-id="${wall.id}"]`)!,
+        )
+      await frame()
+    }
+    await event('pointermove')
+    expect(hud()?.report.metrics.map((m) => [m.key, m.value])).toEqual([
+      ['length', 4],
+      ['height', 3],
+      ['surface', 12],
+      ['thickness', 0.2],
+    ])
+    expect(hud()?.lensState).toBe('live')
+    await event('click')
+    await pane(side).event('pointerleave', [5, 5])
+    expect(hud()?.lensState).toBe('pinned')
+    await peerEdit((s) => {
+      Object.assign(s.nodes[wall.id]!, { end: [6, 0] })
+    })
+    expect(hud()?.report.metrics[0]?.value).toBe(6)
+    await peerEdit((s) => {
+      delete s.nodes[wall.id]
+      Object.assign(s.nodes[level.id]!, { children: [] })
+    })
+    expect(hud()).toBeNull()
+    expect(saved()).toEqual([])
+  })
+for (const side of ['2d', '3d'] as const)
+  test(`${side}: drag a saved endpoint, release once and undo`, async () => {
+    await open(side)
+    const { click, event } = pane(side)
+    await click([0, 0])
+    await click([4, 0])
+    const node = placed({ kind: 'distance', points: base.slice(0, 2) })
+    await act(async () => {
+      useEditor.getState().setMode('select')
+      useEditor.getState().setTool(null)
+      useViewer.getState().setSelection({ selectedIds: [node.id] })
+    })
+    await frame()
+    if (side === '3d') {
+      const handles: Array<(e: unknown) => void> = []
+      sceneRegistry.nodes.get(level.id)!.traverse((o) => {
+        const down = (
+          o as unknown as { __r3f?: { handlers: { onPointerDown?: (e: unknown) => void } } }
+        ).__r3f?.handlers.onPointerDown
+        if (down) handles.push(down)
+      })
+      expect(handles).toHaveLength(2)
+      const nativeEvent = Object.assign(new Event('pointerdown'), {
+        button: 0,
+        pointerId: 1,
+        buttons: 1,
+        ...view.canvas!.screen([4, 0]),
+      })
+      await act(async () => handles[1]!({ button: 0, nativeEvent, stopPropagation() {} }))
+    } else {
+      const plan = view.plan!
+      const grip = plan
+        .root()
+        .querySelector(`[data-node-id="${node.id}"] circle[cx="4"][pointer-events="all"]`)!
+      await plan.event('pointerdown', [4, 0], { buttons: 1 }, grip)
+    }
+    await event('pointermove', [5, 2], { buttons: 1 })
+    expect(useLiveNodeOverrides.getState().overrides.has(node.id)).toBe(true)
+    expect(saved()).toEqual([node])
+    await event('pointerup', [5, 2])
+    expect(placed({ kind: 'distance', points: [base[0], [5, 0, 2]] }).id).toBe(node.id)
+    expect(useLiveNodeOverrides.getState().overrides.has(node.id)).toBe(false)
+    await act(async () => useScene.temporal.getState().undo())
+    expect(saved()).toEqual([node])
+  })
+const feature = (
+  node: AnyNode,
+  featureId: string,
+  fallback: Point,
+  parameters: Record<string, number>,
+): MeasurementFeatureAnchor => ({
+  kind: 'feature',
+  reference: { nodeId: node.id, featureId, parameters },
+  fallback,
+})
+const start = feature(wall, 'wall:start', [0, 0, 0], { t: 0 })
+const end = feature(wall, 'wall:end', [4, 0, 0], { t: 0 })
+const face = (x: number, height: number, right = false) =>
+  feature(wall, right ? 'wall:face:right' : 'wall:face:left', [x, height, right ? -0.1 : 0.1], {
+    t: x / 4,
+    height,
+  })
+for (const snap of ['lines', 'off', 'grid'] as const) {
+  test(`2d ${snap}: a projected corner beats the edge, the centerline binds to a face and Alt reduces reach`, async () => {
+    await open('2d', 'distance', [wall], snap)
+    await view.move([0.04, 0.02])
+    expect(clean(draft().hover?.anchor)).toEqual(start)
+    await view.move([2.02, -0.03])
+    expect(clean(draft().hover?.anchor)).toEqual(face(snap === 'off' ? 2.02 : 2, 0))
+    await view.move([2.02, 0.21], { altKey: true })
+    expect(draft().hover?.anchor).toBeUndefined()
+    await view.click([1, 0.08], { altKey: true })
+    await view.click([3.12, 2.18])
+    placed({ kind: 'distance', points: [face(1, 0), [3.12, 0, 2.18]] })
+  })
+  test(`3d ${snap}: nearest wall over floor, Alt releases the axis but still binds to the face`, async () => {
+    await open('3d', 'distance', [wall], snap)
+    wallBox()
+    const at = onSurface([2.02, 3, -0.03])
+    await view.move(at)
+    expect(clean(draft().hover?.anchor)).toEqual(face(2, 3, true))
+    await view.click(at, { altKey: true })
+    await view.click(onSurface([3, 3, 0.05]))
+    placed({ kind: 'distance', points: [face(2.02, 3, true), face(3, 3)] })
+  })
+}
+test('the measured length follows moved ends and falls back after deletion', async () => {
+  await open('2d', 'distance', [wall])
+  await view.click([0, 0])
+  await view.click([4, 0])
+  const n = placed({ kind: 'distance', points: [start, end] })
+  await act(async () => {
+    useEditor.getState().setMode('select')
+    useViewer.getState().setSelection({ selectedIds: [n.id] })
+  })
+  const label = () => view.plan!.root().querySelector(`[data-node-id="${n.id}"] text`)?.textContent
+  expect(label()).toBe('4m')
+  await peerEdit((s) => {
+    Object.assign(s.nodes[wall.id]!, { start: [1, 1], end: [7, 1] })
+  })
+  expect(label()).toBe('6m')
+  await peerEdit((s) => {
+    delete s.nodes[wall.id]
+    Object.assign(s.nodes[level.id]!, { children: [n.id] })
+  })
+  expect(label()).toBe('Unlinked · 4m')
+})
+for (const change of ['delete', 'resize', 'undo'])
+  test(`fault: ${change} under a still pointer leaves the old measurement snap until click`, async () => {
+    await open('2d', 'distance', [wall])
+    if (change === 'undo')
+      await act(async () => useScene.getState().updateNode(wall.id, { end: [6, 0] }))
+    await view.click([0, 0])
+    await view.move([4, 0])
+    const before = draft().hover?.anchor
+    expect(before?.reference.featureId).toBe(change === 'undo' ? 'wall:face:left' : 'wall:end')
+    if (change === 'undo') await act(async () => useScene.temporal.getState().undo())
+    else
+      await peerEdit((s) => {
+        if (change === 'resize') Object.assign(s.nodes[wall.id]!, { end: [8, 0] })
+        else {
+          delete s.nodes[wall.id]
+          Object.assign(s.nodes[level.id]!, { children: [] })
+        }
+      })
+    expect(draft().hover?.anchor).toEqual(before)
+    await view.pressHere([4, 0])
+    placed({
+      kind: 'distance',
+      points: [
+        start,
+        change === 'delete'
+          ? [4, 0, 0]
+          : change === 'resize'
+            ? feature(wall, 'wall:face:left', [4, 0, 0.1], { t: 0.5, height: 0 })
+            : end,
+      ],
+    })
+  })
+// Use small pickable patches at the top of the curve and along the ridge. The raycaster,
+// level conversion and binding to the registered host are the same as on a whole mesh.
+test('canvas: a slab edge closer than its corner wins with construction snapping off', async () => {
+  await open('3d', 'distance', [slab], 'off')
+  box([4, 0.4, 4], [2, -0.2, 2], slab)
+  await view.click([0.04, 0.02])
+  await view.click([1, 0.03])
+  placed({
+    kind: 'distance',
+    points: [
+      feature(slab, 'slab:boundary', [0.04, 0, 0], { t: 0.0025 }),
+      feature(slab, 'slab:boundary', [1, 0, 0], { t: 0.0625 }),
+    ],
+  })
+})
+test('canvas: a catalog item and the ground give free surface points at different heights', async () => {
+  const item = ItemNode.parse({
+    parentId: level.id,
+    position: [2, 0, 2],
+    asset: { ...boxAsset, dimensions: [1, 1, 1] },
+  })
+  await open('3d', 'distance', [item], 'off')
+  box([1, 1, 1], [2, 0.5, 2], item)
+  await view.click(onSurface([2, 1, 2]), { altKey: true })
+  await view.click([3, 4], { altKey: true })
+  placed({
+    kind: 'distance',
+    points: [
+      [2, 1, 2],
+      [3, 0, 4],
+    ],
+  })
+})
+test('canvas: Alt along a gable ridge keeps both parameters and the roof segment id', async () => {
+  const roof = RoofNode.parse({ parentId: level.id })
+  const segment = RoofSegmentNode.parse({
+    parentId: roof.id,
+    roofType: 'gable',
+    width: 6,
+    depth: 6,
+    wallHeight: 3,
+    pitch: 30,
+    overhang: 0,
+  })
+  await open('3d', 'distance', [roof, segment], 'off')
+  const y = 3 + Math.sqrt(3)
+  box([6, 0.1, 0.1], [0, y - 0.05, 0], segment)
+  for (const x of [0, 1.5]) await view.click(onSurface([x, y, 0]), { altKey: true })
+  placed({
+    kind: 'distance',
+    points: [
+      feature(segment, 'roof:ridge:0', [0, 4.732051, 0], { t: 0.5 }),
+      feature(segment, 'roof:ridge:0', [1.5, 4.732051, 0], { t: 0.75 }),
+    ],
+  })
+})
+test('canvas: the outside of the arc keeps its height and halfway parameter', async () => {
+  const arc = WallNode.parse({ ...wall, curveOffset: 1 })
+  await open('3d', 'distance', [arc], 'off')
+  box([0.1, 3, 0.2], [2, 1.5, -1], arc)
+  await view.click(onSurface([2, 3, -1.05]), { altKey: true })
+  await view.click([1, 3], { altKey: true })
+  placed({
+    kind: 'distance',
+    points: [feature(arc, 'wall:face:right', [2, 3, -1.1], { t: 0.5, height: 3 }), [1, 0, 3]],
+  })
+})
+for (const side of ['2d', '3d'] as const)
+  for (const kind of ['distance', 'smart'])
+    test(`2,000 nodes: ${side} ${kind} hover`, async () => {
+      const items = Array.from({ length: 1996 }, (_, i) =>
+        ItemNode.parse({
+          parentId: level.id,
+          asset: boxAsset,
+          position: [10 + (i % 50), 0, 10 + Math.floor(i / 50)],
+        }),
+      )
+      await open(side, kind, [wall, ...items])
+      if (view.canvas) {
+        wallBox()
+        for (const item of items) box([0.1, 0.2, 0.1], item.position, item)
+      }
+      const nodes = useScene.getState().nodes
+      expect(Object.keys(nodes)).toHaveLength(2000)
+      const wallEntry = view.plan?.root().querySelector(`[data-node-id="${wall.id}"]`)
+      // The two events are in the same cache interval, before Smart's next 30 ms sample.
+      const clock = spyOn(performance, 'now').mockReturnValue(100)
+      const scans = spyOn(Object, 'values')
+      const registry = spyOn(sceneRegistry.nodes, 'entries')
+      const rays = spyOn(Raycaster.prototype, 'intersectObjects')
+      const matches = spyOn(nodeRegistry.forNode(wall)!.measurement!, 'match')
+      const traversal = view.canvas && spyOn(view.canvas.scene(), 'traverse')
+      const projected = view.plan && spyOn(view.plan.root(), 'querySelectorAll')
+      const reports = spyOn(nodeRegistry.forNode(wall)!.measurement!, 'quickMeasure')
+      const writes = [0, 0, 0, 0, 0, 0, 0]
+      const stop = [
+        useScene,
+        useViewer,
+        useEditor,
+        useWallSnapIndicator,
+        useAlignmentGuides,
+        useMeasurementDraft,
+        useQuickMeasurementHud,
+      ].map((s, i) =>
+        s.subscribe(() => {
+          writes[i]!++
+        }),
+      )
+      try {
+        for (const x of [1, 1.1]) {
+          if (side === '2d') await view.plan!.event('pointermove', [x, 0], {}, wallEntry!)
+          else await view.canvas!.event('pointermove', onSurface([x, 3, 0.05]))
+          await frame()
+          const first = x === 1
+          const smart = kind === 'smart'
+          const plan = side === '2d'
+          expect(scans.mock.calls.filter(([n]) => n === nodes)).toHaveLength(
+            smart ? 0 : Number(first) + Number(plan),
+          )
+          expect(registry).toHaveBeenCalledTimes(!plan && first ? 1 : 0)
+          expect(rays).toHaveBeenCalledTimes(plan ? 0 : smart ? Number(first) : 9)
+          expect(matches).toHaveBeenCalledTimes(smart ? 0 : 1)
+          if (traversal) expect(traversal).toHaveBeenCalledTimes(first ? 1 : 0)
+          if (projected)
+            expect(
+              projected.mock.calls.filter(([selector]) =>
+                selector.includes('floorplan-registry-base'),
+              ),
+            ).toHaveLength(first && !smart ? 1 : 0)
+          expect(reports).toHaveBeenCalledTimes(smart && first ? 2 : 0)
+          expect(writes).toEqual([
+            0,
+            0,
+            0,
+            Number(plan && !smart),
+            0,
+            Number(!smart),
+            smart && first ? 2 : 0,
+          ])
+          scans.mockClear()
+          registry.mockClear()
+          rays.mockClear()
+          matches.mockClear()
+          traversal?.mockClear()
+          projected?.mockClear()
+          reports.mockClear()
+          writes.fill(0)
+        }
+      } finally {
+        for (const spy of [clock, scans, registry, rays, matches, reports, traversal, projected])
+          spy?.mockRestore()
+        for (const off of stop) off()
+      }
+    }, 20000)
+for (const scale of [50, 100, 200])
+  test(`plan at ${scale} px/m: corner reach is 16 px, edge reach 10 px even with snapping off`, async () => {
+    await open('2d', 'distance', [wall], 'off')
+    const plan = view.plan!
+    Object.assign(plan.dom.SVGGraphicsElement.prototype, {
+      getScreenCTM: () => ({
+        a: scale,
+        b: 0,
+        c: 0,
+        d: scale,
+        e: 0,
+        f: 0,
+        inverse: () => ({ scale: 1 / scale }),
+      }),
+    })
+    const aim = async (clientX: number, clientY: number) => {
+      await view.move([0, 0], { clientX, clientY })
+      return draft().hover?.anchor
+    }
+    expect(await aim(-15, 0)).toEqual(start)
+    expect(await aim(-17, 0)).toBeUndefined()
+    expect(await aim(scale, 9)).toEqual(face(1, 0))
+    expect(await aim(scale, 11)).toBeUndefined()
+    await view.click([0, 0], { clientX: -15, clientY: 0 })
+    await view.click([0, 0], { clientX: scale, clientY: 9 })
+    placed({ kind: 'distance', points: [start, face(1, 0)] })
+  })
+for (const distance of [10, 20, 40])
+  test(`camera at ${distance} m: the 16 px axis lock holds to 24 px`, async () => {
+    await open('3d')
+    const c = view.canvas!
+    c.camera.position.y = distance
+    c.camera.updateMatrixWorld()
+    await view.click([0, 0])
+    const p = c.screen([4, 0])
+    for (const [dy, snapped] of [
+      [17, false],
+      [15, true],
+      [23, true],
+      [25, false],
+    ] as const) {
+      await view.move([4, 0], { clientY: p.clientY + dy })
+      expect(draft().axisGuide).toMatchObject({ axis: 'x', snapped })
+      if (snapped) expect(clean(draft().hover?.point)).toEqual(base[1])
+    }
+  })
+test('a rotated building on an upper storey saves local X, Y and Z', async () => {
+  const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+  await open('3d', 'distance', [{ ...building, rotation: [0, Math.PI / 2, 0] }, upper])
+  const parent = sceneRegistry.nodes.get(building.id)!
+  parent.rotation.y = Math.PI / 2
+  const high = new Group()
+  high.position.y = 3
+  parent.add(high)
+  sceneRegistry.nodes.set(upper.id, high)
+  high.add(box([10, 1, 10], [0, -0.5, 0]))
+  parent.updateMatrixWorld(true)
+  await act(async () => useViewer.getState().setSelection({ levelId: upper.id }))
+  await view.click(onSurface([1, 3, -1]), { altKey: true })
+  await view.click(onSurface([3, 3, -4]), { altKey: true })
+  placed(
+    {
+      kind: 'distance',
+      points: [
+        [1, 0, 1],
+        [4, 0, 3],
+      ],
+    },
+    upper.id,
+  )
+})
+for (const side of ['2d', '3d'] as const)
+  test(`fault: ${side} two separate clicks on the same point save a zero distance`, async () => {
+    await open(side)
+    await view.click([2, 2])
+    await view.click([2, 2])
+    placed({
+      kind: 'distance',
+      points: [
+        [2, 0, 2],
+        [2, 0, 2],
+      ],
+    })
+  })
+for (const side of ['2d', '3d'] as const) {
+  test(`${side}: fault: collinear points report a plane error, then Backspace allows correction`, async () => {
+    await open(side === '2d' ? 'split' : '3d', 'area')
+    const { click, key } = pane(side)
+    await click([0, 0])
+    await click([4, 0])
+    await click([6, 0])
+    await key('Enter')
+    expect(draft().error).toBe('Measurement points must be on one plane.')
+    await key('Escape')
+    expect(draft().points).toHaveLength(3)
+    await key('Backspace')
+    await click([4, 3])
+    expect(draft().error).toBeNull()
+    await key('Enter')
+    placed({ kind: 'area', base: base.slice(0, 3) })
+  })
+  test(`${side}: an unfinished distance ignores Enter and Escape clears it for a retry`, async () => {
+    await open(side === '2d' ? 'split' : '3d')
+    const { click, key } = pane(side)
+    await click([3, 1])
+    await key('Enter')
+    expect(draft().points).toHaveLength(1)
+    await key('Escape')
+    expect(draft().owner).toBeNull()
+    await click([0, 0])
+    await click([4, 0])
+    placed({ kind: 'distance', points: base.slice(0, 2) })
+  })
+  test(`${side}: keyboard undo between clicks`, async () => {
+    await open(side === '2d' ? 'split' : '3d', 'distance', [wall])
+    await act(async () => useScene.getState().updateNode(wall.id, { end: [6, 0] }))
+    await pane(side).click([0, 3])
+    await view.key('z', { metaKey: true, code: 'KeyZ' })
+    expect(draft().points).toEqual([])
+    expect(useEditor.getState().tool).toBe(tool)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    expect(saved()).toEqual([])
+  })
+}
+test('a missed ray and a right click leave no measurement behind', async () => {
+  await open('3d')
+  await view.click([1, 1], { button: 2 })
+  expect(saved()).toEqual([])
+  await view.click([11, 2])
+  expect(draft().hover).toBeNull()
+  expect(draft().owner).toBeNull()
+  await view.click([0, 0])
+  await view.click([4, 0])
+  placed({ kind: 'distance', points: base.slice(0, 2) })
+})
+test('Smart picks the smallest room on the slab', async () => {
+  const zone = ZoneNode.parse({
+    parentId: level.id,
+    name: 'Inner',
+    polygon: [
+      [1, 1],
+      [3, 1],
+      [3, 3],
+      [1, 3],
+    ],
+  })
+  const outer = ZoneNode.parse({ parentId: level.id, name: 'Outer', polygon: slab.polygon })
+  await open('3d', 'smart', [slab, outer, zone])
+  box([4, 0.4, 4], [2, -0.2, 2], slab)
+  await view.click([2, 2])
+  const hud = useQuickMeasurementHud.getState().sources['3d']
+  expect(hud?.lensState).toBe('pinned')
+  expect(hud?.report.title).toBe('Inner')
+  expect(hud?.report.metrics.map((m) => [m.key, m.value])).toEqual([
+    ['area', 4],
+    ['perimeter', 8],
+  ])
+  expect(saved()).toEqual([])
+})
+for (const change of ['resize', 'delete'])
+  test(`fault: 3d ${change} under a still pointer keeps the old surface anchor`, async () => {
+    await open('3d', 'distance', [wall])
+    const mesh = wallBox()
+    await view.click(onSurface([1, 3, 0.05]), { altKey: true })
+    const at = onSurface([3, 3, 0.05])
+    await view.move(at, { altKey: true })
+    expect(clean(draft().hover?.anchor)).toEqual(face(3, 3))
+    if (change === 'delete') {
+      await peerEdit((s) => {
+        delete s.nodes[wall.id]
+        Object.assign(s.nodes[level.id]!, { children: [] })
+      })
+      mesh.visible = false
+      sceneRegistry.nodes.delete(wall.id)
+    } else {
+      await peerEdit((s) => {
+        Object.assign(s.nodes[wall.id]!, { end: [8, 0] })
+      })
+      mesh.scale.x = 2
+      mesh.position.x = 4
+      mesh.updateMatrixWorld()
+    }
+    expect(clean(draft().hover?.anchor)).toEqual(face(3, 3))
+    await view.pressHere(at, { altKey: true })
+    placed({
+      kind: 'distance',
+      points: [
+        face(1, 3),
+        change === 'delete'
+          ? [3.176471, 0, -0.294118]
+          : feature(wall, 'wall:face:left', [3, 3, 0.1], { t: 0.375, height: 3 }),
+      ],
+    })
+  })
+test('a pointer leaving the plan clears hover but keeps the first point', async () => {
+  await open('2d')
+  await view.click([0, 0])
+  await view.move([4, 0])
+  expect(draft().hover?.point).toEqual([4, 0, 0])
+  await view.event('pointerleave', [4, 0])
+  expect(draft().hover).toBeNull()
+  await view.click([4, 0])
+  placed({ kind: 'distance', points: base.slice(0, 2) })
+})
+test('changing levels while collecting drops the old draft', async () => {
+  const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+  await open('split', 'area', [upper])
+  await pane('2d').triangle()
+  await act(async () => useViewer.getState().setSelection({ levelId: upper.id }))
+  expect(draft().owner).toBeNull()
+  expect(draft().points).toEqual([])
+  expect(saved()).toEqual([])
+})
