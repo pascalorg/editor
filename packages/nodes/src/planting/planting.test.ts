@@ -22,6 +22,7 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { plantingContext } from './context'
 import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
 
@@ -107,6 +108,35 @@ describe('planting render and plan adapters', () => {
     } as GeometryContext)
     if (selected?.kind !== 'group') throw new Error('Missing selected symbol')
     expect(selected.children[0]).toMatchObject({ fill: '#abcdef', stroke: '#123456' })
+  })
+  test('the plan draws what `planPlanting` plans, on every ground and around paving', () => {
+    const building = BuildingNode.parse({ id: 'building_plan', parentId: site.id })
+    const level = LevelNode.parse({ id: 'level_plan', parentId: building.id, level: 0 })
+    const path = SlabNode.parse({
+      id: 'slab_plan_walk',
+      parentId: level.id,
+      polygon: [
+        [-8, -8],
+        [0, -8],
+        [0, 8],
+        [-8, 8],
+      ],
+      metadata: { flatwork: 'walk' },
+    })
+    for (const ground of ['none', 'soil', 'mulch'] as const)
+      for (const extra of [[], [building, level, path]]) {
+        const node = bed({ ground })
+        const ctx = context(node, extra)
+        const read = plantingContext(node, ctx)
+        const plan = planPlanting(node, read.ground, read.accept)
+        const symbol = buildPlantingFloorplan(node, ctx)
+        if (symbol?.kind !== 'group') throw new Error('Missing bed symbol')
+        const [outline, ...plants] = symbol.children
+        expect(outline).toMatchObject({ kind: 'polygon', points: plan.outline })
+        expect(plants.map((dot) => dot.kind === 'circle' && [dot.cx, dot.cy])).toEqual(
+          plan.placements.map((placement) => [placement.x, placement.z]),
+        )
+      }
   })
   test('plan crowns stay inside the organic boundary, including large back shrubs', () => {
     // Analytic point-to-segment distance, independent of production edge-distance code.
