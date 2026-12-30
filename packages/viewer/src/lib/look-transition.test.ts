@@ -201,3 +201,23 @@ test('a frame that throws gives the canvas back', () => {
   expect(() => frame(wall)).toThrow('lost')
   expect(target()).toBe(screen)
 })
+
+test('a canvas that fails to resize gives the one on screen back, and is replaced', () => {
+  const { transition, frame, size, target, screen } = fixture()
+  transition.begin()
+  const { hidden } = frame(wall)
+  let disposed = 0
+  hidden!.addEventListener('dispose', () => disposed++)
+  hidden!.addEventListener('resize', () => {
+    throw new Error('no room')
+  })
+  size.width = 800
+  expect(() => frame(wall)).toThrow('no room')
+  expect(target()).toBe(screen)
+  expect(disposed).toBe(1)
+  // It had taken its size already, so nothing would have resized what listens to it.
+  const next = frame(wall)
+  expect(next.seen).toBe(false)
+  expect(next.hidden).not.toBe(hidden)
+  expect(target()).toBe(screen)
+})

@@ -201,7 +201,7 @@ test('a frame that nobody sees works on what is missing, and encodes nothing aga
   renderer._currentRenderBundle = bundle
   Object.assign(renderer.backend.get(bundle), { renderObjects: [], version: 1 })
   let drawn: string[] = []
-  const lean = () => drawsForPrograms(() => (drawn = frame(road!, gate!)))
+  const lean = () => drawsForPrograms(renderer, () => (drawn = frame(road!, gate!)))
   expect(lean()).toBe(false)
   expect([drawn, builds.length]).toEqual([[], 2])
   // No recording and no kept image may pass for whole without what was left out.
@@ -209,7 +209,9 @@ test('a frame that nobody sees works on what is missing, and encodes nothing aga
   renderer._currentRenderBundle = null
   await compile()
   let whole = true
-  expect(drawsForPrograms(() => (whole = drawsWhole(() => frame(road!, gate!))))).toBe(true)
+  expect(drawsForPrograms(renderer, () => (whole = drawsWhole(() => frame(road!, gate!))))).toBe(
+    true,
+  )
   expect(whole).toBe(false)
   expect(drawsWhole(() => (drawn = frame(road!, gate!)))).toBe(true)
   expect(drawn).toEqual(['road', 'gate'])
@@ -217,11 +219,52 @@ test('a frame that nobody sees works on what is missing, and encodes nothing aga
 })
 
 test('a frame that nobody sees has more time for builds', () => {
-  const { frame, builds } = deferredFixture()
+  const { renderer, frame, builds } = deferredFixture()
   const release = deferNewPrograms(50)
-  drawsForPrograms(() => frame(...surfaces('a', 'b', 'c', 'd', 'e', 'f', 'g')))
+  drawsForPrograms(renderer, () => frame(...surfaces('a', 'b', 'c', 'd', 'e', 'f', 'g')))
   expect(builds).toHaveLength(5)
   frame(...surfaces('h', 'i', 'j', 'k'))
   expect(builds).toHaveLength(8)
+  release()
+})
+
+test('a visible frame drawn inside another renderer’s unseen one is whole', async () => {
+  const [hidden, visible] = [deferredFixture(), deferredFixture()]
+  const release = deferNewPrograms(50)
+  const names = ['road', 'gate', 'wall']
+  const [own, others] = [surfaces(...names), surfaces(...names)]
+  for (const { frame, compile } of [hidden, visible]) {
+    frame(...(frame === hidden.frame ? own : others))
+    await compile()
+  }
+
+  let whole = false
+  let drawn: string[] = []
+  const nested = () => {
+    whole = drawsWhole(() => (drawn = visible.frame(...others)))
+  }
+  let left: string[] = names
+  const built = drawsForPrograms(hidden.renderer, () => {
+    nested()
+    // The frame around it still encodes nothing again.
+    left = hidden.frame(...own)
+  })
+  expect([drawn, whole]).toEqual([names, true])
+  expect([left, built]).toEqual([[], true])
+
+  // Nor does it get the time for builds of a frame that nobody waits for.
+  const before = visible.builds.length
+  drawsForPrograms(hidden.renderer, () => visible.frame(...surfaces('a', 'b', 'c', 'd', 'e')))
+  expect(visible.builds.length - before).toBe(3)
+
+  // Nesting ends with the frame, also when it throws.
+  expect(() =>
+    drawsForPrograms(hidden.renderer, () => {
+      drawsForPrograms(hidden.renderer, () => {})
+      expect(hidden.frame(...own)).toEqual([])
+      throw new Error('lost')
+    }),
+  ).toThrow('lost')
+  expect(hidden.frame(...own)).toEqual(names)
   release()
 })
