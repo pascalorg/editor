@@ -75,22 +75,26 @@ export function drawsWhole(render: () => void): boolean {
   return skipped === before
 }
 
-/** Frames under way that nobody sees, and the draws they left out although nothing was missing. */
-let unseen = 0
+/** How many frames of a renderer are under way unseen. Another may draw a visible one inside. */
+const unseen = new WeakMap<object, number>()
+const isUnseen = (renderer: object) => (unseen.get(renderer) ?? 0) > 0
+/** The draws that such frames left out although nothing was missing. */
 let passed = 0
 
 /**
- * Runs `render`, a frame that nobody sees and that is drawn for its programs only: a surface of the
- * scene that has one is left out too, or thousands of them are encoded again for each new program.
- * Says whether every draw has its program. The image is no more whole for it (`drawsWhole`).
+ * Runs `render`, a frame of `renderer` that nobody sees and that is drawn for its programs only: a
+ * surface of the scene that has one is left out too, or thousands of them are encoded again for each
+ * new program. Says whether every draw has its program. The image is no more whole for it
+ * (`drawsWhole`).
  */
-export function drawsForPrograms(render: () => void): boolean {
+export function drawsForPrograms(renderer: object, render: () => void): boolean {
   const before = skipped - passed
-  unseen++
+  const outer = unseen.get(renderer) ?? 0
+  unseen.set(renderer, outer + 1)
   try {
     render()
   } finally {
-    unseen--
+    unseen.set(renderer, outer)
   }
   return skipped - passed === before
 }
@@ -208,7 +212,7 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
       glassWaits = false
       // One that moves cannot wait for what a loading scene would build.
       buildMs = Math.min(...[...held].map((holder) => holder.buildMs))
-      if (unseen) buildMs *= UNSEEN_BUILDS
+      if (isUnseen(r)) buildMs *= UNSEEN_BUILDS
     }
     const renderObject = objects.get(
       object,
@@ -230,7 +234,7 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
       requestViewerFrame('deferred-program')
       return
     }
-    if (unseen && pipelines.get(renderObject).pipeline) return passOver(renderObject)
+    if (isUnseen(r) && pipelines.get(renderObject).pipeline) return passOver(renderObject)
     const outer = current
     current = renderObject
     try {

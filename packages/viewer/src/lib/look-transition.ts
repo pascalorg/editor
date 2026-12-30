@@ -82,7 +82,7 @@ export class LookTransition {
         })
       }
       whole = drawsWhole(() => {
-        built = (lean ? drawsForPrograms : drawsWhole)(draw)
+        built = lean ? drawsForPrograms(renderer, draw) : drawsWhole(draw)
       })
     }
     if (seen) frame()
@@ -98,25 +98,34 @@ export class LookTransition {
   end(): void {
     if (!this.active) return
     this.active = false
-    this.hidden?.dispose()
-    this.hidden = null
+    this.dropHidden()
     // The maps were drawn while casters had no program.
     requestShadowUpdate('toggle')
+  }
+
+  private dropHidden(): void {
+    this.hidden?.dispose()
+    this.hidden = null
   }
 
   private unseen(renderer: WebGPURenderer, frame: () => void): void {
     const shown = renderer.getCanvasTarget()
     this.hidden ??= new CanvasTarget(new OffscreenCanvas(1, 1))
+    const { hidden } = this
     const { width, height } = renderer.getSize(this.size)
     const ratio = renderer.getPixelRatio()
-    const current = this.hidden.getSize(new Vector2())
-    renderer.setCanvasTarget(this.hidden)
-    if (current.x !== width || current.y !== height || this.hidden.getPixelRatio() !== ratio)
-      this.hidden.setDrawingBufferSize(width, height, ratio)
+    const current = hidden.getSize(new Vector2())
+    let sized = false
     try {
+      renderer.setCanvasTarget(hidden)
+      if (current.x !== width || current.y !== height || hidden.getPixelRatio() !== ratio)
+        hidden.setDrawingBufferSize(width, height, ratio)
+      sized = true
       frame()
     } finally {
       renderer.setCanvasTarget(shown)
+      // It has its new size before its listeners hear of it. If one throws, the rest never do.
+      if (!sized) this.dropHidden()
     }
   }
 }
