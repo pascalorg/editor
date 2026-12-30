@@ -87,7 +87,8 @@ export type LocalSurfaceHit = {
 }
 
 export type MeasurementSurfacePreference =
-  { kind: 'horizontal' } | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
+  | { kind: 'horizontal' }
+  | { kind: 'plane'; point: MeasurementPoint; normal: MeasurementPoint }
 
 export type MeasurementAxisProjection = {
   axis: MeasurementAxis

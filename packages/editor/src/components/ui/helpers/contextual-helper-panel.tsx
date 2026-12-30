@@ -304,7 +304,7 @@ function ShapeContinuationChips({ context }: { context: ContinuationContext }) {
   // Drawn by dragging: an outline has corners to finish.
   const dragged = !outlines?.[mode]
   const straightMode = mode === 'single' ? 'single' : 'continuous'
-  const type = shapes[shaped ? mode : straight!]!
+  const type = i18n._(shapes[shaped ? mode : straight!]!)
   const nextType = nextShape(context, mode)!
 
   return (
@@ -312,7 +312,7 @@ function ShapeContinuationChips({ context }: { context: ContinuationContext }) {
       <ChipRow
         ariaLabel={`Fence type: ${type}`}
         icon={shaped ? icons[mode]! : 'lucide:minus'}
-        label={`Type: ${type}`}
+        label={i18n._({ id: 'editor.helpers.contextualHelperPanel.type', message: 'Type: {type}', values: { type } })}
         onClick={() => setContinuation(context, nextType)}
         shortcut="T"
         tooltip={i18n._({ id: 'editor.helpers.contextualHelperPanel.fenceTypeClickOrPressT', message: 'Fence type — click or press T to switch between straight, curved and freehand' })}

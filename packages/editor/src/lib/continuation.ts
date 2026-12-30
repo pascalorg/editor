@@ -18,7 +18,7 @@ export const CONTINUATION_PROFILES: Record<
     /** The outline each mode draws, for a kind on the drawing family. */
     outlines?: Readonly<Record<ContinuationMode, DrawnOutline['source']>>
     /** What T goes through, as it is named: C cycles only the modes that share the first one. */
-    shapes?: Readonly<Record<ContinuationMode, string>>
+    shapes?: Readonly<Record<ContinuationMode, MessageDescriptor>>
   }
 > = {
   // The wall tool's drawing mode: a chain that closes into a room ('room', the
@@ -59,7 +59,11 @@ export const CONTINUATION_PROFILES: Record<
       freehand: 'lucide:scribble',
     },
     outlines: { continuous: 'polygon', single: 'line', curved: 'curve' },
-    shapes: { continuous: 'Straight', curved: 'Curved', freehand: 'Freehand' },
+    shapes: {
+      continuous: /* i18n */ { id: 'node.fence.inspectorEditors.straight', message: 'Straight' },
+      curved: /* i18n */ { id: 'node.fence.inspectorEditors.curved', message: 'Curved' },
+      freehand: /* i18n */ { id: 'editor.lib.continuation.freehand', message: 'Freehand' },
+    },
   },
   point: {
     options: ['once', 'repeat'],

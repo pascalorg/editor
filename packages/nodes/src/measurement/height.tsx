@@ -9,6 +9,7 @@ import {
   metersToLinearUnit,
   parseLinearMeasurementInput,
   useLocale,
+  usePascalI18n,
 } from '@pascal-app/core'
 import type { MeasurementDraft, PickControls } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
@@ -27,6 +28,7 @@ export function ExtrusionHeight({ state, height, plan = false }: DraftProps & { 
   const { extrusionHeight, baseNormal, points } = state
   const unit = useViewer((s) => s.unit)
   const locale = useLocale()
+  const i18n = usePascalI18n()
   const formatted = extrusionHeight
     ? formatMeasurementInputValue(metersToLinearUnit(extrusionHeight, unit), locale)
     : ''
@@ -38,6 +40,7 @@ export function ExtrusionHeight({ state, height, plan = false }: DraftProps & { 
     points,
     baseNormal!.map((n) => n * extrusionHeight) as MeasurementPoint,
   )
+  const label = i18n._({ id: 'node.measurement.extrusionHeight', message: 'Extrusion height' })
   const id = plan ? 'measurement-extrusion-height' : 'measurement-3d-extrusion-height'
   return (
     <div
@@ -47,14 +50,14 @@ export function ExtrusionHeight({ state, height, plan = false }: DraftProps & { 
       onPointerDown={stop}
     >
       <label className="sr-only" htmlFor={id}>
-        Extrusion height
+        {label}
       </label>
       <div className="relative min-w-0 flex-1">
         <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center font-medium text-muted-foreground text-xs">
           H
         </span>
         <input
-          aria-label="Extrusion height"
+          aria-label={label}
           className={`h-8 w-full rounded-md border border-border bg-background pr-7 pl-6 text-sm outline-none ${plan ? 'focus:border-cyan-400' : 'focus:border-indigo-400'}`}
           id={id}
           inputMode="decimal"
@@ -88,7 +91,7 @@ export function ExtrusionHeight({ state, height, plan = false }: DraftProps & { 
         onClick={commit}
         type="button"
       >
-        Create
+        {i18n._({ id: 'node.measurement.create', message: 'Create' })}
       </button>
     </div>
   )

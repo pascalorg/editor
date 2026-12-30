@@ -3324,6 +3324,15 @@ msgstr "Прямое продолжение забора — щёлкните и
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "Прямой: одиночный"
 
+# Source-Hash: 1bc8abbea779a401
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.type"
+msgstr "Тип: {type}"
+
 # Source-Hash: 583d310ace346957
 # Review: required
 # AI-Provider: claude-code
@@ -9887,6 +9896,15 @@ msgstr "Непрерывная трасса"
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Изогнутый забор"
+
+# Source-Hash: cea1cfc5cdc99d85
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Freehand"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.freehand"
+msgstr "От руки"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: human
@@ -17014,33 +17032,12 @@ msgstr "Канализация / вентиляция"
 msgid "editor.toolHint.wideGrid.bmdk86"
 msgstr "Широкая сетка"
 
-# Source-Hash: a48c4b2e4d71b08d
-# Review: human
-# English: "Length: {field} m"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.lengthField"
-msgstr "Длина: {field} м"
-
-# Source-Hash: e53695d6669245c7
-# Review: human
-# English: "Tab: direction"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.tabDirection"
-msgstr "Tab: направление"
-
 # Source-Hash: adbe2d112b739871
 # Review: human
 # English: "Target elevation: {elevation} m · click or Enter to place"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
+#: packages/editor/src/components/tools/families/run-cursor.tsx
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
 msgstr "Целевая отметка: {elevation} м · щёлкните или нажмите Enter, чтобы поставить"
-
-# Source-Hash: abb1d8c8bfb41acf
-# Review: human
-# English: "type a length"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.typeALength"
-msgstr "введите длину"
 
 # Source-Hash: 9e84d6d7b9885c4f
 # Review: required
@@ -18153,9 +18150,9 @@ msgstr "В этом ряду нет места"
 msgid "node.cabinet.placement.opening"
 msgstr "Разместить нельзя: перекрывает проём в стене"
 
-# English: "Cabinets can only turn toward the room."
 # Source-Hash: 05ea3822f97ac439
 # Review: required
+# English: "Cabinets can only turn toward the room."
 #: packages/nodes/src/cabinet/placement.ts
 #, fuzzy
 msgid "node.cabinet.placement.outside"
@@ -23213,6 +23210,7 @@ msgstr "Кривая"
 # Source-Hash: a028e08962c388e0
 # Review: human
 # English: "Curved"
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.curved"
 msgstr "Изогнутый"
@@ -23325,6 +23323,7 @@ msgstr "Пролёт до точки {number}"
 # Source-Hash: 4ee35f740730ae87
 # Review: human
 # English: "Straight"
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.straight"
 msgstr "Прямой"
@@ -24033,7 +24032,7 @@ msgstr "У этого мазка недопустимые координаты �
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
-#: packages/nodes/src/lawn/brush-feedback.ts
+#: packages/nodes/src/lawn/refusal.ts
 #, fuzzy
 msgid "node.lawn.brush.nearBudget"
 msgstr "Лимит газона в {pointBudget} точек почти исчерпан. Удалите старые мазки, чтобы освободить место."
@@ -24526,12 +24525,39 @@ msgstr "Отдельная жидкостная линия хладагента:
 msgid "node.liquidLine.label"
 msgstr "Жидкостная линия"
 
+# Source-Hash: 805ad54febe33fff
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "ALIGN {axis}"
+#: packages/nodes/src/measurement/preview.tsx
+#, fuzzy
+msgid "node.measurement.align"
+msgstr "ВЫРОВНЯТЬ {axis}"
+
+# Source-Hash: 88f0bf04a31eeb17
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Create"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.create"
+msgstr "Создать"
+
 # Source-Hash: ff4e3bb72267859e
 # Review: human
 # English: "A persistent distance, angle, area, perimeter, or volume annotation."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.description"
 msgstr "Сохраняемая отметка: расстояние, угол, площадь, периметр или объём."
+
+# Source-Hash: 9cf4bf59316a6f66
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Extrusion height"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.extrusionHeight"
+msgstr "Высота выдавливания"
 
 # Source-Hash: ec3567fd058bab7c
 # Review: human
@@ -24645,6 +24671,7 @@ msgstr "Труба канализации или вентиляции: прол�
 # Source-Hash: 1e023cceafd26c49
 # Review: human
 # English: "Choose an endpoint"
+#: packages/nodes/src/duct-segment/preview.tsx
 #: packages/nodes/src/pipe-segment/grade-label.ts
 msgid "node.pipeSegment.grade.chooseEndpoint"
 msgstr "Выберите конец"
@@ -25016,7 +25043,7 @@ msgstr "Не удалось изменить размер трубы."
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "{grade} · {start} → {end} m"
-#: packages/nodes/src/pipe-segment/tool.tsx
+#: packages/nodes/src/pipe-segment/preview.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
 msgstr "{grade} · {start} → {end} m"

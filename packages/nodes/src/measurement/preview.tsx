@@ -11,6 +11,7 @@ import {
   measurementDistance,
   measurementPerimeter,
   sceneRegistry,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -940,6 +941,7 @@ export function MeasurementPreview(props: Props) {
   return <PlanDraft state={state} height={props.height} />
 }
 function PlanDraft({ state, height }: DraftProps) {
+  const i18n = usePascalI18n()
   const { points, hover, hoverOwner, kind, stage, axisGuide, vertexDrag, error } = state
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
@@ -1156,8 +1158,13 @@ function PlanDraft({ state, height }: DraftProps) {
             x={axisGuide.to[0]}
             y={axisGuide.to[2] - 24 * unitsPerPixel}
           >
-            {axisGuide.proximity ? 'ALIGN ' : ''}
-            {axisGuide.axis.toUpperCase()}
+            {axisGuide.proximity
+              ? i18n._({
+                  id: 'node.measurement.align',
+                  message: 'ALIGN {axis}',
+                  values: { axis: axisGuide.axis.toUpperCase() },
+                })
+              : axisGuide.axis.toUpperCase()}
           </text>
           {axisGuide.snapped ? (
             <>

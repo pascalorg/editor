@@ -1849,6 +1849,10 @@ msgstr "Straight fence continuation — click or press C to toggle"
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "Straight: Single"
 
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+msgid "editor.helpers.contextualHelperPanel.type"
+msgstr "Type: {type}"
+
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
 msgid "editor.helpers.helperManager.addOrRemoveElement"
 msgstr "Add or remove element"
@@ -5070,6 +5074,10 @@ msgstr "Continuous run"
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Curved fence"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.freehand"
+msgstr "Freehand"
 
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.freehandFence"
@@ -8657,21 +8665,9 @@ msgstr "Waste / vent"
 msgid "editor.toolHint.wideGrid.bmdk86"
 msgstr "Wide grid"
 
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.lengthField"
-msgstr "Length: {field} m"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.tabDirection"
-msgstr "Tab: direction"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
+#: packages/editor/src/components/tools/families/run-cursor.tsx
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
 msgstr "Target elevation: {elevation} m · click or Enter to place"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.typeALength"
-msgstr "type a length"
 
 #: packages/editor/src/components/editor/views/host-view.tsx
 msgid "editor.views.hostView.loading"
@@ -11723,6 +11719,7 @@ msgstr "Corner"
 msgid "node.fence.inspectorEditors.curve"
 msgstr "Curve"
 
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.curved"
 msgstr "Curved"
@@ -11787,6 +11784,7 @@ msgstr "Smooth"
 msgid "node.fence.inspectorEditors.spanToPointNumber"
 msgstr "Span to point {number}"
 
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 msgid "node.fence.inspectorEditors.straight"
 msgstr "Straight"
@@ -12160,7 +12158,7 @@ msgstr "This lawn’s {pointBudget}-point budget is full. Remove older strokes t
 msgid "node.lawn.brush.invalid"
 msgstr "This stroke has invalid coordinates or settings. Check the brush settings and try again."
 
-#: packages/nodes/src/lawn/brush-feedback.ts
+#: packages/nodes/src/lawn/refusal.ts
 msgid "node.lawn.brush.nearBudget"
 msgstr "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
 
@@ -12373,9 +12371,21 @@ msgstr "Standalone refrigerant liquid line — a thin bare-copper run; Follow mo
 msgid "node.liquidLine.label"
 msgstr "Liquid line"
 
+#: packages/nodes/src/measurement/preview.tsx
+msgid "node.measurement.align"
+msgstr "ALIGN {axis}"
+
+#: packages/nodes/src/measurement/height.tsx
+msgid "node.measurement.create"
+msgstr "Create"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.description"
 msgstr "A persistent distance, angle, area, perimeter, or volume annotation."
+
+#: packages/nodes/src/measurement/height.tsx
+msgid "node.measurement.extrusionHeight"
+msgstr "Extrusion height"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.label"
@@ -12429,6 +12439,7 @@ msgstr "Pipe fitting"
 msgid "node.pipeSegment.description"
 msgstr "Drain / waste / vent pipe run — draw level or choose grade and downhill direction."
 
+#: packages/nodes/src/duct-segment/preview.tsx
 #: packages/nodes/src/pipe-segment/grade-label.ts
 msgid "node.pipeSegment.grade.chooseEndpoint"
 msgstr "Choose an endpoint"
@@ -12633,7 +12644,7 @@ msgstr "This segment"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "Unable to resize pipe."
 
-#: packages/nodes/src/pipe-segment/tool.tsx
+#: packages/nodes/src/pipe-segment/preview.tsx
 msgid "node.pipeSegment.tool.gradeDetail"
 msgstr "{grade} · {start} → {end} m"
 

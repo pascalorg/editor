@@ -4558,6 +4558,15 @@ msgstr "直線フェンスの連続配置 — クリックまたは C で切り�
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "直線: 単体"
 
+# Source-Hash: 1bc8abbea779a401
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.type"
+msgstr "種類: {type}"
+
 # Source-Hash: 583d310ace346957
 # Review: required
 # AI-Provider: claude-code
@@ -12625,6 +12634,15 @@ msgstr "連続配置"
 #, fuzzy
 msgid "editor.lib.continuation.curvedFence"
 msgstr "曲線フェンス"
+
+# Source-Hash: cea1cfc5cdc99d85
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Freehand"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.freehand"
+msgstr "フリーハンド"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: required
@@ -21552,45 +21570,15 @@ msgstr "排水 / 通気"
 msgid "editor.toolHint.wideGrid.bmdk86"
 msgstr "横長グリッド"
 
-# Source-Hash: a48c4b2e4d71b08d
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Length: {field} m"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.lengthField"
-msgstr "長さ：{field} m"
-
-# Source-Hash: e53695d6669245c7
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Tab: direction"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.tabDirection"
-msgstr "Tab：方向"
-
 # Source-Hash: adbe2d112b739871
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Target elevation: {elevation} m · click or Enter to place"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
+#: packages/editor/src/components/tools/families/run-cursor.tsx
 #, fuzzy
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
 msgstr "目標の高さ: {elevation} m · クリックまたは Enter で配置"
-
-# Source-Hash: abb1d8c8bfb41acf
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "type a length"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.typeALength"
-msgstr "長さを入力"
 
 # Source-Hash: 9e84d6d7b9885c4f
 # Review: required
@@ -23084,9 +23072,9 @@ msgstr "この列にはスペースがありません"
 msgid "node.cabinet.placement.opening"
 msgstr "配置できません：壁の開口と重なっています"
 
-# English: "Cabinets can only turn toward the room."
 # Source-Hash: 05ea3822f97ac439
 # Review: required
+# English: "Cabinets can only turn toward the room."
 #: packages/nodes/src/cabinet/placement.ts
 #, fuzzy
 msgid "node.cabinet.placement.outside"
@@ -29211,6 +29199,7 @@ msgstr "曲線"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Curved"
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.curved"
@@ -29371,6 +29360,7 @@ msgstr "点 {number} までのスパン"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Straight"
+#: packages/editor/src/lib/continuation.ts
 #: packages/nodes/src/fence/inspector-editors.tsx
 #, fuzzy
 msgid "node.fence.inspectorEditors.straight"
@@ -30286,7 +30276,7 @@ msgstr "このストロークの座標または設定が無効です。ブラシ
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
-#: packages/nodes/src/lawn/brush-feedback.ts
+#: packages/nodes/src/lawn/refusal.ts
 #, fuzzy
 msgid "node.lawn.brush.nearBudget"
 msgstr "この芝生の上限 {pointBudget} ポイントに近づいています。古いストロークを削除して空きを作ってください。"
@@ -30800,6 +30790,24 @@ msgstr "単独の冷媒液管 — 細い裸銅管。追従モードは既存の�
 msgid "node.liquidLine.label"
 msgstr "液管"
 
+# Source-Hash: 805ad54febe33fff
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "ALIGN {axis}"
+#: packages/nodes/src/measurement/preview.tsx
+#, fuzzy
+msgid "node.measurement.align"
+msgstr "揃え {axis}"
+
+# Source-Hash: 88f0bf04a31eeb17
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Create"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.create"
+msgstr "作成"
+
 # Source-Hash: ff4e3bb72267859e
 # Review: required
 # AI-Provider: claude-code
@@ -30809,6 +30817,15 @@ msgstr "液管"
 #, fuzzy
 msgid "node.measurement.description"
 msgstr "距離、角度、面積、周長、体積の常設注記。"
+
+# Source-Hash: 9cf4bf59316a6f66
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Extrusion height"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.extrusionHeight"
+msgstr "押し出しの高さ"
 
 # Source-Hash: ec3567fd058bab7c
 # Review: required
@@ -30939,6 +30956,7 @@ msgstr "排水・汚水・通気管 — 水平に描くか、勾配と下り方�
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose an endpoint"
+#: packages/nodes/src/duct-segment/preview.tsx
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.chooseEndpoint"
@@ -31449,7 +31467,7 @@ msgstr "配管のサイズを変更できません。"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "{grade} · {start} → {end} m"
-#: packages/nodes/src/pipe-segment/tool.tsx
+#: packages/nodes/src/pipe-segment/preview.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
 msgstr "{grade} · {start} → {end} m"
