@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { CEILING_FRAME_STYLES, CEILING_MEDALLION_STYLES } from '@pascal-app/core'
+import {
+  CEILING_FRAME_STYLES,
+  CEILING_MEDALLION_STYLES,
+  resolveMedallionCenter,
+} from '@pascal-app/core'
 import type * as THREE from 'three'
 import {
   buildCeilingFrameGeometry,
   buildCeilingMedallionGeometry,
-  resolveMedallionCenter,
 } from './ceiling-ornament-geometry'
 
 const RECT: [number, number][] = [

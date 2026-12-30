@@ -1,9 +1,8 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime.
 import { describe, expect, test } from 'bun:test'
-import { WindowNode } from '@pascal-app/core'
+import { louverLayout, louverMemberWidth, WindowNode } from '@pascal-app/core'
 import * as THREE from 'three'
 import { buildOpeningCutoutShape } from '../wall/opening-cutout-geometry'
-import { louverLayout, louverMemberWidth } from './louver-window-geometry'
 import { buildPlainWindowGeometry, buildWindowDraft } from './window-recipe'
 
 const WALL = 0.2

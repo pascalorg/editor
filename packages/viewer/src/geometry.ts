@@ -18,7 +18,6 @@ export {
   CEILING_CAP_MESH,
   CEILING_FRAME_MESH,
   CEILING_MEDALLION_MESH,
-  CEILING_ORNAMENT_DEFAULT_COLOR,
   CEILING_REGION_MESH,
   type CeilingGeometryDeps,
   ceilingMaterialSlots,
@@ -82,7 +81,6 @@ export {
   type WallCutter,
   type WallTerrainBottomSampler,
 } from './systems/wall/wall-geometry'
-export { louverSpacing } from './systems/window/louver-window-geometry'
 export {
   buildPlainWindowGeometry,
   buildWindowDraft,

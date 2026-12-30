@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  CEILING_ORNAMENT_DEFAULT_COLOR,
   CEILING_SLOT_DEFAULT_COLOR,
   CEILING_SURFACE_ROLE,
   type CeilingNode,
@@ -16,6 +17,7 @@ import {
   type MaterialSchema,
   type MultiPolygon,
   nodeRegistry,
+  resolveMedallionCenter,
   roomCeilingSuppressed,
   union,
 } from '@pascal-app/core'
@@ -34,7 +36,6 @@ import { isStrictInteriorHole, mergeSurfaceHolePolygons } from '../surface-hole-
 import {
   buildCeilingFrameGeometry,
   buildCeilingMedallionGeometry,
-  resolveMedallionCenter,
 } from './ceiling-ornament-geometry'
 import { CEILING_RIBS_PART, ceilingRibsSlots } from './ceiling-ribs'
 import { ceilingVaultArea, ceilingVaultMeshes } from './ceiling-vault-geometry'
@@ -53,8 +54,6 @@ export const CEILING_MEDALLION_MESH = 'ceiling-medallion'
 
 /** The part and slot of a ceiling's moulded frame. */
 export const CEILING_FRAME_MESH = 'ceiling-frame'
-
-export const CEILING_ORNAMENT_DEFAULT_COLOR = '#f5f2eb'
 
 export interface CeilingGeometryDeps {
   suppressed?: boolean

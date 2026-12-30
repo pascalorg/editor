@@ -296,6 +296,11 @@ export {
   type RunSpan,
 } from './lib/cabinet-spans'
 export {
+  CEILING_ORNAMENT_DEFAULT_COLOR,
+  pointInCeiling,
+  resolveMedallionCenter,
+} from './lib/ceiling-ornament-plan'
+export {
   CEILING_SCRIPT_DROP,
   CEILING_SURFACE_ROLE,
   type CeilingOrnaments,
@@ -1973,6 +1978,13 @@ export {
   wallSegmentsCoverSegment,
 } from './systems/wall/wall-topology'
 export { subtractTrimSpans, wallTrimPatch, wallTrimRanges } from './systems/wall/wall-trim'
+export {
+  type LouverNode,
+  louverFrame,
+  louverLayout,
+  louverMemberWidth,
+  louverSpacing,
+} from './systems/window/louver-layout'
 export {
   isToolKey,
   keyLabel,

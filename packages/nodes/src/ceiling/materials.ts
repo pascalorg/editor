@@ -1,4 +1,5 @@
 import {
+  CEILING_ORNAMENT_DEFAULT_COLOR,
   type CeilingNode,
   getCatalogMaterialById,
   getMaterialPresetByRef,
@@ -15,7 +16,6 @@ import {
   type RenderShading,
   registerMaterialCacheCleanup,
 } from '@pascal-app/viewer'
-import { CEILING_ORNAMENT_DEFAULT_COLOR } from '@pascal-app/viewer/geometry'
 import type { Material } from 'three'
 import { float, mix, positionWorld, smoothstep } from 'three/tsl'
 import { BackSide, FrontSide, MeshBasicNodeMaterial } from 'three/webgpu'

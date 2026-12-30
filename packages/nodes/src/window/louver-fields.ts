@@ -1,10 +1,10 @@
 import {
+  louverSpacing,
   type ParametricTargetContext,
   type ParamField,
   type ParamValues,
   resolveHostedOpeningFrameDepth,
 } from '@pascal-app/core'
-import { louverSpacing } from '@pascal-app/viewer/geometry'
 import { length } from '../shared/opening-fields'
 import type { WindowNode } from './schema'
 
