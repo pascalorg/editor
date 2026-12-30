@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { BoxGeometry, Group, type Material, Mesh, MeshStandardMaterial } from 'three'
+import { BoxGeometry, DoubleSide, Group, type Material, Mesh, MeshStandardMaterial } from 'three'
 import {
   type Arm,
   type Arms,
@@ -7,7 +7,6 @@ import {
   drawBoth,
 } from '../../engine/__tests__/retained-arms'
 import { type RetainedWorld, retainedWorld } from '../../engine/__tests__/retained-world'
-import useViewer from '../../store/use-viewer'
 import { installDaylightMaterialHooks } from './material-hooks'
 import { restoreOpeningGlassMaterials, syncOpeningGlassMaterials } from './opening-glass'
 import { type RainScenePass, startRainPipelinePrewarm } from './rain-pipeline-prewarm'
@@ -17,7 +16,6 @@ import { rainFinish, setRainProgram } from './weather-rain'
 
 type Any = Record<string, any>
 
-const { geometryRevision } = useViewer.getState()
 let arms: Arms<RetainedWorld>
 let surfaces: RainSurfaces | null = null
 
@@ -27,7 +25,6 @@ afterEach(() => {
   surfaces = null
   restoreOpeningGlassMaterials()
   setRainProgram(false)
-  useViewer.setState({ geometryRevision })
   arms?.retained.controller.dispose()
 })
 afterAll(() => setDaylightRenderer({} as never, false))
@@ -43,12 +40,18 @@ function pane(world: RetainedWorld, x: number) {
   return mesh
 }
 
+/** How often the pass was asked what it draws, as a look through all of its draws does. */
+let asked = 0
+
 const passOf = ({ world, renderer }: Arm<RetainedWorld>) =>
   ({
     renderTarget: world.target,
     lighting: (renderer as Any).lighting,
     getLayers: () => null,
-    getMRT: () => null,
+    getMRT: () => {
+      asked++
+      return null
+    },
     hasDualRoomLighting: () => false,
     getPassContextNode: () => renderer.contextNode,
     getLiveRenderState: () => ({
@@ -98,11 +101,15 @@ async function rainyHouse() {
   }
   expect(await frames('rain', () => finish(door.material) !== '')).toBe(true)
   for (let i = 0; i < 80; i++) await frame('rain')
-  return { world, door, far, frame, frames }
+  const wait = async (count: number) => {
+    for (let i = 0; i < count; i++) await frame('rain')
+  }
+  const stand = (x: number) => {
+    world.camera.position.x = x
+    world.camera.updateMatrixWorld()
+  }
+  return { world, door, far, frame, frames, wait, stand, renderer }
 }
-
-const built = () =>
-  useViewer.setState({ geometryRevision: useViewer.getState().geometryRevision + 1 })
 
 test('the pane of a door that is built again in the rain gets wet, and dries with the others', async () => {
   const { world, door, far, frame, frames } = await rainyHouse()
@@ -115,7 +122,6 @@ test('the pane of a door that is built again in the rain gets wet, and dries wit
 
   world.scene.remove(door)
   const rebuilt = pane(world, 0)
-  built()
   expect(finish(rebuilt.material)).toBe('')
   expect(await frames('rain', () => finish(rebuilt.material) !== '')).toBe(true)
   expect(finish(rebuilt.material)).toBe('rain:glass')
@@ -131,9 +137,8 @@ test('the pane of a door that is built again in the rain gets wet, and dries wit
   expect(far.material.version).toBe(dry)
 })
 
-test('so does the copy that marks it as a pane of the house, which no geometry comes with', async () => {
+test('so does the copy that marks it as a pane of the house', async () => {
   const { door, frames } = await rainyHouse()
-  const { geometryRevision: before } = useViewer.getState()
   const root = new Group()
   Object.assign(root, { children: [door] })
   syncOpeningGlassMaterials([{ id: 'door_rebuilt', kind: 'door', object: root }])
@@ -141,5 +146,120 @@ test('so does the copy that marks it as a pane of the house, which no geometry c
   expect([material.userData.isOpeningGlass, finish(material)]).toEqual([true, ''])
   expect(await frames('rain', () => finish(material) !== '')).toBe(true)
   expect(finish(material)).toBe('rain:pane')
-  expect(useViewer.getState().geometryRevision).toBe(before)
+})
+
+const glass = () => {
+  const material = new MeshStandardMaterial({ name: 'glass', transparent: true, opacity: 0.3 })
+  material.userData.isGlass = true
+  return material
+}
+
+test('a pane that is built again out of view gets wet when it is seen again, however late', async () => {
+  const { world, frames, wait, stand } = await rainyHouse()
+  const edge = pane(world, 4.6)
+  expect(await frames('rain', () => finish(edge.material) !== '')).toBe(true)
+
+  // Less than the camera has to move for the view to be listed again.
+  stand(-2.6)
+  await wait(2)
+  edge.material = glass()
+  await wait(75)
+  expect([finish(edge.material), edge.material.version]).toEqual(['', 0])
+  stand(0)
+  expect(await frames('rain', () => finish(edge.material) !== '', 100)).toBe(true)
+  expect(finish(edge.material)).toBe('rain:glass')
+
+  // The view is listed from a place that does not see it, close to one that does.
+  stand(-5.4)
+  await wait(40)
+  edge.material = glass()
+  await wait(75)
+  stand(-3.1)
+  await wait(75)
+  expect(edge.material.version).toBe(0)
+  stand(-0.5)
+  expect(await frames('rain', () => finish(edge.material) !== '', 100)).toBe(true)
+})
+
+test('one that was seen for a frame as it went out of view waits as well', async () => {
+  const { world, frames, wait, stand } = await rainyHouse()
+  const edge = pane(world, 4.6)
+  await wait(1)
+  stand(-2.6)
+  await wait(150)
+  expect(finish(edge.material)).toBe('')
+  stand(0)
+  expect(await frames('rain', () => finish(edge.material) !== '', 100)).toBe(true)
+})
+
+test('a pane that gets a material from before the rain, which was never drawn, gets wet', async () => {
+  const kept = glass()
+  const { door, frames } = await rainyHouse()
+  door.material = kept
+  expect(await frames('rain', () => finish(kept) !== '', 100)).toBe(true)
+})
+
+test('a door that is used all day long never runs out of rain', async () => {
+  const { door, frames } = await rainyHouse()
+  // More than the materials that may change in one view.
+  for (let i = 0; i < 52; i++) {
+    door.material.dispose()
+    door.material = glass()
+    expect(await frames('rain', () => finish(door.material) !== '', 100)).toBe(true)
+  }
+}, 60_000)
+
+test('while nothing is built, nothing is looked for and nothing is compiled', async () => {
+  const { world, door, wait, stand, renderer } = await rainyHouse()
+  const { createRenderPipelineAsync } = renderer.backend.device
+  let compiled = 0
+  renderer.backend.device.createRenderPipelineAsync = (descriptor: Any) => {
+    compiled++
+    return createRenderPipelineAsync(descriptor)
+  }
+  asked = 0
+  await wait(150)
+  stand(0.5)
+  await wait(150)
+  expect([asked, compiled]).toEqual([0, 0])
+  // Nor for one that is built where nobody looks.
+  pane(world, 400)
+  await wait(100)
+  expect([asked, compiled]).toEqual([0, 0])
+  door.material = glass()
+  await wait(100)
+  expect(finish(door.material)).toBe('rain:glass')
+  expect(asked).toBeLessThan(8)
+  // The same glass has the pipelines of the one before. Another one has its own.
+  expect(compiled).toBe(0)
+  door.material = glass()
+  door.material.side = DoubleSide
+  await wait(100)
+  expect(finish(door.material)).toBe('rain:glass')
+  expect(compiled).toBeGreaterThan(0)
+
+  surfaces!.dispose()
+  surfaces = null
+  expect(Object.hasOwn(renderer._objects, 'createRenderObject')).toBe(false)
+})
+
+test('one that is seen where no drops show is hardly looked at, until the eye comes closer', async () => {
+  const { world, wait, stand, frames } = await rainyHouse()
+  const distant = pane(world, 0)
+  distant.position.set(3, 1, -60)
+  await wait(80)
+  asked = 0
+  await wait(300)
+  expect(asked).toBeLessThanOrEqual(6)
+  expect(finish(distant.material)).toBe('')
+  // It comes to a camera that stands still, and then the camera to another one.
+  distant.position.z = -20
+  expect(await frames('rain', () => finish(distant.material) !== '', 150)).toBe(true)
+  const edge = pane(world, 4.6)
+  edge.position.z = -31
+  await wait(80)
+  expect(finish(edge.material)).toBe('')
+  world.camera.position.z = 7.5
+  stand(0)
+  expect(await frames('rain', () => finish(edge.material) !== '', 40)).toBe(true)
 })

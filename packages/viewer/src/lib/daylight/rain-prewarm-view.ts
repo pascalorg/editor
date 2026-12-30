@@ -3,6 +3,7 @@ import {
   type BufferGeometry,
   type Camera,
   Frustum,
+  type Layers,
   type Material,
   Matrix4,
   type Object3D,
@@ -16,6 +17,10 @@ type Loose = Record<string, any>
 /** The view is looked at again once it has moved by so many metres, or turned by such a cosine. */
 const VIEW_STEP_M = 3
 const VIEW_TURN = 0.94
+/** How far a pane shows its drops, in metres. See `applyGlassRain`. */
+export const PANE_REACH_M = 40
+/** How far the room that a pane belongs to may run past it, in the wall that it stands in. */
+const PANE_WALL_M = 0.6
 
 export const isShown = (object: Object3D | null): boolean =>
   !object || (object.visible && isShown(object.parent))
@@ -83,4 +88,17 @@ export function isIndoors(object: Loose, geometry: BufferGeometry, around = 0): 
     if (!daylightRooms.isEnclosedAt(corner.multiply(size).add(min)).inside) return false
   }
   return true
+}
+
+/** Where a draw is that the camera sees and that shows the rain, if there is any, or null. */
+export function reachOf(
+  { object, geometry, material }: Loose,
+  layers: Layers,
+  look: ReturnType<typeof lookAround>,
+  rainy: boolean,
+) {
+  if (!object.layers.test(layers)) return null
+  const at = look(object, geometry)
+  if (!at.inView || (material.transparent && at.away > PANE_REACH_M)) return null
+  return rainy && isIndoors(object, geometry, material.transparent ? PANE_WALL_M : 0) ? null : at
 }
