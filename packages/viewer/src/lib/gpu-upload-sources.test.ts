@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   BatchedMesh,
   BoxGeometry,
@@ -20,6 +20,7 @@ import {
 } from './gpu-pass-timing'
 import { beginGpuUploadWindow, readGpuUploads, snapshotGpuUploads } from './gpu-upload-sources'
 
+beforeEach(resetGpuWorkCounters)
 afterEach(resetGpuWorkCounters)
 
 const bufferDevice = () => ({

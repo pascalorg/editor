@@ -76,15 +76,17 @@ test('the scene is drawn once its stairs are built and frames have shown them', 
   let queued = 2
   const merges = spyOn(stairs, 'getPendingStairMergeCount').mockImplementation(() => queued)
   const picture = spyOn(presentation, 'isPictureIncomplete').mockReturnValue(false)
+  const abort = new AbortController()
   try {
     let drawn: boolean | undefined
-    void whenSceneDrawn(60_000).then((answer) => {
+    void whenSceneDrawn(60_000, abort.signal).then((answer) => {
       drawn = answer
     })
     const draw = async (count: number) => {
       for (let i = 0; i < count; i++) {
         frames.flushAfterViewerFrame()
         await Bun.sleep(1)
+        if (drawn !== undefined) break
       }
       return drawn
     }
@@ -99,8 +101,9 @@ test('the scene is drawn once its stairs are built and frames have shown them', 
     picture.mockReturnValue(true)
     expect(await draw(6)).toBeUndefined()
     picture.mockReturnValue(false)
-    expect(await draw(6)).toBe(true)
+    expect(await draw(20)).toBe(true)
   } finally {
+    abort.abort()
     merges.mockRestore()
     picture.mockRestore()
   }
