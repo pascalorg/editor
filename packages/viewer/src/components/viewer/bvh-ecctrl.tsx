@@ -49,6 +49,7 @@ export interface EcctrlProps extends Omit<ThreeElements['group'], 'ref'> {
     radialSegments: number,
   ]
   paused?: boolean
+  collidersCurrent?: () => boolean
   delay?: number
   gravity?: number
   fallGravityFactor?: number
@@ -106,6 +107,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       colliderMeshes = [],
       colliderCapsuleArgs = [0.3, 0.6, 4, 8],
       paused = false,
+      collidersCurrent,
       delay = 1.5,
       gravity = 9.81,
       fallGravityFactor = 4,
@@ -762,7 +764,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
 
     useFrame((_, delta) => {
       elapsedRef.current += delta
-      if (paused || elapsedRef.current < delay) return
+      if (paused || elapsedRef.current < delay || collidersCurrent?.() === false) return
 
       const deltaTime = Math.min(1 / 45, delta) * slowMotionFactor
       const keys = getKeys() ?? presetKeys

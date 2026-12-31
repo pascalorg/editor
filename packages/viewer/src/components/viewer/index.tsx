@@ -316,7 +316,11 @@ export function pendingSceneBuildCount(): number {
   return countSceneBuilds(false)
 }
 
-function countSceneBuilds(forFrameDemand: boolean): number {
+export function pendingBuildsAfterEdit(existing: ReadonlySet<AnyNodeId>) {
+  return countSceneBuilds(false, existing)
+}
+
+function countSceneBuilds(forFrameDemand: boolean, existing?: ReadonlySet<AnyNodeId>): number {
   const compiled = pendingCompiledFrameCount()
   if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
@@ -325,7 +329,7 @@ function countSceneBuilds(forFrameDemand: boolean): number {
   let count =
     getPendingRoofMergeCount() + getPendingStairMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
-    if (!isPendingSceneBuild(id, state)) continue
+    if (existing?.has(id) || !isPendingSceneBuild(id, state)) continue
     // Demand tracks progress and zero, while captures need the exact reachable count.
     if (forFrameDemand) return count + state.dirtyNodes.size
     count++
