@@ -10,6 +10,8 @@ import {
   uniform,
   vec3,
 } from 'three/tsl'
+import { NodeMaterial } from 'three/webgpu'
+import { installDaylightContextCompat } from '../three-internals'
 import { mirrorsLamps } from './exterior-lamps'
 import { isOpeningGlassMaterial } from './material-hooks'
 import { daylightRooms } from './rooms'
@@ -65,6 +67,9 @@ const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
  * map reaches ~20 cm past the walls and would light a strip of lawn.
  */
 export function daylightRoomContext(probesEnabled = true): N {
+  installDaylightContextCompat(
+    NodeMaterial.prototype as unknown as Parameters<typeof installDaylightContextCompat>[0],
+  )
   const rooms = daylightRooms
   const probe = rooms.probeHeader(rooms.probeRoomNode())
   const { room } = probe
