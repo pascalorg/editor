@@ -69,6 +69,7 @@ import { type BeautyRenderHook, setActiveBeautyRenderHook } from '../beauty-pass
 import { drawsWhole } from '../deferred-programs'
 import { importedUnlitMaterial } from '../gltf-unlit'
 import { createEdgeDepthSampler } from '../ink-edges'
+import { installDaylightContextCompat } from '../three-internals'
 import { packNormalToRGB, unpackRGBToNormal } from '../tsl-compat'
 import {
   BentGTAONode,
@@ -529,6 +530,9 @@ export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
     if (daylight) this.lighting ??= new CaptureLighting()
     const bentWorld = producers.bentNormalWorld
     const sunContact = producers.sunContact
+    installDaylightContextCompat(
+      NodeMaterial.prototype as unknown as Parameters<typeof installDaylightContextCompat>[0],
+    )
     this.contextNode = context({
       ...prevContext,
       ...(daylight ? { contactVisibility: contact } : {}),
