@@ -12,6 +12,7 @@ import { offersOpeningData } from '../../../lib/opening-review/roles'
 import {
   editorHostPanelRegistry,
   managedPluginIds,
+  pluginDirectoryContext,
   showsPluginManager,
 } from '../../../lib/plugin-panels'
 import useEditor from '../../../store/use-editor'
@@ -43,11 +44,16 @@ export function useEditorViews(): EditorViewDescriptor[] {
     editorHostPanelRegistry.getSnapshot,
     editorHostPanelRegistry.getSnapshot,
   )
+  const directory = useSyncExternalStore(
+    pluginDirectoryContext.subscribe,
+    pluginDirectoryContext.getSnapshot,
+    pluginDirectoryContext.getSnapshot,
+  )
   const workspaceMode = useEditor((s) => s.workspaceMode)
   const installedPlugins = useScene((s) => s.installedPlugins)
   const readOnly = useScene((s) => s.readOnly)
   const withManager = showsPluginManager({
-    managedPluginCount: managedPluginIds(panels).length,
+    managedPluginCount: managedPluginIds([...panels, ...(directory.entries ?? [])]).length,
     readOnly,
     workspaceMode,
   })

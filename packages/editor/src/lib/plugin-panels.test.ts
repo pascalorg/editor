@@ -142,6 +142,22 @@ describe('plugin directory changes', () => {
     setPluginDirectoryContext({})
     setPluginInstallLocks({})
   })
+  test('undo works when the host lists a nested requirement first', () => {
+    setPluginDirectoryContext({
+      planChange: (id, _, current) =>
+        id === 'root' && current.includes('base')
+          ? { error: 'Required by base' }
+          : { next: current.filter((item) => item !== id) },
+    })
+    expect(
+      canUndoDirectoryChange({
+        id: 'tools',
+        installed: true,
+        before: [],
+        after: ['root', 'base', 'tools'],
+      }),
+    ).toBe(true)
+  })
   test('undo checks the whole group again', () => {
     const edit = {
       id: 'tools',

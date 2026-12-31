@@ -202,7 +202,7 @@ function PluginCard({
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <AccessChips panel={panel} />
-        {entry.installed ? (
+        {entry.installed || review ? (
           <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground text-xs">
             Manage
             <ChevronRight className="h-3.5 w-3.5" />
@@ -214,13 +214,12 @@ function PluginCard({
             onClick={(event) => {
               event.stopPropagation()
               if (lock) lock.onAction()
-              else if (review) onOpen()
               else onInstall()
             }}
             size="sm"
             variant="outline"
           >
-            {lock ? lock.actionLabel : review ? 'Details' : 'Install'}
+            {lock ? lock.actionLabel : 'Install'}
           </Button>
         )}
       </div>

@@ -208,7 +208,7 @@ export function registerEditorHostPanel(panel: EditorHostPanel): void {
  * Registration is what makes a plugin *manageable*, not installation: an
  * uninstalled plugin still has to appear so it can be installed.
  */
-export function managedPluginIds(panels: readonly EditorHostPanel[]): string[] {
+export function managedPluginIds(panels: readonly Pick<EditorHostPanel, 'pluginId'>[]): string[] {
   return Array.from(
     new Set(panels.filter((panel) => panel.pluginId).map((panel) => panel.pluginId as string)),
   )
@@ -276,10 +276,17 @@ export function canUndoDirectoryChange({
   const changes = installed
     ? [id, ...after.filter((item) => item !== id && !before.includes(item))]
     : [id]
-  for (const item of changes) {
-    const plan = directoryChange(item, !installed, current)
-    if ('error' in plan) return false
-    current = plan.next
+  // The host can return dependencies in any order. Retry refused removals
+  // after their dependents, without mutating the scene during the check.
+  while (changes.length) {
+    const index = changes.findIndex((item) => {
+      const plan = directoryChange(item, !installed, current)
+      if ('error' in plan) return false
+      current = plan.next
+      return true
+    })
+    if (index < 0) return false
+    changes.splice(index, 1)
   }
   return current.length === before.length && before.every((item) => current.includes(item))
 }
