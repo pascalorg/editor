@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { sceneRegistry, useScene } from '@pascal-app/core'
-import type { MeasurementPoint } from '@pascal-app/editor'
+import { createMeasurementSurfaceQuerySession, type MeasurementPoint } from '@pascal-app/editor'
 import {
   Group,
   Mesh,
@@ -9,7 +9,6 @@ import {
   PlaneGeometry,
   WebGPUCoordinateSystem,
 } from 'three'
-import { createMeasurementSurfaceQuerySession } from './surface-query'
 
 afterEach(() => {
   sceneRegistry.clear()
