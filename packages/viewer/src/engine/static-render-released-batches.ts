@@ -1,11 +1,16 @@
 import { InstancedMesh, Mesh, type Object3D } from 'three'
-import { getScopedLayoutRevision, isLayoutObserved } from '../lib/layer-pass'
+import { getLiveOverlays, getScopedLayoutRevision, isLayoutObserved } from '../lib/layer-pass'
 import { SHADOW_ONLY_LAYER } from '../lib/layers'
 import { heldReasons } from '../lib/scene-visibility'
 import type { RenderPassInput } from './static-render-pass'
 import type { PartitionedSnapshot } from './static-render-slices'
 import { releasedBatchSources } from './static-render-sources'
-import { type BakedSlice, COLOR_LAYERS, isDynamicLevelChild } from './static-render-types'
+import {
+  type BakedSlice,
+  COLOR_LAYERS,
+  isDynamicLevelChild,
+  isStaticRenderLive,
+} from './static-render-types'
 
 const SHADOW_ONLY_MASK = 1 << SHADOW_ONLY_LAYER
 
@@ -232,5 +237,74 @@ export function collectReleasedSources(
     mesh.updateWorldMatrix(false, false)
     const cut = (mesh.layers.mask & COLOR_LAYERS) !== 0 ? sectionClipActive : sectionClipShadows
     ;(clipped && cut ? clippedActive : active).push(alone(mesh))
+  }
+}
+
+function updateAncestorsWorldMatrix(object: Object3D | null, scene: Object3D): void {
+  if (!object) return
+  if (object !== scene) updateAncestorsWorldMatrix(object.parent, scene)
+  object.updateWorldMatrix(false, false)
+}
+
+/**
+ * Submits `staticRenderLive` controls (3D handles, gizmos, drag previews, measurement guides)
+ * portaled into baked containers (levels, buildings, sites, or individual nodes). Runs on every
+ * frame — including steady frames — so controls appear, move and disappear without level rebakes.
+ */
+export function collectLiveOverlays(
+  input: RenderPassInput,
+  liveLevelObjs: ReadonlySet<Object3D>,
+): void {
+  const { scene, snap, activeShadowOnlyLevels } = input
+  const observed = getLiveOverlays(scene)
+  let candidates: ReadonlySet<Object3D>
+  if (observed) {
+    if (observed.size === 0) return
+    candidates = observed
+  } else {
+    const found = new Set<Object3D>()
+    const scan = (container: Object3D | null) => {
+      if (!container) return
+      for (let i = 0; i < container.children.length; i++) {
+        const child = container.children[i]!
+        if (isStaticRenderLive(child)) found.add(child)
+      }
+    }
+    for (const slice of snap.levels.values()) scan(slice.levelObj)
+    for (const { container } of snap.root.linkedTemplateContainers) scan(container)
+    for (const { object } of snap.root.watchedAncestors) scan(object)
+    if (found.size === 0) return
+    candidates = found
+  }
+
+  const { activeChildren: active, clippedActiveChildren: clippedActive } = input.buffers
+  const submitted = new Set<Object3D>(liveLevelObjs)
+  for (let i = 0; i < active.length; i++) submitted.add(active[i]!)
+  for (let i = 0; i < clippedActive.length; i++) submitted.add(clippedActive[i]!)
+
+  for (const overlay of candidates) {
+    if (!overlay.visible || submitted.has(overlay)) continue
+    let attached = false
+    let skip = false
+    for (let parent = overlay.parent; parent; parent = parent.parent) {
+      if (parent === scene) {
+        attached = scene.visible
+        break
+      }
+      if (
+        !parent.visible ||
+        submitted.has(parent) ||
+        candidates.has(parent) ||
+        activeShadowOnlyLevels?.has(parent)
+      ) {
+        skip = true
+        break
+      }
+    }
+    if (!attached || skip) continue
+    updateAncestorsWorldMatrix(overlay.parent, scene)
+    overlay.updateWorldMatrix(true, true)
+    active.push(overlay)
+    submitted.add(overlay)
   }
 }

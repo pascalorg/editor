@@ -517,6 +517,17 @@ export function emptyBakeCounts(): BakeCounts {
 }
 
 /**
+ * Marker for interactive 3D editor controls (handles, gizmos, drag drafts, guides)
+ * that may be portaled into baked containers (levels, buildings, sites, or nodes).
+ * Never merged into static geometry; collected live on every frame with fresh world matrices.
+ */
+export const STATIC_RENDER_LIVE_USER_DATA = { staticRenderLive: true } as const
+
+export function isStaticRenderLive(obj: Object3D): boolean {
+  return obj.userData.staticRenderLive === true
+}
+
+/**
  * Runtime-managed batch/proxy children mounted directly onto a level `Group` by
  * `NodeBatchSystem` or `LinkedLevelSystem`. These mutate
  * visibility/index/children dynamically after bake and are scanned live from
@@ -553,6 +564,7 @@ export function computeDirectChildrenSignature(obj: Object3D): number {
     const ud = child.userData
     if (
       isDynamicLevelChild(child) ||
+      isStaticRenderLive(child) ||
       ud.linkedLevelProxy ||
       ud.linkedFurnitureProxy ||
       ud.compilerProxy

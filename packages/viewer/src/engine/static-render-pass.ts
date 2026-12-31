@@ -6,7 +6,7 @@ import { syncAndCollectCrossStorey } from './static-render-cross-storey'
 import type { DynamicLinkedVisualPool } from './static-render-dynamic-consolidate'
 import { isCut, poseCompiled } from './static-render-page-copies'
 import { syncAndCollectDynamicPools } from './static-render-pools'
-import { collectReleasedSources } from './static-render-released-batches'
+import { collectLiveOverlays, collectReleasedSources } from './static-render-released-batches'
 import {
   collectShadowOnlySliceDrawables,
   collectSliceDrawables,
@@ -433,6 +433,10 @@ export function renderPartitionedPass<T>(
   // 3b) Submit the sources that NodeBatchSystem handed back after the bake had left them out, and
   //     hovered/selected furniture. Runs last, to leave out what the lists draw already.
   collectReleasedSources(input, liveLevelObjs, sectionClipActive, sectionClipShadows)
+
+  // 3c) Submit portaled interactive 3D editor controls (`staticRenderLive`) mounted inside baked
+  //     containers (levels, buildings, sites, or nodes), skipping any already drawn via an ancestor.
+  collectLiveOverlays(input, liveLevelObjs)
 
   // 4) Wrap clipped drawables under a dedicated proxy ClippingGroup — NEVER mutate
   //    `snap.sectionRoot.children`, so LayerPassNode's ZONE_LAYER/OVERLAY_LAYER roots stay intact!

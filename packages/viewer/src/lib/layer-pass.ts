@@ -48,6 +48,12 @@ export function hasRenderCallbacks(source: Scene) {
 let layoutRevision = 0
 let layoutRevisionSuppressDepth = 0
 const observedScenes = new WeakSet<Object3D>()
+const liveOverlaysByScene = new WeakMap<Object3D, Set<Object3D>>()
+
+/** Live `staticRenderLive` controls tracked under `scene` by `LayerPassIndex`, if observed. */
+export function getLiveOverlays(scene: Object3D): ReadonlySet<Object3D> | undefined {
+  return liveOverlaysByScene.get(scene)
+}
 /** The revision of the last change under each tracked root, and of the last one outside them all. */
 const scopeRevisions = new WeakMap<Object3D, number>()
 let unscopedRevision = 0
@@ -222,6 +228,7 @@ type RenderObject = Object3D & {
 export class LayerPassIndex {
   private readonly members = new Map<number, Set<Object3D>>()
   private readonly attached = new Map<Object3D, ObservedNode>()
+  private readonly liveOverlays = new Set<Object3D>()
 
   private readonly onChildAdded = ({ child }: { child: Object3D }) => {
     this.attach(child)
@@ -239,6 +246,7 @@ export class LayerPassIndex {
     try {
       this.attach(source)
       observedScenes.add(source)
+      liveOverlaysByScene.set(source, this.liveOverlays)
     } catch (error) {
       this.dispose()
       throw error
@@ -296,6 +304,7 @@ export class LayerPassIndex {
       Object.defineProperty(layers, 'mask', field(mask))
     }
     for (const members of this.members.values()) members.delete(object)
+    this.liveOverlays.delete(object)
   }
 
   private attach = (object: Object3D) => {
@@ -327,6 +336,9 @@ export class LayerPassIndex {
     object.addEventListener('childadded', this.onChildAdded)
     object.addEventListener('childremoved', this.onChildRemoved)
     this.syncNode(state)
+    if (object !== this.source && object.userData.staticRenderLive === true) {
+      this.liveOverlays.add(object)
+    }
     for (const child of object.children) this.attach(child)
   }
 
@@ -376,8 +388,10 @@ export class LayerPassIndex {
 
   dispose() {
     observedScenes.delete(this.source)
+    liveOverlaysByScene.delete(this.source)
     for (const object of [...this.attached.keys()]) this.unobserveNode(object)
     this.attached.clear()
+    this.liveOverlays.clear()
   }
 }
 

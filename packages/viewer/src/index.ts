@@ -122,6 +122,7 @@ export {
   traverseCompiled,
   visitGeometry,
 } from './engine/compiler/stand-in'
+export { STATIC_RENDER_LIVE_USER_DATA } from './engine/static-render-types'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'

@@ -10,10 +10,12 @@ import {
   Scene,
   SpotLight,
 } from 'three'
+import { LayerPassIndex } from '../lib/layer-pass'
 import { OVERLAY_LAYER, SCENE_LAYER } from '../lib/layers'
 import { hideFromScene, showInScene } from '../lib/scene-visibility'
 import { sectionOf, staticSceneOf, storey } from './__tests__/static-scene'
 import { box, closeWorlds, transversal } from './__tests__/transversal-world'
+import { STATIC_RENDER_LIVE_USER_DATA } from './static-render-types'
 
 afterEach(closeWorlds)
 
@@ -265,4 +267,57 @@ test('room lamps that were dark at the bake, or mounted since, are submitted whi
   expect(t.submitted(true)).toContain(late)
   dark.visible = false
   expect(t.submitted(true)).not.toContain(dark)
+})
+
+test('portaled 3D edit controls stay live inside baked storeys and nodes without rebaking', () => {
+  const wall = new Group()
+  wall.add(box(material))
+  const preHandle = new Group()
+  preHandle.userData = { ...STATIC_RENDER_LIVE_USER_DATA }
+  const preArrow = box(material, 1)
+  preHandle.add(preArrow)
+  wall.add(preHandle)
+
+  const level = storey('L0', 2, wall)
+  const scene = new Scene().add(sectionOf(level))
+  const index = new LayerPassIndex(scene, [OVERLAY_LAYER])
+  const t = staticSceneOf(scene)
+  try {
+    expect(t.prepare()).toBe(true)
+    expect(t.submitted()).toContain(preHandle)
+
+    // Mount a handle rig with a nested HandleArrow into the baked level after the bake.
+    const rig = new Group()
+    rig.userData = { ...STATIC_RENDER_LIVE_USER_DATA }
+    const arrow = new Group()
+    arrow.userData = { ...STATIC_RENDER_LIVE_USER_DATA }
+    const arrowMesh = box(material, 0.5)
+    arrow.add(arrowMesh)
+    rig.add(arrow)
+    level.add(rig)
+
+    // Two frames to enter steady reuse, then move the rig on a steady frame.
+    expect(t.prepare()).toBe(true)
+    const first = t.submitted()
+    expect(first.filter((obj) => obj === rig)).toHaveLength(1)
+    expect(first).not.toContain(arrow)
+
+    rig.position.set(4, 1, 0)
+    expect(t.prepare()).toBe(true)
+    const steady = t.submitted()
+    expect(steady.filter((obj) => obj === rig)).toHaveLength(1)
+    expect(arrowMesh.matrixWorld.elements[12]).toBeCloseTo(4.5)
+    expect(arrowMesh.matrixWorld.elements[13]).toBeCloseTo(3)
+    expect(t.stats()).toMatchObject({ bakes: 1, levelRebakes: 0 })
+
+    // Hiding for thumbnail capture or unmounting removes the handle immediately.
+    rig.visible = false
+    expect(t.submitted()).not.toContain(rig)
+    rig.visible = true
+    expect(t.submitted()).toContain(rig)
+    rig.removeFromParent()
+    expect(t.submitted()).not.toContain(rig)
+  } finally {
+    index.dispose()
+  }
 })
