@@ -27,6 +27,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { MeshPhysicalNodeMaterial, type MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { disableTextureMatrix } from './three-internals'
 
 const continuous = /(?:^|[^a-z])(?:concrete|plaster|stucco|stone|ground|drywall)(?:[^a-z]|$)/i
 const patterned =
@@ -137,10 +138,10 @@ function getSharedPackedRoughness(
   })
   const placedUV = (matrix.mul(vec3(uv(channel), 1)) as unknown as Node<'vec3'>).xy
   const packedBase = texture(FALLBACK_PACKED_R8, vec2())
-  packedBase.updateMatrix = false
+  disableTextureMatrix(packedBase)
   ;(packedBase as unknown as { mergeable: boolean }).mergeable = false
   const packedSample = packedBase.sample(placedUV)
-  packedSample.updateMatrix = false
+  disableTextureMatrix(packedSample)
   packedSample.onObjectUpdate(
     ({ material }: { material?: unknown }) =>
       resolvePackedRoughness(material) ?? FALLBACK_PACKED_R8,
