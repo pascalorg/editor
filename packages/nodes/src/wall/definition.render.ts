@@ -31,6 +31,7 @@ import {
   buildPlainWallGeometry,
   resolveLevelSolution,
   resolveWallGeometryDependenciesForNodes,
+  type WallGeometryDeps,
 } from './plain-geometry'
 import { extractWallSelectionRay, wallPointerEventsSuppressed } from './pointer-transparency'
 import { wallQuickMeasurement } from './quick-measurement'
@@ -121,6 +122,16 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
   compiledGeometry: {
     wall: {
       readScriptAsset,
+      reuseCut: (wall, inputs) => {
+        const deps = inputs as WallGeometryDeps
+        return (
+          wall.wallType !== 'curtain' &&
+          !isRailingWall(wall) &&
+          !wall.fillToTerrain &&
+          !!deps.children?.length &&
+          deps.children.every((child) => child.type === 'door' || child.type === 'window')
+        )
+      },
       getWallMaterialsResolver,
       subscribeWallMaterialsResolver,
       resolveLevelSolution,

@@ -12,6 +12,24 @@ import { createRoot } from 'react-dom/client'
 import { Box3, Vector3 } from 'three'
 import { readCompilerCensus } from '../../packages/viewer/dist/lib/compiler-census'
 
+const trace = new URL(location.href).searchParams.has('trace')
+const sweep = new URL(location.href).searchParams.has('sweep')
+const commands = { draws: 0, submits: 0, writes: 0 }
+// Optional diagnostic only. Keep the instrumented WebGPU path out of timing trials.
+if (trace) {
+  const wrap = (api: object, name: string, count: () => void) => {
+    const method = Reflect.get(api, name)
+    Reflect.set(api, name, function (this: unknown, ...args: unknown[]) {
+      count()
+      return Reflect.apply(method, this, args)
+    })
+  }
+  const gpu = window as unknown as { GPUQueue: Function; GPURenderPassEncoder: Function }
+  for (const name of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect'])
+    wrap(gpu.GPURenderPassEncoder.prototype, name, () => commands.draws++)
+  wrap(gpu.GPUQueue.prototype, 'submit', () => commands.submits++)
+  wrap(gpu.GPUQueue.prototype, 'writeBuffer', () => commands.writes++)
+}
 const data = await (await fetch('/scene.json')).json()
 configureViewer({ assetsBaseUrl: location.origin })
 await loadPlugin(renderPlugin)
@@ -39,6 +57,12 @@ function Probe() {
     const { identity } = engine.compiler
     const parts = (id: AnyNodeId) =>
       Array.from(identity.nodes.get(id) ?? [], (key) => identity.slots.get(key)!.primitive)
+    let renderStart = 0
+    const stop = engine.onFrame('render', () => {
+      commands.draws = commands.submits = commands.writes = 0
+      renderStart = performance.now()
+    })
+    const samples: { cpuMs: number; draws: number; triangles: number; gpu?: typeof commands }[] = []
     const snapshot = () => {
       const buffers = new Set<ArrayBufferLike>()
       const shapes = openings.map(({ id }) =>
@@ -55,6 +79,7 @@ function Probe() {
         shapes,
         bytes: [...buffers].reduce((n, b) => n + b.byteLength, 0),
         census: readCompilerCensus(),
+        rendererMemory: { ...engine.renderer.info.memory },
         calls: engine.renderer.info.render.drawCalls,
         geometries: engine.renderer.info.memory.geometries,
       }
@@ -65,7 +90,15 @@ function Probe() {
         const off = engine.onFrame('post', () => {
           clearTimeout(timer)
           off()
-          resolve(performance.now())
+          const end = performance.now()
+          const info = engine.renderer.info.render
+          samples.push({
+            cpuMs: end - renderStart,
+            draws: info.drawCalls,
+            triangles: info.triangles,
+            gpu: trace ? { ...commands } : undefined,
+          })
+          resolve(end)
         })
         engine.requestFrame('invalidate')
       })
@@ -100,22 +133,27 @@ function Probe() {
         editMs: number[] = []
       let t = await frame()
       for (let i = 0; i < 36; i++) {
+        if (i === 6) samples.length = 0
         orbit(i + 1)
         const end = await frame()
         if (i >= 6) frameMs.push(end - t)
         t = end
       }
+      const orbitFrames = samples.splice(0)
       // Sample at the same camera pose before and after the edit sequence.
       await settled()
       const initial = snapshot()
       const start = parts(door.id)[0]!.matrix.elements.slice()
       for (let i = 0; i < count + 4; i++) {
+        if (i === 4) samples.length = 0
         const t = performance.now()
         const [x, y, z] = door.position
-        useScene.getState().updateNode(door.id, { position: [i % 2 ? x : x + 0.1, y, z] })
+        const home = sweep ? i === count + 3 : i % 2 === 1
+        const step = sweep ? (0.1 * (i + 1)) / (count + 3) : 0.1
+        useScene.getState().updateNode(door.id, { position: [home ? x : x + step, y, z] })
         const end = await settled()
         if (i >= 4) editMs.push(end - t)
-        if (parts(door.id)[0]!.matrix.elements.every((v, j) => v === start[j]) !== Boolean(i % 2))
+        if (parts(door.id)[0]!.matrix.elements.every((v, j) => v === start[j]) !== home)
           throw new Error('Wrong door pose')
       }
       const final = snapshot()
@@ -123,6 +161,10 @@ function Probe() {
         throw new Error('Changed geometry after round trip')
       return {
         cold,
+        sweep,
+        orbitFrames,
+        editFrames: samples,
+
         initial,
         final,
         frameMs,
@@ -132,6 +174,7 @@ function Probe() {
       }
     }
     Object.assign(window, { run })
+    return stop
   }, [engine])
   return null
 }
