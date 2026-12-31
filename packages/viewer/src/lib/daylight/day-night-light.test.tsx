@@ -23,6 +23,9 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   globalThis.cancelAnimationFrame ??= () => {}
   useScene.setState({ nodes: {}, rootNodeIds: [] })
+  daylightRooms.rooms = []
+  daylightRooms.resetGI()
+  ;(daylightRooms as unknown as { lastSky: unknown }).lastSky = null
   useViewer.setState({
     daylightSite: { northRotation: 0, ...site },
     timeOfDay: 'golden',
@@ -39,6 +42,9 @@ afterEach(() => {
   stores.forEach((store, i) => {
     store.setState(before[i] as never, true)
   })
+  daylightRooms.rooms = []
+  daylightRooms.resetGI()
+  ;(daylightRooms as unknown as { lastSky: unknown }).lastSky = null
   if (actEnvironment) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment)
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT')
 })

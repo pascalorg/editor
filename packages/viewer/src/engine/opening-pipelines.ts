@@ -3,9 +3,9 @@ import {
   BufferGeometry,
   type Camera,
   Group,
-  InstancedMesh,
+  type InstancedMesh,
   type Matrix4,
-  type Mesh,
+  Mesh,
   type Scene,
   Vector3,
 } from 'three'
@@ -27,7 +27,7 @@ const _part = new Vector3()
 type Compiler = Pick<RenderCompiler, 'identity' | 'pages' | 'shown' | 'pageGeneration'>
 
 /** What `SlotDraws` draws a part with once it leaves its page, for its layout alone. */
-function splitPart({ part }: CompilerPrimitive, page: Mesh): InstancedMesh {
+function splitPart({ part }: CompilerPrimitive, page: Mesh): Mesh {
   const geometry = new BufferGeometry()
   const add = (name: string, array: BufferAttribute['array'] | undefined, itemSize: number) => {
     if (array) geometry.setAttribute(name, new BufferAttribute(array, itemSize))
@@ -37,7 +37,7 @@ function splitPart({ part }: CompilerPrimitive, page: Mesh): InstancedMesh {
   add('uv', part.uvs, 2)
   add('uv2', part.uvs2, 2)
   add('color', part.colors, 3)
-  const mesh = new InstancedMesh(geometry, page.material, 1)
+  const mesh = new Mesh(geometry, page.material)
   mesh.castShadow = page.castShadow
   mesh.receiveShadow = page.receiveShadow
   mesh.userData = { compilerPage: true, pascalExport: 'strip', shadowNeutral: true }
