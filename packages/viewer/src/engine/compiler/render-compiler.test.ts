@@ -1872,3 +1872,35 @@ test('a rejected mixed upload leaves retained instance transforms untouched', as
     c.clear()
   }
 })
+
+test('a recut leaves static wall peers in place and releases each retired render object', () => {
+  const c = compiler()
+  const film = new MeshStandardMaterial()
+  const face = (i: number, hash: string) => ({
+    ...entry(i),
+    geometryHash: hash,
+    alternateMaterial: film,
+  })
+  const pageOf = (i: number) => c.pages.get(c.identity.slots.get(entry(i).key)!.pageId)!
+  try {
+    c.apply({ revision, upsert: [face(0, 'home'), face(1, 'peer')] })
+    const original = pageOf(1)
+    expect(original.ranges?.size).toBe(2)
+    const mesh = spyOn(original.mesh, 'dispose')
+    const geometry = spyOn(original.mesh.geometry, 'dispose')
+    c.apply({ revision, upsert: [face(0, 'moved')] })
+    expect(mesh).toHaveBeenCalledTimes(1)
+    expect(geometry).toHaveBeenCalledTimes(1)
+    const fixed = pageOf(1)
+    expect(pageOf(0)).not.toBe(fixed)
+    const release = spyOn(fixed.mesh, 'dispose')
+    c.apply({ revision, upsert: [face(0, 'home')] })
+    expect(pageOf(1)).toBe(fixed)
+    expect(release).not.toHaveBeenCalled()
+    c.clear()
+    expect(release).toHaveBeenCalledTimes(1)
+  } finally {
+    c.clear()
+    film.dispose()
+  }
+})

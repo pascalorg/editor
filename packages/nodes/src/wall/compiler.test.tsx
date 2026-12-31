@@ -189,7 +189,9 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
         ),
       )
     const shared = [...wallPages(wall.id)].filter((id) => wallPages(neighbour.id).has(id))
-    expect(shared.length).toBeGreaterThan(0)
+    // The recut wall has left the static page. Its joint must still follow
+    // the new neighbour through live motion, cancellation, delete and undo.
+    expect(shared).toHaveLength(0)
     const joined = shape()
     expect(joined).not.toEqual(initial)
     await settle(() =>

@@ -88,7 +88,11 @@ import {
   wallAssetCutters,
   wallGeometryChildren,
 } from '../../systems/wall/wall-inputs'
-import { resolveWallPalette, WallPresentation } from '../../systems/wall/wall-presentation'
+import {
+  resolveWallPalette,
+  WallPresentation,
+  wallHiddenFromFacing,
+} from '../../systems/wall/wall-presentation'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { SectionGroup } from './section-group'
 
@@ -614,6 +618,12 @@ export function CompilerBridge({
                 result.parts[0]?.metadata?.wallFinish as WallFinishGeometryData | undefined,
               )
             : undefined
+          // Walls that can switch to the cutaway film as the camera turns keep
+          // their alternate batch. Other opaque faces can share a static draw.
+          const cutaway =
+            isNativeWall(node) &&
+            (wallHiddenFromFacing(node, 'cutaway', true) ||
+              wallHiddenFromFacing(node, 'cutaway', false))
           const primitives: CompilerPrimitive[] = []
           const swung = opening ? openGroups(result.groups) : undefined
           const volume = opening
@@ -665,7 +675,7 @@ export function CompilerBridge({
                 geometryHash: hash,
                 groups: result.groups,
                 swingOpen: part.parentId ? swung?.has(part.parentId) : false,
-                repeated: !!part.parentId,
+                repeated: !!part.parentId || (paletteIndex !== undefined && cutaway),
                 alternateMaterial:
                   paletteIndex !== undefined ? palette?.invisible[paletteIndex] : undefined,
                 material,

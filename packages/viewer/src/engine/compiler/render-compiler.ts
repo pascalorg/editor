@@ -83,6 +83,14 @@ type Page = {
   bounds: Box3
   drawn?: DrawnBounds
 }
+// Geometry disposal alone leaves WebGPU render objects listening to the shared
+// material. Retire the mesh too. Only merged geometry belongs to a plain mesh.
+function disposePage(page: Page) {
+  page.alternate?.dispose()
+  page.mesh.dispose()
+  if (page.ranges) page.mesh.geometry.dispose()
+}
+
 /** Boxes in the world's axes, before the storey's own position: every part, and those that show. */
 type DrawnBounds = { all: Box3; shown: Box3 }
 
@@ -510,7 +518,14 @@ export class RenderCompiler {
         (previous?.geometryHash === entry.geometryHash ? 1 : 0)
       return {
         ...entry,
-        repeated: entry.repeated || (multiplicity.get(entry.geometryHash) ?? 0) + users > 1,
+        // Once a cut changes, keep its moving faces off the static wall page.
+        // Further steps can then replace just the small batch, even on reversal.
+        repeated:
+          entry.repeated ||
+          (!!entry.alternateMaterial &&
+            !!previous &&
+            (previous.repeated || previous.geometryHash !== entry.geometryHash)) ||
+          (multiplicity.get(entry.geometryHash) ?? 0) + users > 1,
       }
     })
     const changed = new Map<number, Map<string, CompilerPrimitive>>()
@@ -592,11 +607,7 @@ export class RenderCompiler {
       for (const [id, entries] of changed)
         if (entries.size) replacements.set(id, this.buildPage(id, entries))
     } catch (error) {
-      for (const page of replacements.values()) {
-        page.alternate?.dispose()
-        if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
-        else if (page.ranges) page.mesh.geometry.dispose()
-      }
+      for (const page of replacements.values()) disposePage(page)
       this.pruneCells()
       this.collectShapes()
       throw error
@@ -720,11 +731,7 @@ export class RenderCompiler {
         this.prefetchBvhs(shapes)
         return true
       } finally {
-        for (const page of replacements.values()) {
-          page.alternate?.dispose()
-          if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
-          else if (page.ranges) page.mesh.geometry.dispose()
-        }
+        for (const page of replacements.values()) disposePage(page)
         this.pruneCells()
         this.collectShapes()
       }
@@ -763,7 +770,6 @@ export class RenderCompiler {
       if (!pages.size) this.storeyPages.delete(storeyId)
       this.staleBounds(storeyId)
       old.alternate?.removeFromParent()
-      old.alternate?.dispose()
       old.mesh.removeFromParent()
       this.dirtyCells.add(cellKey(old.entries.values().next().value!))
       old.cell.pages.delete(id)
@@ -791,8 +797,7 @@ export class RenderCompiler {
         if (--this.shapes.get(entry.geometryHash)!.users === 0)
           this.unusedShapes.add(entry.geometryHash)
       }
-      if (old.mesh instanceof BatchedMesh) old.mesh.dispose()
-      else if (old.ranges) old.mesh.geometry.dispose()
+      disposePage(old)
       this.pages.delete(id)
     }
     for (const [id, page] of replacements) {
@@ -1916,11 +1921,7 @@ export class RenderCompiler {
     for (const { primitive } of this.identity.slots.values()) primitive.pickVolume?.dispose()
     this.pickingSuppressions.clear()
     for (const key of this.previewMeshes.keys()) this.removePreviewMesh(key)
-    for (const page of this.pages.values()) {
-      page.alternate?.dispose()
-      if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
-      else if (page.ranges) page.mesh.geometry.dispose()
-    }
+    for (const page of this.pages.values()) disposePage(page)
     for (const shape of this.shapes.values()) {
       shape.geometry.boundsTree = undefined
       shape.geometry.dispose()
