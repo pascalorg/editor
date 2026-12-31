@@ -116,3 +116,63 @@ test('begin failure releases the lifecycle owner', () => {
   expect(() => session.start({ point: [0, 0] })).toThrow('refused')
   expect(hasLiveGestures()).toBe(false)
 })
+
+test('let go over what someone else set meanwhile, it was not taken', () => {
+  const ends: string[] = []
+  const session = createDragSession(action(), createSceneApi(useScene), {
+    onCommit: () => ends.push('commit'),
+    onCancel: () => ends.push('cancel'),
+  })
+  session.start({ node: column, point: [0, 0] })
+  session.move([6, 0], modifiers)
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(column.id, { height: 9 }),
+  )
+  expect(session.commit()).toBe(false)
+  expect(height()).toBe(9)
+  expect(ends).toEqual(['cancel'])
+  expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  expect(hasLiveGestures()).toBe(false)
+})
+
+test('used again, it goes from what stands at each press', () => {
+  const session = createDragSession(action(), createSceneApi(useScene))
+  for (const to of [6, 3]) {
+    session.start({ node: useScene.document.get(column.id)!, point: [0, 0] })
+    session.move([to, 0], modifiers)
+    expect(useScene.document.transient.proposed().overrides?.[column.id]).toEqual({ height: to })
+    expect(session.commit()).toBe(true)
+    expect(height()).toBe(to)
+  }
+  expect(useScene.temporal.getState().pastStates).toHaveLength(2)
+})
+
+test.each(['another key', 'the same key'])(
+  '%s of one record set by someone else meanwhile',
+  (which) => {
+    const box = (width: number, depth: number) =>
+      ({ metadata: { box: { width, depth } } }) as Partial<AnyNode>
+    useScene.getState().updateNode(column.id, box(1, 1))
+    clearSceneHistory()
+    const session = createDragSession(
+      {
+        ...action(),
+        apply: (width, _ctx, scene) => {
+          scene.update(column.id, box(width, 1))
+          return [column.id]
+        },
+      },
+      createSceneApi(useScene),
+    )
+    session.start({ node: useScene.document.get(column.id)!, point: [0, 0] })
+    session.move([2, 0], modifiers)
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+      tx.updateNode(column.id, which === 'another key' ? box(1, 4) : box(3, 1)),
+    )
+    expect(session.commit()).toBe(which === 'another key')
+    expect(useScene.document.get(column.id)).toMatchObject(
+      which === 'another key' ? box(2, 4) : box(3, 1),
+    )
+    expect(useScene.temporal.getState().pastStates).toHaveLength(which === 'another key' ? 1 : 0)
+  },
+)

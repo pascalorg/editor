@@ -4,6 +4,7 @@ import {
   PLACEMENT_TYPING_DISTANCE_OFFSET,
   PLACEMENT_TYPING_LENGTH_ANGLE,
   routePlacementTypingKey,
+  typedPlacementValues,
   usePlacementTyping,
 } from './use-placement-typing'
 
@@ -80,6 +81,19 @@ describe('usePlacementTyping', () => {
 describe('routePlacementTypingKey', () => {
   beforeEach(() => {
     usePlacementTyping.getState().clear()
+  })
+
+  test('a comma is decimal in a lone field and goes to the next one where there are two', () => {
+    const length = PLACEMENT_TYPING_LENGTH_ANGLE[0]!
+    const read = (text: string, labels: (typeof length)[]) => {
+      usePlacementTyping.getState().begin({ labels })
+      for (const digit of text) routePlacementTypingKey(key(digit))
+      return typedPlacementValues()
+    }
+    expect(read('1,5', [length])[0]).toBe(1.5)
+    expect(read('1,234.5', [length])[0]).toBe(1234.5)
+    read('3,45', [...PLACEMENT_TYPING_LENGTH_ANGLE])
+    expect(usePlacementTyping.getState().fields).toEqual(['3', '45'])
   })
 
   test('a digit or a leading dot opens a session on the first field', () => {

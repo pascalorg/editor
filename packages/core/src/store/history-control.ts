@@ -17,7 +17,8 @@ type GesturePauseHolder = { release: (() => void) | null; ended: boolean }
 /** This module's state, one per scene environment (scene-environment.ts). */
 type HistoryControlState = {
   restoreDepth: number
-  remoteOperationDepth: number
+  remoteOrigin?: 'host' | 'load'
+  remoteChanges: number
   pauseDepth: number
   pauseLeases: Set<symbol>
   commitListeners: Set<SceneCommitListener>
@@ -35,7 +36,7 @@ const HISTORY_CONTROL = Symbol('scene-history-control')
 function controlOf(environment: SceneEnvironment): HistoryControlState {
   return environment.slot(HISTORY_CONTROL, () => ({
     restoreDepth: 0,
-    remoteOperationDepth: 0,
+    remoteChanges: 0,
     pauseDepth: 0,
     pauseLeases: new Set(),
     commitListeners: new Set(),
@@ -73,17 +74,23 @@ export function runAsSceneHistoryRestore<T>(run: () => T): T {
  * operation or snapshot applied from the host), not by this client — what a
  * live session that takes back its own writes must leave alone.
  */
-export function isApplyingRemoteSceneChange(): boolean {
-  return current().remoteOperationDepth > 0
+export function isApplyingRemoteSceneChange(origin?: 'host' | 'load'): boolean {
+  const { remoteOrigin } = current()
+  return origin ? remoteOrigin === origin : !!remoteOrigin
 }
 
-export function runAsRemoteSceneChange<T>(run: () => T): T {
+/** Counts the changes that came from elsewhere, so a gesture can tell them from its person's own. */
+export const remoteSceneChanges = (): number => current().remoteChanges
+
+export function runAsRemoteSceneChange<T>(run: () => T, origin: 'host' | 'load' = 'host'): T {
   const control = current()
-  control.remoteOperationDepth += 1
+  const previous = control.remoteOrigin
+  if (previous !== 'load') control.remoteOrigin = origin
+  control.remoteChanges += 1
   try {
     return run()
   } finally {
-    control.remoteOperationDepth -= 1
+    control.remoteOrigin = previous
   }
 }
 

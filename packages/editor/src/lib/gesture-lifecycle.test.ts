@@ -29,6 +29,7 @@ import useEditor from '../store/use-editor'
 import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
 import { withSelectionHarness } from '../test-utils/selection-harness'
+import { createEditorApi } from './editor-api'
 import {
   FLOOR_PAINT_REGION_HANDLE,
   pressFloorRegion,
@@ -42,8 +43,10 @@ import {
   liveGestureKinds,
   useGestureLifecycleOwner,
 } from './gesture-lifecycle'
+import { isPressHeld } from './held-press'
 import { runUndo } from './history'
 import { usePaintRegionMode } from './paint-region-mode'
+import { holdPlacementDrag, onPlacementDragEnd } from './placement-drag-release'
 import { startRoomDivide } from './room-divide-session'
 import {
   getActiveRoomHandleDrag,
@@ -702,4 +705,82 @@ describe('field telemetry', () => {
       }
     },
   )
+})
+
+function pressMoveGrip() {
+  const node = nodes()[wallId as AnyNodeId]!
+  const down = pointerDown()
+  startHandleDrag(
+    { kind: 'tap', onTap: (event) => createEditorApi(event).engageMoveDrag(node) },
+    down,
+    three(),
+    { current: null },
+  )
+  return { node, down }
+}
+
+function sendGripEvent(type: string) {
+  const event = Object.assign(new Event(type, { cancelable: true }), {
+    pointerId: 7,
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  })
+  // Include the bubble listener installed during capture.
+  for (const listener of listeners.get(type) ?? []) listener(event)
+  return event.defaultPrevented
+}
+
+test('a 3D grip released before the mover mounts ends the move and takes its click', () => {
+  const { down } = pressMoveGrip()
+  const held = isPressHeld(down)
+  sendGripEvent('pointerup')
+  const swallowed = sendGripEvent('click')
+  const ended: string[] = []
+  const leave = onPlacementDragEnd(
+    () => ended.push('placed'),
+    () => ended.push('cancelled'),
+  )
+  try {
+    expect([held, swallowed, isPressHeld(down)]).toEqual([true, true, false])
+    expect(useEditor.getState().placementDragMode).toBe(false)
+    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(ended).toEqual([])
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
+})
+
+test('a mover that listens for its own click keeps the node after a 3D grip tap', () => {
+  const { node, down } = pressMoveGrip()
+  const leave = holdPlacementDrag()
+  try {
+    sendGripEvent('pointerup')
+    expect(sendGripEvent('click')).toBe(true)
+    expect(isPressHeld(down)).toBe(false)
+    expect(useEditor.getState().placementDragMode).toBe(false)
+    expect(useInteractionScope.getState().scope).toMatchObject({ kind: 'moving', nodeId: node.id })
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
+})
+
+test('Escape reaches the mover started by a 3D grip before release', () => {
+  pressMoveGrip()
+  const ended: string[] = []
+  const leave = onPlacementDragEnd(
+    () => ended.push('placed'),
+    () => ended.push('cancelled'),
+  )
+  try {
+    const key = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    for (const listener of [...(listeners.get('keydown') ?? [])]) listener(key)
+    fire('pointerup', { pointerId: 7, button: 0 })
+    expect(ended).toEqual(['cancelled'])
+  } finally {
+    leave()
+    useEditor.getState().setMovingNode(null)
+  }
 })

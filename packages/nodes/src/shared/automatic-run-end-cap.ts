@@ -6,6 +6,7 @@ import {
   linkedPortLinks,
   PipeFittingNode,
   type PipeSegmentNode,
+  portDistributionRole,
 } from '@pascal-app/core'
 import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
@@ -58,6 +59,7 @@ function placeInletAtPort(
 export function createDuctRunEndCap(
   duct: DuctSegmentNode,
   endpoint: 'start' | 'end' = 'end',
+  id?: string,
 ): DuctFittingNode | null {
   const end = runEndpoint(duct.path, endpoint)
   if (!end) return null
@@ -72,6 +74,7 @@ export function createDuctRunEndCap(
     system: duct.system,
   }
   const cap = DuctFittingNode.parse({
+    id,
     name: 'End Cap',
     metadata: {
       [END_CAP_OWNER_ID_KEY]: duct.id,
@@ -103,6 +106,7 @@ export function createDuctRunEndCap(
 export function createPipeRunEndCap(
   pipe: PipeSegmentNode,
   endpoint: 'start' | 'end' = 'end',
+  id?: string,
 ): PipeFittingNode | null {
   const end = runEndpoint(pipe.path, endpoint)
   if (!end) return null
@@ -114,6 +118,7 @@ export function createPipeRunEndCap(
     system: pipe.system,
   }
   const cap = PipeFittingNode.parse({
+    id,
     name: 'End Cap',
     metadata: {
       [END_CAP_OWNER_ID_KEY]: pipe.id,
@@ -148,38 +153,79 @@ export function isRunEndCapPort(
   )
 }
 
-export function findMatedRunEndCapIds(
-  source: ScenePort | null,
-  nodes: Readonly<Record<string, AnyNode>>,
-  fittingKind: 'duct-fitting' | 'pipe-fitting',
-): AnyNodeId[] {
-  if (!source) return []
-  const ids: AnyNodeId[] = []
-  for (const node of queryNodes<DuctFittingNode | PipeFittingNode>(nodes, { type: fittingKind })) {
-    if (node.fittingType !== 'end-cap') continue
-    if (node.id === source.nodeId) {
-      ids.push(node.id)
+type Cap = DuctFittingNode | PipeFittingNode
+type Nodes = Readonly<Record<string, AnyNode>>
+
+// The recorded owner, unless the cap is joined to other runs only: old splits rewired the joint
+// but left the original run in the metadata.
+function automaticOwner(cap: Cap, nodes: Nodes) {
+  const target = cap.metadata[END_CAP_OWNER_ID_KEY]
+  const targetPort = cap.metadata[END_CAP_ENDPOINT_KEY]
+  if (typeof target !== 'string' || (targetPort !== 'start' && targetPort !== 'end')) return
+  const joined = linkedPortLinks(cap, (key) => nodes[key]).filter((link) => {
+    const node = nodes[link.target]
+    return node && portDistributionRole(node) === 'run'
+  })
+  if (!joined.length || joined.some((link) => link.target === target)) return { target, targetPort }
+  return joined[0]
+}
+
+type Transfer = { from: string; to: string; endpoint: string; nextEndpoint: string }
+
+export function runEndCapEdits(
+  nodes: Nodes,
+  ports: ScenePort[],
+  transfers: Transfer[],
+  type: Cap['type'] | Cap['type'][] = ['pipe-fitting', 'duct-fitting'],
+) {
+  const changes: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
+  const removals: AnyNodeId[] = []
+  if (!ports.length && !transfers.length) return { changes, removals }
+  for (const cap of queryNodes<Cap>(nodes, { type })) {
+    if (cap.fittingType !== 'end-cap') continue
+    const owner = automaticOwner(cap, nodes)
+    if (
+      ports.some(
+        (p) => p.nodeId === cap.id || (p.nodeId === owner?.target && p.id === owner.targetPort),
+      )
+    ) {
+      removals.push(cap.id)
       continue
     }
-    if (
-      node.metadata[END_CAP_OWNER_ID_KEY] === source.nodeId &&
-      node.metadata[END_CAP_ENDPOINT_KEY] === source.id
+    if (!owner) continue
+    const transfer = transfers.find(
+      (t) => t.from === owner.target && t.endpoint === owner.targetPort,
     )
-      ids.push(node.id)
+    if (!transfer) continue
+    changes.push({
+      id: cap.id,
+      data: {
+        metadata: {
+          ...cap.metadata,
+          [END_CAP_OWNER_ID_KEY]: transfer.to,
+          [END_CAP_ENDPOINT_KEY]: transfer.nextEndpoint,
+        },
+      },
+    })
   }
-  return ids
+  return { changes, removals }
+}
+
+export function findMatedRunEndCapIds(
+  source: ScenePort | null,
+  nodes: Nodes,
+  fittingKind: Cap['type'],
+): AnyNodeId[] {
+  return source ? runEndCapEdits(nodes, [source], [], fittingKind).removals : []
 }
 
 export function findAutomaticRunEndCapIds(
   runId: AnyNodeId,
-  nodes: Readonly<Record<string, AnyNode>>,
-  fittingKind: 'duct-fitting' | 'pipe-fitting',
+  nodes: Nodes,
+  fittingKind: Cap['type'],
 ): AnyNodeId[] {
-  return queryNodes<DuctFittingNode | PipeFittingNode>(nodes, { type: fittingKind }).flatMap(
-    (node) => {
-      if (node.fittingType !== 'end-cap' || node.metadata[END_CAP_OWNER_ID_KEY] !== runId) return []
-      return [node.id]
-    },
+  return queryNodes<Cap>(nodes, { type: fittingKind }).flatMap((cap) =>
+    cap.fittingType === 'end-cap' && automaticOwner(cap, nodes)?.target === runId ? [cap.id] : [],
   )
 }
 
@@ -219,24 +265,6 @@ export function transferRunEndCapOwnership(
   endpoint: 'start' | 'end',
   nextEndpoint: 'start' | 'end' = endpoint,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
-  return queryNodes<DuctFittingNode | PipeFittingNode>(nodes, {
-    type: ['pipe-fitting', 'duct-fitting'],
-  }).flatMap((node) =>
-    node.fittingType === 'end-cap' &&
-    node.metadata[END_CAP_OWNER_ID_KEY] === previousId &&
-    node.metadata[END_CAP_ENDPOINT_KEY] === endpoint
-      ? [
-          {
-            id: node.id,
-            data: {
-              metadata: {
-                ...node.metadata,
-                [END_CAP_OWNER_ID_KEY]: nextId,
-                [END_CAP_ENDPOINT_KEY]: nextEndpoint,
-              },
-            },
-          },
-        ]
-      : [],
-  )
+  return runEndCapEdits(nodes, [], [{ from: previousId, to: nextId, endpoint, nextEndpoint }])
+    .changes
 }

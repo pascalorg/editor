@@ -22,11 +22,13 @@ import {
 import { scopeMatcher } from '../../../lib/gesture-lifecycle'
 import { handleDragFrame } from '../../../lib/handle-frame'
 import { type HeldPress, holdPress, isPressHeld, pressTravel } from '../../../lib/held-press'
+import { holdMovePress } from '../../../lib/placement-drag-release'
 import { runGesture } from '../../../lib/run-gesture'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../../lib/spatial-drag-plane'
 import { getSpatialPointerId } from '../../../lib/spatial-pointer-input'
 import { swallowNextClick } from '../../../lib/swallow-click'
+import useEditor from '../../../store/use-editor'
 import useInteractionScope from '../../../store/use-interaction-scope'
 import { VIEW_3D } from '../../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../../tools/select/box-select-state'
@@ -150,8 +152,9 @@ export function startHandleDrag(
       },
       { kind: 'handle-action' },
     ).commit()
-    // Unless what it started goes on with it, the press is held so that its release does nothing.
-    if (!isPressHeld(event))
+    if (isPressHeld(event)) return
+    if (!spatialPointerId && useEditor.getState().placementDragMode) holdMovePress({ press: event })
+    else
       holdPress({
         press: event,
         view: VIEW_3D,

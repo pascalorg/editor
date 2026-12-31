@@ -32,7 +32,7 @@ import {
   canCycleSnappingModeShortcut,
   canRunGlobalRotationShortcut,
   hasSceneKeyboardFocus,
-  isToolOwnedCanopyForm,
+  isToolChoice,
   isToolOwnedRotation,
   markToolCancelConsumed,
   openItemCatalogFromShortcut,
@@ -75,12 +75,12 @@ describe('snapping shortcuts while entering a run length', () => {
     expect(hasSceneKeyboardFocus(true)).toBe(true)
     useEditor.getState().closeView('pascal:opening-data')
   })
-  test('allows snap mode and spacing shortcuts in the duct and pipe length field', () => {
+  test('allows snap mode and spacing shortcuts on the run measurement', () => {
     const field = {
-      tagName: 'INPUT',
+      tagName: 'SPAN',
       isContentEditable: false,
-      hasAttribute: (name: string) => name === 'data-run-length-input',
-      closest: (): object => field,
+      hasAttribute: () => false,
+      closest: () => null,
     }
     expect(blocksSnappingShortcut(field)).toBe(false)
   })
@@ -123,11 +123,11 @@ describe('snapping shortcuts while entering a run length', () => {
     )
   })
 
-  test('reserves the run-length exception for its actual input, not another editable owner', () => {
+  test('keeps snapping shortcuts away from an editable measurement', () => {
     const textarea = {
       tagName: 'TEXTAREA',
       isContentEditable: false,
-      hasAttribute: (name: string) => name === 'data-run-length-input',
+      hasAttribute: () => false,
       closest: (): object => textarea,
     }
     expect(blocksSnappingShortcut(textarea)).toBe(true)
@@ -162,7 +162,7 @@ describe('rotation shortcut ownership', () => {
   })
   afterEach(() => restoreRegistry())
   /** A kind placed with the pointer, whose placement turns what is held. */
-  const placeable = (kind: 'item' | 'stair' | 'elevator') =>
+  const placeable = (kind: string, toolChoices: unknown[] = []) =>
     registerNode({
       kind,
       schemaVersion: elementBaseKind(kind)?.version ?? 1,
@@ -172,6 +172,7 @@ describe('rotation shortcut ownership', () => {
       defaults: () => ({}),
       capabilities: {},
       placement: { goesOn: [] },
+      toolChoices,
     } as never)
 
   test('does not reserve R and T for an armed item tool without a placement item', () => {
@@ -191,6 +192,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to the active lean-to placement tool', () => {
+    placeable('lean-to-extension', [{ key: 'F', patches: [{ canopyForm: 'mono' }] }])
     useEditor.getState().armToolMode({ mode: 'build', tool: 'lean-to-extension' })
 
     expect(isToolOwnedRotation()).toBe(true)
@@ -213,6 +215,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to a moving lean-to extension', () => {
+    placeable('lean-to-extension')
     const leanTo = { id: 'lean_to_moving', type: 'lean-to-extension' } as unknown as AnyNode
     useInteractionScope.getState().begin({
       kind: 'moving',
@@ -226,11 +229,12 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves F to the active lean-to placement tool', () => {
+    placeable('lean-to-extension', [{ key: 'F', patches: [{ canopyForm: 'mono' }] }])
     useEditor.getState().armToolMode({ mode: 'build', tool: 'lean-to-extension' })
 
-    expect(isToolOwnedCanopyForm()).toBe(true)
+    expect(isToolChoice('f')).toBe(true)
     useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
-    expect(isToolOwnedCanopyForm()).toBe(false)
+    expect(isToolChoice('f')).toBe(false)
   })
 })
 

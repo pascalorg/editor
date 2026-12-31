@@ -204,7 +204,35 @@ export function sampleFenceSpline(
   return result
 }
 
-function frameFromPolyline(points: Point2D[], t: number): CurveFrame {
+/** A sampled centerline, with how far along it each of its points is. */
+type Sampled = { of: readonly unknown[]; points: Point2D[]; along: number[] }
+let sampled: Sampled | null = null
+
+/**
+ * The centerline last asked for, kept: a fence asks for hundreds of places along one curve. It is
+ * told by its values, as a path being drawn may be changed in place.
+ */
+function sampledLine(
+  path: ReadonlyArray<readonly [number, number]>,
+  tangents: TangentList,
+  segmentsPerSpan: number,
+  spanModes: SpanModes,
+): Sampled {
+  const of: unknown[] = [segmentsPerSpan, path.length, tangents?.length, spanModes?.length]
+  for (const point of path) of.push(point[0], point[1])
+  for (const tangent of tangents ?? []) of.push(tangent?.[0], tangent?.[1])
+  if (spanModes) of.push(...spanModes)
+  if (sampled?.of.length === of.length && of.every((value, i) => value === sampled!.of[i]))
+    return sampled
+  const points = sampleFenceSpline(path, tangents, segmentsPerSpan, spanModes)
+  const along = [0]
+  for (let i = 1; i < points.length; i += 1)
+    along.push(along[i - 1]! + distance(points[i - 1]!, points[i]!))
+  sampled = { of, points, along }
+  return sampled
+}
+
+function frameAlong({ points, along }: Sampled, t: number): CurveFrame {
   if (points.length === 0) {
     return {
       point: { x: 0, y: 0 },
@@ -214,25 +242,28 @@ function frameFromPolyline(points: Point2D[], t: number): CurveFrame {
   }
   if (points.length === 1) {
     return {
-      point: points[0]!,
+      point: { ...points[0]! },
       tangent: { x: 1, y: 0 },
       normal: { x: 0, y: 1 },
     }
   }
 
-  const lengths = points.slice(1).map((point, index) => distance(points[index]!, point))
-  const totalLength = lengths.reduce((sum, length) => sum + length, 0)
-  const targetDistance = clamp01(t) * totalLength
+  const last = points.length - 2
+  const targetDistance = clamp01(t) * along[last + 1]!
+  // The first segment that ends at or beyond it.
   let lower = 0
-  let traversed = 0
-  while (lower < lengths.length - 1 && traversed + lengths[lower]! < targetDistance) {
-    traversed += lengths[lower]!
-    lower += 1
+  let beyond = last
+  while (lower < beyond) {
+    const middle = (lower + beyond) >> 1
+    if (along[middle + 1]! < targetDistance) lower = middle + 1
+    else beyond = middle
   }
-  while (lower < lengths.length - 1 && lengths[lower]! < EPSILON) lower += 1
+  const traversed = along[lower]!
+  const lengthOf = (index: number) => distance(points[index]!, points[index + 1]!)
+  while (lower < last && lengthOf(lower) < EPSILON) lower += 1
   const upper = lower + 1
-  const localU =
-    lengths[lower]! < EPSILON ? 0 : clamp01((targetDistance - traversed) / lengths[lower]!)
+  const length = lengthOf(lower)
+  const localU = length < EPSILON ? 0 : clamp01((targetDistance - traversed) / length)
 
   const a = points[lower]!
   const b = points[upper]!
@@ -287,7 +318,7 @@ export function getFenceSplineFrameAt(
   segmentsPerSpan = DEFAULT_SEGMENTS_PER_SPAN,
   spanModes?: SpanModes,
 ): CurveFrame {
-  return frameFromPolyline(sampleFenceSpline(path, tangents, segmentsPerSpan, spanModes), t)
+  return frameAlong(sampledLine(path, tangents, segmentsPerSpan, spanModes), t)
 }
 
 /** Total polyline length of the sampled spline centerline. */
@@ -297,10 +328,5 @@ export function getFenceSplineLength(
   segmentsPerSpan = DEFAULT_SEGMENTS_PER_SPAN,
   spanModes?: SpanModes,
 ): number {
-  const points = sampleFenceSpline(path, tangents, segmentsPerSpan, spanModes)
-  let total = 0
-  for (let i = 1; i < points.length; i += 1) {
-    total += distance(points[i - 1]!, points[i]!)
-  }
-  return total
+  return sampledLine(path, tangents, segmentsPerSpan, spanModes).along.at(-1)!
 }

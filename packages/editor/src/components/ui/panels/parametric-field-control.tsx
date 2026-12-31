@@ -23,6 +23,8 @@ interface ParametricFieldControlProps {
   onCommit?: (patch: Partial<AnyNode>) => void
   /** A slider gesture or typed value was abandoned; the caller drops its preview. */
   onCancel?: () => void
+  /** A slider is pressed. */
+  onDragStart?: () => void
 }
 
 const RAD_TO_DEG = 180 / Math.PI
@@ -41,6 +43,7 @@ export function ParametricFieldControl({
   onChange,
   onCommit,
   onCancel,
+  onDragStart,
 }: ParametricFieldControlProps) {
   const i18n = usePascalI18n()
   const key = String(field.key)
@@ -58,6 +61,7 @@ export function ParametricFieldControl({
             onCancel={onCancel}
             onChange={onChange}
             onCommit={onCommit}
+            onDragStart={onDragStart}
             value={value}
           />
         </div>
@@ -80,6 +84,7 @@ export function ParametricFieldControl({
           onCancel={onCancel}
           onChange={onChange}
           onCommit={onCommit}
+          onDragStart={onDragStart}
           value={value}
         />
         <p className="px-1 text-[11px] text-muted-foreground" data-field-hint={key}>
@@ -121,6 +126,7 @@ export function ParametricFieldControl({
                 ? (display) => onCommit({ [key]: clampStored(display * toStored) } as Partial<AnyNode>)
                 : undefined
             }
+            onDragStart={onDragStart}
             precision={precision}
             restoreOnCommit={!onCommit}
             step={displayStep}
@@ -140,6 +146,7 @@ export function ParametricFieldControl({
           onCancel={onCancel}
           onChange={(next) => onChange({ [key]: next } as Partial<AnyNode>)}
           onCommit={onCommit ? (next) => onCommit({ [key]: next } as Partial<AnyNode>) : undefined}
+          onDragStart={onDragStart}
           precision={precision}
           restoreOnCommit={!onCommit}
           step={step}
@@ -286,6 +293,7 @@ export function ParametricFieldControl({
                 onCancel={onCancel}
                 onChange={(next) => onChange(apply(next))}
                 onCommit={onCommit ? (next) => onCommit(apply(next)) : undefined}
+                onDragStart={onDragStart}
                 precision={turns ? 1 : 2}
                 restoreOnCommit={!onCommit}
                 step={turns ? 1 : (field.step ?? 0.05)}

@@ -367,8 +367,12 @@ export function sceneHistoryDraftRevertUpdates(
     const draft = sceneHistoryDrafts().get(id)
     const live = nodes[id]
     if (!(draft?.original && live)) continue
+    const held = heldFields(draft, live)
+    const heldHosts = heldHostEntries(draft, id, nodes)
+    // Nothing of the carry is on it: its bindings are not the carry's to repair.
+    if (held.length + heldHosts.length === 0) continue
     const data: Record<string, unknown> = {}
-    for (const [key, { baseline }] of heldFields(draft, live)) {
+    for (const [key, { baseline }] of held) {
       if (key === 'parentId' && baseline.value && !nodes[baseline.value as AnyNodeId]) continue
       data[key] = baseline.present ? baseline.value : undefined
     }
@@ -379,7 +383,7 @@ export function sceneHistoryDraftRevertUpdates(
         data[key] = restored[key]
     }
     if (Object.keys(data).length > 0) updates.push({ id, data })
-    for (const [hostId, { baseline }] of heldHostEntries(draft, id, nodes)) {
+    for (const [hostId, { baseline }] of heldHosts) {
       const pending = updates.find((update) => update.id === hostId)
       const host = { ...nodes[hostId]!, ...(pending?.data ?? {}) } as AnyNode
       const attachments = (withHostEntry(host, id, baseline) as { attachments: unknown })

@@ -15,6 +15,7 @@ import {
   levelBaseElevationAt,
   type NodeEvent,
   nodeAlignmentAnchors,
+  nodeReferencesTarget,
   nodeRegistry,
   opensHost,
   placementChoiceIndex,
@@ -44,12 +45,13 @@ import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
 import { selectReleasedNode } from '../../../lib/carried-selection'
 import { commitOrSay } from '../../../lib/commit-or-say'
+import { legExtension, placementOf } from '../../../lib/drawing-outline-extension'
 import {
   familyGroundPoint,
   familySurfacePoint,
   worldRayOf,
 } from '../../../lib/family-surface-point'
-import { changedFields } from '../../../lib/gesture-changes'
+import { changedFields, same, samePointer } from '../../../lib/gesture-changes'
 import { pressTravel, viewOf } from '../../../lib/held-press'
 import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import { nodeWith } from '../../../lib/node-with'
@@ -118,10 +120,7 @@ type Heard = {
   refused: Set<string>
   /** The nearest mesh that told of it. */
   over?: string
-  floor?: () => void
-  click?: boolean
-  /** What it said is shown: what still comes of it adds to that. */
-  settled?: boolean
+  floor?: 'picking' | 'shown'
 }
 const nativeOf = ({ nativeEvent }: { nativeEvent?: unknown }) =>
   ((nativeEvent as { nativeEvent?: unknown } | undefined)?.nativeEvent ?? nativeEvent) as
@@ -172,7 +171,7 @@ function normalOf(event: NodeEvent, known?: number[]): [number, number, number] 
 }
 
 /** What the ghost renders; its pose travels separately (`GhostPose`). */
-type Ghost = { node: AnyNode; valid: boolean; rigid: boolean; shape: string }
+type Ghost = { node: AnyNode; valid: boolean; rigid: boolean; shape: string | AnyNode }
 
 /** The ghost's building-local pose and its floor projection. */
 type GhostPose = FloorProjectionPose & {
@@ -209,7 +208,9 @@ export default function PlacementFamilyTool() {
     ?.family
   if (moving && (family === 'draw-area' || family === 'draw-along-path'))
     return <DrawingFamilyMoveTool />
-  return family === 'draw-area' || family === 'draw-along-path' ? (
+  return family === 'draw-area' ||
+    family === 'draw-along-path' ||
+    (!moving && tool && legExtension(tool)?.recipe) ? (
     <DrawingFamilyTool />
   ) : (
     <SurfacePlacementFamilyTool />
@@ -260,14 +261,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: catalog selection reseeds through the kind's placedFields hook.
   useEffect(() => {
+    const family = placementOf(definition)
     if (
-      !definition?.placement ||
+      !definition ||
+      !family ||
       (!moving && definition.toolReady?.() === false) ||
       !levelId ||
-      definition.placement.family
+      family.family
     )
       return
-    const family = definition.placement
     // A kind can go on other surfaces once it is another one (a catalog object put on a wall).
     const asks = () => needsOf(node, family, useScene.getState().nodes)
     const { floorplanScope: scope } = definition
@@ -342,9 +344,13 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const pressDrag = !!moving && useEditor.getState().placementDragMode
     // What was taken by a grip or by itself goes from where it stands as far as the pointer goes.
     const taken = useEditor.getState().placementDragPointer
+    const pane = taken?.pane ?? viewOf(taken?.target)
     /** It stands in the scene: a draft, from a preset or as a copy, goes where a new one does. */
     const stands = !!stored && !isUnplaced(stored.id)
-    const grabbed = stands && (pressDrag || !!taken)
+    const grabbed =
+      stands &&
+      (pressDrag || !!taken) &&
+      (!pressDrag || !taken || !!taken.ray || scene === '2d' || pane === VIEW_2D)
     const pulled = pressTravel(taken ?? {})
     // Picked up by a click no button is held that a hand could shake: the first pixel carries it.
     // A browser gives a click in whole pixels, and a move in parts of one.
@@ -356,6 +362,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           [native?.clientY, taken?.clientY],
         ].some(([to, from]) => Math.abs(to! - from!) >= 1))
     let grip: Grip | null = null
+    let contact: PlacementInput['contact']
     const lifts = !!moving && keepsHeight(node)
     /** Ctrl is still down from the press that took it: it lifts once it is pressed anew. */
     let commanded = !!taken?.command
@@ -401,8 +408,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const pressed = grabbed ? taken : null
       let start: Pointer | null = first
       // Picked up in the other view, it is taken by its middle.
-      if (first && pressed && viewOf(pressed.target) === (first.plan ? VIEW_3D : VIEW_2D))
-        start = null
+      if (first && pressed && pane === (first.plan ? VIEW_3D : VIEW_2D)) start = null
       else if (first && pressed?.ray && !first.plan) start = { ...first, ray: pressed.ray }
       else if (first?.plan && pressed?.clientX !== undefined)
         start = { ...first, world: planPoint(pressed as PointerEvent) ?? first.world }
@@ -492,8 +498,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           landing,
           scope === 'building' ? levelId : next.node.parentId,
         )
-        const rigid = stands && standsWhereProposed(moving)
-        const shape = previewShape(next.node)
+        const visible = drafts?.overrides[next.node.id]?.visible
+        const rigid = typeof visible === 'boolean' ? visible : stands && standsWhereProposed(moving)
+        const shape = next.preview && !rigid ? next.node : previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
           shown = { node: next.node, valid: next.valid, rigid, shape }
           setGhost(shown)
@@ -510,7 +517,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useAlignmentGuides.getState().set(next?.guides ?? [])
       const parent = next?.node.parentId ? nodes[next.node.parentId] : null
       if (next) {
-        usePlacementPreview.getState().setValidity(next.valid, next.reason, reasonAt)
+        usePlacementPreview.getState().setValidity(next.valid, next.reason || null, reasonAt)
         usePlacementPreview.getState().set(
           next.node,
           // The plan draws what the building owns on the level in view, as its stored entries.
@@ -526,62 +533,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useEditor.getState().setMode('select')
     }
     const update = (input: PlacementInput) => {
-      const nodes = useScene.getState().nodes
-      if (alignmentRecord !== nodes) {
-        alignmentRecord = nodes
-        alignmentCandidates = useScene.document
-          .byParent(storey)
-          .filter((candidate) => candidate.id !== node.id)
-          .flatMap((candidate) => nodeAlignmentAnchors(candidate, nodes))
-      }
-      last = pending = {
-        ...input,
-        alignment: {
-          candidates: alignmentCandidates.filter((anchor) => anchor.nodeId !== input.host?.id),
-          magnetic: isMagneticSnapActive(),
-        },
-      }
-      // Shown once, after everyone who hears of the event has proposed.
-      if ((!heard || heard.settled) && !dispatching) queueMicrotask(flush)
-    }
-    let pending: PlacementInput | null = null
-    let heard: Heard | null = null
-    let dispatching = false
-    const hear = (native?: object): Heard => {
-      if (heard && heard.native === native && (native || !heard.settled)) return heard
-      settle()
-      if (!dispatching) queueMicrotask(settle)
-      heard = { native, taken: false, refused: new Set() }
-      return heard
-    }
-    /** The event has been told to all: a mesh takes it before the floor does. */
-    const settle = () => {
-      const now = heard?.settled ? null : heard
-      if (now) now.settled = true
-      const falls = !!now?.floor && !now.taken && !disposed && !committed
-      if (falls) now.floor!()
-      flush()
-      if (falls && now.click) answer()
-    }
-    /** The release and the browser's click are of one press: whichever comes first answers it. */
-    const answer = () => {
-      if (heard) heard.taken = true
-      press.answer()
-      commit()
-    }
-    const pointerArrives = () => {
-      dispatching = true
-      // A listener can stop the event short of the window.
-      setTimeout(pointerLeaves)
-    }
-    const pointerLeaves = () => {
-      if (dispatching) settle()
-      dispatching = false
-    }
-    const flush = () => {
-      const input = pending
-      pending = null
-      if (!input || disposed || committed) return
+      if (disposed || committed) return
+      last = input
       if (!running?.active) running = controller.start()
       const source = input.host?.id ?? input.parentId
       const soundPoint = toWorld(input.point, source, useScene.getState().nodes)
@@ -593,15 +546,54 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         },
         () => !!controller.proposal()?.valid,
       )
-      running.preview({
+      const nodes = useScene.getState().nodes
+      if (alignmentRecord !== nodes) {
+        alignmentRecord = nodes
+        alignmentCandidates = useScene.document
+          .byParent(storey)
+          .filter((candidate) => candidate.id !== node.id)
+          .flatMap((candidate) => nodeAlignmentAnchors(candidate, nodes))
+      }
+      const at = {
         ...input,
+        alignment: {
+          candidates: input.host
+            ? alignmentCandidates.filter((anchor) => anchor.nodeId !== input.host?.id)
+            : alignmentCandidates,
+          magnetic: isMagneticSnapActive(),
+        },
         flipped,
         turn,
         rotationDelta: about ? [about.x, about.y, about.z, about.w] : undefined,
         ...(!opens && flipped && (input.feature === 'a' || input.feature === 'b')
           ? { feature: input.feature === 'a' ? 'b' : 'a' }
           : {}),
-      })
+      } satisfies PlacementInput
+      running.preview(at)
+    }
+    let heard: Heard | null = null
+    const hear = (native?: object): Heard => {
+      if (heard && heard.native === native) return heard
+      const now = { native, taken: false, refused: new Set<string>() }
+      heard = now
+      // A native event can cross a microtask between the mesh and the canvas.
+      if (!native)
+        queueMicrotask(() => {
+          if (heard === now) heard = null
+        })
+      return now
+    }
+    /** The release and the browser's click are of one press: whichever comes first answers it. */
+    const answer = () => {
+      if (heard) heard.taken = true
+      press.answer()
+      commit()
+    }
+    const pointerArrives = (event: PointerEvent) => {
+      hear(event)
+    }
+    const pointerLeaves = (event: PointerEvent) => {
+      if (heard?.native === event && !heard.taken && !heard.floor) heard = null
     }
     const commit = () => {
       // Back where it was taken, there is nothing to write.
@@ -618,16 +610,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         return
       }
       // What is shown must be true of the scene as it is now, before anything is written.
-      if (aimed?.nodes !== useScene.getState().nodes) again()
+      if (aimed?.nodes !== useScene.getState().nodes) again(false)
       if (lost) return
-      flush()
+      const changed = controller.changed(true)
+      if (changed === 'theirs') sayChanged()
+      if (changed) return
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
       const written = commitOrSay(() => running?.commit())
       // Someone else's edit since the last preview refuses it: still in hand, with the reason.
       if (running?.active) return
       running = null
       const selectedIds = controller.selection()
-      const built = useScene.document.get(selectedIds[0] ?? '')
+      const built = useScene.document.get(selectedIds[0] ?? controller.committedId())
       if (!written || !built || isUnplaced(built.id)) {
         // Nothing was written: it is still in hand.
         again()
@@ -639,7 +633,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       preview(null)
       if (moving || useEditor.getState().continuationByContext.point !== 'repeat') {
         finish()
-        useViewer.getState().setSelection({ selectedIds })
+        useViewer.getState().setSelection({
+          selectedIds: moving && (pressDrag || last?.view === '2d') ? [built.id] : selectedIds,
+        })
       } else {
         committed = false
         node = definition.schema.parse({ ...node, id: freshId() }) as AnyNode
@@ -647,13 +643,24 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         controller = gestureOf()
       }
     }
-    const onFloor = (native: object | undefined, said: Partial<Heard>) => {
-      // What the floor said first was shown: this is said anew.
-      if (heard?.settled && heard.floor && !heard.taken) heard = null
-      Object.assign(hear(native), said)
-    }
-    const grid = (event: GridEvent) => {
-      onFloor(nativeOf(event), { floor: () => applyGrid(event) })
+    const grid = (event: GridEvent, click = false) => {
+      const native = nativeOf(event)
+      if (heard?.floor && !heard.taken) heard = null
+      const now = hear(native)
+      if (now.taken || now.floor) return
+      now.floor = 'picking'
+      const before = aimed
+      applyGrid(event)
+      // Zoom can move the grid under a stationary pointer before the next click.
+      if (
+        !click &&
+        aimed &&
+        before &&
+        before.nodes !== aimed.nodes &&
+        !same(before.pointer.world, aimed.pointer.world)
+      )
+        controller.changed()
+      now.floor = 'shown'
     }
     const around = (
       world: [number, number, number],
@@ -685,17 +692,17 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     /** The last thing pointed at: asked again whenever what it means can have changed. */
     let aimed: Aimed | null = null
     /** Where the pointer was when what it was shown on went from under it: from there, nothing. */
-    let lost: { clientX?: number; clientY?: number } | null = null
+    let lost: Pointer | null = null
+    // A different surface can meet the very same ray.
+    const pointed = (p: Pointer, hand: Hand) => ({
+      ray: p.ray,
+      screen:
+        hand?.clientX != null && hand.clientY != null ? [hand.clientX, hand.clientY] : undefined,
+    })
     let asked: Nodes | null = null
     /** Proposes what the pointer means, `pick` saying what is pointed at; false: nothing does. */
-    const aim = (pointer: Pointer, hand: Hand, pick: Pick): boolean => {
-      if (
-        lost &&
-        hand?.clientX !== undefined &&
-        hand.clientX === lost.clientX &&
-        hand.clientY === lost.clientY
-      )
-        return false
+    const aim = (pointer: Pointer, hand: Hand, pick: Pick, confirm?: boolean): boolean => {
+      if (lost && same(lost.ray ?? lost.world, pointer.ray ?? pointer.world)) return false
       lost = null
       const nodes = useScene.getState().nodes
       const on = stoodOn && findLevelAncestorId(node.id, nodes)
@@ -704,6 +711,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         // Kept in hand, for when the storey worked on changes next.
         useInteractionScope.getState().update({ storey: on })
       }
+      const origin = grip?.origin
       if (
         grip &&
         nodes !== asked &&
@@ -750,7 +758,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             },
           )
         : pick(free)
-      if (!picked) return false
+      // An edge along the ray is not its landing. The face or floor still gets the event.
+      if (!picked || (picked.refused === 'edge' && !heard?.floor)) return false
+      if (picked.host?.id === node.parentId && !plan) contact ??= picked.point
+      confirm ??= !aimed || !samePointer(pointed(aimed.pointer, aimed.hand), pointed(pointer, hand))
       aimed = { pointer, hand, pick, nodes, beyond: picked.beyond }
       const inFrameOf = ({
         refused: _,
@@ -767,8 +778,19 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           from: grabbed && from ? inFrame(from) : undefined,
         }
       }
+      const landing = inFrameOf(picked)
+      // A mesh may report the same hit after the grid. A new event or key always replans.
+      if (
+        heard?.floor === 'shown' &&
+        hand === heard.native &&
+        last &&
+        landing.host?.id === last.host?.id &&
+        landing.feature === last.feature &&
+        same(landing.point, last.point)
+      )
+        return true
       update({
-        ...inFrameOf(picked),
+        ...landing,
         under: picked.under && inFrameOf(picked.under),
         parentId: storey,
         pickedOn,
@@ -788,29 +810,25 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         gridStep,
         alt: hand?.altKey,
         view: plan ? '2d' : '3d',
+        contact,
       })
+      // A direct drag carries the part from its current origin, including a peer's move.
+      if (confirm || (grabbed && !same(origin, grip?.origin))) controller.changed()
       return !picked.refused
     }
-    /**
-     * Asks again what is pointed at, with Alt pressed or let go. Where what it was shown on is gone
-     * from there meanwhile, nothing is: it stays in hand until the pointer says where to.
-     */
-    const again = (alt = aimed?.hand?.altKey) => {
+    /** A key or snap change confirms the new proposal. A scene refresh or release only repicks. */
+    const again = (confirm = true, alt = aimed?.hand?.altKey) => {
       if (!aimed) return
-      const { pointer, hand, pick, nodes } = aimed
+      const before = aimed
+      const { pointer, hand, pick } = before
       const { clientX, clientY, ctrlKey, metaKey } = hand ?? {}
-      const on = last?.host?.id
       const held = grip
-      aimed = null
-      aim(pointer, { clientX, clientY, ctrlKey, metaKey, altKey: alt }, pick)
-      const now = aimed as Aimed | null
-      // Carried on from where someone else put it, it goes only as far as the pointer went.
-      const isThere = grip === held ? last?.host?.id === on : !now?.beyond
-      if (now && (nodes === useScene.getState().nodes || isThere)) return
+      aim(pointer, { clientX, clientY, ctrlKey, metaKey, altKey: alt }, pick, confirm)
+      if (aimed !== before && (grip === held || !aimed.beyond)) return
       leave()
       last = null
       aimed = null
-      lost = { clientX, clientY }
+      lost = pointer
     }
     const offset = () => grip?.offset ?? middle
     const applyGrid = (event: GridEvent, fromPlan = false) => {
@@ -1004,7 +1022,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       drop()
     }
     const drop = () => {
-      heard = pending = null
+      heard = null
       movement.cancel()
       running?.cancel()
       running = null
@@ -1020,8 +1038,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const gridClick = (e: GridEvent) => {
       const native = nativeOf(e)
-      if (!press.isAnswered() && (lifts || !(native?.ctrlKey || native?.metaKey)) && !isOvertaken())
-        onFloor(native, { click: !navigates(native), floor: () => applyGrid(e) })
+      if (press.isAnswered() || (!lifts && (native?.ctrlKey || native?.metaKey)) || isOvertaken())
+        return
+      grid(e, true)
+      if (!navigates(native)) answer()
     }
     const hitClick = (e: NodeEvent) => {
       const native = nativeOf(e)
@@ -1038,20 +1058,22 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const cyclesAxis = !moving && !!definition.keyboardActions?.axisCycling
     const key = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
+      if (event.key === 'Enter') event.preventDefault()
       if (event.key === 'Alt' && cyclesAxis) {
         if (event.repeat) return
         event.preventDefault()
         useEditor.getState().cycleRotationAxis()
         return
       }
-      if (event.key === 'Alt') again(true)
+      if (event.key === 'Alt') again(true, true)
       if (event.code === 'Space') {
         space = true
+        press.interrupt()
         return
       }
-      const choice = definition.toolChoices?.find(
-        (c) => c.key.toLowerCase() === event.key.toLowerCase(),
-      )
+      const choice =
+        definition.placement &&
+        definition.toolChoices?.find((c) => c.key.toLowerCase() === event.key.toLowerCase())
       if (
         choice &&
         Object.entries(choice.when ?? {}).every(
@@ -1075,7 +1097,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const flips = actions?.r?.verb === 'flip' && actions.r.appliesTo(current)
       if (opens && !cutsHost(asks())) {
         const action = moving && actions?.[turned === 1 ? 'r' : 't']
-        if (!action || !action.appliesTo(node)) return
+        if (!action?.appliesTo(node)) return
         event.preventDefault()
         action.run(node)
         playRotationKeySFX()
@@ -1111,8 +1133,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
       }
       event.preventDefault()
-      playRotationKeySFX()
       again()
+      // A constrained fit may keep its sole orientation.
+      if (!last || !same(current, controller.proposal()?.node)) playRotationKeySFX()
     }
     const planScene = () => document.querySelector?.('[data-floorplan-scene]') as SVGGElement | null
     const overPlan = ({ target, clientX, clientY }: PointerEvent) => {
@@ -1137,20 +1160,19 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const planMove = (event: PointerEvent) => {
       const world = moving && overPlan(event) && planPoint(event)
-      if (!world) return
+      if (!world || (heard?.native === event && heard.taken)) return
       applyGrid({ position: world, localPosition: world, nativeEvent: event as never }, true)
     }
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') space = false
       if (event.key === 'Control' || event.key === 'Meta') commanded = false
-      if (event.key === 'Alt' && !cyclesAxis && !isTypingTarget(event.target)) again(false)
+      if (event.key === 'Alt' && !cyclesAxis && !isTypingTarget(event.target)) again(true, false)
     }
     const blur = () => {
       space = false
       leave()
     }
     const pressed = (event: PointerEvent) => {
-      press.down(event)
       pressedPlan = overPlan(event)
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
@@ -1158,17 +1180,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const cancel = () => {
       drop()
       finish()
-      selectReleasedNode(moving)
+      // Direct drags and placed tools restore their pickup. A drawing only selects on acceptance.
+      if (pressDrag || definition.placement) selectReleasedNode(moving)
     }
     /** An edit took back what was shown: it is shown anew, or can no longer be. */
-    const meanwhile = (origin: string) => {
+    const meanwhile = (origin: string, detached: boolean) => {
       const { nodes } = useScene.getState()
-      if (!moving || committed || !running) return
+      if (!moving || committed || (!running && !detached)) return
       const there = nodes[node.id]
-      if (there && !running.withdrawn) return
+      if (!detached && there && !running?.withdrawn) return
       const on = nodes[findLevelAncestorId(node.id, nodes) ?? ''] as LevelNode | undefined
       const seen = !on || isLevelInView(on, nodes, useViewer.getState())
-      if (there && seen && (!last?.host || nodes[last.host.id])) return again()
+      if (!detached && there && seen && (!last?.host || nodes[last.host.id])) return again(false)
       if (!disposed) cancel()
       if (origin !== 'local') sayChanged()
     }
@@ -1193,7 +1216,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         rightPress = null
         return
       }
-      if (navigates(event) || event.ctrlKey || event.metaKey) return
+      if (press.lost || navigates(event) || event.ctrlKey || event.metaKey) return
       if (event.button !== 0 || useEditor.getState().placementDragMode) return
       if (!(moving && (last ? last.view === '2d' : grabbed || pressedPlan) && overPlan(event)))
         return
@@ -1212,7 +1235,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         if (!lost) cancel()
         return
       }
-      again(event.altKey)
+      again(false, event.altKey)
       commit()
     }
     const ofCanvas = {
@@ -1229,7 +1252,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const cleanup = (clearPreview = true) => {
       disposed = true
       for (const stop of stops.splice(0).reverse()) stop()
-      heard = pending = null
+      heard = null
       movement.cancel()
       try {
         running?.cancel()
@@ -1298,7 +1321,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       preview(null)
       if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
       stops.push(
-        useScene.document.subscribe(({ origin }) => queueMicrotask(() => meanwhile(origin))),
+        useScene.document.subscribe(({ origin, patch }) => {
+          const detached = patch.nodeDeletes.some(({ node: gone }) =>
+            nodeReferencesTarget(node, gone.id, gone.type),
+          )
+          queueMicrotask(() => meanwhile(origin, detached))
+        }),
         onPlacementDragEnd(putDown, cancel),
         useEditor.subscribe((state, previous) => {
           if (
@@ -1310,7 +1338,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       )
       const heardUntil = new AbortController()
       const { signal } = heardUntil
-      stops.push(() => heardUntil.abort())
+      stops.push(press.watch(navigates), () => heardUntil.abort())
       window.addEventListener('keydown', key, { signal })
       window.addEventListener('keyup', keyUp, { signal })
       window.addEventListener('blur', blur, { signal })

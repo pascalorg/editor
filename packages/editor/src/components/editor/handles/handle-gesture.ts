@@ -10,14 +10,15 @@ import {
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import { commitOrSay } from '../../../lib/commit-or-say'
-import { rebasePatch } from '../../../lib/gesture-changes'
+import { isTheirs, rebasePatch, same } from '../../../lib/gesture-changes'
 import { nodePatchesPreview } from '../../../lib/node-patch-preview'
 import { nodeWith } from '../../../lib/node-with'
-import { outlineIn, outlineRefusal, sameOutline, withOutline } from '../../../lib/outline-refusal'
+import { outlineIn, outlineRefusal, withOutline } from '../../../lib/outline-refusal'
 import { pointOnLevel } from '../../../lib/point-on-level'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
 import { sayChanged } from '../../../lib/say-changed'
 import { sfxEmitter } from '../../../lib/sfx-bus'
+import { dragNotice } from '../../../lib/shown-edit'
 import { writeSurfaceEdit } from '../../../lib/surface-edit'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import { clearHandleReadout, useHandleReadout } from '../../../store/use-handle-readout'
@@ -60,6 +61,7 @@ export function runHandleGesture<I>(
   // The drag's own patch, and what of it changes the node as it stands now.
   let drawn: Partial<AnyNode> | null = null
   let lastPatch: Partial<AnyNode> | null = null
+  const notice = dragNotice()
   let valid = true
   const initial = useScene.document.get(session.overrideId)
   const linked = !!initial && !session.commit && !!linkPorts(initial)?.length
@@ -95,6 +97,14 @@ export function runHandleGesture<I>(
       null
     )
   }
+  /** Whether someone else changed what a release would write; of several outlines, the one in hand. */
+  const isTaken = (node: AnyNode): boolean => {
+    const field = session.outline?.field
+    if (!initial || !drawn) return false
+    if (!field) return isTheirs(initial, drawn, node)
+    const [was, now, ours] = [initial, node, drawn].map((data) => outlineIn(data, field))
+    return !same(was, now) && !same(now, ours)
+  }
   const gesture = runGesture<I>(
     {
       begin: () => {},
@@ -106,10 +116,12 @@ export function runHandleGesture<I>(
         const node = useScene.document.get(session.overrideId)
         const { stop, refused: wasRefused } = useHandleReadout.getState()
         const reason = refusal()
+        const plan = session.plan?.()
+        notice.show(plan?.refused ? null : plan?.notice)
         const { outline } = session
         // No builder sees an outline that is not taken: what stands is drawn, and the outline in
         // hand by its own handles.
-        if (outline && node && lastPatch && (reason || session.plan?.()?.refused)) {
+        if (outline && node && lastPatch && (reason || plan?.refused)) {
           valid = false
           useHandleReadout.setState({
             nodeId: options.nodeId,
@@ -131,7 +143,7 @@ export function runHandleGesture<I>(
             reason ?? stop?.reason,
             reason ? null : stop?.at,
           )
-        valid &&= followed && !session.plan?.()?.refused
+        valid &&= followed && !plan?.refused
         const related = (session.related?.() ?? []).map(([id, data]) => ({ id, data }))
         return nodePatchesPreview([
           ...(lastPatch ? [{ id: session.overrideId, data: lastPatch }] : []),
@@ -141,17 +153,9 @@ export function runHandleGesture<I>(
       },
       commit: (tx) => {
         if (!lastPatch) return
-        // An outline is one value. Reshaped by someone else since the press, however often the hand
-        // has moved after that, theirs stands.
-        const field = session.outline?.field
+        // However often the hand has moved after that, theirs stands.
         const node = useScene.document.get(session.overrideId)
-        if (
-          field &&
-          initial &&
-          node &&
-          !sameOutline(outlineIn(initial, field), outlineIn(node, field))
-        )
-          return sayChanged()
+        if (node && isTaken(node)) return sayChanged()
         if (!valid) return
         if (seen !== useScene.getState().nodes) {
           if (!follow()) return
@@ -174,39 +178,44 @@ export function runHandleGesture<I>(
     {
       kind: 'handle-drag',
       gesture: options.nodeId,
-      onEnd: (cancelled) => {
+      holds: initial && session.overrideId,
+      onEnd: () => {
+        notice.show()
         clearSurfacePlanSnapFeedback()
         usePlacementPreview.getState().clear()
         clearHandleReadout()
         options.onEnd()
-        if (cancelled === 'stale' && useScene.document.get(session.overrideId)) sayChanged()
       },
       ownsScope: options.ownsScope,
-      stale: () =>
-        !!options.stale?.() ||
-        !!session.changed?.() ||
-        (!!initial && !useScene.document.get(session.overrideId)),
+      stale: () => !!options.stale?.() || !!session.changed?.(),
       view: options.view,
     },
   )
-  const { commit } = gesture
+  const { commit, preview } = gesture
+  /** The edit the hand itself last led to: one planned again since is not yet agreed to. */
+  let agreed: ShownPlan | null = null
+  gesture.preview = (input, snap) => {
+    preview(input, snap)
+    agreed = session.plan?.() ?? null
+  }
   gesture.commit = () => {
     const { nodes } = useScene.getState()
     try {
       const done = commitOrSay(() => {
         // The scene was written since the last preview: a release still writes only what was shown.
         // An edit that comes out otherwise now is not made, and that is said.
-        if (session.plan && latest && gesture.active && seen !== nodes) {
-          const shown = session.plan()?.key
-          gesture.preview(latest.input)
+        if (session.plan && latest && gesture.active) {
+          if (seen !== nodes) preview(latest.input)
           if (!gesture.active) return
-          if (session.plan()?.key !== shown) {
+          const plan = session.plan()
+          if (plan !== agreed && plan?.key !== agreed?.key) {
             // What it would now lead to is not said as if it had been done; why it cannot be, is.
             const { stop } = useHandleReadout.getState()
             sayChanged(stop?.notice ? undefined : stop?.reason)
             return
           }
         }
+        if (notice.unseen) return sayChanged(notice.unseen)
         commit()
       })
       if (done && nodes !== useScene.getState().nodes) sfxEmitter.emit('sfx:item-place')

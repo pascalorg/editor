@@ -376,6 +376,34 @@ describe('addCabinetModuleSide', () => {
 })
 
 describe('addCornerRun', () => {
+  test('a wall a tenth of a millimetre into the corner does not shorten what is built', () => {
+    const levelId = 'level_corner-band' as AnyNodeId
+    const run = CabinetNode.parse({
+      id: 'cabinet_band',
+      parentId: levelId,
+      children: ['cabinet-module_band'],
+    })
+    const module = CabinetModuleNode.parse({
+      id: 'cabinet-module_band',
+      parentId: run.id,
+      position: [0.3, 0.1, 0],
+      width: 0.6,
+      depth: 0.6,
+      cabinetType: 'base',
+    })
+    const wall = WallNode.parse({
+      id: 'wall_band',
+      parentId: levelId,
+      start: [1.29989, -2],
+      end: [1.29989, 4],
+      thickness: 0.2,
+    })
+    const level = LevelNode.parse({ id: levelId, children: [run.id, wall.id] })
+    const sceneApi = sceneApiFixture([level, run, module, wall] as AnyNode[])
+    const id = addCornerRun({ module, run, sceneApi, side: 'right' })
+    expect(sceneApi.get<CabinetModuleNode>(id!)?.width).toBe(0.6)
+  })
+
   test('creates generated corner pieces under the actual base-cabinet and corner-filler parents', () => {
     const levelId = 'level_corner-test' as AnyNodeId
     const run = CabinetNode.parse({

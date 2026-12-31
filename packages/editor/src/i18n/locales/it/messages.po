@@ -4204,6 +4204,15 @@ msgstr "Ambito di cancellazione: clicca o premi Shift per scorrere"
 msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "Ambito di cancellazione: {scope}"
 
+# Source-Hash: 6b09431582ea98a1
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Fence type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "Tipo di recinzione: {type}"
+
 # Source-Hash: a4bdcbc6cab772bf
 # Review: required
 # AI-Provider: claude-code
@@ -4443,6 +4452,15 @@ msgstr "Prosecuzione recinzione dritta — clicca o premi C per attivare/disatti
 #, fuzzy
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "Dritto: singolo"
+
+# Source-Hash: 1bc8abbea779a401
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Type: {type}"
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+#, fuzzy
+msgid "editor.helpers.contextualHelperPanel.type"
+msgstr "Tipo: {type}"
 
 # Source-Hash: 583d310ace346957
 # Review: required
@@ -12450,6 +12468,33 @@ msgstr "Tratto continuo"
 #, fuzzy
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Recinzione curva"
+
+# Source-Hash: a028e08962c388e0
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Curved"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "Curva"
+
+# Source-Hash: cea1cfc5cdc99d85
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Freehand"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeFreehand"
+msgstr "A mano libera"
+
+# Source-Hash: 4ee35f740730ae87
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Straight"
+#: packages/editor/src/lib/continuation.ts
+#, fuzzy
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "Dritta"
 
 # Source-Hash: edf1b9a2ad3ab910
 # Review: required
@@ -20515,6 +20560,7 @@ msgstr "Forza posizionamento"
 # AI-Model: claude-opus-5-6
 # English: "Free place"
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "Posiziona liberamente"
@@ -21349,45 +21395,15 @@ msgstr "Scarico / sfiato"
 msgid "editor.toolHint.wideGrid.bmdk86"
 msgstr "Griglia larga"
 
-# Source-Hash: a48c4b2e4d71b08d
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Length: {field} m"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.lengthField"
-msgstr "Lunghezza: {field} m"
-
-# Source-Hash: e53695d6669245c7
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Tab: direction"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.tabDirection"
-msgstr "Tab: direzione"
-
 # Source-Hash: adbe2d112b739871
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Target elevation: {elevation} m · click or Enter to place"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
+#: packages/editor/src/components/tools/families/run-cursor.tsx
 #, fuzzy
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
 msgstr "Quota di destinazione: {elevation} m · clicca o premi Invio per posizionare"
-
-# Source-Hash: abb1d8c8bfb41acf
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "type a length"
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-#, fuzzy
-msgid "editor.tools.distribution.distributionRunTool.typeALength"
-msgstr "scrivi una lunghezza"
 
 # Source-Hash: 9e84d6d7b9885c4f
 # Review: required
@@ -22868,6 +22884,14 @@ msgstr "Nessuno spazio in questa fila"
 #, fuzzy
 msgid "node.cabinet.placement.opening"
 msgstr "Posizionamento bloccato: si sovrappone a un'apertura nel muro"
+
+# Source-Hash: 05ea3822f97ac439
+# Review: required
+# English: "Cabinets can only turn toward the room."
+#: packages/nodes/src/cabinet/placement.ts
+#, fuzzy
+msgid "node.cabinet.placement.outside"
+msgstr "I mobili possono svoltare solo verso l’interno della stanza."
 
 # Source-Hash: 14c893db433ca73a
 # Review: required
@@ -30055,7 +30079,7 @@ msgstr "Questa pennellata ha coordinate o impostazioni non valide. Controlla le 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
-#: packages/nodes/src/lawn/brush-feedback.ts
+#: packages/nodes/src/lawn/refusal.ts
 #, fuzzy
 msgid "node.lawn.brush.nearBudget"
 msgstr "Vicino al limite di {pointBudget} punti di questo prato. Rimuovi le pennellate più vecchie per fare spazio."
@@ -30569,6 +30593,24 @@ msgstr "Linea del liquido frigorifero autonoma: un tratto sottile di rame nudo. 
 msgid "node.liquidLine.label"
 msgstr "Linea del liquido"
 
+# Source-Hash: 805ad54febe33fff
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "ALIGN {axis}"
+#: packages/nodes/src/measurement/preview.tsx
+#, fuzzy
+msgid "node.measurement.align"
+msgstr "ALLINEA {axis}"
+
+# Source-Hash: 88f0bf04a31eeb17
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Create"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.create"
+msgstr "Crea"
+
 # Source-Hash: ff4e3bb72267859e
 # Review: required
 # AI-Provider: claude-code
@@ -30578,6 +30620,15 @@ msgstr "Linea del liquido"
 #, fuzzy
 msgid "node.measurement.description"
 msgstr "Un'annotazione persistente di distanza, angolo, area, perimetro o volume."
+
+# Source-Hash: 9cf4bf59316a6f66
+# Review: required
+# AI-Model: claude-opus-5-6
+# English: "Extrusion height"
+#: packages/nodes/src/measurement/height.tsx
+#, fuzzy
+msgid "node.measurement.extrusionHeight"
+msgstr "Altezza di estrusione"
 
 # Source-Hash: ec3567fd058bab7c
 # Review: required
@@ -30708,6 +30759,7 @@ msgstr "Tratto di tubo di scarico o sfiato: disegnalo in piano o scegli pendenza
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose an endpoint"
+#: packages/nodes/src/duct-segment/preview.tsx
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.chooseEndpoint"
@@ -31212,7 +31264,7 @@ msgstr "Impossibile ridimensionare il tubo."
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "{grade} · {start} → {end} m"
-#: packages/nodes/src/pipe-segment/tool.tsx
+#: packages/nodes/src/pipe-segment/preview.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
 msgstr "{grade} · {start} → {end} m"

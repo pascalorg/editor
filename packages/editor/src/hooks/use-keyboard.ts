@@ -22,8 +22,9 @@ import {
 import { turnGroup } from '../components/editor/group-session'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { GROUP_ROTATE_DRAG_LABEL } from '../lib/contextual-help'
-import { keyCyclableContinuationContext } from '../lib/continuation'
+import { keyCyclableContinuationContext, nextShape } from '../lib/continuation'
 import { resolveDirectManipulationNode } from '../lib/direct-manipulation'
+import { placementOf } from '../lib/drawing-outline-extension'
 import { DATA_VIEW, isSceneView } from '../lib/editor-views'
 import { movesAsDrawing } from '../lib/gizmo-handles'
 import { guideEmitter } from '../lib/guide-events'
@@ -271,18 +272,23 @@ export const isToolOwnedRotation = () => {
   const moving = getMovingNode()
   const movingDef = moving ? nodeRegistry.forNode(moving) : undefined
   if (
-    movingDef?.placement ||
+    placementOf(movingDef) ||
     (moving && movesAsDrawing(moving)) ||
-    (editor.mode === 'build' && editor.tool && nodeRegistry.get(editor.tool)?.placement)
+    (editor.mode === 'build' && editor.tool && placementOf(nodeRegistry.get(editor.tool)))
   )
     return true
-  if (moving?.type === 'lean-to-extension') return true
-  return isToolOwnedCanopyForm()
+  return false
 }
 
-export const isToolOwnedCanopyForm = () => {
-  const editor = useEditor.getState()
-  return editor.mode === 'build' && editor.tool === 'lean-to-extension'
+export function isToolChoice(key: string) {
+  const { mode, tool } = useEditor.getState()
+  const kind = getMovingNode()?.type ?? (mode === 'build' ? tool : null)
+  return (
+    !!kind &&
+    !!nodeRegistry
+      .get(kind)
+      ?.toolChoices?.some((choice) => choice.key.toLowerCase() === key.toLowerCase())
+  )
 }
 
 export const canRunGlobalRotationShortcut = () =>
@@ -295,7 +301,6 @@ export function blocksSnappingShortcut(
   target: Pick<HTMLElement, 'tagName' | 'isContentEditable' | 'hasAttribute'> | null,
 ): boolean {
   if (!target) return false
-  if (target.tagName === 'INPUT' && target.hasAttribute('data-run-length-input')) return false
   return (
     target.tagName === 'INPUT' ||
     target.tagName === 'TEXTAREA' ||
@@ -365,18 +370,6 @@ export const useKeyboard = ({
         // Any non-modifier key (or a modifier combined with Ctrl/Meta) breaks
         // the clean tap.
         ctrlTapClean = false
-      }
-
-      if (
-        shouldCancelDraftOnHistoryJump() &&
-        isHistoryShortcut(e) &&
-        e.target instanceof HTMLInputElement &&
-        e.target.hasAttribute('data-run-length-input')
-      ) {
-        if (isVersionPreviewMode || useDeleteConfirmation.getState().request) return
-        e.preventDefault()
-        runHistoryShortcut(e.shiftKey ? 'redo' : 'undo', e.timeStamp)
-        return
       }
 
       // Editable controls own their keyboard events.
@@ -460,15 +453,11 @@ export const useKeyboard = ({
         !e.altKey
       ) {
         const context = getActiveContinuationContext()
-        if (context === 'fence') {
+        const { getContinuation, setContinuation } = useEditor.getState()
+        const shape = context && nextShape(context, getContinuation(context))
+        if (context && shape) {
           e.preventDefault()
-          const current = useEditor.getState().getContinuation('fence')
-          useEditor
-            .getState()
-            .setContinuation(
-              'fence',
-              current === 'curved' ? 'freehand' : current === 'freehand' ? 'continuous' : 'curved',
-            )
+          setContinuation(context, shape)
           sfxEmitter.emit('sfx:grid-snap')
           return
         }
@@ -486,18 +475,11 @@ export const useKeyboard = ({
         const context = keyCyclableContinuationContext(getActiveContinuationContext())
         if (context) {
           e.preventDefault()
-          if (context === 'fence') {
-            const current = useEditor.getState().getContinuation('fence')
-            if (current !== 'curved' && current !== 'freehand') {
-              useEditor
-                .getState()
-                .setContinuation('fence', current === 'single' ? 'continuous' : 'single')
-              sfxEmitter.emit('sfx:grid-snap')
-            }
-            return
-          }
-          useEditor.getState().cycleContinuation(context)
-          sfxEmitter.emit('sfx:grid-snap')
+          const { cycleContinuation, getContinuation } = useEditor.getState()
+          const before = getContinuation(context)
+          cycleContinuation(context)
+          if (useEditor.getState().getContinuation(context) !== before)
+            sfxEmitter.emit('sfx:grid-snap')
           return
         }
       }
@@ -532,7 +514,7 @@ export const useKeyboard = ({
         e.preventDefault()
       } else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) {
         if (isVersionPreviewMode) return
-        if (isToolOwnedCanopyForm()) return
+        if (isToolChoice('f')) return
         e.preventDefault()
         openItemCatalogFromShortcut()
       } else if (e.key === 'z' && !e.metaKey && !e.ctrlKey) {

@@ -2,9 +2,9 @@
 
 *Persistent generic measurement annotations, semantic feature associations, and the shared 2D/3D drafting contract.*
 
-Applies to: `packages/core/src/{lib/measurement-geometry.ts,lib/zone-quantities.ts,schema/nodes/measurement.ts,registry/types.ts}`, `packages/nodes/src/{measurement/**,wall/measurement.ts,roof-segment/measurement.ts,shared/polygon-measurement.ts,shared/quick-measurement.ts,zone/quantities-panel.tsx}`, `packages/editor/src/{store/use-measurement-draft.ts,components/editor-2d/floorplan-measurement-tool-layer.tsx,components/editor-2d/floorplan-quick-measure-layer.tsx}`.
+Applies to: `packages/core/src/{lib/measurement-geometry.ts,lib/zone-quantities.ts,schema/nodes/measurement.ts,registry/types.ts}`, `packages/nodes/src/{measurement/**,wall/measurement.ts,roof-segment/measurement.ts,shared/polygon-measurement.ts,shared/quick-measurement.ts,zone/quantities-panel.tsx}`, `packages/editor/src/{lib/measurement-draft.ts,lib/pick-sequence.ts,components/tools/families/pick-tool.tsx}`.
 
-Measurements are regular level children. Their geometry is resolved in level-local SI metres, while rendering and formatting are derived from live viewer preferences. Draft previews stay transient and a completed measurement enters scene history through one `createNode` call.
+Measurements are regular level children. Their geometry is resolved in level-local SI metres, while rendering and formatting are derived from live viewer preferences. Draft previews stay transient and a completed measurement enters scene history in one undoable write.
 
 ## Current implementation
 
@@ -71,20 +71,13 @@ All scene clone paths remap feature node IDs when the referenced host is part of
 
 ## Draft ownership and frames
 
-`useMeasurementDraft` is the only transient draft store. The first committed point captures both an owner (`2d` or `3d`) and the selected level ID. Until commit or cancel:
+The pick sequence holds the transient draft in its frame. The first point sets the level, plane and winding convention. Either view can continue or finish the same measurement. Changing the level or measurement kind starts a fresh draft.
 
-- only the owner may add, close, or extrude the draft;
-- either view may present the same draft while its selected level still matches;
-- a level mismatch suppresses previews and resets the draft;
-- commit rechecks the captured level and creates the node under that level only.
+Points, normals and guides use the captured level's local frame. A projected point keeps its feature link only if the feature resolves to the projected position. Pointer moves update the preview without writing to the scene. The measurement recipe returns one edit on completion.
 
-All stored draft points, hover points, normals, and guides use the captured level's local frame. A preview may transform those values for display, but must never reinterpret them in the live selected level's frame.
+A grip belongs to the view where the drag began. A pointer gesture captures an indexed point and its optional feature anchor, replaces both while dragging, and either retains or restores them on release/cancel. The gesture stays inside the measurement `drafting` scope and never writes scene history. A dragged polygon vertex uses both adjacent vertices as possible axis anchors.
 
-Pointer-move updates stay in `useMeasurementDraft`; they never write `useScene`. Completion calls `commitMeasurementDraft`, which parses one `MeasurementNode` and performs one undoable scene write.
-
-Draft vertex editing uses the same rule. A pointer gesture captures an indexed point and its optional feature anchor, replaces both while dragging, and either retains or restores them on release/cancel. The gesture stays inside the measurement `drafting` scope and never writes scene history. A dragged polygon vertex uses both adjacent vertices as possible axis anchors.
-
-Once a polygon has three points, each closed edge exposes a smaller midpoint handle. Crossing the normal drag threshold inserts that midpoint and immediately turns it into the active vertex; cancel removes the transient insertion, while release retains it. A click without drag is a no-op. The active vertex and its two connected edges receive stronger feedback, matching slab and ceiling polygon editing without importing their horizontal XZ geometry assumptions.
+Once a polygon has three points, each closed edge exposes a smaller midpoint handle. A vertical ring shows only its existing corners in plan, where new points cannot be placed. Crossing the normal drag threshold inserts that midpoint and immediately turns it into the active vertex; cancel removes the transient insertion, while release retains it. A click without drag is a no-op. The active vertex and its two connected edges receive stronger feedback, matching slab and ceiling polygon editing without importing their horizontal XZ geometry assumptions.
 
 ## Committed editing
 

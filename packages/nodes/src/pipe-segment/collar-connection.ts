@@ -33,6 +33,7 @@ export function planPipeCollarConnection(
   diameter: number,
   system: string,
   material: PipeFittingNode['pipeMaterial'],
+  id?: string,
 ) {
   const port = pipeCollar(nodes, source.nodeId, source.id)
   if (!port || new Vector3(...port.position).distanceTo(new Vector3(...source.position)) > 1e-6)
@@ -60,6 +61,7 @@ export function planPipeCollarConnection(
     new Quaternion().setFromUnitVectors(new Vector3(1, 0, 0), axis),
   )
   const fitting = PipeFittingNode.parse({
+    id,
     parentId: nodes[source.nodeId]!.parentId,
     fittingType: 'reducer',
     diameter: port.diameter,

@@ -54,6 +54,30 @@ test('history order excludes deleted nodes and appends recreated ids; inherited 
   expect(Object.keys(base.view().nodes)).toEqual([a.id, b.id])
 })
 
+test('a broad selection can read the flat rows without a tree lookup per match', () => {
+  const wall = WallNode.parse({ start: [0, 0], end: [3, 0] })
+  let version = HistoryView.fromSnapshot(snapshot({ [wall.id]: wall }))
+  const items = Array.from({ length: 100 }, (_, i) => node(`item_${i}`, i % 2 ? 'parent' : null))
+  for (const item of items) version = version.set(`nodes:${item.id}`, item)
+  const retained = version.view().nodes
+  const plain = materializeNodes(retained)
+  const reads = spyOn(version, 'get')
+  try {
+    expect(queryNodes(plain, { type: 'item' })).toEqual(items)
+    expect(queryNodes(retained, { type: ['item', 'wall'] })).toEqual([wall, ...items])
+    expect(queryNodes(plain, { type: 'item', parentId: 'parent' })).toEqual(
+      items.filter((item) => item.parentId),
+    )
+    expect(reads.mock.calls.length).toBeLessThan(items.length)
+  } finally {
+    reads.mockRestore()
+  }
+  const changed = version.set('nodes:item_0', undefined).set('nodes:item_0', items[0])
+  const next = materializeNodes(changed.view().nodes)
+  expect(queryNodes(next, { type: 'item' })).toEqual([...items.slice(1), items[0]!])
+  expect(queryNodes(retained, { type: 'item' })[0]).toBe(items[0]!)
+})
+
 test('retained parent, kind-parent and wall-cell queries build baseline indexes once', () => {
   const walls = Array.from({ length: 100 }, (_, i) =>
     WallNode.parse({

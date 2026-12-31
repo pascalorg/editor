@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import type { AnyNode, WallNode } from '@pascal-app/core'
-import { resolveSurfacePlanPointSnap } from './surface-plan-snap'
+import useAlignmentGuides from '../store/use-alignment-guides'
+import useWallSnapIndicator from '../store/use-wall-snap-indicator'
+import { queryPlanWallSnap, resolveSurfacePlanPointSnap } from './surface-plan-snap'
 
 const wall = (id: string, start: [number, number], end: [number, number]): WallNode =>
   ({
@@ -20,6 +22,15 @@ const nodesOf = (...walls: WallNode[]): Record<string, AnyNode> =>
 describe('resolveSurfacePlanPointSnap magnetic override', () => {
   const walls = [wall('wall-a', [0, 0], [4, 0]), wall('wall-b', [0, 0], [0, 4])]
   const nodes = nodesOf(...walls)
+
+  test('a plan pick can inspect a wall without publishing feedback', () => {
+    const indicator = useWallSnapIndicator.getState()
+    const guides = useAlignmentGuides.getState()
+    const pick = queryPlanWallSnap({ rawPoint: [0.3, 0.2], nodes, magnetic: true })
+    expect(pick.wallSnap).toBe('endpoint')
+    expect(useWallSnapIndicator.getState()).toBe(indicator)
+    expect(useAlignmentGuides.getState()).toBe(guides)
+  })
 
   test('magnetic: true acquires a shared wall corner from the full endpoint radius', () => {
     const result = resolveSurfacePlanPointSnap({

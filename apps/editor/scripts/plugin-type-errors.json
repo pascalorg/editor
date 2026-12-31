@@ -362,15 +362,6 @@
       ]
     }
   },
-  "@pascal-app/plugin-landscape": {
-    "why": "It hands the pipe cursor a prop it no longer takes.",
-    "errors": {
-      "src/irrigation/pipe-tool.tsx": [
-        "68,122 TS2322",
-        "68,137 TS2339"
-      ]
-    }
-  },
   "@webxr/plugin": {
     "why": "Nodes without a shape leave these functions on their first line, which the types do not follow into the callbacks. Labels may now be translated messages; the ones it reads are text. The BVH it walks is always a `MeshBVH`, which hands it triangles; the base type no longer says so.",
     "errors": {

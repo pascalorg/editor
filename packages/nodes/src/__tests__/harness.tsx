@@ -82,7 +82,11 @@ type Size = [number, number, number]
 type NodeDefinition = Parameters<typeof registerNode>[0]
 
 /** `requestAnimationFrame` callbacks not yet run; `settle()` runs them. */
-const animationFrames: FrameRequestCallback[] = []
+const animationFrames = new Map<number, FrameRequestCallback>()
+let frameId = 0
+export function paintFrame() {
+  for (const [id, callback] of [...animationFrames]) if (animationFrames.delete(id)) callback(0)
+}
 /** Renderers from `mount()` still mounted; the harness unmounts them before restoring. */
 const mounted = new Set<Renderer>()
 
@@ -175,8 +179,11 @@ function stubGlobals() {
   } as unknown as Document
   getSolarPanelDefaultMaterial()
   Reflect.deleteProperty(globalThis.document, 'createElement')
-  globalThis.requestAnimationFrame = (callback) => animationFrames.push(callback)
-  globalThis.cancelAnimationFrame = () => {}
+  globalThis.requestAnimationFrame = (callback) => {
+    animationFrames.set(++frameId, callback)
+    return frameId
+  }
+  globalThis.cancelAnimationFrame = (id) => void animationFrames.delete(id)
   return () =>
     GLOBALS.forEach((name, i) => {
       const descriptor = descriptors[i]
@@ -245,7 +252,7 @@ export function installMountedScene(options: MountedSceneOptions = {}): MountedS
   beforeEach(() => {
     jest.useFakeTimers()
     modelSize = defaultSize
-    animationFrames.length = 0
+    animationFrames.clear()
     const stores = [useScene, useEditor, useViewer, useInteractionScope] as const
     const saved = stores.map((store) => store.getState())
     const restoreGlobals = stubGlobals()
@@ -333,7 +340,7 @@ export async function settle(renderer: Renderer, count = 3) {
       await renderer.advanceFrames(1, FRAME_MS / 1000)
     })
     await act(async () => {
-      for (const callback of animationFrames.splice(0)) callback(0)
+      paintFrame()
     })
   }
 }

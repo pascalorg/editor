@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type LeanToExtensionNode,
   normalizeRoofSegmentTrim,
+  queryNodes,
   type RoofSegmentTrim,
 } from '@pascal-app/core'
 import type { LeanToCornerSide } from './corner-joint'
@@ -193,11 +194,12 @@ function jointAt(
 }
 
 function compatibleCanopyCandidates(leanTo: LeanToExtensionNode, nodes: Record<string, AnyNode>) {
-  return Object.values(nodes).filter(
-    (candidate): candidate is LeanToExtensionNode =>
-      candidate.type === 'lean-to-extension' &&
+  return queryNodes<LeanToExtensionNode>(nodes, {
+    type: leanTo.type,
+    parentId: leanTo.parentId,
+  }).filter(
+    (candidate) =>
       candidate.id !== leanTo.id &&
-      candidate.parentId === leanTo.parentId &&
       candidate.hostKind === 'freestanding' &&
       candidate.autoMiterCorners &&
       sameRoofProfile(leanTo, candidate),

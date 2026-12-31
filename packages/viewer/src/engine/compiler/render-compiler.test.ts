@@ -9,6 +9,7 @@ import {
   DoubleSide,
   Frustum,
   Group,
+  type Material,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -19,6 +20,9 @@ import {
   Scene,
   Vector3,
 } from 'three'
+import NodeManager from 'three/src/renderers/common/nodes/NodeManager.js'
+import RenderObject from 'three/src/renderers/common/RenderObject.js'
+import { LightsNode, MeshStandardNodeMaterial, WebGPURenderer } from 'three/webgpu'
 import { LayerPassIndex } from '../../lib/layer-pass'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
@@ -1751,5 +1755,53 @@ test('the box kept of a storey follows pages that land in the background', async
     ])
   } finally {
     c.clear()
+  }
+})
+
+test('what is split from a merged page to be dragged needs no shader program of its own', () => {
+  const canvas = { width: 64, height: 64, style: {}, addEventListener() {} }
+  const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement })
+  renderer.hasFeature = () => false
+  renderer.backend.capabilities.getUniformBufferLimit = () => 65536
+  const nodes = new NodeManager(renderer, renderer.backend)
+  Object.assign(renderer, { _bindings: undefined, _nodes: nodes })
+  const [scene, camera, lights] = [new Scene(), new PerspectiveCamera(), new LightsNode()]
+  // three keeps one program per shader text.
+  const programsOf = (mesh: Mesh) => {
+    const drawn = new RenderObject(
+      nodes,
+      { deleteNodeAttributes() {}, deleteVertexState() {} } as never,
+      renderer,
+      mesh,
+      mesh.material as Material,
+      scene,
+      camera,
+      lights,
+      { stateKey: 0 } as never,
+      null,
+    )
+    drawn.onDispose = () => {}
+    const state = nodes.getForRender(drawn) as { vertexShader: string; fragmentShader: string }
+    return [state.vertexShader, state.fragmentShader]
+  }
+
+  const c = compiler()
+  const material = new MeshStandardNodeMaterial()
+  try {
+    const part = { ...entry(0, 0), material }
+    c.apply({ revision, upsert: [part] })
+    const page = c.pages.get(c.identity.slots.get(part.key)!.pageId)!
+    expect(!!page.ranges).toBe(true)
+    const programs = programsOf(page.mesh as Mesh)
+    expect(programs[0]).toBeTruthy()
+
+    c.preview(part.key, new Matrix4().makeTranslation(0, 0, -0.5))
+    const preview = page.cell.group.children.find(
+      (child): child is Mesh => child instanceof Mesh && child !== page.mesh,
+    )!
+    expect(programsOf(preview)).toEqual(programs)
+  } finally {
+    c.clear()
+    material.dispose()
   }
 })

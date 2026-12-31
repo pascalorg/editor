@@ -13,7 +13,7 @@ import {
 } from '@pascal-app/core'
 import { ownsRotationKey } from './node-rotation'
 
-function resolveHandles(node: AnyNode): HandleDescriptor<AnyNode>[] {
+export function resolveHandles(node: AnyNode): HandleDescriptor<AnyNode>[] {
   const handles = nodeRegistry.forNode(node)?.handles
   if (!handles) return []
   return (

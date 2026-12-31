@@ -5,6 +5,7 @@ import {
   type FloorplanAffordanceSession,
   type MeasurementAnchor,
   type MeasurementPoint,
+  matchMeasurementFeatureForNode,
   resolveLevelId,
   TUNING,
   useLiveNodeOverrides,
@@ -16,7 +17,7 @@ import {
   resolveSurfacePlanPointSnap,
   useEditor,
 } from '@pascal-app/editor'
-import { matchMeasurementFeatureForNode, resolveMeasurementAnchor } from '../measurement/resolve'
+import { resolveMeasurementAnchor } from '../measurement/resolve'
 
 function semanticWitnessAnchor(
   point: MeasurementPoint,
@@ -42,7 +43,7 @@ function semanticWitnessAnchor(
     kind: 'feature',
     reference: {
       nodeId: closest.node.id,
-      featureId: closest.match.feature.id,
+      featureId: closest.match.featureId,
       parameters: closest.match.parameters,
     },
     fallback: closest.match.point,

@@ -246,7 +246,7 @@ test('choosing a round transition inlet automatically selects a rectangular outl
 
 test('run options retain independent settings and discard consumed continuation context', async () => {
   const { ductSegmentDefinition, pipeSegmentDefinition } = await import('../index')
-  const { clearRunContinuation } = await import('./run-tool-options')
+  const { clearDrawingContinuation } = await import('@pascal-app/editor')
   const previous = useEditor.getState().toolDefaults
   try {
     useEditor.setState({ toolDefaults: {} })
@@ -260,7 +260,7 @@ test('run options retain independent settings and discard consumed continuation 
       ...useEditor.getState().toolDefaults['duct-segment'],
       continuation: { nodeId: 'duct-segment_old', endpoint: 'end' },
     })
-    clearRunContinuation('duct-segment')
+    clearDrawingContinuation('duct-segment')
     expect(duct.find((option) => option.id === 'diameter')!.value()).toBe('10')
     expect(pipe.find((option) => option.id === 'diameter')!.value()).toBe('4')
     expect(pipe.find((option) => option.id === 'fall')!.value()).toBe('sloped')

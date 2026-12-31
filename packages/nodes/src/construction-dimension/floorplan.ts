@@ -517,7 +517,7 @@ function suppressedDimensionSegmentIndexes(node: ConstructionDimensionNode): Rea
   )
 }
 
-function dimensionGroup(children: FloorplanGeometry[]): FloorplanGeometry {
+export function dimensionGroup(children: FloorplanGeometry[]): FloorplanGeometry {
   return { kind: 'group', children }
 }
 
@@ -571,7 +571,7 @@ function dimensionGeometry(
   }
 }
 
-function arcGeometry(
+export function arcGeometry(
   center: FloorplanPoint,
   radius: number,
   startAngle: number,
@@ -587,7 +587,7 @@ function arcGeometry(
   }
 }
 
-function styledLine(
+export function styledLine(
   start: FloorplanPoint,
   end: FloorplanPoint,
   stroke: string,
@@ -615,7 +615,7 @@ function lineStyle(stroke: string, strokeDasharray?: string): FloorplanStyle {
   }
 }
 
-function labelGeometry(
+export function labelGeometry(
   point: FloorplanPoint,
   text: string,
   labelAngle: number,
@@ -704,7 +704,11 @@ function hitLine(start: FloorplanPoint, end: FloorplanPoint): FloorplanGeometry 
   }
 }
 
-function arcPoint(center: FloorplanPoint, radius: number, pointAngle: number): FloorplanPoint {
+export function arcPoint(
+  center: FloorplanPoint,
+  radius: number,
+  pointAngle: number,
+): FloorplanPoint {
   return [center[0] + Math.cos(pointAngle) * radius, center[1] + Math.sin(pointAngle) * radius]
 }
 
@@ -719,6 +723,6 @@ function distance(first: FloorplanPoint, second: FloorplanPoint): number {
   return Math.hypot(second[0] - first[0], second[1] - first[1])
 }
 
-function formatDegrees(value: number): string {
+export function formatDegrees(value: number): string {
   return `${Number.parseFloat(value.toFixed(value < 10 ? 1 : 0))}°`
 }
