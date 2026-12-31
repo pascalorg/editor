@@ -25,6 +25,7 @@ import {
   vec3,
 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
+import { disableTextureMatrix } from '../three-internals'
 import { bounceFacing, hallGainNode } from './hall-light'
 import {
   LAMP_MIN_D2,
@@ -96,7 +97,7 @@ const { map, solidAngles } = packProfiles()
 /** Shared across materials and fixtures. Do not mutate or dispose per light. */
 export const iesProfileTexture = map
 const lut = texture(map)
-lut.updateMatrix = false
+disableTextureMatrix(lut)
 
 function tilt(lightDirWorld: Node<'vec3'>, lightForwardWorld: Node<'vec3'>) {
   return lightDirWorld.dot(lightForwardWorld).negate().clamp(-1, 1).acos()

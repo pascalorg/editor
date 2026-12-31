@@ -28,6 +28,7 @@ import {
   writeUnjitteredProjection,
 } from './camera-projection'
 import { SCENE_LAYER } from './layers'
+import { disableTextureMatrix } from './three-internals'
 
 /**
  * Shader builds shared by every BatchedMesh of one material and pass.
@@ -67,7 +68,7 @@ class ObjectTextureNode extends TextureNode {
     super(...args)
     ;(this as { updateType: string }).updateType = 'object'
     // Integer texel loads: no uv transform (three's own batch passes coordinates directly).
-    this.updateMatrix = false
+    disableTextureMatrix(this)
   }
   override updateReference(state?: unknown): Texture {
     const texture = this.resolve((state as { object?: BatchInternals } | undefined)?.object)
@@ -80,7 +81,7 @@ class ObjectTextureNode extends TextureNode {
   override clone(): this {
     const node = super.clone() as this
     node.resolve = this.resolve
-    node.updateMatrix = false
+    disableTextureMatrix(node)
     return node
   }
 }
