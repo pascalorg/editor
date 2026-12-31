@@ -2775,7 +2775,9 @@ export function addCornerRun({
     sourceRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
   }
   const resolvedLayout =
-    !trimmed && (requestedWidth ?? liveModule.width) === liveModule.width
+    !trimmed &&
+    resolvedSourceModule === liveModule &&
+    (requestedWidth ?? liveModule.width) === liveModule.width
       ? layout
       : computeCornerRunLayout({
           requestedWidth,
