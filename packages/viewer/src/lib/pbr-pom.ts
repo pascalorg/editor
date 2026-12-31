@@ -349,6 +349,35 @@ export function shareMaterialSamplers(builder: NodeBuilder) {
       if (isMaterialReferenceNode && slot && 'isTextureNode' in slot)
         slots.set(slot, material[property as 'map'])
     }
+    const shareable2d = (
+      binding: SamplerBinding,
+      map: Texture | null | undefined,
+    ): map is Texture =>
+      Boolean(
+        map?.isTexture &&
+          !('isDepthTexture' in map) &&
+          !('isCubeTexture' in map) &&
+          !('isVideoTexture' in map) &&
+          !('isExternalTexture' in map) &&
+          !('wrapR' in map) &&
+          !('compareFunction' in map && map.compareFunction != null) &&
+          binding.textureNode.gatherNode == null &&
+          binding.textureNode.isStorageTextureNode !== true &&
+          binding.textureNode.isSampleCompare?.() !== true,
+      )
+    const share = (binding: SamplerBinding, map: Texture) => {
+      const { value } = binding.textureNode
+      const key = [map.minFilter, map.magFilter, map.wrapS, map.wrapT, map.anisotropy].join('/')
+      const first = canonical.get(key)
+      if (!first) {
+        canonical.set(key, binding.name)
+        return
+      }
+      if (samplers.some((b) => b !== binding && b.textureNode.value === value)) return
+      aliases.set(binding.name, first)
+      omitted.add(value)
+    }
+    const customCandidates: Array<{ binding: SamplerBinding; map: Texture }> = []
     for (const binding of groups.object) {
       if (!binding.isSampler || binding.isSampledTexture) continue
       const { textureNode } = binding
@@ -356,31 +385,31 @@ export function shareMaterialSamplers(builder: NodeBuilder) {
       const base = textureNode.getBase?.() ?? textureNode
       const fromSlot = slots.has(base)
       const current = (fromSlot ? slots.get(base) : value) ?? null
-      const map =
-        pomSources.get(binding.textureNode)?.(material) ??
-        (fromSlot ? (sources.has(current) ? current : null) : current)
-      if (
-        !map?.isTexture ||
-        'isDepthTexture' in map ||
-        'isCubeTexture' in map ||
-        'isVideoTexture' in map ||
-        'isExternalTexture' in map ||
-        'wrapR' in map ||
-        ('compareFunction' in map && map.compareFunction != null) ||
-        textureNode.gatherNode != null ||
-        textureNode.isStorageTextureNode === true ||
-        textureNode.isSampleCompare?.() === true
-      )
-        continue
-      const key = [map.minFilter, map.magFilter, map.wrapS, map.wrapT, map.anisotropy].join('/')
-      const first = canonical.get(key)
-      if (!first) {
-        canonical.set(key, binding.name)
-        continue
+      const pom = pomSources.get(binding.textureNode)?.(material)
+      const map = pom ?? (sources.has(current) ? current : null)
+      if (map) {
+        if (shareable2d(binding, map)) share(binding, map)
+      } else if (!fromSlot && shareable2d(binding, current)) {
+        customCandidates.push({ binding, map: current })
       }
-      if (samplers.some((b) => b !== binding && b.textureNode.value === value)) continue
-      aliases.set(binding.name, first)
-      omitted.add(value)
+    }
+    // Custom TSL materials (e.g. multi-layer terrain/surface plugins) bind their own 2D textures
+    // outside standard material slots. Only share their matching samplers when standard-slot
+    // sharing alone still exceeds the device's per-stage sampler cap.
+    if (samplers.length - aliases.size > limit && customCandidates.length) {
+      const customCanonical = new Map<string, string>()
+      for (const { binding, map } of customCandidates) {
+        const { value } = binding.textureNode
+        const key = [map.minFilter, map.magFilter, map.wrapS, map.wrapT, map.anisotropy].join('/')
+        const first = customCanonical.get(key)
+        if (!first) {
+          customCanonical.set(key, binding.name)
+          continue
+        }
+        if (samplers.some((b) => b !== binding && b.textureNode.value === value)) continue
+        aliases.set(binding.name, first)
+        omitted.add(value)
+      }
     }
     if (!aliases.size) return buildCode.call(this)
     // At buildCode all sampling instructions already exist. Let Three number both
