@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -272,26 +272,31 @@ describe('steady frames', () => {
   })
 
   test('slices cut after the bake are copied once the view rests', () => {
-    const steel = new MeshStandardMaterial()
-    const sources = Array.from({ length: 70 }, (_, i) => box(steel, i))
-    const t = world([transversal(...sources).root], undefined, false)
-    open.push(new LayerPassIndex(t.scene, [ZONE_LAYER, OVERLAY_LAYER]))
-    t.frame()
-    for (const source of sources) {
-      source.layers.mask = 0
-      source.add(box(steel), box(steel, 0.5))
+    const nowSpy = spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      const steel = new MeshStandardMaterial()
+      const sources = Array.from({ length: 70 }, (_, i) => box(steel, i))
+      const t = world([transversal(...sources).root], undefined, false)
+      open.push(new LayerPassIndex(t.scene, [ZONE_LAYER, OVERLAY_LAYER]))
+      t.frame()
+      for (const source of sources) {
+        source.layers.mask = 0
+        source.add(box(steel), box(steel, 0.5))
+      }
+      expect(nativeOf(t.frame())).toHaveLength(140)
+      // A moving view never waits for the copies.
+      for (let i = 0; i < 40; i++) expect(nativeOf(t.frame())).toHaveLength(140)
+      // The first frame at rest only plans them, so its owner can still move one before they are used.
+      expect(nativeOf(t.frame(false))).toHaveLength(140)
+      const moved = sources[0]!.children[0] as Mesh
+      moved.position.y = 3
+      const rested = t.frame(false)
+      expect(nativeOf(rested)).toEqual([moved])
+      expect(mergedOf(rested)).toHaveLength(1)
+      expect(boxesIn(rested)).toBe(139)
+      expect(t.baked.getStats()).toMatchObject({ bakes: 1, dynamicSourcesClaimed: 140 })
+    } finally {
+      nowSpy.mockRestore()
     }
-    expect(nativeOf(t.frame())).toHaveLength(140)
-    // A moving view never waits for the copies.
-    for (let i = 0; i < 40; i++) expect(nativeOf(t.frame())).toHaveLength(140)
-    // The first frame at rest only plans them, so its owner can still move one before they are used.
-    expect(nativeOf(t.frame(false))).toHaveLength(140)
-    const moved = sources[0]!.children[0] as Mesh
-    moved.position.y = 3
-    const rested = t.frame(false)
-    expect(nativeOf(rested)).toEqual([moved])
-    expect(mergedOf(rested)).toHaveLength(1)
-    expect(boxesIn(rested)).toBe(139)
-    expect(t.baked.getStats()).toMatchObject({ bakes: 1, dynamicSourcesClaimed: 140 })
   })
 })
