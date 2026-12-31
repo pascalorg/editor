@@ -1223,6 +1223,15 @@ export type NodeDefinition<S extends NodeSchema> = {
   placement?: PlacementDefinition<z.infer<S>>
   /** What the kind adds to the shared checks when it sits in a wall cutout. */
   wallOpening?: WallOpeningContribution<z.infer<S>>
+  /**
+   * Conservative world-space strip containing every collision change from a
+   * position-only edit. The normal must be unit length. Omit if unknown.
+   */
+  walkCollisionStrip?: (
+    node: z.infer<S>,
+    previousPosition: unknown,
+    nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  ) => { host: string; x: number; z: number; nx: number; nz: number; depth: number } | undefined
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>

@@ -3,6 +3,7 @@ import {
   BuildingNode,
   CeilingNode,
   DoorNode,
+  emitter,
   ItemNode,
   LevelNode,
   nodeRegistry,
@@ -678,6 +679,69 @@ test('live: a stair merged frames after its dirty mark cleared blocks the player
     await frames(90)
     expect(camera.position.x).toBeGreaterThan(0.3)
     expect(camera.position.x).toBeLessThan(0.9)
+  } finally {
+    restoreRegistry()
+  }
+})
+
+test('a moving walker keeps pace away from a changing opening but cannot reach the unbuilt wall', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  try {
+    nodeRegistry._register({
+      kind: 'door',
+      elementBase: true,
+      schemaVersion: 13,
+      category: 'structure',
+      capabilities: {},
+      walkCollisionStrip: () => ({ host: 'wall_walking', x: 0, z: -3, nx: 0, nz: 1, depth: 1.1 }),
+    } as never)
+    const wall = WallNode.parse({
+      id: 'wall_walking',
+      start: [-3, -3],
+      end: [3, -3],
+      children: ['door_walking'],
+    })
+    const door = DoorNode.parse({
+      id: 'door_walking',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [3, 1.05, 0],
+    })
+    const camera = await mountWalk('live', true, {}, () => {
+      ground()
+      useScene.setState({
+        nodes: { ...useScene.getState().nodes, [wall.id]: wall, [door.id]: door },
+      })
+    })
+    const input = createWalkthroughInput()
+    input.setMove(0, 1)
+    await frames(12)
+    const approach = camera.position.z
+    useScene.getState().updateNode(door.id, { position: [3.1, 1.05, 0] })
+    await frames(8)
+    expect(camera.position.z).toBeLessThan(approach - 0.18)
+    expect(walkerStatus.paused).toBe(false)
+    useScene.document.history.undo()
+    useScene.document.history.redo()
+    await frames(100)
+    expect(camera.position.z).toBeGreaterThan(-2)
+    expect(camera.position.z).toBeLessThan(approach - 0.5)
+    const stopped = camera.position.z
+    await frames(10)
+    expect(camera.position.z).toBeCloseTo(stopped, 5)
+    input.setMove(1, 0)
+    const x = camera.position.x
+    await frames(15)
+    expect(camera.position.x).toBeGreaterThan(x + 0.1)
+    input.setMove(0, -1)
+    await frames(15)
+    expect(camera.position.z).toBeGreaterThan(stopped + 0.1)
+    const retreat = camera.position.z
+    emitter.emit('mechanism:settled', { nodeId: 'door_other' })
+    await frames(5)
+    expect(walkerStatus.paused).toBe(true)
+    expect(camera.position.z).toBeCloseTo(retreat, 5)
+    input.clear()
   } finally {
     restoreRegistry()
   }
