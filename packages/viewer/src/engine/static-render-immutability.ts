@@ -2,12 +2,12 @@ import {
   type Camera,
   type InstancedMesh,
   type Object3D,
-  REVISION,
   RenderObjectRefreshType,
   type RenderTarget,
 } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { applySurfaceDepth } from '../lib/surface-depth'
+import { isSupportedThreeRevision } from '../lib/three-internals'
 import { DrawRecord, ineligibleDraw, type KeptInputs } from './static-render-draw-record'
 import {
   type Draw,
@@ -157,7 +157,10 @@ export class RenderImmutabilityController {
     const internal = renderer as unknown as Loose
     const nodes: NodeManager | undefined = internal._nodes
     if (!nodes?.needsRefresh) return
-    const stock = mode === 'off' || inputs.bypass === true || REVISION !== '187'
+    const stock =
+      mode === 'off' ||
+      inputs.bypass === true ||
+      !isSupportedThreeRevision('static-render-immutability')
     // A stock frame refreshes behind the records' back.
     if (stock || this.renderer !== renderer) {
       this.records = new WeakMap()

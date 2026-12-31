@@ -1,5 +1,6 @@
-import { REVISION, type Texture } from 'three'
+import type { Texture } from 'three'
 import { Renderer } from 'three/webgpu'
+import { isSupportedThreeRevision } from './three-internals'
 
 /**
  * r187's WebGPU renderer keys a `GPUTexture` by `Texture`, so two placements of one image upload
@@ -60,7 +61,12 @@ function uploadKey(texture: Texture, options: UploadOptions): string {
 }
 
 export function shareBackendUploads(backend: TextureBackend): void {
-  if (REVISION !== '187' || backend.isWebGPUBackend !== true || patched.has(backend)) return
+  if (
+    !isSupportedThreeRevision('shared-texture-uploads') ||
+    backend.isWebGPUBackend !== true ||
+    patched.has(backend)
+  )
+    return
   patched.add(backend)
   const { createTexture, updateTexture, generateMipmaps, destroyTexture } = backend
   const bySource = new WeakMap<Texture['source'], Map<string, Upload>>()

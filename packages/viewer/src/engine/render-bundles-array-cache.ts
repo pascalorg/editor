@@ -1,5 +1,5 @@
-import { REVISION } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
+import { isSupportedThreeRevision } from '../lib/three-internals'
 import type { ArrayBinding, Backend, ReplayRenderer } from './render-bundles-types'
 
 export function renderArray(binding: ArrayBinding) {
@@ -15,7 +15,8 @@ export function renderArray(binding: ArrayBinding) {
 // once per render and remember which GPU buffers received it across passes.
 export function installRenderArrayCache(renderer: WebGPURenderer) {
   const backend = renderer.backend as unknown as Backend
-  if (REVISION !== '187' || !backend?.updateBinding || !backend.get) return
+  if (!isSupportedThreeRevision('render-array-cache') || !backend?.updateBinding || !backend.get)
+    return
   const original = backend.updateBinding
   const owned = Object.hasOwn(backend, 'updateBinding')
   const sources = new WeakMap<

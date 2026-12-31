@@ -1,10 +1,10 @@
-import {
-  type BufferAttribute,
-  type BufferGeometry,
-  type InterleavedBufferAttribute,
-  type Material,
-  type Mesh,
-  REVISION,
+import { isSupportedThreeRevision } from '@pascal-app/viewer'
+import type {
+  BufferAttribute,
+  BufferGeometry,
+  InterleavedBufferAttribute,
+  Material,
+  Mesh,
 } from 'three'
 import { AttributeType } from 'three/src/renderers/common/Constants.js'
 
@@ -39,7 +39,7 @@ type Internals = {
 function internals(renderer: unknown): Internals | undefined {
   const r = renderer as Partial<Internals> | null | undefined
   if (
-    REVISION === '187' &&
+    isSupportedThreeRevision('node-batch-gpu-uploads') &&
     typeof r?._attributes?.has === 'function' &&
     typeof r._attributes.get === 'function' &&
     typeof r._attributes.update === 'function' &&

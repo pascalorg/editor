@@ -1,15 +1,8 @@
-import {
-  type Camera,
-  Frustum,
-  Matrix4,
-  type Mesh,
-  type Object3D,
-  REVISION,
-  type Scene,
-} from 'three'
+import { type Camera, Frustum, Matrix4, type Mesh, type Object3D, type Scene } from 'three'
 import { BundleGroup, type MeshPhysicalNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { isLeftOut } from '../lib/deferred-programs'
 import { cellFor, interactive, MIN_DRAWS, ownerOf, PendingPages } from '../lib/linked-visual'
+import { isSupportedThreeRevision } from '../lib/three-internals'
 import { type Bucket, frontToBack, type Member } from './render-bundles-bucket'
 import { BundleCache, emptyBundleDiagnostics } from './render-bundles-cache'
 import { sameRange } from './render-bundles-draw-ranges'
@@ -84,7 +77,7 @@ export class RenderBundles {
   ) {
     const backend = renderer.backend as unknown as Backend
     if (
-      REVISION !== '187' ||
+      !isSupportedThreeRevision('render-bundles') ||
       typeof backend?.beginBundle !== 'function' ||
       typeof backend.addBundle !== 'function' ||
       typeof backend.get !== 'function' ||

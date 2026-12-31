@@ -1,5 +1,5 @@
-import { REVISION } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
+import { isSupportedThreeRevision } from '../three-internals'
 import type { BeautyScenePass } from './room-shadow-lighting'
 
 type Loose = Record<string, any>
@@ -7,7 +7,7 @@ type Loose = Record<string, any>
 /** Three's internals that the twins are made with. Another revision may order them otherwise. */
 export function supportsTwins(renderer: Loose): boolean {
   return !!(
-    REVISION === '187' &&
+    isSupportedThreeRevision('prewarm-beauty') &&
     renderer.backend?.isWebGPUBackend &&
     renderer.backend.bindingUtils?.createBindingsLayout &&
     renderer._objects?._renderObjects &&
