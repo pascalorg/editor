@@ -601,3 +601,75 @@ test('what a kind registered later says of a level is followed like any other ch
     await view.dispose()
   }
 })
+
+import { slabRenderDefinition } from '../slab/definition.render'
+
+test('a doorway can replay a floor cut only until another scene input changes', async () => {
+  const recipe = { ...slabRenderDefinition.compiledGeometry!, createWorker: undefined }
+  const built = spyOn(recipe, 'build')
+  registerNode({ ...slabRenderDefinition, compiledGeometry: recipe })
+  const level = storey(0, ['wall_host', 'slab_floor', 'zone_a'])
+  const wall = WallNode.parse({
+    id: 'wall_host',
+    parentId: level.id,
+    start: [0, 0],
+    end: [8, 0],
+    children: ['door_test'],
+    thickness: 0.2,
+  })
+  const door = DoorNode.parse({
+    id: 'door_test',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [1, 0.9, 0],
+    height: 2,
+  })
+  const room = ZoneNode.parse({
+    id: 'zone_a',
+    parentId: level.id,
+    polygon: area,
+    spaceRole: 'room',
+    name: 'Room',
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_floor',
+    boundary: 'auto',
+    parentId: level.id,
+    polygon: area,
+    plateRole: 'base',
+    zoneIds: [room.id],
+  })
+  const building = BuildingNode.parse({ id: 'building_a', children: [level.id] })
+  useScene.setState({
+    nodes: Object.fromEntries(
+      [building, level, wall, door, room, slab].map((node) => [node.id, node]),
+    ),
+    rootNodeIds: [building.id],
+  })
+  const view = await mountWalls([wall.id, slab.id])
+  const move = async (x: number) => {
+    useScene.getState().updateNode(door.id, { position: [x, 0.9, 0] })
+    view.engine.documentCompiler!.invalidateNode(slab.id)
+    await view.settle()
+    return view.parts(slab.id).map((p) => p.bufferHash)
+  }
+  try {
+    await view.settle()
+    const first = await move(2)
+    expect(first.length).toBeGreaterThan(0)
+    const other = await move(4)
+    expect(first).not.toEqual(other)
+    built.mockClear()
+    expect(await move(2)).toEqual(first)
+    expect(built).not.toHaveBeenCalled()
+    useScene.getState().updateNode(wall.id, { thickness: 0.4 })
+    await view.settle()
+    built.mockClear()
+    const changed = await move(4)
+    expect(built).toHaveBeenCalled()
+    expect(changed).not.toEqual(other)
+  } finally {
+    built.mockRestore()
+    await view.dispose()
+  }
+})

@@ -12,6 +12,7 @@ import {
   isElementNode,
   isGeneralElement,
   isNativeDoor,
+  isNativeSlab,
   isNativeWall,
   isNativeWindow,
   nodeRegistry,
@@ -149,6 +150,10 @@ export function CompilerBridge({
     const openings = new GeometryTemplates()
     // Independent of opening reuse. A sweep through new cuts cannot evict the moving leaf.
     const cuts = new GeometryTemplates(8, 1024 * 1024)
+    const plates = new GeometryTemplates(4, 512 * 1024)
+    // A floor plate reads the whole scene. During a sequence of edits to a single
+    // door, only that door can differ. Never keep a snapshot of the whole scene.
+    let plateEdit: { revision: DocumentCommit['revision']; door: AnyNode } | undefined
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
       const item = standing(id)
@@ -228,6 +233,7 @@ export function CompilerBridge({
       pages: engine.compiler.pages.size,
       openings: openings.census(),
       cuts: cuts.census(),
+      plates: plates.census(),
       assetStarts: assets.starts,
       assetFailures: assets.failures,
       fallbackObjects: sceneRegistry.mounted.size,
@@ -471,6 +477,8 @@ export function CompilerBridge({
         assets.clear()
         openings.clear()
         cuts.clear()
+        plates.clear()
+        plateEdit = undefined
         support.reset()
         builtFrom.clear()
       },
@@ -657,7 +665,7 @@ export function CompilerBridge({
                 geometryHash: hash,
                 groups: result.groups,
                 swingOpen: part.parentId ? swung?.has(part.parentId) : false,
-                repeated: paletteIndex !== undefined || !!part.parentId,
+                repeated: !!part.parentId,
                 alternateMaterial:
                   paletteIndex !== undefined ? palette?.invisible[paletteIndex] : undefined,
                 material,
@@ -862,31 +870,48 @@ export function CompilerBridge({
             inputs,
           }
         }
-        if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
-        // The pool starts on first use; until it answers, a job would only wait for start-up.
-        const pool = workerFor(definition.createWorker)
-        // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
-        // predicted to take under a millisecond stay on the main thread (within the compiler's
-        // task budget). Most element builds cost a fraction of that.
-        if (atOnce && !heavy()) return finish(build())
-        if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS))
-          return finish(build())
-        return pool
-          .run(
-            {
-              ...away,
-              rows,
-              dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
-            },
-            options,
-          )
-          .then(
-            (output) => finish(output.result),
-            (error) => {
-              if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
-              return finish(build())
-            },
-          )
+        const make = () => {
+          if (!definition.createWorker || typeof Worker === 'undefined') return build()
+          // The pool starts on first use; until it answers, a job would only wait for start-up.
+          const pool = workerFor(definition.createWorker)
+          // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
+          // predicted to take under a millisecond stay on the main thread (within the compiler's
+          // task budget). Most element builds cost a fraction of that.
+          if (atOnce && !heavy()) return build()
+          if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS))
+            return build()
+          return pool
+            .run(
+              {
+                ...away,
+                rows,
+                dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
+              },
+              options,
+            )
+            .then(
+              (output) => output.result,
+              (error) => {
+                if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
+                return build()
+              },
+            )
+        }
+        const revision = document.revision()
+        const plateInputs = deps as { replayDoorCuts?: boolean; scene?: unknown }
+        const reusePlate =
+          isNativeSlab(node) &&
+          plateEdit &&
+          plateEdit.revision.epoch === revision.epoch &&
+          plateEdit.revision.sequence === revision.sequence &&
+          plateInputs?.replayDoorCuts &&
+          plateInputs.scene === document.retainedView().nodes &&
+          engine.compiler.identity.nodes.has(node.id)
+        const result =
+          reusePlate && plateEdit
+            ? plates.get(definition, { node, door: plateEdit.door }, make)
+            : make()
+        return result instanceof Promise ? result.then((output) => finish(output)) : finish(result)
       },
       inputs: (stored, rows) => {
         const { compiledGeometry, compiledAsset } = drawnNode(stored).definition!
@@ -1065,6 +1090,8 @@ export function CompilerBridge({
       assets.clear()
       openings.clear()
       cuts.clear()
+      plates.clear()
+      plateEdit = undefined
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -1237,6 +1264,31 @@ export function CompilerBridge({
       engine.documentCompiler?.recheckNodes([...moved, ...cut] as AnyNodeId[])
     }
     const eligibility = document.subscribe((commit) => {
+      const { changedIds, base, revision, patch } = commit
+      const id = changedIds.size === 1 ? changedIds.values().next().value : undefined
+      const door = id && document.get(id)
+      if (
+        !door ||
+        !isNativeDoor(door) ||
+        base.epoch !== revision.epoch ||
+        patch.nodeCreates.length ||
+        patch.nodeDeletes.length ||
+        patch.materialChanges.length ||
+        patch.orderChanges?.length ||
+        patch.childOrders?.length ||
+        patch.rootNodeIds
+      ) {
+        plateEdit = undefined
+        plates.clear()
+      } else {
+        if (
+          plateEdit?.door.id !== door.id ||
+          plateEdit.revision.epoch !== base.epoch ||
+          plateEdit.revision.sequence !== base.sequence
+        )
+          plates.clear()
+        plateEdit = { revision, door }
+      }
       followStoreys(commit)
       if (commit.patch.materialChanges.length) assets.cancelPending()
       if (commit.base.epoch === commit.revision.epoch) {
@@ -1272,6 +1324,8 @@ export function CompilerBridge({
       assets.clear()
       openings.clear()
       cuts.clear()
+      plates.clear()
+      plateEdit = undefined
       sync()
       pending.set(false)
       root.raycast = raycast
