@@ -6,6 +6,7 @@ import {
   collectionIdsOf,
   collectSubtree,
   type ElementTypeNode,
+  type GeometryScriptSource,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
@@ -479,11 +480,8 @@ export async function pasteSystemEditorClipboardToLevel(
   return applyClipboardPayloadToLevel(payload, targetLevel.id, refused, carry)
 }
 
-/**
- * The script and GLB a scripted node, a room's floor script, a slab's surface script or a wall's
- * face scripts reference.
- */
-function artifactHashes(node: AnyNode): string[] {
+/** The scripts of a node: a scripted object's, a room's floor, a slab's surface, a wall's faces. */
+function scriptSources(node: AnyNode): GeometryScriptSource[] {
   const { floor, surfaceScript, finishScripts, source } = node as {
     floor?: { script?: unknown }
     surfaceScript?: unknown
@@ -491,10 +489,15 @@ function artifactHashes(node: AnyNode): string[] {
     source?: unknown
   }
   const sources = [floor?.script, surfaceScript, finishScripts?.a, finishScripts?.b, source]
-  return sources.flatMap((entry) => {
-    const script = entry as { kind?: unknown; script: string; artifact: string } | null | undefined
-    return script?.kind === 'script' ? [script.script, script.artifact] : []
-  })
+  return (sources as (GeometryScriptSource | null | undefined)[]).filter(
+    (entry): entry is GeometryScriptSource => entry?.kind === 'script',
+  )
+}
+
+/** The GLB and the visual tiers a script's build is drawn with. */
+function geometryHashes({ artifact, manifest }: GeometryScriptSource): string[] {
+  const tiers = [manifest?.lods?.lod1, manifest?.lods?.lod2]
+  return [artifact, ...tiers.flatMap((tier) => (tier?.kind === 'mesh' ? [tier.artifact] : []))]
 }
 
 /**
@@ -506,7 +509,8 @@ async function copyArtifactsHere(
   payload: Pick<ClipboardPayload, 'nodes' | 'projectId'>,
 ): Promise<Refused> {
   const store = getArtifactStore()
-  const hashes = [...new Set(payload.nodes.flatMap(artifactHashes))]
+  const sources = payload.nodes.flatMap(scriptSources)
+  const hashes = [...new Set(sources.flatMap((s) => [s.script, ...geometryHashes(s)]))]
   if (hashes.length === 0) return NONE_REFUSED
 
   let failed = false
@@ -523,10 +527,12 @@ async function copyArtifactsHere(
   const ids = new Set<AnyNodeId>()
   let geometryMissing = false
   for (const node of payload.nodes) {
-    const [script, artifact] = artifactHashes(node)
-    if (!script || !artifact || !(missing.has(script) || missing.has(artifact))) continue
+    // Any one of them left behind would be a reference nothing answers.
+    const sources = scriptSources(node)
+    const noGeometry = sources.some((s) => geometryHashes(s).some((hash) => missing.has(hash)))
+    if (!noGeometry && !sources.some((s) => missing.has(s.script))) continue
     ids.add(node.id as AnyNodeId)
-    geometryMissing ||= missing.has(artifact)
+    geometryMissing ||= noGeometry
   }
   if (ids.size === 0) return NONE_REFUSED
   return { ids, reason: failed ? 'failed' : geometryMissing ? 'no-access' : 'no-copies' }

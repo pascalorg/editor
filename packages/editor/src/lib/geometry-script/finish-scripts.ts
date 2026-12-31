@@ -1,12 +1,12 @@
 import {
   type AnyNodeId,
+  type ArtifactStore,
   type CompiledGeometryScript,
   type FinishScriptHost,
   type FinishScriptInputs,
   type FinishScriptTarget,
   finishScriptWrites,
   followEdits,
-  GEOMETRY_SCRIPT_MIME_TYPES,
   type GeometryScriptParamValue,
   getArtifactStore,
   refreshFinishScripts,
@@ -15,11 +15,13 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { compileGeometryScriptInWorker } from './client'
+import { storeCompiledScript } from './store-compiled'
 
 /**
  * Runs a finish script (a room's floor, a slab's surface, a wall's face) in the sandbox for what it
  * finishes and stores the GLB and the module text, answering the compile with the stored hashes
  * (`setRoomFloorScript`, `setSlabSurfaceScript` and `setWallFaceScript` take it with its `inputs`).
+ * It stores to the project open when it is called, whichever is open once the compile ends.
  */
 export async function compileAndStoreFinishScript(
   input: FinishScriptTarget & {
@@ -27,37 +29,28 @@ export async function compileAndStoreFinishScript(
     params?: Record<string, GeometryScriptParamValue>
     inputs: FinishScriptInputs
   },
+  artifacts: ArtifactStore = getArtifactStore(),
 ): Promise<CompiledGeometryScript> {
-  const {
-    glb,
-    geometry: _geometry,
-    ...compiled
-  } = await compileGeometryScriptInWorker({
-    code: input.code,
-    params: input.params,
-    inputs: input.inputs,
-  })
-  const context = {
+  const { code, params, inputs } = input
+  const compiled = await compileGeometryScriptInWorker({ code, params, inputs })
+  return storeCompiledScript(compiled, code, artifacts, {
     nodeId: input.nodeId,
     metadata: { name: input.face ? 'Wall finish' : 'Floor finish', mount: compiled.mount },
+  })
+}
+
+/** A host that reads modules from, and stores builds to, one project's artifacts throughout. */
+export function finishScriptHost(artifacts: ArtifactStore): FinishScriptHost {
+  return {
+    readScript: (sha256) => artifacts.text(sha256),
+    build: (input) => compileAndStoreFinishScript(input, artifacts),
   }
-  const store = getArtifactStore()
-  const [sha256] = await Promise.all([
-    store.put(compiled.sha256, glb, 'model/gltf-binary', context),
-    store.put(
-      compiled.script,
-      new TextEncoder().encode(input.code),
-      GEOMETRY_SCRIPT_MIME_TYPES.three,
-      context,
-    ),
-  ])
-  return { ...compiled, sha256 }
 }
 
 /** The editor tab's host for finish scripts: the sandbox compile and the scene's artifact store. */
 export const editorFinishScriptHost: FinishScriptHost = {
   readScript: (sha256) => getArtifactStore().text(sha256),
-  build: compileAndStoreFinishScript,
+  build: (input) => compileAndStoreFinishScript(input),
 }
 
 /** The module text of a finish script, read back from the artifact store. */
@@ -89,7 +82,8 @@ export function initFinishScriptRefresh(): () => void {
     try {
       const nodes = useScene.document.retainedView().nodes
       if (staleFinishScripts(nodes).length === 0) return
-      const refresh = await refreshFinishScripts(nodes, editorFinishScriptHost)
+      // Each script is read, then built: the project can change between the two.
+      const refresh = await refreshFinishScripts(nodes, finishScriptHost(getArtifactStore()))
       while (current() && !sceneIsOpen()) await new Promise((resolve) => setTimeout(resolve, 50))
       if (!current()) return
       for (const { nodeId, face, error } of refresh.failed)

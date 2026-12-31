@@ -170,13 +170,19 @@ export function transformModule(code: string, modules: ModuleTable): string {
       n ? `const __default = ${a ?? ''}function ${n}(` : `const __default = ${a ?? ''}function (`,
   )
   body = replaceInCode(body, /export\s+default\s+/, () => 'const __default = ')
-  body = replaceInCode(body, /export\s+(const|let|var|function|class)\s/g, (_m, kind) => `${kind} `)
+  body = replaceInCode(
+    body,
+    /export\s+(const|let|var|(?:async\s+)?function|class)\s/g,
+    (_m, kind) => `${kind} `,
+  )
   body = replaceInCode(body, /export\s*\{[^}]*\}\s*;?/g, () => '')
   // A block scope lets `import * as THREE from 'three'` shadow the injected THREE.
   return `{
 ${body}
 return {
   build: typeof __default !== 'undefined' ? __default : typeof build !== 'undefined' ? build : undefined,
+  lodPolicy: typeof lodPolicy !== 'undefined' ? lodPolicy : undefined,
+  buildLod: typeof buildLod === "function" ? buildLod : undefined,
   params: typeof params !== 'undefined' ? params : undefined,
   mount: typeof mount !== 'undefined' ? mount : undefined,
 };

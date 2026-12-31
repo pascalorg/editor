@@ -89,15 +89,21 @@ export {
   GEOMETRY_SCRIPT_MAX_BYTES,
   GEOMETRY_SCRIPT_MIME_TYPES,
   GeometryArtifactManifest,
+  GeometryEmbeddedTextureStats,
   GeometryScriptLanguage,
   GeometryScriptMount,
   GeometryScriptParamSpec,
   GeometryScriptParamValue,
   GeometryScriptSource,
   GeometryShape,
+  GeometryUvReport,
   isGeometryScriptMimeType,
   LightGlow,
   LightSpot,
+  ManifestLodsV1,
+  storedVisualCosts,
+  TierCost,
+  VisualTier,
 } from './geometry-source'
 export * from './intent'
 export type {

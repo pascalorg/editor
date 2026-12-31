@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { isScriptedNode, scriptedObjectMeta } from '@pascal-app/core'
+import { isScriptedNode, publishVisualLods, scriptedObjectMeta } from '@pascal-app/core'
 import {
   type AddObjectInput,
   achievedChanges,
@@ -35,6 +35,7 @@ import {
   type GeometryScriptLanguage,
   type GeometryScriptParamValue,
   generateId,
+  storedVisualCosts,
 } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
@@ -59,7 +60,7 @@ export type GeometryScriptHost = {
     params?: Record<string, GeometryScriptParamValue>
     /** What the host builds it for (a room's floor or a slab's top, y = 0 its surface; a wall's face: `floorScriptInputs`, `slabSurfaceScriptInputs`, `wallFaceScriptInputs`), kept in the host's frame. */
     inputs?: Record<string, unknown>
-  }): Promise<CompiledGeometryScript & { glb: Uint8Array }>
+  }): Promise<CompiledGeometryScript & { glb: Uint8Array; sidecars?: Record<string, Uint8Array> }>
   storeArtifact(input: {
     sceneId: string
     sha256: string
@@ -68,6 +69,8 @@ export type GeometryScriptHost = {
     nodeId?: string
     metadata?: GeometryArtifactMetadata
   }): Promise<string>
+  /** The size of a stored artifact, where the host compresses what it stores. */
+  storedByteLength?(sha256: string): number | undefined
   /** A stored artifact's bytes (an object's script), or null when missing; only for principals who may edit the scene. */
   readArtifact(input: { sceneId: string; sha256: string }): Promise<Uint8Array | null>
   /**
@@ -156,9 +159,9 @@ export async function compileAndStore(
       ...(await host.build({ sceneId, code, language, params, inputs, kind, nodeId, metadata })),
       nodeId,
     }
-  const { glb, ...compiled } = await host.compile({ code, language, params, inputs })
+  const { glb, sidecars, ...compiled } = await host.compile({ code, language, params, inputs })
   metadata.mount = compiled.mount
-  const [sha256] = await Promise.all([
+  const [sha256, manifest] = await Promise.all([
     host
       .storeArtifact({
         sceneId,
@@ -175,6 +178,16 @@ export async function compileAndStore(
           `${error instanceof Error ? error.message : String(error)}: the build is ${(glb.byteLength / 1048576).toFixed(1)} MB for ${compiled.manifest.triangles.toLocaleString('en')} triangles. Build it with fewer triangles: fewer segments on curves, spheres and tubes, fewer repeated tufts, slats or links, a flat back where it stands against a wall.`,
         )
       }),
+    publishVisualLods(compiled.manifest, sidecars, (hash, bytes) =>
+      host.storeArtifact({
+        sceneId,
+        nodeId,
+        metadata,
+        sha256: hash,
+        bytes,
+        mimeType: 'model/gltf-binary',
+      }),
+    ),
     host.storeArtifact({
       sceneId,
       nodeId,
@@ -184,7 +197,12 @@ export async function compileAndStore(
       mimeType: GEOMETRY_SCRIPT_MIME_TYPES[language],
     }),
   ])
-  return { ...compiled, sha256, nodeId }
+  return {
+    ...compiled,
+    manifest: storedVisualCosts(manifest, sha256, (hash) => host.storedByteLength?.(hash)),
+    sha256,
+    nodeId,
+  }
 }
 
 async function scriptText(
