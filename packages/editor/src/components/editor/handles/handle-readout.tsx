@@ -1,7 +1,7 @@
 'use client'
 
 import { type AnyNode, type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
-import { isCompiledNode } from '@pascal-app/viewer'
+import { isCompiledNode, STATIC_RENDER_LIVE_USER_DATA } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal } from '@react-three/fiber'
 import { Suspense } from 'react'
@@ -38,7 +38,12 @@ export function HandleDrafts3D() {
   return createPortal(
     <Suspense fallback={null}>
       {ghosts.map((node) => (
-        <group key={node.id} matrix={frameOf(node)} matrixAutoUpdate={false}>
+        <group
+          key={node.id}
+          matrix={frameOf(node)}
+          matrixAutoUpdate={false}
+          userData={STATIC_RENDER_LIVE_USER_DATA}
+        >
           <DraftPreview invalid={false} node={node} />
         </group>
       ))}

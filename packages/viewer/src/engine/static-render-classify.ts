@@ -205,7 +205,7 @@ export function bakeSlice(root: Object3D, opts: BakeSliceOptions): BakedSlice {
     transversalRoot: Object3D | null,
     clipped: boolean,
   ): void => {
-    if (obj.userData.compilerProxy === true) return
+    if (obj.userData.compilerProxy === true || obj.userData.staticRenderLive === true) return
 
     if (obj.userData.linkedLevelProxy === true) hasLinkedProxy = true
 

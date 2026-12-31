@@ -1,7 +1,7 @@
 'use client'
 
 import { type Cursor, emitter, sceneRegistry } from '@pascal-app/core'
-import { markPureRaycast } from '@pascal-app/viewer'
+import { markPureRaycast, STATIC_RENDER_LIVE_USER_DATA } from '@pascal-app/viewer'
 import type { ThreeEvent } from '@react-three/fiber'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import {
@@ -724,7 +724,12 @@ export function HandleArrow({
   }
 
   return (
-    <group position={placement.position} ref={rootRef} rotation={rotation}>
+    <group
+      position={placement.position}
+      ref={rootRef}
+      rotation={rotation}
+      userData={STATIC_RENDER_LIVE_USER_DATA}
+    >
       {children}
       <group
         rotation={localRotation}
