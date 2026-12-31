@@ -1,4 +1,5 @@
 import type { IconRef, LazyComponent } from '@pascal-app/core'
+import type { ComponentType } from 'react'
 
 export type EditorHostPanelWorkspace = string & {}
 
@@ -53,6 +54,16 @@ export type PluginDirectoryContext = {
   projectName?: string
   credits?: { remaining: number } | { unlimited: true } | null
   notes?: readonly string[]
+  /** Directory-only modules such as shared dependencies. They do not add a sidebar tab. */
+  entries?: readonly (Omit<EditorHostPanel, 'component'> & { pluginId: string })[]
+  /** Optional host controls mounted only for the selected plugin. */
+  Details?: ComponentType<{ pluginId: string }>
+  /** Pure preflight. An install may add requirements. A removal may only remove its target. */
+  planChange?: (
+    id: string,
+    install: boolean,
+    current: readonly string[],
+  ) => { next: string[] } | { error: string }
 }
 
 /**
@@ -197,7 +208,7 @@ export function registerEditorHostPanel(panel: EditorHostPanel): void {
  * Registration is what makes a plugin *manageable*, not installation: an
  * uninstalled plugin still has to appear so it can be installed.
  */
-export function managedPluginIds(panels: readonly EditorHostPanel[]): string[] {
+export function managedPluginIds(panels: readonly Pick<EditorHostPanel, 'pluginId'>[]): string[] {
   return Array.from(
     new Set(panels.filter((panel) => panel.pluginId).map((panel) => panel.pluginId as string)),
   )
@@ -235,4 +246,55 @@ export function showsPluginManager({
 }): boolean {
   if (workspaceMode !== 'edit') return false
   return managedPluginCount > 0 || !readOnly
+}
+
+/** Recheck locks at click time, including requirements and a reinstall via Undo. */
+export function directoryChange(id: string, install: boolean, current: readonly string[]) {
+  const locks = pluginInstallLocks.getSnapshot()
+  const plan = pluginDirectoryContext.getSnapshot().planChange?.(id, install, current)
+  if (plan && 'error' in plan) return plan
+  const next = plan?.next ?? (install ? [...current, id] : current.filter((item) => item !== id))
+  // An install may never displace another plugin, even if the list grows.
+  const invalid =
+    next.includes(id) !== install ||
+    new Set(next).size !== next.length ||
+    current.some((item) => item !== id && !next.includes(item)) ||
+    (!install && next.some((item) => !current.includes(item)))
+  if (invalid)
+    return { error: 'This change would affect other plugins. Check the requested change.' }
+  for (const added of next) {
+    if (!current.includes(added) && locks[added]) return { error: locks[added].reason }
+  }
+  return { next }
+}
+
+/** Undo must still be allowed to remove each new requirement or restore the original install. */
+export function canUndoDirectoryChange({
+  id,
+  installed,
+  before,
+  after,
+}: {
+  id: string
+  installed: boolean
+  before: string[]
+  after: string[]
+}) {
+  let current = after
+  const changes = installed
+    ? [id, ...after.filter((item) => item !== id && !before.includes(item))]
+    : [id]
+  // The host can return dependencies in any order. Retry refused removals
+  // after their dependents, without mutating the scene during the check.
+  while (changes.length) {
+    const index = changes.findIndex((item) => {
+      const plan = directoryChange(item, !installed, current)
+      if ('error' in plan) return false
+      current = plan.next
+      return true
+    })
+    if (index < 0) return false
+    changes.splice(index, 1)
+  }
+  return current.length === before.length && before.every((item) => current.includes(item))
 }

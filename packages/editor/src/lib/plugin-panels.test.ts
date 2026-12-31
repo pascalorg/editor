@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  canUndoDirectoryChange,
+  directoryChange,
   type EditorHostPanel,
   editorHostPanelRegistry,
   managedPluginIds,
   pluginInstallLocks,
   registerEditorHostPanel,
+  setPluginDirectoryContext,
   setPluginInstallLocks,
   showsPluginManager,
 } from './plugin-panels'
@@ -131,5 +134,67 @@ describe('pluginInstallLocks', () => {
     expect(pluginInstallLocks.getSnapshot()).toEqual({})
     expect(notified).toBe(2)
     unsubscribe()
+  })
+})
+
+describe('plugin directory changes', () => {
+  afterEach(() => {
+    setPluginDirectoryContext({})
+    setPluginInstallLocks({})
+  })
+  test('refuses swaps and cascades before they could bypass review or break undo', () => {
+    setPluginDirectoryContext({ planChange: () => ({ next: ['base', 'tools'] }) })
+    expect(directoryChange('tools', true, ['other'])).toHaveProperty('error')
+    expect(directoryChange('old', false, ['old', 'base'])).toHaveProperty('error')
+    setPluginDirectoryContext({ planChange: () => ({ next: [] }) })
+    expect(directoryChange('old', false, ['old', 'base'])).toHaveProperty('error')
+  })
+  test('undo works when the host lists a nested requirement first', () => {
+    setPluginDirectoryContext({
+      planChange: (id, _, current) =>
+        id === 'root' && current.includes('base')
+          ? { error: 'Required by base' }
+          : { next: current.filter((item) => item !== id) },
+    })
+    expect(
+      canUndoDirectoryChange({
+        id: 'tools',
+        installed: true,
+        before: [],
+        after: ['root', 'base', 'tools'],
+      }),
+    ).toBe(true)
+  })
+  test('undo checks the whole group again', () => {
+    const edit = {
+      id: 'tools',
+      installed: true,
+      before: ['other'],
+      after: ['other', 'tools', 'base'],
+    }
+    expect(canUndoDirectoryChange(edit)).toBe(true)
+    setPluginDirectoryContext({
+      planChange: (id, _, current) =>
+        id === 'base' ? { error: 'Required' } : { next: current.filter((item) => item !== id) },
+    })
+    expect(canUndoDirectoryChange(edit)).toBe(false)
+  })
+  test('a lock acquired after preflight also blocks an indirect install', () => {
+    const current = ['other']
+    setPluginDirectoryContext({
+      planChange: (id, _, before) => ({ next: [...before, id, 'base'] }),
+    })
+    expect(directoryChange('tools', true, current)).toEqual({ next: ['other', 'tools', 'base'] })
+    setPluginInstallLocks({
+      base: { reason: 'Upgrade required', actionLabel: 'Upgrade', onAction: () => {} },
+    })
+    expect(directoryChange('tools', true, current)).toEqual({ error: 'Upgrade required' })
+    expect(current).toEqual(['other'])
+  })
+  test('the host can refuse a removal, standalone directories still remove just the target', () => {
+    const current = ['base', 'tools']
+    expect(directoryChange('base', false, current)).toEqual({ next: ['tools'] })
+    setPluginDirectoryContext({ planChange: () => ({ error: 'Required by Tools' }) })
+    expect(directoryChange('base', false, current)).toEqual({ error: 'Required by Tools' })
   })
 })
