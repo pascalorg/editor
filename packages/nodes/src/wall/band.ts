@@ -126,8 +126,9 @@ function cap(segments: Segment[], y: number, normal: number, emit: (v: Vertex) =
     const expected =
       Math.abs(ShapeUtils.area(outer)) -
       holes.reduce((sum, h) => sum + Math.abs(ShapeUtils.area(h)), 0)
-    if (Math.abs(expected - area) > EPS * Math.max(1, expected))
-      throw new Error('Incomplete wall section')
+    // A short wall mitred between thick ones can have an outline that crosses itself. Its cap then
+    // covers more than the outline's signed area, as the wall's own top does; only a gap is a failure.
+    if (expected - area > EPS * Math.max(1, expected)) throw new Error('Incomplete wall section')
   }
 }
 
