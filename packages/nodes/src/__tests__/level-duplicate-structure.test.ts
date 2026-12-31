@@ -33,8 +33,9 @@ test('a structure-only copy of a level keeps its columns and beams, not its furn
       [building, level, ...parts].map((node) => [node.id, node]),
     ) as Record<AnyNodeId, AnyNode>
     for (const preset of ['structure', 'structure-materials'] as const) {
-      const { createOps } = buildLevelDuplicateCreateOps({ nodes, level, levels: [level], preset })
-      expect(createOps.map((op) => op.node.type).sort()).toEqual(['beam', 'column', 'level'])
+      const plan = buildLevelDuplicateCreateOps({ nodes, level, levels: [level], preset })
+      if ('kind' in plan) throw new Error(plan.kind)
+      expect(plan.createOps.map((op) => op.node.type).sort()).toEqual(['beam', 'column', 'level'])
     }
   } finally {
     restore()

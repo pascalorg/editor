@@ -24,6 +24,7 @@ import {
   isElementIn,
   isElementNode,
 } from '../schema/element-classes'
+import { type LevelNode, normalizeLevelLink } from '../schema/nodes/level'
 import { matchingVentType, type RoofVentRecipe, roofVentType } from '../schema/nodes/roof-vent'
 import {
   absorbHeldClass,
@@ -952,8 +953,13 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     for (const id in nodes) {
       yield
       const node = nodes[id]
-      if (typeof record(node).type === 'string')
-        nodes[id] = sanitizeItemAssetUrls(migrateElementShape(node as AnyNode))
+      if (typeof record(node).type !== 'string') continue
+      const current = sanitizeItemAssetUrls(migrateElementShape(node as AnyNode))
+      const instanceOf = current.type === 'level' && normalizeLevelLink(current.instanceOf)
+      nodes[id] =
+        instanceOf && instanceOf !== (current as LevelNode).instanceOf
+          ? ({ ...current, instanceOf } as AnyNode)
+          : current
     }
     scene = { ...scene, nodes }
   } else {

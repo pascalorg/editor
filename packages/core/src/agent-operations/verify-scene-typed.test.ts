@@ -134,6 +134,24 @@ describe('verify_scene asked for one finding type, with the usage checks on', ()
     expect(answer(report(input), input)).toEqual(answer(report({}), input))
   })
 
+  test('a type or a room nothing answers to is said to be unknown, not found clean', () => {
+    const asked = (input: Record<string, unknown>) =>
+      answer(report(input), input) as Answer & { note?: string }
+    expect(asked({ type: 'no_such_type' })).toMatchObject({
+      issueCount: 0,
+      note: expect.stringContaining('No finding has the type "no_such_type"'),
+    })
+    for (const input of [{ room: 'Attic' }, { room: 'Attic', type: 'usage_room' }])
+      expect(asked(input)).toMatchObject({
+        issueCount: 0,
+        note: expect.stringContaining('No room has the id or name "Attic"'),
+      })
+    // A room and a type the scene has carry no such note.
+    expect(asked({ room: 'West room' }).note).toBeUndefined()
+    expect(asked({ type: 'usage_room' }).note).toBeUndefined()
+    expect(asked({ room: 'West room', type: 'no_such_type' }).note).toContain('no_such_type')
+  })
+
   test('taken a step at a time, it stops between its checks and answers the same report', () => {
     const steps = verifySceneSteps(nodes, {}, context)
     let stops = 0

@@ -1,6 +1,7 @@
 import { refuse } from '../agent-tools/refusal'
 import { OUTSIDE_SOURCES } from '../agent-tools/sources'
 import { floorItemFit } from '../building/floor-item-fit'
+import { ceilingSeatY } from '../lib/geometry-script-node'
 import {
   flushMountRotation,
   geometrySurfaceAt,
@@ -8,15 +9,27 @@ import {
   mountsFlush,
 } from '../lib/geometry-surfaces'
 import { roomsOf } from '../runtime/node-queries'
-import { type AnyNode, type AssetInput, ItemNode, type WallNode } from '../schema'
+import { untracked } from '../runtime/reader'
+import {
+  type AnyNode,
+  type AssetInput,
+  type CeilingNode,
+  ItemNode,
+  type ShelfNode,
+  type WallNode,
+} from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { collectDoorKeepouts, type DoorKeepout } from '../services/door-clearance'
+import { isFloorUnderlay } from '../services/furniture-kind'
+import { resolveCeilingHeight } from '../services/level-height'
 import {
   pointInPolygon,
   projectWorldPointToWallLocalX,
   type Vec2,
   wallLength,
 } from '../services/plan-geometry'
+import { shelfRowBoardDimensions } from '../services/shelf-board'
+import { CEILING_DRAW_OFFSET } from '../services/storey'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import { type CatalogAsset, catalogItemFields } from './catalog-asset'
 import { type LevelTargetInput, targetLevel } from './level-target'
@@ -44,11 +57,14 @@ type Placed =
       z: number
       hostId?: string
       side?: 'front' | 'back'
-      /** The authored host's part it came to rest on, or hangs from. */
+      /** The authored host's part it came to rest on, or hangs from; on a shelf, its board. */
       restingOn?: string
       info?: { code: 'rotation_ignored'; message: string }
     }
   | { ok: false; assetId: string; code: string; error: string }
+
+/** Items at one point of one host: placed all the same, and said. */
+type StackedWarning = { code: 'items_stacked'; itemIds: string[]; message: string }
 
 /**
  * What belongs on the lot rather than in a room. Anything else placed outside every room of a
@@ -166,18 +182,82 @@ function onWall(wall: WallNode, entry: Entry, asset: AssetInput): Pose | Placed 
   }
 }
 
+/** A level point and turn in the frame of a host standing on that level, before its scale. */
+function inHostFrame(host: ItemNode | ShelfNode, entry: Entry) {
+  const yaw = host.rotation[1] ?? 0
+  const [dx, dz] = [entry.x - host.position[0], entry.z - host.position[2]]
+  return {
+    x: Math.cos(yaw) * dx - Math.sin(yaw) * dz,
+    z: Math.sin(yaw) * dx + Math.cos(yaw) * dz,
+    turn: ((entry.rotation ?? 0) * Math.PI) / 180 - yaw,
+  }
+}
+
+/**
+ * Under a ceiling: seated as the editor seats it (`ceilingSeatY`), or, with a height given, its
+ * bottom that high above the floor, never above that seat. A recessed fixture stays in its ceiling.
+ */
+function onCeiling(
+  nodes: SceneNodes,
+  ceiling: CeilingNode,
+  entry: Entry,
+  asset: CatalogAsset,
+): Pose {
+  const seat = ceilingSeatY({ asset, source: asset.script }, asset.dimensions?.[1] ?? 0)
+  const lowered = entry.y !== undefined && entry.y > 0 && !asset.recessed
+  const plane = lowered ? resolveCeilingHeight(ceiling, nodes) - CEILING_DRAW_OFFSET : 0
+  const bottom = asset.script?.manifest.bounds.min[1] ?? 0
+  return {
+    parentId: ceiling.id,
+    position: [entry.x, lowered ? Math.min(seat, entry.y! - plane - bottom) : seat, entry.z],
+    rotation: [0, ((entry.rotation ?? 0) * Math.PI) / 180, 0],
+  }
+}
+
+/** The tops of a shelf's boards, lowest first, as `shelfRowSurfaceYs` builds them in the nodes package. */
+export function shelfBoardTops(shelf: ShelfNode): number[] {
+  const step = shelf.height / shelf.rows
+  const tops = Array.from({ length: shelf.rows }, (_, row) => (row + 1) * step + shelf.thickness)
+  const closed = shelf.withBottom && (shelf.style === 'cubby' || shelf.style === 'bookshelf')
+  return closed ? [shelf.thickness, ...tops] : tops
+}
+
+/** On a shelf: on the board nearest the height given, else the top one, where the point is over it. */
+function onShelf(shelf: ShelfNode, entry: Entry, asset: AssetInput): Pose | Placed {
+  const { x, z, turn } = inHostFrame(shelf, entry)
+  const tops = shelfBoardTops(shelf)
+  const wanted =
+    entry.y !== undefined && entry.y > 0 ? entry.y - shelf.position[1] : Number.POSITIVE_INFINITY
+  const row = tops.reduce(
+    (best, top, index) =>
+      wanted === Number.POSITIVE_INFINITY || Math.abs(top - wanted) < Math.abs(tops[best]! - wanted)
+        ? index
+        : best,
+    0,
+  )
+  const [width, , depth] = shelfRowBoardDimensions(shelf, tops[row]!)
+  if (Math.abs(x) > width / 2 + 1e-6 || Math.abs(z) > depth / 2 + 1e-6)
+    return refused(
+      entry.assetId,
+      'outside_host',
+      `"${asset.name}" at (${entry.x}, ${entry.z}) is not over shelf ${shelf.id}: its boards are ${round(width)} × ${round(depth)} m, centred at (${round(shelf.position[0])}, ${round(shelf.position[2])}) and turned ${round(((shelf.rotation[1] ?? 0) * 180) / Math.PI)}°.`,
+    )
+  return {
+    parentId: shelf.id,
+    position: [x, tops[row]!, z],
+    rotation: [0, turn, 0],
+    restingOn: `board ${row + 1} of ${tops.length}`,
+  }
+}
+
 /**
  * On an item standing on the floor: in its frame (translation, turn, scale). An object built with
  * add_object takes the item on its real surface under the point, or hangs a ceiling item from its
  * underside above it; a catalog item, on its top. A height given (y above 0) is kept.
  */
-function onItem(host: ItemNode, entry: Entry, asset: AssetInput): Pose {
-  const [hx, hy, hz] = host.position
-  const yaw = host.rotation[1] ?? 0
-  const [dx, dz] = [entry.x - hx, entry.z - hz]
-  const lx = (Math.cos(yaw) * dx - Math.sin(yaw) * dz) / host.scale[0]
-  const lz = (Math.sin(yaw) * dx + Math.cos(yaw) * dz) / host.scale[2]
-  const turn = ((entry.rotation ?? 0) * Math.PI) / 180 - yaw
+function onItem(host: ItemNode, entry: Entry, asset: CatalogAsset): Pose {
+  const { x, z, turn } = inHostFrame(host, entry)
+  const [lx, lz] = [x / host.scale[0], z / host.scale[2]]
   const hanging = asset.attachTo === 'ceiling' && !!host.source
   const surface = host.source
     ? hanging
@@ -186,9 +266,15 @@ function onItem(host: ItemNode, entry: Entry, asset: AssetInput): Pose {
     : null
   const explicit = !hanging && entry.y !== undefined && entry.y > 0
   const flush = hanging && mountsFlush(asset)
-  const drop = hanging ? (flush ? 0.02 : (asset.dimensions?.[1] ?? 0)) : 0
+  // A scripted fixture is origined at its top, so it hangs from there whatever its height.
+  const seat = asset.script
+    ? -ceilingSeatY({ asset, source: asset.script }, 0)
+    : flush
+      ? 0.02
+      : (asset.dimensions?.[1] ?? 0)
+  const drop = hanging ? seat : 0
   const y = explicit
-    ? entry.y! - hy
+    ? entry.y! - host.position[1]
     : surface
       ? surface.y * host.scale[1] - drop
       : (host.asset.surface?.height ?? host.asset.dimensions[1]) * host.scale[1]
@@ -204,9 +290,51 @@ function onItem(host: ItemNode, entry: Entry, asset: AssetInput): Pose {
   }
 }
 
+/** Two items nearer than this, in the frame of one host, are at one point (m). */
+const SAME_POINT_M = 0.02
+
+/**
+ * The points of a host where a placed item lands on another, placed with it or there before: one
+ * warning a point. Items back to back on the two sides of a wall share a point and are not stacked,
+ * nor is a piece on the rug it is centred on.
+ */
+function stackedWarnings(nodes: SceneNodes, made: readonly ItemNode[]): StackedWarning[] {
+  const points = new Map<string, ItemNode[][]>()
+  for (const parentId of new Set(made.map((node) => node.parentId!)))
+    points.set(
+      parentId,
+      queryNodes<ItemNode>(nodes, { type: 'item', parentId })
+        .filter((node) => !isFloorUnderlay(node))
+        .map((node) => [node]),
+    )
+  const landed = new Set<ItemNode[]>()
+  for (const node of made) {
+    if (isFloorUnderlay(node)) continue
+    const here = points.get(node.parentId!)!
+    const at = here.find(
+      ([first]) =>
+        first!.side === node.side &&
+        Math.hypot(...node.position.map((value, i) => value - first!.position[i]!)) <= SAME_POINT_M,
+    )
+    if (at) {
+      at.push(node)
+      landed.add(at)
+    } else here.push([node])
+  }
+  return [...landed].map((items) => {
+    const names = [...new Set(items.map((item) => item.name ?? item.id))]
+    const host = nodes[items[0]!.parentId!]
+    return {
+      code: 'items_stacked',
+      itemIds: items.map((item) => item.id),
+      message: `${items.length} items are at the same point of ${host?.name ?? items[0]!.parentId}, inside one another: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}. Move them apart with move_node, unless this is meant.`,
+    }
+  })
+}
+
 /**
  * `place_items`: catalog items on a level's floor, or on the host each names (a wall, a ceiling,
- * an item standing on the floor), each placed or refused on its own.
+ * a shelf, an item standing on the floor), each placed or refused on its own.
  */
 export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, context) => {
   const catalog = context.catalog
@@ -214,6 +342,7 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
     refuse('no_catalog', 'This host has no item library to place from; build it with add_object.')
   const level = targetLevel(nodes, input, context)
   const create: NonNullable<SceneChanges['create']> = []
+  const made: ItemNode[] = []
   const doorsOn: Record<string, DoorKeepout[]> = {}
   const make = (asset: CatalogAsset, pose: Pose) => {
     const node = ItemNode.parse({
@@ -225,6 +354,7 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
       ...pose.extra,
     })
     create.push({ node, parentId: pose.parentId })
+    made.push(node)
     return node
   }
 
@@ -241,24 +371,23 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
     if (targetNodeId && !host)
       return refused(assetId, 'host_not_found', `Host not found: ${targetNodeId}.`)
 
-    if (isNativeWall(host) || host?.type === 'ceiling' || host?.type === 'item') {
+    if (
+      isNativeWall(host) ||
+      host?.type === 'ceiling' ||
+      host?.type === 'shelf' ||
+      host?.type === 'item'
+    ) {
       let pose: Pose | Placed
       if (isNativeWall(host)) pose = onWall(host, entry, asset)
-      else if (host.type === 'ceiling')
-        // Under its underside, its top flush with it.
-        pose = {
-          parentId: host.id,
-          position: [x, -(asset.dimensions?.[1] ?? 0), z],
-          rotation: [0, (rotation * Math.PI) / 180, 0],
-        }
+      else if (host.type === 'ceiling') pose = onCeiling(nodes, host, entry, asset)
       else {
         if (nodes[host.parentId ?? '']?.type !== 'level')
           return refused(
             assetId,
             'host_not_on_level',
-            `${host.name ?? host.id} rests on ${host.parentId}: only an item standing on a floor hosts another here.`,
+            `${host.name ?? host.id} rests on ${host.parentId}: only an item or a shelf standing on a floor hosts another here.`,
           )
-        pose = onItem(host, entry, asset)
+        pose = host.type === 'shelf' ? onShelf(host, entry, asset) : onItem(host, entry, asset)
       }
       if ('ok' in pose) return pose
       const node = make(asset, pose)
@@ -296,7 +425,7 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
       return refused(
         assetId,
         'unsupported_host',
-        `A ${host?.type} hosts no item: name a wall, a ceiling, an item standing on the floor, or a room, slab or level for its floor.`,
+        `A ${host?.type} hosts no item: name a wall, a ceiling, a shelf, an item standing on the floor, or a room, slab or level for its floor.`,
       )
     const onRoofLevel = roofLevelRefusal(nodes, floorId, `"${asset.name}"`)
     if (onRoofLevel) return refused(assetId, onRoofLevel.code, onRoofLevel.message)
@@ -330,14 +459,19 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
     }
   })
   const failed = items.length - create.length
+  // Only said, never written: read untracked, so what others place here meanwhile is no conflict.
+  const warnings = stackedWarnings(untracked(nodes), made)
   return {
     result: {
       ok: failed === 0,
       levelId: level.id,
       items,
-      message: failed
-        ? `Placed ${create.length} of ${items.length} items (${failed} refused).`
-        : `Placed ${create.length} item${create.length === 1 ? '' : 's'}.`,
+      ...(warnings.length ? { warnings } : {}),
+      message: `${
+        failed
+          ? `Placed ${create.length} of ${items.length} items (${failed} refused).`
+          : `Placed ${create.length} item${create.length === 1 ? '' : 's'}.`
+      }${warnings.length ? ' Some are at the same point as another: see warnings.' : ''}`,
     },
     ...(create.length ? { changes: { create } } : {}),
   }

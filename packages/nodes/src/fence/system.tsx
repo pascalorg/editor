@@ -14,7 +14,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type { Object3D } from 'three'
-import { resolveFenceLiftElevationForNodes } from './lift'
+import { resolveFenceLiftElevationForNodes, resolveFenceSupportSlabId } from './lift'
 import type { FenceNode } from './schema'
 
 function followsSurfaces(fence: FenceNode): boolean {
@@ -101,7 +101,7 @@ const FenceSystems = () => {
         if (followsSurfaces(fence)) {
           const level = findLevelAncestorId(fence.id as AnyNodeId, currentNodes)
           if (level && changedLevels.has(level as AnyNodeId)) markFenceAndChildren(fence.id)
-        } else if (fence.supportSlabId || fence.supportSurfaceNodeId) {
+        } else if (resolveFenceSupportSlabId(fence) || fence.supportSurfaceNodeId) {
           const previous = previousNodes[fence.id as AnyNodeId] as FenceNode | undefined
           if (
             previous?.supportSurfaceNodeId !== fence.supportSurfaceNodeId ||

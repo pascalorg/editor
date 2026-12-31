@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  BuildingNode,
   clampSlabElevationForWalls,
   computeWallSlabSupport,
   getSlabElevationUpperBound,
@@ -7,6 +8,7 @@ import {
   MIN_WALL_HEIGHT,
   SlabNode,
   WallNode,
+  ZoneNode,
 } from '../../index'
 
 // 4×3 room slab drawn on the wall centerlines, like an auto-slab.
@@ -227,4 +229,162 @@ describe('computeWallSlabSupport base-plate polygon mutability', () => {
       expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBeCloseTo(0.5)
     },
   )
+})
+
+describe('stacked storeys over a floorless void', () => {
+  const lower = LevelNode.parse({
+    id: 'level_lower',
+    parentId: 'building_stack',
+    level: 1,
+    height: 9,
+  })
+  const upper = LevelNode.parse({
+    id: 'level_upper',
+    parentId: 'building_stack',
+    level: 2,
+    height: 13.5,
+  })
+  const building = BuildingNode.parse({ id: 'building_stack', children: [lower.id, upper.id] })
+  // The plate stops under the tower wall's inner face: its outer one stands over the void.
+  const plate = SlabNode.parse({
+    id: 'slab_tower',
+    parentId: upper.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    polygon: [
+      [0, 0],
+      [8.6, 0],
+      [8.6, 3],
+      [0, 3],
+    ],
+    elevation: 0.05,
+    thickness: 0.05,
+  })
+  const nave = ZoneNode.parse({
+    id: 'zone_nave',
+    name: 'Nave void',
+    parentId: upper.id,
+    spaceRole: 'room',
+    hasFloor: false,
+    polygon: [
+      [9, 0],
+      [14, 0],
+      [14, 3],
+      [9, 3],
+    ],
+  })
+  const wall = WallNode.parse({
+    id: 'wall_nave',
+    parentId: upper.id,
+    start: [9, 0],
+    end: [9, 3],
+    thickness: 1.2,
+  })
+  const nodes = Object.fromEntries(
+    [building, lower, upper, plate, nave, wall].map((node) => [node.id, node]),
+  )
+  const support = (slabs: SlabNode[], record: typeof nodes = nodes, target = wall) =>
+    computeWallSlabSupport(target, slabs, [target], undefined, undefined, 0, record)
+
+  it('fills the wall down to the storey plane without moving what it hosts', () => {
+    const result = support([plate])
+    expect(result.baseSegments).toEqual([{ start: 0, end: 1, elevation: 0 }])
+    expect(result.elevation).toBe(0.05)
+    expect(result.faceDatum.a.every((run) => run.elevation === 0.05)).toBe(true)
+  })
+
+  it('keeps the elected base on the lowest level, where no wall stands below', () => {
+    const alone = { ...nodes, [building.id]: { ...building, children: [upper.id] } }
+    expect(support([plate], alone).baseSegments).toEqual([{ start: 0, end: 1, elevation: 0.05 }])
+  })
+
+  it('stands on the plate where its body really lies under both faces', () => {
+    const partition = { ...wall, start: [2, 0.5], end: [2, 2.5], thickness: 0.1 } as WallNode
+    expect(support([plate], nodes, partition).baseSegments).toEqual([
+      { start: 0, end: 1, elevation: 0.05 },
+    ])
+  })
+
+  it('keeps the elected base where no room is declared floorless, as scenes drawn before it do', () => {
+    const { hasFloor: _floorless, ...floored } = nave
+    const record = { ...nodes, [nave.id]: floored as ZoneNode }
+    expect(support([plate], record).baseSegments).toEqual([{ start: 0, end: 1, elevation: 0.05 }])
+  })
+
+  it('keeps a wall on a raised platform there, and does not drop it to the storey plane', () => {
+    const platform = SlabNode.parse({
+      id: 'slab_platform',
+      parentId: upper.id,
+      polygon: plate.polygon,
+      elevation: 2.5,
+      thickness: 0.2,
+    })
+    expect(support([platform]).baseSegments).toEqual([{ start: 0, end: 1, elevation: 2.5 }])
+  })
+
+  it('keeps a wall on a raised platform there when a thick slab elsewhere is as high', () => {
+    const platform = { ...plate, id: 'slab_platform', elevation: 0.35 } as SlabNode
+    const elsewhere = SlabNode.parse({
+      id: 'slab_elsewhere',
+      parentId: upper.id,
+      polygon: [
+        [20, 20],
+        [24, 20],
+        [24, 24],
+        [20, 24],
+      ],
+      elevation: 0.35,
+      thickness: 0.35,
+    })
+    const raised = [{ start: 0, end: 1, elevation: 0.35 }]
+    expect(support([platform]).baseSegments).toEqual(raised)
+    expect(support([platform, elsewhere]).baseSegments).toEqual(raised)
+  })
+
+  it('tells the platform from the floor along one wall whose base is level', () => {
+    const half = (id: string, from: number, to: number, thickness: number) =>
+      ({
+        ...plate,
+        id,
+        elevation: 0.35,
+        thickness,
+        polygon: [
+          [0, from],
+          [8.6, from],
+          [8.6, to],
+          [0, to],
+        ],
+      }) as SlabNode
+    const { baseSegments } = support([
+      half('slab_platform', 0, 1.5, 0.05),
+      half('slab_floor', 1.5, 3, 0.35),
+    ])
+    expect(baseSegments.map(({ elevation }) => elevation)).toEqual([0.35, 0])
+    expect(baseSegments[1]!.start).toBeCloseTo(0.5, 1)
+  })
+
+  it('fills only beside the floorless room, not along the rest of the wall', () => {
+    const long = { ...wall, start: [9, -3], end: [9, 3] } as WallNode
+    const wide = { ...plate, polygon: plate.polygon.map(([x, z]) => [x, z || -3]) } as SlabNode
+    expect(support([wide], nodes, long).baseSegments).toEqual([
+      { start: 0, end: 0.5, elevation: 0.05 },
+      { start: 0.5, end: 1, elevation: 0 },
+    ])
+  })
+
+  it('fills down where the slab stops inside the outer face', () => {
+    const ledge = SlabNode.parse({
+      id: 'slab_ledge',
+      parentId: upper.id,
+      boundary: 'auto',
+      polygon: [
+        [5, -1],
+        [8.6, -1],
+        [8.6, 4],
+        [5, 4],
+      ],
+      elevation: 0.05,
+    })
+    expect(support([ledge]).baseSegments).toEqual([{ start: 0, end: 1, elevation: 0 }])
+  })
 })

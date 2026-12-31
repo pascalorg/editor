@@ -6,6 +6,7 @@ import {
   fusesAtCorner,
   getOpeningWallPlacement,
   getWallThickness,
+  isCircularOpening,
   isNativeWall,
   type OpeningCasingHost,
   openingCasingWidth,
@@ -27,7 +28,9 @@ import { applyWorldScaleBoxUVs } from '../../lib/box-uv'
 import { hingeJambPart, hingeLeafPart, roundedBox, tube } from '../../lib/hardware-geometry'
 import { type MergePlainPartSpec, mergePlainTree } from '../../lib/merge-plain-parts'
 import { buildOpeningCasingMeshes, OPENING_CASING_MESH_NAME } from '../wall/opening-casing-geometry'
+import { addCircularWindow } from './circular-window-geometry'
 import { FUSED_CORNER_SIDE } from './corner-frame'
+import { addLouverWindow } from './louver-window-geometry'
 import {
   AWNING_WINDOW_SASH_NAME,
   CASEMENT_WINDOW_SASH_NAME,
@@ -3365,6 +3368,22 @@ export function buildWindowDraft(rawNode: WindowNode, deps: WindowGeometryDeps =
     } = node
 
     if (openingKind === 'opening') {
+      return root
+    }
+
+    if (windowType === 'louver') {
+      addLouverWindow(root, node, exteriorSign)
+      // A round one has no sill or shutters: those hang on straight edges.
+      if (isCircularOpening(node)) return root
+      if (sill) addSill(root, node)
+      addWindowDetails(node, root)
+      poseWindowMovingParts(node, root, 0, getWindowRenderShutterAmount(node, 'shutterOpen'))
+      return root
+    }
+
+    if (isCircularOpening(node)) {
+      addCircularWindow(root, node, windowDepths(frameDepth), exteriorSign)
+      poseWindowMovingParts(node, root, getWindowRenderOpenAmount(node))
       return root
     }
 

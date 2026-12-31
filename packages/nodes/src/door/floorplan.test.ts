@@ -180,6 +180,15 @@ describe('swing chosen while placing', () => {
   })
 })
 
+test('a center handle stays in the middle when the hinges change sides', () => {
+  const door = DoorNode.parse({ openingShape: 'circle', handleSide: 'center' })
+  expect(swapDoorHingePatch(door)).toEqual({ hingesSide: 'right', handleSide: 'center' })
+  expect(hingesSidePatch('right', door.handleSide)).toEqual({
+    hingesSide: 'right',
+    handleSide: 'center',
+  })
+})
+
 test('fixed lights enlarge the cutout footprint without changing the swing radius', () => {
   const geometry = buildDoor({ sidelightLeft: 0.3, sidelightRight: 0.5, transomHeight: 0.4 })
   const footprint = geometry.find((part) => part.kind === 'polygon')!

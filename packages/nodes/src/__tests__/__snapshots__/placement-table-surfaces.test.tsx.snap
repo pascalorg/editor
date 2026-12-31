@@ -2512,13 +2512,11 @@ wall end (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 wall top (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 curved wall (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 ceiling (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
-roof slope (3d plain): ok +dormer{depth:2.55,height:0.154,parentId:rseg,position:[1,3.982,1.299],roofSegmentId:rseg,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0,pose:vertical},windowOffsetY:1.119} +window{casingFaceA:unset,casingFaceB:unset,columnDividerThickness:0.02,columnRatios:[1,1,1],containedIn:level,dormerFace:front,dormerId:new,frameDepth:0.06,frameThickness:0.05,height:0.68,hostedBy:{hostId:new,surfaceId:front,cutMode:through},parentId:new,position:[0.02,-0.246,0],rowDividerThickness:0.02,rowRatios:[1,1,1],side:front,sill:false,width:0.76}
-roof slope (3d Alt lines, 2d Alt lines): ok +dormer{position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:vertical}} +window
-roof slope (3d R, 2d R): ok +dormer{depth:3.75,height:0.28,rotation:0.785,surfaceRotation:0.785,windowOffsetY:1.245} +window{position:[0.02,-0.12,0]}
+roof slope (3d plain): ok +dormer{depth:2.55,flashing:true,height:0.154,parentId:rseg,position:[1,3.982,1.299],roofSegmentId:rseg,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0,pose:vertical},windowOffsetY:1.119} +window{casingFaceA:unset,casingFaceB:unset,columnDividerThickness:0.02,columnRatios:[1,1,1],containedIn:level,dormerFace:front,dormerId:new,frameDepth:0.06,frameThickness:0.05,height:0.68,hostedBy:{hostId:new,surfaceId:front,cutMode:through},parentId:new,position:[0.02,-0.246,0],rowDividerThickness:0.02,rowRatios:[1,1,1],side:front,sill:false,width:0.76}
+roof slope (3d Alt lines, 2d Alt lines): ok +dormer{depth:2.35,height:0.212,position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:vertical},windowOffsetY:1.177} +window{position:[0.02,-0.188,0]}
+roof slope (3d R, 2d R): ok +dormer{depth:2.35,height:0.565,rotation:0.785,surfaceRotation:0.785,windowOffsetY:1.53} +window{position:[0.02,0.165,0]}
 roof slope (2d plain): ok +dormer +window
-roof eave (3d plain, 2d plain): ok +dormer{depth:1.55,height:0.443,position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-roof eave (3d Alt lines, 2d Alt lines): ok +dormer{depth:1.55,height:0.443,position:[1.13,3.058,2.9],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:2.9,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-roof eave (3d R, 2d R): ok +dormer{depth:1.55,height:0.729,position:[1,2.982,3.031],rotation:0.785,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:vertical},surfaceRotation:0.785,windowOffsetY:1.694} +window{position:[0.02,0.329,0]}
+roof eave (3d plain Alt, 2d plain Alt): no: The dormer would run past this slope of the roof.
 gutter (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 fence (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 fence end (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
@@ -2536,29 +2534,12 @@ shelf board (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place thi
 shelf front (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 countertop (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 gable (3d plain Alt): no: Point at a roof slope to place this.
-gable (2d plain): ok +dormer{depth:1.55,height:0.443,position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-gable (2d Alt lines): ok +dormer{depth:1.55,height:0.443,position:[4,4.657,0.13],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0.13,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-gable (2d R): ok +dormer{depth:1.55,height:0.729,position:[4,4.732,0],rotation:0.785,surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:vertical},surfaceRotation:0.785,windowOffsetY:1.694} +window{position:[0.02,0.329,0]}
+gable (2d plain Alt): no: The dormer would run past this slope of the roof.
 dormer front (3d plain Alt): no: Point at a roof slope to place this.
-dormer front (2d plain): ok +dormer{depth:1.55,height:0.443,position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-dormer front (2d Alt lines): ok +dormer{depth:1.55,height:0.443,position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:vertical},windowOffsetY:1.408} +window{position:[0.02,0.043,0]}
-dormer front (2d R): ok +dormer{depth:2.35,height:0.565,position:[-2.5,3.482,2.165],rotation:0.785,surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:vertical},surfaceRotation:0.785,windowOffsetY:1.53} +window{position:[0.02,0.165,0]}
+dormer front (2d plain Alt): no: Another dormer is in the way.
 moved to roof slope (3d plain, 2d plain): ok
-moved to roof slope (3d Alt, 2d Alt): ok placed{position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:vertical}}
-duplicated to roof slope (3d plain, 2d plain): ok +dormer +window
-moved to roof eave (3d plain, 2d plain): ok placed{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:vertical}}
-moved to roof eave (3d Alt, 2d Alt): ok placed{position:[1.13,3.058,2.9],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:2.9,offset:0,pose:vertical}}
-duplicated to roof eave (3d plain, 2d plain): ok +dormer{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:vertical}} +window
-moved to gable (3d plain Alt): no: Point at a roof slope to place this.
-moved to gable (2d plain): ok placed{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:vertical}}
-moved to gable (2d Alt): ok placed{position:[4,4.657,0.13],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0.13,offset:0,pose:vertical}}
-duplicated to gable (3d plain): no: Point at a roof slope to place this.
-duplicated to gable (2d plain): ok +dormer{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:vertical}} +window
-moved to dormer front (3d plain Alt): no: Point at a roof slope to place this.
-moved to dormer front (2d plain): ok placed{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:vertical}}
-moved to dormer front (2d Alt): ok placed{position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:vertical}}
-duplicated to dormer front (3d plain): no: Point at a roof slope to place this.
-duplicated to dormer front (2d plain): ok +dormer{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:vertical}} +window
+moved to roof slope (3d Alt, 2d Alt): no: The dormer would run past this slope of the roof.
+duplicated to roof slope (3d plain, 2d plain): no: Another dormer is in the way.
 moved to ground (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 duplicated to ground (3d plain, 2d plain): no: Point at a roof slope to place this.
 "

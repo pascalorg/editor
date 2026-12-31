@@ -680,6 +680,12 @@ export const VOCABULARY: VocabularyRow[] = [
     archicad: 'Height to next',
   },
   {
+    concept: 'Linked storey',
+    pascal: 'level.instanceOf',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
     concept: 'Storey stack offset',
     pascal: 'level.baseElevation',
     area: 'spatial',

@@ -129,6 +129,7 @@ afterEach(() => {
   stop()
   cancelRoomTransform()
   useRoomTransform.setState({ session: null })
+  useEditor.setState({ room: null })
   restoreFrames()
 })
 

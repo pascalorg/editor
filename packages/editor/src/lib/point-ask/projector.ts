@@ -1,8 +1,9 @@
-import { Vector3, WebGPUCoordinateSystem } from 'three'
+import { Vector3 } from 'three'
 import { getEditorFloorplanContext } from '../../components/editor/floorplan-context-bridge'
 import { getEditorThreeContext } from '../../components/editor/three-context-bridge'
 import useEditor from '../../store/use-editor'
 import { activeViewLayout, isViewVisible, VIEW_2D, VIEW_3D } from '../../store/view-layout'
+import { isWithinDrawnDepth } from '../projected-depth'
 import { BUBBLE_BOTTOM_INSET, BUBBLE_TOP_INSET, VIEWPORT_INSET } from './overlay-metrics'
 import type { PointViewport, Rect, ScreenPoint } from './types'
 
@@ -77,13 +78,10 @@ export function projectWorldIn(
   scratch.set(point[0], point[1], point[2])
   three.camera.updateMatrixWorld()
   scratch.project(three.camera)
-  const minZ =
-    three.camera.coordinateSystem === WebGPUCoordinateSystem || three.camera.reversedDepth ? 0 : -1
-  const ok = scratch.z > minZ && scratch.z < 1
   return {
     x: rect.left + (scratch.x * 0.5 + 0.5) * rect.width,
     y: rect.top + (-scratch.y * 0.5 + 0.5) * rect.height,
-    ok,
+    ok: isWithinDrawnDepth(scratch, three.camera),
   }
 }
 

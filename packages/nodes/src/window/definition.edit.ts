@@ -11,6 +11,7 @@ import {
   getDormerWallHorizontalBoundsAtHeight,
   getDormerWallOpeningVerticalBounds,
   getWallCurveLength,
+  isCircularOpening,
   isNativeWindow,
   keyLabel,
   movedOpeningCasingFaces,
@@ -311,7 +312,7 @@ function windowRadiusHandle(index: 0 | 1 | 2 | 3): HandleDescriptor<WindowNodeTy
     },
     createPreview: (node) =>
       createOpeningPropertyPreview<WindowNodeType>(node.id, openingPropertyPreviewHost),
-    visible: (node) => node.openingShape !== 'arch',
+    visible: (node) => node.openingShape !== 'arch' && !isCircularOpening(node),
     portal: 'grandparent',
     portalTarget: resolveWindowHandlePortalTarget,
   }

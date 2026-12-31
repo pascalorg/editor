@@ -1,12 +1,14 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  applyScenePatch,
   BuildingNode,
   DoorNode,
   initializeWallLayout,
   LevelNode,
   RoofNode,
   registerNode,
+  SceneMaterial,
   SlabNode,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -46,7 +48,7 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     thickness: 0.2,
     frontSide: 'exterior',
     parentId: level.id,
-    children: ['door_main', 'window_main'],
+    children: ['door_main', 'window_main', 'door_copy'],
   })
   const door = DoorNode.parse({
     id: 'door_main',
@@ -61,7 +63,8 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     wallId: wall.id,
     position: [4, 1.5, 0],
   })
-  const all = [level, wall, door, window]
+  const copy = DoorNode.parse({ ...door, id: 'door_copy', position: [5.4, 1, 0] })
+  const all = [level, wall, door, window, copy]
   useScene.setState({
     nodes: Object.fromEntries(all.map((node) => [node.id, node])),
     rootNodeIds: [level.id],
@@ -101,7 +104,19 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(compiler.standIns.get(door.id)!.matrixWorld.elements[12]).toBeCloseTo(2.5)
     expect(wallHit(3.6)).toBe(true)
     expect(wallHit(2.5)).toBe(false)
+    const panel = (id: string) =>
+      [...compiler.identity.nodes.get(id)!]
+        .map((key) => compiler.identity.slots.get(key)!.primitive)
+        .find((p) => p.part.materialSlot === 'panel')!
+    const sharedPanel = panel(door.id).part.positions
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
+    expect(panel(copy.id).address).toBe(copy.id)
+    expect(panel(copy.id).matrix.equals(panel(door.id).matrix)).toBe(false)
     const traverse = spyOn(frame, 'traverse')
+    const hostBuffers = () =>
+      [...compiler.identity.nodes.get(wall.id)!].map(
+        (key) => compiler.identity.slots.get(key)!.primitive.part.positions,
+      )
     const revision = useScene.document.revision()
     await settle(() => {
       useLiveNodeOverrides.getState().set(door.id, { position: [2.6, 1, 0] })
@@ -109,8 +124,40 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(useScene.document.revision()).toBe(revision)
     expect(wallHit(2.5)).toBe(true)
     expect(wallHit(3.6)).toBe(false)
+    expect(panel(door.id).part.positions).toBe(sharedPanel)
+    const moved = hostBuffers()
     await settle(() => useLiveNodeOverrides.getState().clear(door.id))
     expect(wallHit(2.5)).toBe(false)
+    expect(wallHit(3.6)).toBe(true)
+    await settle(() => useLiveNodeOverrides.getState().set(door.id, { position: [2.6, 1, 0] }))
+    expect(wallHit(2.5)).toBe(true)
+    expect(wallHit(3.6)).toBe(false)
+    expect(moved.length).toBeGreaterThan(0)
+    expect(hostBuffers().every((buffer, i) => buffer === moved[i])).toBe(true)
+    await settle(() => useLiveNodeOverrides.getState().clear(door.id))
+    expect(wallHit(2.5)).toBe(false)
+    const paint = panel(door.id).material
+    const material = SceneMaterial.parse({
+      id: 'mat_copy',
+      name: 'Door blue',
+      material: { properties: { color: '#1842bf' } },
+    })
+    await settle(() =>
+      useScene.getState().updateNode(copy.id, { slots: { panel: 'scene:mat_copy' } }),
+    )
+    const fallback = panel(copy.id).material
+    await settle(() => {
+      applyScenePatch({ materialChanges: [{ id: material.id, material }], nodeUpdates: [] })
+    })
+    expect(panel(copy.id).material).not.toBe(fallback)
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
+    expect(panel(copy.id).material).not.toBe(paint)
+    expect(panel(door.id).material).toBe(paint)
+    await settle(() => useScene.getState().updateNode(copy.id, { width: 0.72 }))
+    expect(panel(copy.id).part.positions).not.toBe(sharedPanel)
+    expect(panel(door.id).part.positions).toBe(sharedPanel)
+    await settle(() => useScene.getState().updateNode(copy.id, { width: door.width }))
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
     // Parts can move between shared pages. Compare each semantic key with its own geometry.
     const shape = () =>
       Object.fromEntries(
@@ -142,7 +189,9 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
         ),
       )
     const shared = [...wallPages(wall.id)].filter((id) => wallPages(neighbour.id).has(id))
-    expect(shared.length).toBeGreaterThan(0)
+    // The recut wall has left the static page. Its joint must still follow
+    // the new neighbour through live motion, cancellation, delete and undo.
+    expect(shared).toHaveLength(0)
     const joined = shape()
     expect(joined).not.toEqual(initial)
     await settle(() =>
@@ -551,6 +600,78 @@ test('what a kind registered later says of a level is followed like any other ch
     useScene.getState().deleteNode(crate.id)
     expect(Object.keys(await view.cuts())).toEqual(['level_0'])
   } finally {
+    await view.dispose()
+  }
+})
+
+import { slabRenderDefinition } from '../slab/definition.render'
+
+test('a doorway can replay a floor cut only until another scene input changes', async () => {
+  const recipe = { ...slabRenderDefinition.compiledGeometry!, createWorker: undefined }
+  const built = spyOn(recipe, 'build')
+  registerNode({ ...slabRenderDefinition, compiledGeometry: recipe })
+  const level = storey(0, ['wall_host', 'slab_floor', 'zone_a'])
+  const wall = WallNode.parse({
+    id: 'wall_host',
+    parentId: level.id,
+    start: [0, 0],
+    end: [8, 0],
+    children: ['door_test'],
+    thickness: 0.2,
+  })
+  const door = DoorNode.parse({
+    id: 'door_test',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [1, 0.9, 0],
+    height: 2,
+  })
+  const room = ZoneNode.parse({
+    id: 'zone_a',
+    parentId: level.id,
+    polygon: area,
+    spaceRole: 'room',
+    name: 'Room',
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_floor',
+    boundary: 'auto',
+    parentId: level.id,
+    polygon: area,
+    plateRole: 'base',
+    zoneIds: [room.id],
+  })
+  const building = BuildingNode.parse({ id: 'building_a', children: [level.id] })
+  useScene.setState({
+    nodes: Object.fromEntries(
+      [building, level, wall, door, room, slab].map((node) => [node.id, node]),
+    ),
+    rootNodeIds: [building.id],
+  })
+  const view = await mountWalls([wall.id, slab.id])
+  const move = async (x: number) => {
+    useScene.getState().updateNode(door.id, { position: [x, 0.9, 0] })
+    view.engine.documentCompiler!.invalidateNode(slab.id)
+    await view.settle()
+    return view.parts(slab.id).map((p) => p.bufferHash)
+  }
+  try {
+    await view.settle()
+    const first = await move(2)
+    expect(first.length).toBeGreaterThan(0)
+    const other = await move(4)
+    expect(first).not.toEqual(other)
+    built.mockClear()
+    expect(await move(2)).toEqual(first)
+    expect(built).not.toHaveBeenCalled()
+    useScene.getState().updateNode(wall.id, { thickness: 0.4 })
+    await view.settle()
+    built.mockClear()
+    const changed = await move(4)
+    expect(built).toHaveBeenCalled()
+    expect(changed).not.toEqual(other)
+  } finally {
+    built.mockRestore()
     await view.dispose()
   }
 })

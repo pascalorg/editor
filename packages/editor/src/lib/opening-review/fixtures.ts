@@ -143,7 +143,10 @@ export function fixture(): Fixture {
   return { windows, door, ids, rear, other, extra, room, level, nodes, rows }
 }
 
-export function splitFloor(supportSlabId: string, x: number) {
+export function splitFloor(
+  supportSlabId: string,
+  x: number,
+): { nodes: Record<string, AnyNode>; window: WindowNode } {
   const slab = (id: string, left: number, right: number, elevation: number) =>
     SlabNode.parse({
       id,

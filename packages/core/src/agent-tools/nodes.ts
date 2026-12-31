@@ -1,3 +1,4 @@
+import { acknowledgeInput, LOSS_GUARDS } from './acknowledge'
 import { NodeId } from './node-id'
 
 export const getNodeTool = {
@@ -12,6 +13,9 @@ export const deleteNodeTool = {
   name: 'delete_node',
   title: 'Delete node',
   description:
-    "Delete a node with everything under it, as the editor's Delete does: a wall goes with its doors and windows, a level with everything on it. The floors above a deleted level keep their index.",
-  input: { id: NodeId.describe('The node id.') },
+    "Delete a node with everything under it, as the editor's Delete does: a wall goes with its doors and windows, a level with everything on it. The floors above a deleted level keep their index. Refused when it would take more than 30% of the scene's lights, until acknowledged.",
+  input: {
+    id: NodeId.describe('The node id.'),
+    acknowledge: acknowledgeInput(LOSS_GUARDS),
+  },
 }

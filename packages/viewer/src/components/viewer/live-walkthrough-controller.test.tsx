@@ -16,6 +16,7 @@ import {
 } from '@pascal-app/core'
 import {
   createWalkthroughInput,
+  flushAfterViewerFrame,
   GlbScene,
   GlbWalkthroughController,
   LiveWalkthroughController,
@@ -690,7 +691,7 @@ test('live touch Interact operates the reticle target exactly once', async () =>
   mesh.position.set(0, 1.2, -1)
   sceneRegistry.nodes.set(door.id, mesh)
   sceneRegistry.byType.door!.add(door.id)
-  await frames(1)
+  await settleDoorEdit()
   expect(useFirstPersonHud.getState().interact).not.toBeNull()
   createWalkthroughInput().requestInteract()
   await frames(1)
@@ -881,7 +882,7 @@ for (const mode of ['touch', 'desktop'] as const) {
     object.add(leaf)
     sceneRegistry.nodes.set(door.id, object)
     sceneRegistry.byType.door!.add(door.id)
-    await frames(1)
+    await settleDoorEdit()
     expect(useFirstPersonHud.getState().interact?.verb).toBe('open')
     if (mode === 'touch') createWalkthroughInput().requestInteract()
     else key('KeyE')
@@ -899,6 +900,21 @@ for (const mode of ['touch', 'desktop'] as const) {
     useInteractive.getState().cancelDoorAnimation(door.id)
     useInteractive.getState().removeDoorOpenState(door.id)
   })
+}
+
+// The isolated renderer has no viewer frame loop. Finish its draws as the
+// host does. The old world cannot target a door added after entering walk.
+async function settleDoorEdit() {
+  await frames(1)
+  expect(walkerStatus.paused).toBe(true)
+  expect(useFirstPersonHud.getState().interact).toBeNull()
+  await act(async () => {
+    flushAfterViewerFrame()
+    await frames(1)
+    flushAfterViewerFrame()
+  })
+  await frames(1)
+  expect(walkerStatus.paused).toBe(false)
 }
 
 // R3F's test renderer batches by subscriber; advance one frame at a time to preserve input → physics → camera order.
@@ -1037,7 +1053,7 @@ test('live: distant identification has a kind, prompt and distance, never activa
   object.position.set(0, 1.2, -4)
   sceneRegistry.nodes.set(door.id, object)
   sceneRegistry.byType.door!.add(door.id)
-  await frames(1)
+  await settleDoorEdit()
   expect(useFirstPersonHud.getState().interact).toBeNull()
   expect(useFirstPersonHud.getState().seenInteract).toMatchObject({ kind: 'door', verb: 'open' })
   expect(useFirstPersonHud.getState().seenInteract?.distance).toBeCloseTo(3.95)

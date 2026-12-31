@@ -9,7 +9,7 @@ import {
   type ThumbnailGenerateEvent,
   useScene,
 } from '@pascal-app/core'
-import { sceneViewInterior } from '@pascal-app/core/agent-operations'
+import { type SceneViewInterior, sceneViewInterior } from '@pascal-app/core/agent-operations'
 import {
   computeHeroFraming,
   createSnapshotPipeline,
@@ -586,18 +586,21 @@ function clipSceneFor(
  * floors and this floor's roofs and ceilings out of the picture, everything
  * on it cut where core says (sceneViewInterior, from the scene as this editor
  * has it) and its shadows with it, and whatever the user's solo or isolation
- * holds back on it shown. The site's ground follows this floor, not the
+ * holds back on it shown; with `cutaway: false` the floor stays whole, uncut
+ * and under its own ceilings. The site's ground follows this floor, not the
  * user's: veiled wholesale over a floor below grade; over one only partly
  * below grade, or at grade behind a hillside, veiled only where it stands
  * between this frame's camera and the floor (the ground window).
  */
 export function interiorCutaway(
-  levelId: string,
+  view: string | SceneViewInterior,
   restore: (callback: () => void) => void,
   camera?: THREE.Camera,
 ) {
+  const interior = typeof view === 'string' ? { levelId: view } : view
+  const { levelId } = interior
   const { nodes } = useScene.getState()
-  const { cutHeight, hiddenIds } = sceneViewInterior(nodes, levelId)
+  const { cutHeight, hiddenIds } = sceneViewInterior(nodes, levelId, interior)
   const floor = sceneRegistry.nodes.get(levelId)
   if (!floor) throw new Error('The floor to look inside is not built yet. Try again.')
   for (const id of hiddenIds) {
@@ -609,7 +612,8 @@ export function interiorCutaway(
     })
   }
   restore(temporarilyShowPresentation(floor))
-  restore(clipSceneFor(floor, [{ normal: [0, -1, 0], constant: cutHeight }], true))
+  if (cutHeight !== null)
+    restore(clipSceneFor(floor, [{ normal: [0, -1, 0], constant: cutHeight }], true))
   const standing = levelGradeStanding(nodes, levelId)
   if (standing === 'below-grade' || !camera) {
     restore(temporarilyVeilGround(standing !== 'at-grade'))
@@ -1052,7 +1056,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                 cameraData.presentation = event.presentation
               }
               if (interior) {
-                interiorCutaway(interior.levelId, restore, thumbnailCamera)
+                interiorCutaway(interior, restore, thumbnailCamera)
                 restore(lightInterior(scene, thumbnailCamera))
               } else if (snapLevels || pose || cameraPose) {
                 exteriorGroundForCapture(restore, Boolean(cameraPose || pose), thumbnailCamera)

@@ -82,10 +82,13 @@ export const LegacyWindowNode = BaseNode.extend({
   operationState: z.number().min(0).max(1).default(0),
   openingDirection: z.enum(['outward', 'inward']).optional(),
   tiltTurnMode: z.enum(['tilt', 'turn']).optional(),
+  // Louver only. Absent = 42° and a pitch taken from the opening (viewer `louverLayout`).
+  louverAngleDeg: z.number().min(0).max(80).optional(),
+  louverPitch: z.number().positive().optional(),
   awningDirection: z.enum(['up', 'down']).default('up'),
   casementStyle: z.enum(['single', 'french']).default('single'),
   hingesSide: z.enum(['left', 'right']).default('left'),
-  openingShape: z.enum(['rectangle', 'rounded', 'arch']).default('rectangle'),
+  openingShape: z.enum(['rectangle', 'rounded', 'arch', 'circle']).default('rectangle'),
   openingRadiusMode: z.enum(['all', 'individual']).default('all'),
   openingCornerRadii: z
     .tuple([z.number(), z.number(), z.number(), z.number()])
@@ -159,6 +162,8 @@ export const LegacyWindowNode = BaseNode.extend({
   - position: center of the window in wall-local coordinate system
   - width/height: overall outer dimensions, which are also the wall cutout
   - windowType: explicit window family, defaulting old windows to fixed
+  - windowType louver: fixed sloping slats with no glass (belfry abat-sons, slatted vents), all painted by the frame slot; louverAngleDeg is their fall toward the exterior from horizontal (0-80, absent = 42), louverPitch their vertical spacing in metres (absent = from the opening's height; always 6 to 32 slats); columnRatios places mullions; louvered is instead an operable glass jalousie
+  - openingKind/openingShape: glazed window or bare wall opening, and its outline; circle is a full round (width = height) with no sill or shutters, on openings and on fixed, louver, casement (side hinges), awning and tilt-turn windows; the last two turn about the horizontal axis through the middle, the bottom going outward (awning: awningDirection down or openingDirection inward reverses it), up to 50 degrees, and tiltTurnMode turn hangs on side hinges; other window types build a rectangle
   - frameThickness: width of the frame members (new windows use 0.020 m; absent in saved windows keeps 0.05 m)
   - frameDepth: how deep the frame sits within the wall
   - columnRatios/rowRatios: pane division ratios

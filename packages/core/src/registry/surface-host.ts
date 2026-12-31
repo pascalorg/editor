@@ -7,6 +7,7 @@ import type {
   surfaceCoordinates,
   surfaceFeatures,
 } from '../intent/surface-charts'
+import type { getRoofSegmentCoveringSeat } from '../lib/roof-surface'
 import type { Vec3 } from '../procedural-items/recipe'
 import type { Frame } from '../procedural-items/spatial'
 import type { DoorNode, WindowNode } from '../schema'
@@ -26,6 +27,7 @@ type SurfaceHitContext = SurfaceQueries & {
   localPoint: (id: string) => Vec3
   openingHostFeatures: typeof openingHostFeatures
   openingHostCoordinates: typeof openingHostCoordinates
+  roofCoveringSeat: typeof getRoofSegmentCoveringSeat
   parentHit: (parent: AnyNode) => SurfaceHit
 }
 

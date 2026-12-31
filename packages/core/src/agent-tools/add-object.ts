@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { geometryMetaFields } from '../schema/geometry-metadata'
 import { GeometryScriptLanguage } from '../schema/geometry-source'
+import { TRANSVERSAL_KINDS } from '../schema/nodes/transversal'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
@@ -16,9 +17,10 @@ One object is one feature that changes together: a table, a bench, a porch, a ra
 
 Conventions (they make the object work in Pascal; follow them):
 - Metres, Y up, modelled in its installed orientation. Floor and wall mounts put the bottom-centre of the visible bounds at the placement point. Ceiling mounts put the top-centre there: visible geometry extends down in negative local Y, with its top at Y = 0. Wall-side mounts put the bottom-centre of the back face there (back at Z = 0, facing +Z). Normalization translates geometry; it does not flip it.
-- Paint: name every material slot_<finish> (slot_trim, slot_frame, slot_metal) and reuse one material per finish; a material named "glass" renders as glass. A slot's colour is shown as the library finish it matches (wood, metal, the nearest flat colour); exact: true keeps each colour as written.
+- Paint: name every material slot_<finish> (slot_trim, slot_frame, slot_metal) and reuse one material per finish. Slot names matching /glass/i default to library:preset-glass unless painted. A slot's colour is shown as the library finish it matches (wood, metal, the nearest flat colour); exact: true keeps each colour as written. Prefer textured PBR library:* finishes on large surfaces.
+- Consolidate static meshes by material slot. Aim for <= 32 meshes per object, including <= 12 emissive meshes. Reuse identical objects via duplicate_node to share their artifact.
 - Parts: name the few groups a person would point at part:<id> (part:column_left, part:canopy, part:landing), usually 2–24, a group per part, not every mesh. Set userData.type on parts someone would look for: column, beam, slab, roof, railing, panel, trim, step, light.
-- Lights: add a THREE.PointLight or SpotLight named light:<id> where the bulb is; it becomes a switchable light. A SpotLight keeps its aim (its target), angle and penumbra (a sconce's cone, a recessed downlight). castShadow = true makes it cast shadows (only the couple nearest the view do at once, so keep it for the lights that shape a room). userData.glow = { size, strength } draws a soft halo around the lamp in its colour (size across in metres, about 0.15 for a sconce to 0.4 for a lantern; strength default 1), strongest at dusk and night.
+- Lights: add a THREE.PointLight or SpotLight named light:<id> where the bulb is; it becomes a switchable light. A SpotLight keeps its aim (its target), angle and penumbra (a sconce's cone, a recessed downlight). Reserve castShadow = true for hero lights that shape the room. userData.glow = { size, strength } draws a soft halo around the lamp in its colour (size across in metres, about 0.15 for a sconce to 0.4 for a lantern; strength default 1), strongest at dusk and night.
 - Motion: put THREE.AnimationClips on the returned group's .animations, as in any three.js project; tracks target <objectName>.<property> or <object.uuid>.<property> and may use any transform property (position, rotation, rotation[y], quaternion, scale); material and visibility tracks do not animate. A clip named open becomes the object's open/close control (close plays a clip named close, or open reversed); a clip named loop runs continuously; every other clip gets its own play toggle labelled with its name (name it for the person: "Twirl", "Music"). Write as many clips as the object needs.
 - Cuts: a mesh named cutout cuts only the mounted host; cut:wall, cut:ceiling and cut:slab require that host kind (floor items cut their support slab). The hidden cutter must reach the host; walls use its real shape, ceilings and slabs its through-hole footprint.
 - Sockets: an empty Object3D named anchor:<id> marks where other things attach.
@@ -112,14 +114,20 @@ export const addObjectTool = {
       'Edit this existing authored object instead of creating one.',
     ),
     parentId: NodeId.optional().describe(
-      'Host for a new object: a level (default: the floor in view), a wall (wall / wall-side mounts), a ceiling, or an item it rests on.',
+      'Host for a new object: a level (default: the floor in view), a wall (wall / wall-side mounts), a ceiling, an item it rests on, or a buildingId / siteId ONLY with `transversal` for an indivisible multi-storey or cross-building assembly declared in `design_brief.transversals`.',
     ),
+    transversal: z
+      .enum(TRANSVERSAL_KINDS)
+      .optional()
+      .describe(
+        "Required ONLY when parentId is a buildingId or siteId (refused on levels/walls/ceilings): 'shaft' (vertical chimney flue, service chase, stair core on building), 'structure' (cliff buttresses, deep piers, multi-storey structural core), or 'envelope' (continuous folded roof-facade shell, monumental dome, double-height curtain wall). Must be declared in design_brief.transversals and span multiple levels (or below grade / across buildings).",
+      ),
     position: z
       .array(z.number())
       .length(3)
       .optional()
       .describe(
-        'Placement of the mount origin in the host frame, metres. Floor: [x, y, z] locates the bottom-centre (y = 0 on the level floor). Ceiling: [x, y, z] locates the top-centre (y = 0 on the drawn ceiling attachment plane; negative y lowers it). Wall / wall-side: [distance along the wall from its start, height of the bottom, 0]; wall-side also anchors the back face.',
+        'Placement of the mount origin in the host frame, metres. Floor: [x, y, z] locates bottom-centre relative to the supporting slab top — keep y = 0 to rest flush on any slab! Pascal automatically adds the supporting slab elevation (including recessed/sunken slabs with negative elevation and raised terraces/platforms); NEVER pass the slab elevation in position[1] or it will double-apply. Only pass non-zero y on a floor when lifting/lowering relative to the slab surface. Ceiling: [x, y, z] locates the top-centre (y = 0 on the drawn ceiling attachment plane; negative y lowers it). Wall / wall-side: [distance along the wall from its start, height of the bottom, 0]; wall-side also anchors the back face.',
       ),
     rotation: measurement('angle', 'deg', {
       description:
@@ -155,14 +163,20 @@ export const getSourceTool = {
   name: 'get_source',
   title: 'Read object script',
   description:
-    "Read the code module a scripted node runs and return it with its language (three.js or Blender bpy) and its params at their current values. It reads the module of an object, or of a window, door or column built from code; a room's id reads its floor script, the module that builds its floor finish; a slab's id reads its surface script, the module that builds its top's finish; a wall's id with face reads that face's script (face may be left out when only one face has one). Optional source evidence when the current module is needed. An edited module can be passed back with the same nodeId: to add_object for an object, to add_window / add_door / add_column for their respective kinds.",
+    "Read the code module a scripted node runs and return it with its language (three.js or Blender bpy) and its params at their current values. It reads the module of an object, or of a window, door or column built from code; a room's id reads its floor or ceiling finish script (pass surface when both have one); a slab's or ceiling's id reads its surface script; a wall's id with face reads that face's script (face may be left out when only one face has one). Optional source evidence when the current module is needed. An edited module can be passed back with the same nodeId: to add_object for an object, to add_window / add_door / add_column for their respective kinds, or to set_finish_script for a surface finish.",
   input: {
     nodeId: NodeId.describe(
-      'An object, window, door or column built from code, a room with a floor script, a slab with a surface script, or a wall with a face script.',
+      'An object, window, door or column built from code, a room with a floor or ceiling script, a slab or ceiling with a surface script, or a wall with a face script.',
     ),
     face: z
       .enum(['a', 'b'])
       .optional()
       .describe("A wall's face whose script to read; needed when both faces have one."),
+    surface: z
+      .enum(['floor', 'ceiling'])
+      .optional()
+      .describe(
+        "A room's surface whose finish script to read; needed when both floor and ceiling have one.",
+      ),
   },
 }

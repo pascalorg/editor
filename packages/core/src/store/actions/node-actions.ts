@@ -9,6 +9,7 @@ import { getWallEffectiveHeightForNodes } from '../../hooks/spatial-grid/spatial
 import { remapWallRow } from '../../ingress/wall-incidences'
 import { withoutFloorStepOverrideKeys } from '../../lib/floor-step-finish'
 import { wouldCreateHierarchyCycle } from '../../lib/hierarchy'
+import { findSurvivingLinkedDependents } from '../../lib/level-instance'
 import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { reconciliationBatch } from '../../registry/batch-reconciliation'
 import { nodeRegistry } from '../../registry/registry'
@@ -41,6 +42,7 @@ import {
   buildMergedWallAttachmentUpdates,
   mergedWallTop,
   mergeWallFaceRegions,
+  mergeWallTrims,
   planMergedZoneReferences,
   resolveMergedWallEndpoints,
   type WallAttachmentUpdate,
@@ -103,6 +105,7 @@ type WallMergePlan = {
   mergedChildren: WallNode['children']
   mergedTop: WallTopFields
   mergedFaceRegions: WallNode['faceRegions']
+  mergedTrims: ReturnType<typeof mergeWallTrims>
   attachmentUpdates: WallAttachmentUpdate[]
   zoneUpdates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }>
 }
@@ -742,6 +745,7 @@ function buildWallMergePlans(
         mergedChildren,
         mergedTop,
         mergedFaceRegions: mergedFaceRegions.length > 0 ? mergedFaceRegions : undefined,
+        mergedTrims: mergeWallTrims([primary, secondary], start, end),
         attachmentUpdates,
         zoneUpdates,
       })
@@ -981,6 +985,8 @@ const applyNodeChangesActionImpl = (
             ),
           } as AnyNode
           parentsToMarkDirty.add(newParent.id)
+          const root = nextRootIds.indexOf(id)
+          if (root >= 0) nextRootIds.splice(root, 1)
         }
       }
 
@@ -1407,6 +1413,18 @@ export function planNodeDeletion(
     }
   }
   for (const id of ids) collect(id)
+  if (findSurvivingLinkedDependents(scene.nodes, allIds).length > 0) {
+    return {
+      nodes: scene.nodes,
+      rootNodeIds: scene.rootNodeIds,
+      collections: scene.collections,
+      deletedIds: new Set<AnyNodeId>(),
+      parentsToMarkDirty: new Set<AnyNodeId>(),
+      nodesToMarkDirty: new Set<AnyNodeId>(),
+      unsettledIds: new Set<AnyNodeId>(),
+      regeneratedHostIds: new Set<AnyNodeId>(),
+    }
+  }
   if (
     wallDeletionPlan ||
     (options?.derivedWriter !== DERIVED_WRITER_TOKEN && !isSpaceDetectionPaused())
@@ -1471,6 +1489,7 @@ export function planNodeDeletion(
     nextNodes[plan.primaryWallId] = {
       ...keptWall,
       ...plan.mergedTop,
+      ...plan.mergedTrims,
       ...(plan.mergedFaceRegions ? { faceRegions: plan.mergedFaceRegions } : {}),
       start: plan.mergedStart,
       end: plan.mergedEnd,
@@ -1772,22 +1791,31 @@ export const detachDerivedNodeAction = (
 ) => {
   const node = get().nodes[id]
   if (!node) return
-  // An automatic ceiling draws its room's paint regions; once it is its own it
-  // keeps them on itself.
+  // An automatic ceiling draws its room's finish state from its zone; once
+  // detached it carries any regions, surfaceScript, medallion and frame on itself.
   const zone = node.type === 'ceiling' && node.zoneId ? get().nodes[node.zoneId as AnyNodeId] : null
-  const keptRegions =
-    node.type === 'ceiling' &&
-    isDerivedNode(node) &&
-    zone?.type === 'zone' &&
-    zone.ceiling?.regions?.length &&
-    !(data && 'regions' in data)
-      ? { regions: zone.ceiling.regions }
+  const keptCeiling =
+    node.type === 'ceiling' && isDerivedNode(node) && zone?.type === 'zone' && zone.ceiling
+      ? {
+          ...(zone.ceiling.regions?.length && !(data && 'regions' in data)
+            ? { regions: zone.ceiling.regions }
+            : {}),
+          ...(zone.ceiling.script && !(data && 'surfaceScript' in data)
+            ? { surfaceScript: zone.ceiling.script }
+            : {}),
+          ...(zone.ceiling.medallion && !(data && 'medallion' in data)
+            ? { medallion: zone.ceiling.medallion }
+            : {}),
+          ...(zone.ceiling.frame && !(data && 'frame' in data)
+            ? { frame: zone.ceiling.frame }
+            : {}),
+        }
       : {}
   // Spread through a plain record: merging two `Partial<AnyNode>` unions
   // explodes into a union TypeScript cannot represent.
   const patch = {
     ...(data as Record<string, unknown>),
-    ...keptRegions,
+    ...keptCeiling,
     ...(isDerivedNode(node) ? (derivedDetachPatch(node) as Record<string, unknown>) : {}),
     ...(isNativeSlab(node) && isDerivedNode(node) ? { associatedZoneIds: node.zoneIds ?? [] } : {}),
   } as Partial<AnyNode>

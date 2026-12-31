@@ -7,6 +7,8 @@ import type {
   CompiledGeometryScript,
   SceneMaterial,
   SceneMaterialId,
+  TransversalHost,
+  TransversalKind,
 } from '../schema'
 import type { AssetSearchResult } from './asset-catalog'
 import type { AssetViewFacts } from './asset-views'
@@ -64,6 +66,19 @@ export type AgentContext = {
    * quote is not checked.
    */
   requestText?: string
+  /**
+   * Transversal kinds the host permits the session to place directly on `building` or `site`
+   * via `add_object`. Empty object = none allowed (strict single-floor
+   * hierarchy). Undefined = unrestricted host (still gated by `design_brief.transversals` and
+   * geometric span checks).
+   */
+  allowedTransversals?: Readonly<Partial<Record<TransversalHost, readonly TransversalKind[]>>>
+  /**
+   * When true, explicit catalog placements (`place_items`, `place_in_room`,
+   * `place_by_relation`) may place curated catalog GLB furniture under a `source: 'open'` brief
+   * while `design_brief` stays required and `furnish_room` stock sets stay closed.
+   */
+  allowOpenCatalogFurniture?: boolean
 }
 
 /** One add_object call of a batch, built by its host: the compiled module, or why it failed. */

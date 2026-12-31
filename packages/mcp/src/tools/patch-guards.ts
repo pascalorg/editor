@@ -11,12 +11,20 @@ import {
   wouldCreateHierarchyCycle,
 } from '@pascal-app/core'
 import {
+  changesParent,
+  identityFieldBreach,
   lawnPatchFacts,
+  parentChangeBreach,
   scriptedFieldRefusal,
   unknownMaterialPresetRefusal,
 } from '@pascal-app/core/agent-operations'
-import { isAgentRefusal } from '@pascal-app/core/agent-tools'
-import { type AnyNode, type AnyNodeId, parseNode } from '@pascal-app/core/schema'
+import { type Guard, isAgentRefusal } from '@pascal-app/core/agent-tools'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  parseNode,
+  type SceneMaterial,
+} from '@pascal-app/core/schema'
 import { coreNodeKinds, parseRegisteredNode } from '../bridge/parse-registered-node'
 import type { Patch } from '../bridge/scene-bridge'
 
@@ -33,6 +41,7 @@ export type PatchRefusalCode =
   | 'unknown_material'
   | 'field_required'
   | 'shadowed_field'
+  | 'material_class_mismatch'
   // The roof-level rule (seatWrittenRoofs).
   | 'roof_level'
   | 'roof_level_holds_storey'
@@ -43,6 +52,18 @@ export type PatchRefusalCode =
   | 'lawn_work_budget'
   | 'lawn_empty'
   | 'lawn_terrain_budget'
+  // What a level linked to a prototype may hold (guardPatchHosts).
+  | 'level_is_linked'
+  | 'linked_level_own_content'
+  // The transversal rules add_object places by (guardPatchHosts).
+  | 'transversal_required'
+  | 'transversal_wrong_host'
+  | 'transversal_not_allowed_for_trade'
+  | 'transversal_not_in_brief'
+  | 'transversal_invalid_category'
+  | 'design_brief_required'
+  | 'disconnected_storeys'
+  | 'not_transversal'
   // The door wall-top rule (doorStandsUnderWallTop).
   | 'wall_too_low'
 
@@ -59,7 +80,17 @@ export type LawnPatchFacts = LawnFacts & { lawnId: string }
 export type PatchGuard = {
   name: string
   order: number
-  run(patches: Patch[], nodes: Readonly<Record<string, AnyNode>>): string[] | void
+  run(
+    patches: Patch[],
+    nodes: Readonly<Record<string, AnyNode>>,
+    call: PatchGuardCall,
+  ): string[] | void
+}
+
+/** What a guard knows beyond the patch: the scene's materials, and the refusals the caller means. */
+export type PatchGuardCall = {
+  materials?: Readonly<Record<string, SceneMaterial>>
+  acknowledge?: readonly Guard[]
 }
 
 const guards: PatchGuard[] = []
@@ -76,9 +107,10 @@ export function registerPatchGuard(guard: PatchGuard) {
 export function runPatchGuards(
   patches: Patch[],
   nodes: Readonly<Record<string, AnyNode>>,
+  call: PatchGuardCall = {},
 ): string[] {
   return guards.flatMap((guard) => {
-    const notes = guard.run(patches, nodes)
+    const notes = guard.run(patches, nodes, call)
     return Array.isArray(notes) ? notes : []
   })
 }
@@ -99,20 +131,6 @@ export class PatchRefusedError extends Error {
     this.name = 'PatchRefusedError'
   }
 }
-
-/**
- * Fields an update may restate but not change: `id` and `type` are the node's
- * identity, `object` and `children` its place in the graph. `parentId` stays
- * writable, checked below: the store reconciles both parents' `children`.
- */
-const IMMUTABLE_FIELDS = [
-  ['id', 'identity_change'],
-  ['type', 'identity_change'],
-  ['object', 'immutable_field'],
-  ['children', 'immutable_field'],
-] as const
-
-const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * Schema issues of a node, keyed `path: message`, from its kind's schema: the
@@ -303,17 +321,8 @@ export function assertPatchKeepsIdentity(
         throw new Error(`invalid patch: patches[${index}] update id "${patch.id}" not found`)
       if (!patch.data || typeof patch.data !== 'object') return
       const data = patch.data as Record<string, unknown>
-      for (const [field, code] of IMMUTABLE_FIELDS) {
-        const before = (current as Record<string, unknown>)[field]
-        if (field in data && !sameValue(data[field], before)) {
-          throw new PatchRefusedError(
-            code,
-            index,
-            patch.id,
-            `update cannot change "${field}" of "${patch.id}" (${JSON.stringify(before)} → ${JSON.stringify(data[field])}). Create a new node, delete the old one, or reparent children through their own parentId.`,
-          )
-        }
-      }
+      const identity = identityFieldBreach(current, data)
+      if (identity) throw new PatchRefusedError(identity.code, index, patch.id, identity.message)
       const scripted = scriptedFieldRefusal(current, data)
       if (scripted) throw new PatchRefusedError('scripted_field', index, patch.id, scripted)
       const preset = unknownMaterialPresetRefusal(data, current as Record<string, unknown>)
@@ -335,25 +344,11 @@ export function assertPatchKeepsIdentity(
           }
         }
       }
-      if ('parentId' in data && data.parentId !== current.parentId) {
-        const newParentId = typeof data.parentId === 'string' ? (data.parentId as AnyNodeId) : null
-        if (wouldCreateHierarchyCycle(patch.id, newParentId, at)) {
-          throw new PatchRefusedError(
-            'invalid_parent',
-            index,
-            patch.id,
-            `update cannot move "${patch.id}" under ${JSON.stringify(data.parentId)}: it would create a hierarchy cycle.`,
-          )
-        }
-        const newParent = typeof data.parentId === 'string' ? at(data.parentId) : undefined
-        if (!(newParent && Array.isArray((newParent as { children?: unknown }).children))) {
-          throw new PatchRefusedError(
-            'invalid_parent',
-            index,
-            patch.id,
-            `update cannot move "${patch.id}" under ${JSON.stringify(data.parentId)}: ${newParent ? `a ${newParent.type} holds no children` : 'no such node'}.`,
-          )
-        }
+      if (changesParent(current, data)) {
+        const misplaced = parentChangeBreach(current, data, at)
+        if (misplaced)
+          throw new PatchRefusedError(misplaced.code, index, patch.id, misplaced.message)
+        const newParent = at(data.parentId as string)!
         const before = { ...scene().nodes }
         const oldParent = current.parentId ? at(current.parentId) : undefined
         if (oldParent) put(withoutChild(oldParent, patch.id))

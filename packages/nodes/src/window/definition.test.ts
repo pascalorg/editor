@@ -11,7 +11,8 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { Mesh, MeshStandardMaterial } from 'three'
+import { Mesh, MeshStandardMaterial, Vector3 } from 'three'
+import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
 import { resolveWindowHandlePortalTarget, windowDefinition } from './definition'
 
 const windowHandles = (
@@ -265,4 +266,78 @@ test('windows declare hardware and shutters and inherit the frame for unpainted 
   expect((root.material as MeshStandardMaterial).color.getHexString()).toBe('ab7744')
   restore?.()
   expect((root.material as MeshStandardMaterial).color.getHexString()).toBe('224466')
+})
+
+describe('window perfCost', () => {
+  const cost = (fields: Record<string, unknown>) =>
+    windowDefinition.perfCost?.(WindowNode.parse({ id: 'window_cost', ...fields }), { nodes: {} })
+
+  test('a framed window draws its frame and glass, plus sill, shutters and an opening sash handle', () => {
+    expect(cost({ sill: false })).toEqual({
+      drawsEstimate: 2,
+      lights: 0,
+      shadowLights: 0,
+      waterSurfaces: 0,
+    })
+    expect(cost({ sill: true })?.drawsEstimate).toBe(3)
+    expect(cost({ sill: true, shutters: 'louvered' })?.drawsEstimate).toBe(4)
+    expect(cost({ sill: true, shutters: 'louvered', windowType: 'casement' })?.drawsEstimate).toBe(
+      5,
+    )
+    expect(cost({ sill: true, windowType: 'louver' })?.drawsEstimate).toBe(2)
+    expect(cost({ openingKind: 'opening' })?.drawsEstimate).toBe(0)
+  })
+
+  test('a scripted window reports its compiled meshes and lights', () => {
+    const source = {
+      kind: 'script',
+      script: 'a'.repeat(64),
+      artifact: 'b'.repeat(64),
+      manifest: {
+        bounds: { min: [-0.6, 0, -0.05], max: [0.6, 1.2, 0.05] },
+        triangles: 400,
+        stats: {
+          meshes: 6,
+          emissiveMeshes: 0,
+          transparentMeshes: 1,
+          animatedMeshes: 0,
+          distinctMaterials: 3,
+        },
+        lights: [
+          { id: 'a', position: [0, 1, 0], color: '#fff', intensity: 1, shadows: true },
+          { id: 'b', position: [0, 1, 0], color: '#fff', intensity: 1 },
+        ],
+      },
+    }
+    expect(cost({ source })).toEqual({
+      drawsEstimate: 6,
+      lights: 2,
+      shadowLights: 1,
+      waterSurfaces: 0,
+    })
+  })
+})
+
+test('a round window on a gable is cut round, glazed or bare', () => {
+  const segment = RoofSegmentNode.parse({ id: 'rseg_round', wallHeight: 3, width: 6, depth: 6 })
+  for (const openingKind of ['window', 'opening'] as const) {
+    const window = WindowNode.parse({
+      openingKind,
+      openingShape: 'circle',
+      width: 1,
+      height: 1,
+      position: [0, 1.5, 0],
+      roofSegmentId: segment.id,
+      roofFace: 'front',
+    })
+    const cut = buildRoofWallOpeningCut(window, segment)!
+    cut.computeBoundingBox()
+    const center = cut.boundingBox!.getCenter(new Vector3())
+    const position = cut.getAttribute('position')
+    for (let i = 0; i < position.count; i++)
+      expect(Math.hypot(position.getX(i) - center.x, position.getY(i) - center.y)).toBeCloseTo(
+        0.5,
+        5,
+      )
+  }
 })

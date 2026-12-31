@@ -713,6 +713,21 @@ export function extendPluginDiscovery(fn: PluginDiscovery): void {
  * Bootstrap code is expected to call this after `loadPlugin(builtinPlugin)`
  * and then `await loadPlugin(...)` each result in order.
  */
-export function discoverPlugins(): Promise<Plugin[]> {
-  return pluginDiscovery()
+export async function discoverPlugins(): Promise<Plugin[]> {
+  const discovered = await pluginDiscovery()
+  const seen = new Map<string, number>()
+  const unique: Plugin[] = []
+  for (const plugin of discovered) {
+    const id = plugin?.id
+    if (typeof id === 'string' && id.length > 0) {
+      const existing = seen.get(id)
+      if (existing !== undefined) {
+        unique[existing] = plugin
+        continue
+      }
+      seen.set(id, unique.length)
+    }
+    unique.push(plugin)
+  }
+  return unique
 }

@@ -8,22 +8,58 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { setGroupsSortedByMaterial } from '../../lib/geometry-groups'
 
 const STAIR_TREAD_MATERIAL_INDEX = 0
 const STAIR_SIDE_MATERIAL_INDEX = 1
 const _uvPosition = new THREE.Vector3()
 const _uvNormal = new THREE.Vector3()
 
-function mergeConstructionGeometries(geometries: THREE.BufferGeometry[]) {
-  const result = mergeGeometries(geometries, true) ?? createEmptyGeometry()
-  result.clearGroups()
+/** Rewrites groups that alternate between materials as one group per material. */
+function consolidateMergedGroups(geometry: THREE.BufferGeometry) {
+  const groups = geometry.groups
+  if (groups.length <= 1) return
+  const count = geometry.getIndex()?.count ?? geometry.getAttribute('position').count
+  const triangleMaterials = new Uint16Array(Math.floor(count / 3))
+  for (const group of groups)
+    triangleMaterials.fill(
+      group.materialIndex ?? 0,
+      Math.floor(group.start / 3),
+      Math.floor((group.start + group.count) / 3),
+    )
+  setGroupsSortedByMaterial(geometry, triangleMaterials)
+}
+
+/**
+ * One geometry with one group per material. `materialOffsets` shifts the materials of each input.
+ * The inputs are disposed.
+ */
+export function mergeStairGeometries(
+  geometries: THREE.BufferGeometry[],
+  materialOffsets?: readonly number[],
+): THREE.BufferGeometry {
+  // Sorted groups leave some inputs indexed and others not, which three refuses to merge.
+  const flat = geometries.map((geometry) => (geometry.index ? geometry.toNonIndexed() : geometry))
+  const merged = (flat.length ? mergeGeometries(flat, false) : null) ?? createEmptyGeometry()
+  merged.clearGroups()
   let offset = 0
-  for (const geometry of geometries) {
+  geometries.forEach((geometry, i) => {
     for (const group of geometry.groups)
-      result.addGroup(offset + group.start, group.count, group.materialIndex)
-    offset += geometry.getAttribute('position').count
+      merged.addGroup(
+        offset + group.start,
+        group.count,
+        (materialOffsets?.[i] ?? 0) + (group.materialIndex ?? 0),
+      )
+    offset += flat[i]!.getAttribute('position').count
+    if (flat[i] !== geometry) flat[i]!.dispose()
     geometry.dispose()
-  }
+  })
+  consolidateMergedGroups(merged)
+  return merged
+}
+
+function mergeConstructionGeometries(geometries: THREE.BufferGeometry[]) {
+  const result = mergeStairGeometries(geometries)
   result.userData.stairConstructionGroups = true
   return result
 }
@@ -120,9 +156,7 @@ export function generateStairSegmentGeometry(
       }
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
       ensureUv2Attribute(geometry)
-      materials.forEach((material, i) => {
-        geometry.addGroup(i * 3, 3, material)
-      })
+      setGroupsSortedByMaterial(geometry, materials)
       return geometry
     })
     return mergeConstructionGeometries(geometries)
@@ -278,25 +312,7 @@ export function applyStraightStairMaterialGroups(geometry: THREE.BufferGeometry)
         : STAIR_SIDE_MATERIAL_INDEX
   }
 
-  geometry.clearGroups()
-
-  let currentMaterial = triangleMaterials[0]
-  let groupStart = 0
-
-  for (let triangleIndex = 1; triangleIndex < triangleMaterials.length; triangleIndex++) {
-    const materialIndex = triangleMaterials[triangleIndex]
-    if (materialIndex === currentMaterial) continue
-
-    geometry.addGroup(groupStart * 3, (triangleIndex - groupStart) * 3, currentMaterial)
-    groupStart = triangleIndex
-    currentMaterial = materialIndex
-  }
-
-  geometry.addGroup(
-    groupStart * 3,
-    (triangleMaterials.length - groupStart) * 3,
-    currentMaterial ?? STAIR_SIDE_MATERIAL_INDEX,
-  )
+  setGroupsSortedByMaterial(geometry, triangleMaterials)
 }
 
 function applyStairSegmentUvs(geometry: THREE.BufferGeometry) {

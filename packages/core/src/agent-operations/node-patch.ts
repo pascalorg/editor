@@ -1,9 +1,11 @@
+import type { Guard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
 import { doorPositionForFacing } from '../lib/door-opening'
 import { parseMaterialColor } from '../material-library'
-import type { AnyNode } from '../schema'
+import type { AnyNode, SceneMaterial } from '../schema'
 import { parseNode } from '../schema/compiled-node-parsers'
 import { isNativeDoor } from '../schema/element-base-kinds'
+import { guardSoftSlots } from './material-guards'
 import { finishSurface, requireMaterialRef } from './material-refs'
 
 /**
@@ -83,6 +85,11 @@ function valueAt(node: AnyNode, field: string): unknown {
 export function honestNodePatch(
   current: AnyNode,
   data: Readonly<Record<string, unknown>>,
+  /** The scene's materials, when the host has them, and the guards the caller means to pass. */
+  held: {
+    materials?: Readonly<Record<string, SceneMaterial>>
+    acknowledge?: readonly Guard[]
+  } = {},
 ): Record<string, unknown> {
   const sent: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(data))
@@ -133,6 +140,7 @@ export function honestNodePatch(
     if (field.startsWith('slots.') && parseMaterialColor(ref)) continue
     requireMaterialRef(ref, field, finishSurface(current.type, field))
   }
+  if (isRecord(sent.slots)) guardSoftSlots(current, sent.slots, held)
 
   for (const [preset, material] of HIDES) {
     const hider = merged[preset]

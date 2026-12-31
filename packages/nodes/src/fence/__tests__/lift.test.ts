@@ -133,6 +133,24 @@ describe('resolveFenceLiftElevation', () => {
       1.4,
     )
   })
+
+  test('falls back to metadata.terraceSlabId when supportSlabId is unset, while explicit supportSlabId wins', () => {
+    const terrace = makeDeck(0.02)
+    const legacyGuard = FenceNode.parse({
+      parentId: LEVEL_ID,
+      start: [0, 0],
+      end: [4, 0],
+      metadata: { generatedBy: 'architect', terraceSlabId: terrace.id },
+    })
+    // Over a -25 m cliff drop, the terrace guard stays perched at terrace elevation (+0.02).
+    expect(resolveFenceLiftElevation(legacyGuard, resolverFor(terrace), -25)).toBeCloseTo(0.02)
+    // Explicit 'ground' override supersedes legacy metadata.terraceSlabId.
+    const grounded = FenceNode.parse({
+      ...legacyGuard,
+      supportSlabId: 'ground',
+    })
+    expect(resolveFenceLiftElevation(grounded, resolverFor(terrace), -25)).toBeCloseTo(-25)
+  })
 })
 
 describe('resolveFenceLiftElevationForNodes', () => {

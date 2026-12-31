@@ -989,9 +989,11 @@ export type { PressEvent } from './lib/press'
 export { buildPrintableRoofSegmentSolids } from './lib/print-roof-solids'
 export { configureManifoldRuntime } from './lib/print-shell-compiler-manifold-worker'
 export type { ManifoldRuntimeOptions } from './lib/print-shell-compiler-protocol'
+export { isWithinDrawnDepth } from './lib/projected-depth'
 export { resolveQuickMeasurementReport } from './lib/quick-measurement'
 export { jointsCannotFollow, showRefusal } from './lib/refusal'
 export { clearRoofDuplicateMetadata, duplicateRoofSubtree } from './lib/roof-duplication'
+export { roofRefusalWords } from './lib/roof-refusal'
 // Roof wall-face hit resolution + overlap guard — shared by the
 // kind-owned door / window tools in `@pascal-app/nodes` and the item
 // placement coordinator's roof-wall strategy.

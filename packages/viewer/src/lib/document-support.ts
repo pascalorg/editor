@@ -195,7 +195,10 @@ export class DocumentSupport {
         }
     }
   }
-  preview(ids: ReadonlySet<string>, live = this.nodes) {
+  preview(
+    ids: ReadonlySet<string>,
+    live: Readonly<Record<AnyNodeId, AnyNode>> = this.nodes,
+  ): Set<AnyNodeId> {
     const affected = new Set<AnyNodeId>()
     this.roomChanges(this.nodes, live, ids, affected)
     for (const id of ids) {

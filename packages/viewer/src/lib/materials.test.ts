@@ -4,11 +4,14 @@ import { describe, expect, test } from 'bun:test'
 import { DoorNode, MaterialProperties, type MaterialSchema, WindowNode } from '@pascal-app/core'
 import { doorStyleLook } from '@pascal-app/core/building'
 import {
+  ClampToEdgeWrapping,
   FrontSide,
   Mesh,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
+  MirroredRepeatWrapping,
   NoColorSpace,
+  RepeatWrapping,
   SRGBColorSpace,
   Texture,
   TextureLoader,
@@ -98,6 +101,39 @@ describe('native texture placement', () => {
     expect(material.bumpMap?.colorSpace).toBe(NoColorSpace)
     expect(material.normalScale.toArray()).toEqual([0.5, 0.5])
     expect(material.bumpScale).toBe(1)
+  })
+
+  test('roughness, metalness and occlusion maps are drawn as they were painted', () => {
+    const painted = (extra: Partial<NonNullable<MaterialSchema['texture']>> = {}) => ({
+      texture: {
+        ...placed([0, 0]).texture!,
+        roughnessMap: 'https://example.com/tile-roughness.png',
+        metalnessMap: 'https://example.com/tile-metalness.png',
+        aoMap: 'https://example.com/tile-ao.png',
+        aoMapIntensity: 0.4,
+        ...extra,
+      },
+    })
+    const build = (material: MaterialSchema) =>
+      withImageStub(() => createMaterial(material, 'rendered')) as MeshStandardNodeMaterial
+    const plain = build(painted())
+    for (const map of [plain.roughnessMap, plain.metalnessMap, plain.aoMap]) {
+      expect(map?.repeat.toArray()).toEqual([2, 2])
+      expect(map?.colorSpace).toBe(NoColorSpace)
+      expect(map?.wrapS).toBe(RepeatWrapping)
+      expect(map?.channel).toBe(0)
+    }
+    expect(plain.aoMapIntensity).toBe(0.4)
+    const clamped = build(painted({ wrapS: 'ClampToEdge', wrapT: 'MirroredRepeat', flipY: false }))
+    expect(clamped).not.toBe(plain)
+    expect(clamped.map).not.toBe(plain.map)
+    expect(clamped.map?.wrapS).toBe(ClampToEdgeWrapping)
+    expect(clamped.map?.wrapT).toBe(MirroredRepeatWrapping)
+    expect(clamped.roughnessMap?.flipY).toBe(false)
+    const baked = build(painted({ aoMapChannel: 2 }))
+    expect(baked.aoMap?.channel).toBe(2)
+    expect(baked.aoMap).not.toBe(plain.aoMap)
+    expect(baked.map).toBe(plain.map)
   })
 
   test('a different offset is a different texture and material', () => {

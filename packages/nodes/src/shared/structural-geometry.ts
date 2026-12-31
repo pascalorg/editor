@@ -24,9 +24,9 @@ export const slabGeometry = {
   dependencies: (node: SlabNode, ctx: GeometryContext) => {
     const stored: Readonly<Record<string, AnyNode>> = ctx.sceneNodes ?? {}
     const dependencyIds = ctx.children.map(({ id }) => id)
-    // With nothing held, all that cuts it is where it is stored.
+    // With no live cutters the slab and the stored scene fully determine the cut.
     if (ctx.extensions?.['pascal:held'] === false)
-      return { scene: stored, dependencyIds } as unknown as JsonValue
+      return { scene: stored, dependencyIds, replayDoorCuts: true } as unknown as JsonValue
     // What cuts it is handed over where it is shown.
     const shown = Object.values(cutterContextNodes(node, ctx)).filter((n) => n !== stored[n.id])
     const scene = shown.length ? editRecord(stored) : (stored as Record<string, AnyNode>)

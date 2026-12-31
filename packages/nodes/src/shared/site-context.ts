@@ -41,7 +41,10 @@ export function collectSiteLandscapeNodes(
 }
 
 /** Geometry and export callers can supply either a snapshot or a resolver. */
-export function siteContextNodes(node: AnyNode, ctx?: Partial<GeometryContext>) {
+export function siteContextNodes(
+  node: AnyNode,
+  ctx?: Partial<GeometryContext>,
+): Record<string, AnyNode> {
   const nodes: Record<string, AnyNode> = { ...ctx?.sceneNodes, [node.id]: node }
   const site = ctx?.parent?.type === 'site' ? ctx.parent : undefined
   if (site) {

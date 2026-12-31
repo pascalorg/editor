@@ -6,6 +6,7 @@ import {
   useDrawnOverrides,
   useDrawnTransforms,
   useRegistry,
+  useScene,
   useSceneNodeSelector,
 } from '@pascal-app/core'
 import { useNodeEvents, useViewer } from '@pascal-app/viewer'
@@ -19,15 +20,27 @@ import {
 import { beamBox } from './geometry'
 import { beamMaterialSlots, buildPlainBeamGeometry } from './plain-geometry'
 
-/** How a beam of `material` looks: its library material, or the plain surface colour when textures are off. */
-export function useBeamMaterial(material: BeamNode['material']): Material {
+/**
+ * How a beam looks: the finish painted on its body, else its material's library look; the plain
+ * surface colour when textures are off.
+ */
+export function useBeamMaterial(material: BeamNode['material'], bodyRef?: string): Material {
+  const materials = useScene((state) => state.materials)
   const shading = useViewer((state) => state.shading)
   const textures = useViewer((state) => state.textures)
   const colorPreset = useViewer((state) => state.colorPreset)
   const sceneTheme = useViewer((state) => state.sceneTheme)
-  const slots = useMemo(() => beamMaterialSlots(material), [material])
-  return usePlainSlotMaterials(slots, { shading, textures, colorPreset, sceneTheme })[0]!
+  const slots = useMemo(() => beamMaterialSlots(material, bodyRef), [material, bodyRef])
+  return usePlainSlotMaterials(slots, {
+    materials,
+    shading,
+    textures,
+    colorPreset,
+    sceneTheme,
+  })[0]!
 }
+
+const BODY_SLOT = { slotId: 'body' }
 
 /**
  * A beam: its solid laid along the centreline in its level, the top where the beam's top resolves
@@ -42,7 +55,7 @@ export default function BeamRenderer({ node: stored }: { node: BeamNode }) {
   const node = useMemo(() => (live ? ({ ...stored, ...live } as BeamNode) : stored), [stored, live])
   const handlers = useNodeEvents(node, 'beam')
   const top = useSceneNodeSelector((nodes) => beamTopElevation(nodes, node))
-  const material = useBeamMaterial(node.material)
+  const material = useBeamMaterial(node.material, node.slots?.body)
   const placed = beamBox(node, top)
   const length = placed?.size[0] ?? 0
   const profile = node.material === 'steel' ? 'steel' : 'timber'
@@ -78,6 +91,7 @@ export default function BeamRenderer({ node: stored }: { node: BeamNode }) {
           position={placed.position}
           receiveShadow
           rotation-y={placed.rotationY}
+          userData={BODY_SLOT}
           {...handlers}
         />
       )}

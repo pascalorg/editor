@@ -70,7 +70,7 @@ export type DocumentCompilerAdapter = {
 }
 
 /** Plain data compared by value; what cannot be compared counts as changed. */
-function sameInputs(a: unknown, b: unknown): boolean {
+export function sameInputs(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
   if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false

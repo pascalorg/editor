@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { acknowledgeInput, LOSS_GUARDS } from './acknowledge'
 
 /** The shared tools a batch runs; a test keeps this in step with the operations registry. */
 export const BATCHABLE_TOOLS = [
@@ -10,16 +11,25 @@ export const BATCHABLE_TOOLS = [
   'get_walls',
   'get_zones',
   'duplicate_level',
+  'detach_level_instance',
   'verify_scene',
   'delete_node',
   'move_node',
   'duplicate_node',
+  'mirror_nodes',
+  'array_nodes',
+  'update_node',
   'measure_stair',
   'fit_stair',
   'find_by_type',
   'create_roof',
+  'add_roof_element',
+  'add_dormer',
   'add_wall',
+  'add_door',
+  'add_window',
   'set_wall_type',
+  'set_wall_trim',
   'add_fence',
   'add_rock',
   'add_tree',
@@ -52,7 +62,7 @@ export const INDEPENDENT_BATCH_TOOLS: readonly string[] = ['add_object']
 export const runBatchTool = {
   name: 'run_batch',
   title: 'Run a batch of scene tools',
-  description: `Optionally run several scene tools in one call: in order, each on the scene the calls before it left, applied as one undo step, with a report per call. Supports repeated or known-in-advance work; individual calls remain available. A call cannot use an id another call of the same batch creates; created ids are available in the report for subsequent calls. onRefusal stop (default): a refused call stops the batch and nothing is applied; skip: the others are applied and each refusal is reported. This policy includes unsupported tools, invalid inputs and design-brief refusals, as well as runtime refusals. add_object calls are independent of each other under both: one that fails is reported with its own error and the others are applied, each with the receipt a single add_object gives. Tools: ${BATCHABLE_TOOLS.join(', ')}.`,
+  description: `Optionally run several scene tools in one call: in order, each on the scene the calls before it left, applied as one undo step, with a report per call. Supports repeated or known-in-advance work; individual calls remain available. A call cannot use an id another call of the same batch creates; created ids are available in the report for subsequent calls. onRefusal stop (default): a refused call stops the batch and nothing is applied; skip: the others are applied and each refusal is reported. This policy includes unsupported tools, invalid inputs and design-brief refusals, as well as runtime refusals. add_object calls are independent of each other under both: one that fails is reported with its own error and the others are applied, each with the receipt a single add_object gives. A batch that together takes more than 30% of the scene's lights or switches lights off is refused until acknowledged. Tools: ${BATCHABLE_TOOLS.join(', ')}.`,
   input: {
     calls: z
       .array(
@@ -70,5 +80,6 @@ export const runBatchTool = {
       .enum(['stop', 'skip'])
       .optional()
       .describe('stop (default): nothing is applied if a call is refused. skip: apply the rest.'),
+    acknowledge: acknowledgeInput(LOSS_GUARDS),
   },
 }

@@ -1564,6 +1564,174 @@ msgstr "Hover a room to preview its boundary, then click to place."
 msgid "editor.drawing.pointLimit"
 msgstr "Limit of 64 points reached. Finish the shape or remove a point."
 
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.accent"
+msgstr "Feature wall"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.add"
+msgstr "Add layer"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.allWalls"
+msgstr "No selection means all room walls; feature walls require a selection."
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.alongRun"
+msgstr "Along cabinet run"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.applied"
+msgstr "Room dressing applied."
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.apply"
+msgstr "Apply"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.around"
+msgstr "Around fixtures"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.ceiling"
+msgstr "ceiling"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.chairRail"
+msgstr "Chair rail"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.chooseRun"
+msgstr "Choose a base run"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.crown"
+msgstr "Crown"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.depth"
+msgstr "Depth"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.down"
+msgstr "Move down"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.existing"
+msgstr "Existing or default"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.failed"
+msgstr "The room could not be dressed. No changes were applied."
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.finish"
+msgstr "Finish"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.from"
+msgstr "From"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.full"
+msgstr "Full height"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.height"
+msgstr "Height"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.kind"
+msgstr "Layer type"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.layer"
+msgstr "Layer {number}"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.margin"
+msgstr "Margin"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.offset"
+msgstr "Offset"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.placement"
+msgstr "Placement"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.preview"
+msgstr "Preview"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.previewOnly"
+msgstr "Preview only — nothing changed."
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.profile"
+msgstr "Profile"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.regionCount"
+msgstr "{count} of 8 face regions"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.regionExtent"
+msgstr "Along {start}–{end}; height {bottom}–{top}"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.remove"
+msgstr "Remove layer"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.replaces"
+msgstr "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Results are in metres."
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.selectedWalls"
+msgstr "Selected walls"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.skirting"
+msgstr "Skirting"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.splashback"
+msgstr "Splashback"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.tiles"
+msgstr "Tiles"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.title"
+msgstr "Dress room"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.to"
+msgstr "To"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.up"
+msgstr "Move up"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.wainscot"
+msgstr "Wainscot"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.wallEnd"
+msgstr "wall end"
+
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+msgid "editor.dressing.walls"
+msgstr "Walls"
+
 #: packages/editor/src/components/editor/index.tsx
 msgid "editor.expandSidebar"
 msgstr "Expand sidebar"
@@ -1613,6 +1781,10 @@ msgid "editor.floatingLevelSelector.cancel"
 msgstr "Cancel"
 
 #: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.collapse"
+msgstr "Collapse levels"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.delete"
 msgstr "Delete"
 
@@ -1641,6 +1813,22 @@ msgid "editor.floatingLevelSelector.exitUnitFocus"
 msgstr "Exit unit focus"
 
 #: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.expand"
+msgstr "Expand levels"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.filter"
+msgstr "Filter floors…"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.floorAbove"
+msgstr "Floor above"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.floorBelow"
+msgstr "Floor below"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.focusedUnitHasZonesHere"
 msgstr "Focused unit has zones here"
 
@@ -1667,6 +1855,14 @@ msgstr "Insert level here"
 #: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.levelHeight"
 msgstr "Level height"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.levels"
+msgstr "Levels"
+
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+msgid "editor.floatingLevelSelector.noMatches"
+msgstr "No matching floors"
 
 #: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.pasteCopiedSelection"
@@ -2662,6 +2858,10 @@ msgstr "Finial"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "Fitting type"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "Flashing"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.flashingHeight.3e8nn6"
@@ -4118,6 +4318,10 @@ msgstr "Concrete pad"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Condenser"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "Conical"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.conifer.12sy81j"
@@ -7363,6 +7567,14 @@ msgstr "{diameter}\" VTR"
 msgid "editor.riserDiagramPanel.waste"
 msgstr "Waste"
 
+#: packages/editor/src/lib/roof-refusal.ts
+msgid "editor.roof.refusedNoBuilding"
+msgstr "A roof needs a storey in a building, so nothing was changed."
+
+#: packages/editor/src/lib/roof-refusal.ts
+msgid "editor.roof.refusedStoreyAbove"
+msgstr "A storey above is in the way of this roof, so nothing was changed."
+
 #: packages/editor/src/lib/room-built-on.ts
 msgid "editor.room.builtOn.above"
 msgstr "{current} · {distance} above {shared}"
@@ -10346,6 +10558,10 @@ msgstr "+ Add segment"
 msgid "node.door.panel.barHeight"
 msgstr "Bar height"
 
+#: packages/nodes/src/door/handle-place.ts
+msgid "node.door.panel.center"
+msgstr "Center"
+
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.clearWidth"
 msgstr "Clear width"
@@ -10398,21 +10614,25 @@ msgstr "Finish"
 msgid "node.door.panel.flipSide"
 msgstr "Flip side"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.floorGuide"
 msgstr "Floor guide"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.floorGuideNone"
 msgstr "None"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.floorGuidePins"
 msgstr "Pins"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.floorGuideTrack"
 msgstr "Track"
+
+#: packages/nodes/src/door/handle-place.ts
+msgid "node.door.panel.freeEdge"
+msgstr "Free edge"
 
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.garage"
@@ -10441,6 +10661,10 @@ msgstr "Curved lever"
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.handlePlate"
 msgstr "Plate"
+
+#: packages/nodes/src/door/handle-place.ts
+msgid "node.door.panel.handleSide"
+msgstr "Handle side"
 
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.handleStyle"
@@ -10486,23 +10710,23 @@ msgstr "Left"
 msgid "node.door.panel.leftSidelight"
 msgstr "Left sidelight"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.mounting"
 msgstr "Mounting"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.mountingFace"
 msgstr "On the face"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.mountingOffset"
 msgstr "Offset from wall"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.mountingOverlap"
 msgstr "Overlap"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.mountingReveal"
 msgstr "In the reveal"
 
@@ -10514,27 +10738,27 @@ msgstr "Open"
 msgid "node.door.panel.opening"
 msgstr "Opening"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operator"
 msgstr "Operator"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorExposed"
 msgstr "Exposed"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorFlush"
 msgstr "Flush"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorHeight"
 msgstr "Operator height"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorHidden"
 msgstr "Hidden"
 
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorNone"
 msgstr "None"
 
@@ -10817,6 +11041,22 @@ msgstr "Windows ({length})"
 #: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Back} left {Left} right {Right} other {Front}} · {width} × {height} m"
+
+#: packages/nodes/src/dormer/placement.ts
+msgid "node.dormer.placement.flat"
+msgstr "A dormer needs a pitched roof under it."
+
+#: packages/nodes/src/dormer/placement.ts
+msgid "node.dormer.placement.noFit"
+msgstr "A dormer does not fit on this roof."
+
+#: packages/nodes/src/dormer/placement.ts
+msgid "node.dormer.placement.overlap"
+msgstr "Another dormer is in the way."
+
+#: packages/nodes/src/dormer/placement.ts
+msgid "node.dormer.placement.tooWide"
+msgstr "The dormer would run past this slope of the roof."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.downspout.description"
@@ -12103,6 +12343,7 @@ msgid "node.item.authoredParams.resetParameters"
 msgstr "Reset parameters"
 
 #: packages/editor/src/components/ui/panels/authored-params.tsx
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
 msgid "node.item.authoredParams.resetToDefault"
 msgstr "Reset to default"
 
@@ -13318,6 +13559,7 @@ msgstr "Barrel"
 msgid "node.roofSegment.panel.clippedVersion"
 msgstr "Clipped version"
 
+#: packages/nodes/src/dormer/parametrics.ts
 #: packages/nodes/src/roof-segment/inspector.ts
 msgid "node.roofSegment.panel.conical"
 msgstr "Conical"
@@ -13675,6 +13917,10 @@ msgstr "Arch"
 #: packages/nodes/src/shared/opening-fields.ts
 msgid "node.shared.openingShape.archHeight"
 msgstr "Arch height"
+
+#: packages/nodes/src/shared/opening-fields.ts
+msgid "node.shared.openingShape.circle"
+msgstr "Circle"
 
 #: packages/nodes/src/shared/opening-fields.ts
 msgid "node.shared.openingShape.cornerRadius"
@@ -15592,10 +15838,12 @@ msgid "node.wall.panel.shoe"
 msgstr "Shoe"
 
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 msgid "node.wall.panel.sideA"
 msgstr "Side A"
 
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 msgid "node.wall.panel.sideB"
 msgstr "Side B"
 
@@ -15771,6 +16019,10 @@ msgstr "Outside face"
 msgid "node.wall.reference.right"
 msgstr "Right"
 
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.addStretch"
+msgstr "Add stretch"
+
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.trim.chairRail"
 msgstr "Chair rail"
@@ -15779,9 +16031,37 @@ msgstr "Chair rail"
 msgid "node.wall.trim.crown"
 msgstr "Crown molding"
 
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.end"
+msgstr "End"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.face"
+msgstr "Trim face"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.noStretch"
+msgstr "No stretch"
+
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.trim.skirting"
 msgstr "Skirting"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.start"
+msgstr "Start"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.stretch"
+msgstr "Stretch {number}"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.stretchSummary"
+msgstr "{face} · {start} – {end}"
+
+#: packages/nodes/src/wall/trim-bounds.ts
+msgid "node.wall.trim.wholeFace"
+msgstr "Whole face"
 
 #: packages/nodes/src/window/actions.tsx
 msgid "node.window.actions.swapHingeSide"
@@ -15947,6 +16227,14 @@ msgstr "Single"
 msgid "node.window.panel.sizeIsLimitedToTheWall"
 msgstr "Size is limited to the wall, including clearance for the opening frame."
 
+#: packages/nodes/src/window/louver-fields.ts
+msgid "node.window.panel.slatAngle"
+msgstr "Slat angle"
+
+#: packages/nodes/src/window/louver-fields.ts
+msgid "node.window.panel.slatSpacing"
+msgstr "Slat spacing"
+
 #: packages/nodes/src/window/inspector.ts
 msgid "node.window.panel.thickness"
 msgstr "Thickness"
@@ -16058,6 +16346,10 @@ msgstr "Fixed"
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.window.type.hopper"
 msgstr "Hopper"
+
+#: packages/nodes/src/shared/opening-labels.ts
+msgid "node.window.type.louver"
+msgstr "Slatted louver"
 
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.window.type.louvered"

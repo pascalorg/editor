@@ -352,3 +352,14 @@ describe('wall tool hints', () => {
     }
   })
 })
+
+test('wall perfCost estimates draws by construction and adds no lights or water', () => {
+  const cost = (fields: Record<string, unknown>) =>
+    wallDefinition.perfCost?.(
+      wallDefinition.schema.parse({ id: 'wall_cost', start: [0, 0], end: [4, 0], ...fields }),
+      { nodes: {} },
+    )
+  expect(cost({})).toEqual({ drawsEstimate: 2, lights: 0, shadowLights: 0, waterSurfaces: 0 })
+  expect(cost({ wallType: 'curtain' })?.drawsEstimate).toBe(3)
+  expect(cost({ wallType: 'railing' })?.drawsEstimate).toBe(3)
+})

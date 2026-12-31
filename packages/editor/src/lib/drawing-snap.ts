@@ -42,7 +42,9 @@ export const joinedBy = (kind: string | undefined) => {
   const joined = bodies.some((body) => body === kind) ? new Set<unknown>(bodies) : null
   return ({ type }: SnapLine) => type === kind || !!joined?.has(type)
 }
-type Nodes = Readonly<Record<string, AnyNode>>
+interface Nodes {
+  readonly [id: string]: AnyNode
+}
 
 /** A node as the line it runs along, bent or not; null when it runs along none. */
 export function snapLineOf(node: AnyNode): SnapLine | null {

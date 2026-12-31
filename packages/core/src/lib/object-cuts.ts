@@ -1,17 +1,29 @@
 import { nodeRegistry } from '../registry/registry'
 import type { CutsContext, GeometryContext } from '../registry/types'
-import { nodeQueryOrder, queryNodes } from '../runtime/node-queries'
-import type { AnyNode, CeilingNode, CutIntent, LevelNode, RockNode, SlabNode } from '../schema'
+import { nodeQueryOrder, queryNodes, readOnlyNodeRecord } from '../runtime/node-queries'
+import { readerOf } from '../runtime/reader'
+import type {
+  AnyNode,
+  CeilingNode,
+  CutIntent,
+  ItemNode,
+  LevelNode,
+  RockNode,
+  SlabNode,
+} from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { getScaledDimensions, isRecessed } from '../schema/nodes/item'
 import { posedNode } from '../store/shown-tree'
 import { useDrawnTransforms } from '../store/use-live-transforms'
-import { resolveCutterHost } from './cutter-host'
+import { createCutterHostResolver, resolveCutterHost } from './cutter-host'
 import { cutRing, cutsOnHost, throughCut } from './host-cuts'
 import { rockHolesIn, rockSiteChain, rocksOf } from './rock-cuts'
 import { effectiveBuilding, effectiveRock } from './rock-live'
 
 type Surface = CeilingNode | SlabNode
+type Nodes = Readonly<Record<string, AnyNode>>
+type Ring = [number, number][]
+type ItemCutter = NonNullable<NonNullable<ItemNode['source']>['manifest']['cutters']>[number]
 
 /** The node as a gesture shows it now, for what others are built from: builders read only what they are given. */
 export function getEffectiveCutterNode(node: AnyNode): AnyNode {
@@ -76,21 +88,43 @@ export function cutterContextNodes(
   return nodes
 }
 
-export function itemCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
-  if (node.type !== 'item') return []
-  const cutters = node.source?.manifest.cutters ?? []
-  if (!cutters.length && !isRecessed(node)) return []
+const cutterName = (cutter: ItemCutter) =>
+  cutter.host === 'mounted' ? 'cutout' : `cut:${cutter.host}`
+
+/** An item's own plan point in its parent's frame. */
+function planPointOf(node: ItemNode) {
   const cos = Math.cos(node.rotation[1]),
     sin = Math.sin(node.rotation[1])
-  const point = (x: number, z: number): [number, number] => [
+  return (x: number, z: number): [number, number] => [
     node.position[0] + x * cos + z * sin,
     node.position[2] - x * sin + z * cos,
   ]
+}
+
+/** The hole one cutter leaves in its host, or null where it does not reach through it. */
+function cutterHoleOnSurface(node: ItemNode, cutter: ItemCutter, surface: Surface): Ring | null {
+  // Item Y is relative to its support: floor elevation is added by the viewer,
+  // while a ceiling child already lives in the ceiling's local frame.
+  const minY = node.position[1] + Math.min(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
+  const maxY = node.position[1] + Math.max(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
+  const bottom = isNativeSlab(surface) ? -surface.thickness : 0
+  if (minY > 1e-5 || maxY < bottom - 1e-5) return null
+  const point = planPointOf(node)
+  return cutter.polygon.map(([x, z]) => point(x! * node.scale[0], z! * node.scale[2]))
+}
+
+type HostOf = (node: AnyNode, name: string) => AnyNode | undefined
+
+function itemCutsBy(node: AnyNode, host: AnyNode | undefined, hostOf: HostOf): CutIntent[] {
+  if (node.type !== 'item') return []
+  const cutters = node.source?.manifest.cutters ?? []
+  if (!cutters.length && !isRecessed(node)) return []
   if (!cutters.length && node.parentId) {
     // Leave a lip under the trim.
     const [width, , depth] = getScaledDimensions(node)
     const x = (width / 2) * 0.82,
       z = (depth / 2) * 0.82
+    const point = planPointOf(node)
     return [
       throughCut(node.parentId, 'underside', [
         point(-x, -z),
@@ -101,24 +135,17 @@ export function itemCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent
     ]
   }
   return cutters.flatMap((cutter) => {
-    const name = cutter.host === 'mounted' ? 'cutout' : `cut:${cutter.host}`
-    const surface = resolveCutterHost(node, name, nodes)
+    const surface = hostOf(node, cutterName(cutter))
     if (!surface || (host && host.id !== surface.id)) return []
     const floor = isNativeSlab(surface)
     if (!floor && surface.type !== 'ceiling') return []
-    const minY =
-      node.position[1] + Math.min(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
-    const maxY =
-      node.position[1] + Math.max(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
-    if (minY > 1e-5 || maxY < (floor ? -surface.thickness : 0) - 1e-5) return []
-    return [
-      throughCut(
-        surface.id,
-        floor ? 'top' : 'underside',
-        cutter.polygon.map(([x, z]) => point(x! * node.scale[0], z! * node.scale[2])),
-      ),
-    ]
+    const ring = cutterHoleOnSurface(node, cutter, surface)
+    return ring ? [throughCut(surface.id, floor ? 'top' : 'underside', ring)] : []
   })
+}
+
+export function itemCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
+  return itemCutsBy(node, host, (child, name) => resolveCutterHost(child, name, nodes))
 }
 
 export function rockCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
@@ -126,26 +153,32 @@ export function rockCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent
   return rockHolesIn(host, node as RockNode, nodes).map((ring) => throughCut(host.id, 'top', ring))
 }
 
-export function hostedCutterHoles(
+/** `floorItems` stand on the surface's level, `hostOf` finds what each of their cutters opens. */
+function holesOn(
   surface: Surface,
-  nodes: Readonly<Record<string, AnyNode>>,
-): [number, number][][] {
+  nodes: Nodes,
+  floorItems: readonly AnyNode[],
+  hostOf: HostOf,
+): Ring[] {
   const floor = isNativeSlab(surface)
   const candidates = queryNodes(nodes, { parentId: surface.id })
-  if (floor && surface.parentId) {
-    candidates.push(...queryNodes(nodes, { parentId: surface.parentId, type: 'item' }))
+  if (floor) {
+    candidates.push(...floorItems)
     candidates.sort(
       (a, b) => (nodeQueryOrder(nodes, a.id) ?? 0) - (nodeQueryOrder(nodes, b.id) ?? 0),
     )
   }
-  const cuts = candidates.flatMap((child) =>
-    cutsOnHost(surface, child, nodes, (node, ctx) => {
-      // API v1 plugins can still supply a projected outline.
-      const ring =
-        !floor && nodeRegistry.forNode(node)?.capabilities.ceilingCut?.buildCeilingHole(node)
-      return ring ? [throughCut(surface.id, 'underside', ring)] : itemCuts(node, ctx)
-    }),
-  )
+  const cuts = candidates.flatMap((child) => {
+    const capabilities = nodeRegistry.forNode(child)?.capabilities
+    // An item answers through `hostOf`, which a whole pass resolves once for all its surfaces.
+    if (capabilities?.cuts && capabilities.cuts !== itemCuts)
+      return cutsOnHost(surface, child, nodes)
+    // API v1 plugins can still supply a projected outline.
+    const ring = !floor && !capabilities?.cuts && capabilities?.ceilingCut?.buildCeilingHole(child)
+    return ring
+      ? [throughCut(surface.id, 'underside', ring)]
+      : itemCutsBy(child, surface, hostOf).filter((cut) => cut.host.nodeId === surface.id)
+  })
   if (floor) {
     const level = nodes[surface.parentId ?? '']
     const siteId = nodes[level?.parentId ?? '']?.parentId
@@ -160,10 +193,80 @@ export function hostedCutterHoles(
     .map((cut) => cutRing(cut.shape))
 }
 
-export function withHostedCutterHoles<T extends Surface>(
-  surface: T,
-  nodes: Readonly<Record<string, AnyNode>>,
-): T {
+const levelItems = (surface: Surface, nodes: Nodes) =>
+  isNativeSlab(surface) && surface.parentId
+    ? queryNodes(nodes, { parentId: surface.parentId, type: 'item' })
+    : []
+
+export function hostedCutterHoles(surface: Surface, nodes: Nodes): Ring[] {
+  return holesOn(surface, nodes, levelItems(surface, nodes), (node, name) =>
+    resolveCutterHost(node, name, nodes),
+  )
+}
+
+export function withHostedCutterHoles<T extends Surface>(surface: T, nodes: Nodes): T {
   const holes = hostedCutterHoles(surface, nodes)
   return holes.length ? { ...surface, holes: [...surface.holes, ...holes] } : surface
+}
+
+/**
+ * The record a whole pass reads, while nothing edits it: a plain one is indexed once. A tracked one
+ * stays as it is, for it records what each query selects instead of a read of every node.
+ */
+export function passRecord(nodes: Nodes): Nodes {
+  return readerOf(nodes) ? nodes : readOnlyNodeRecord(nodes)
+}
+
+export type HostedCutterHoleLookup = {
+  hostedCutterHoles(surface: Surface): Ring[]
+  withHostedCutterHoles<T extends Surface>(surface: T): T
+}
+
+/**
+ * `hostedCutterHoles` for a pass over many surfaces: the host of every cutter is found once, not
+ * again for each surface of its level. Give it the surfaces as authored, without their construction
+ * lift, as for `hostedCutterHoles`.
+ */
+export function createHostedCutterHoleLookup(
+  scene: Nodes,
+  getBaseLift?: (base: SlabNode) => number,
+): HostedCutterHoleLookup {
+  const nodes = passRecord(scene)
+  const hostOf = createCutterHostResolver(nodes, getBaseLift)
+  const levels = new Map<string, { bySlab: Map<string, AnyNode[]>; anySlab: AnyNode[] }>()
+  const cuttersOnLevel = (surface: Surface) => {
+    const levelId = surface.parentId ?? ''
+    let level = levels.get(levelId)
+    if (level) return level
+    level = { bySlab: new Map(), anySlab: [] }
+    levels.set(levelId, level)
+    for (const item of levelItems(surface, nodes)) {
+      const publish = nodeRegistry.forNode(item)?.capabilities.cuts
+      if (publish && publish !== itemCuts) {
+        level.anySlab.push(item)
+        continue
+      }
+      const cutters = item.type === 'item' ? (item.source?.manifest.cutters ?? []) : []
+      const hosts = new Set(cutters.map((cutter) => hostOf(item, cutterName(cutter))?.id))
+      for (const id of hosts) {
+        if (!id) continue
+        const items = level.bySlab.get(id)
+        if (items) items.push(item)
+        else level.bySlab.set(id, [item])
+      }
+    }
+    return level
+  }
+  const holes = (surface: Surface): Ring[] => {
+    if (!isNativeSlab(surface)) return holesOn(surface, nodes, [], hostOf)
+    const { bySlab, anySlab } = cuttersOnLevel(surface)
+    return holesOn(surface, nodes, [...(bySlab.get(surface.id) ?? []), ...anySlab], hostOf)
+  }
+  return {
+    hostedCutterHoles: holes,
+    withHostedCutterHoles: (surface) => {
+      const cut = holes(surface)
+      return cut.length ? { ...surface, holes: [...surface.holes, ...cut] } : surface
+    },
+  }
 }

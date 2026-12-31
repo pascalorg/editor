@@ -1,4 +1,5 @@
 import {
+  type AnyNode,
   type DormerNode,
   getEffectiveDormerSurfaceMaterial,
   type RoofSegmentNode,
@@ -17,10 +18,24 @@ import { buildDormerFallbackGeometry, generateDormerGeometry } from './csg-geome
 
 export type DormerGeometryDeps = {
   segment?: JsonValue
+  /** The nodes its host's solid is made from (`dormerHostInputs`). */
+  hosts?: readonly JsonValue[]
   windows?: readonly JsonValue[]
 }
 
 const yAxis = new Vector3(0, 1, 0)
+
+const FLASHING_METAL: NonNullable<DormerNode['material']> = {
+  preset: 'metal',
+  properties: {
+    color: '#777b80',
+    roughness: 0.65,
+    metalness: 0.65,
+    opacity: 1,
+    transparent: false,
+    side: 'double',
+  },
+}
 
 export function dormerSegmentLocalPose(node: Pick<DormerNode, 'position' | 'rotation'>) {
   const position: [number, number, number] = [
@@ -52,13 +67,25 @@ export function dormerMaterialSlots(node: DormerNode): MaterialSlotDescriptor[] 
     surfaceRole,
     shader: 'default',
   })
-  // 0=Wall, 1=Deck/side, 2=Interior, 3=Roof shingle, 4=Gable wall.
+  // 0=Wall, 1=Deck/side, 2=Interior, 3=Roof shingle, 4=Gable wall, 5=Flashing.
   return [
     toSlot('wall', wall, 'wall'),
     toSlot('side', side, 'roof'),
     toSlot('interior', wall, 'wall'),
     toSlot('top', top, 'roof'),
     toSlot('gable', wall, 'wall'),
+    ...(node.flashing
+      ? [
+          toSlot(
+            'flashing',
+            {
+              material: node.sideMaterial ?? FLASHING_METAL,
+              materialPreset: node.sideMaterialPreset,
+            },
+            'roof',
+          ),
+        ]
+      : []),
   ]
 }
 
@@ -84,10 +111,16 @@ export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGe
     }
   }
   const windows = (input.deps?.windows ?? []) as unknown as readonly WindowNode[]
+  const hosts = (input.deps?.hosts ?? []) as unknown as readonly AnyNode[]
   const raw =
     input.detail === 'low' || !segment
       ? buildDormerFallbackGeometry(input.node)
-      : generateDormerGeometry(input.node, segment, windows)
+      : generateDormerGeometry(
+          input.node,
+          segment,
+          windows,
+          Object.fromEntries(hosts.map((host) => [host.id, host])),
+        )
   let active = raw
   if (segment && segmentHasTrim(segment)) {
     const pose = dormerSegmentLocalPose(input.node)
@@ -100,7 +133,7 @@ export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGe
   try {
     return groupedGeometryToPlain(active, input, slots, (materialIndex) => ({
       name: 'dormer-body',
-      surfaceRole: materialIndex === 1 || materialIndex === 3 ? 'roof' : 'wall',
+      surfaceRole: [1, 3, 5].includes(materialIndex) ? 'roof' : 'wall',
       occluder: true,
     }))
   } finally {

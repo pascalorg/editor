@@ -21,12 +21,17 @@ import { CSS } from '@dnd-kit/utilities'
 import { type AnyNode, type AnyNodeId, type BuildingNode, DEFAULT_LEVEL_HEIGHT, getStoredLevelHeight, groundSeat, LevelNode, useLiveNodeOverrides, useScene, nodeAt, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Copy,
   GripVertical,
   MoreVertical,
   Plus,
+  Search,
   Trash2,
   X,
 } from 'lucide-react'
@@ -62,9 +67,11 @@ import { messageWithSlot } from '../../i18n/message-slot'
 import { addStoreyBelow, addStoreyOnTop, setGroundFloor } from '../../lib/add-storey'
 import { commitOrSay } from '../../lib/commit-or-say'
 import { deleteLevelWithFallbackSelection, navigateToLevel } from '../../lib/level-selection'
+import { roofRefusalWords } from '../../lib/roof-refusal'
 import { unitMemberLevels, leaveUnitFocus } from '../../lib/units'
 import { useLinearDisplay } from '../../lib/use-linear-display'
 import { cn } from '../../lib/utils'
+import useFloorplanMode from '../../store/use-floorplan-mode'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { ActionButton } from './controls/action-button'
 import { SliderControl } from './controls/slider-control'
@@ -180,16 +187,7 @@ function LevelRow({
   const updateNode = useScene((s) => s.updateNode)
   const i18n = usePascalI18n()
   const locale = useLocale()
-  const { isImperial, toDisplay, displayUnit, precision: displayPrecision } = useLinearDisplay('m', 2)
-
-  const storeyHeight = getStoredLevelHeight(level)
-  // Decimal units keep the compact readout; integer millimeters must retain trailing zeroes.
-  const formattedStoreyHeight = formatNumber(toDisplay(storeyHeight), {
-    locale,
-    min: Math.max(0, displayPrecision - 1),
-    max: displayPrecision,
-  })
-  const storeyHeightLabel = `${formattedStoreyHeight} ${displayUnit}`
+  const { isImperial, storeyHeight, storeyHeightLabel } = useStoreyHeight(level)
   const levelName = localizedLevelName(level, i18n, locale)
   // Same rule as the site panel and command palette: the ordinal-0 ground
   // floor is the vertical model's zero anchor and must never be deletable.
@@ -227,26 +225,39 @@ function LevelRow({
               : 'text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/8',
           )}
         >
-          <button
-            {...dragHandleProps}
-            aria-label={i18n._({ id: 'editor.floatingLevelSelector.reorderLevelname', message: 'Reorder {levelName}', values: { levelName } })}
-            className={cn(
-              'ml-0.5 flex h-6 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground/35 opacity-0 transition-colors hover:bg-black/4 dark:hover:bg-white/5 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 group-hover/level:opacity-100',
-              isDragging && 'cursor-grabbing opacity-100',
-            )}
-            onClick={(e) => {
-              e.stopPropagation()
-              dragHandleProps?.onClick?.(e)
-            }}
-            ref={dragHandleRef}
-            title={i18n._({ id: 'editor.floatingLevelSelector.dragToReorder', message: 'Drag to reorder' })}
-            type="button"
-          >
-            <GripVertical className="h-3.5 w-3.5" />
-          </button>
+          {dragHandleProps && (
+            <button
+              {...dragHandleProps}
+              aria-label={i18n._({
+                id: 'editor.floatingLevelSelector.reorderLevelname',
+                message: 'Reorder {levelName}',
+                values: { levelName },
+              })}
+              className={cn(
+                'ml-0.5 flex h-6 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground/35 opacity-0 transition-colors hover:bg-black/4 dark:hover:bg-white/5 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 group-hover/level:opacity-100',
+                isDragging && 'cursor-grabbing opacity-100',
+              )}
+              onClick={(e) => {
+                e.stopPropagation()
+                dragHandleProps?.onClick?.(e)
+              }}
+              ref={dragHandleRef}
+              title={i18n._({
+                id: 'editor.floatingLevelSelector.dragToReorder',
+                message: 'Drag to reorder',
+              })}
+              type="button"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <button
-            className="flex h-full min-w-0 flex-1 items-center justify-start pr-2 pl-1 font-medium text-xs"
+            aria-current={isSelected ? 'true' : undefined}
+            className={cn(
+              'flex h-full min-w-0 flex-1 items-center justify-start pr-2 pl-1 font-medium text-xs',
+              !dragHandleProps && 'pl-2',
+            )}
             onClick={onSelect}
             onDoubleClick={(e) => {
               e.stopPropagation()
@@ -584,6 +595,31 @@ function UnitFocusChip() {
   )
 }
 
+const levelAction =
+  'flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-muted-foreground hover:bg-foreground/8 hover:text-foreground disabled:opacity-30'
+
+function useStoreyHeight(level: LevelNode) {
+  const locale = useLocale()
+  const { isImperial, toDisplay, displayUnit, precision } = useLinearDisplay('m', 2)
+  // Decimal units keep the compact readout; integer millimeters must retain trailing zeroes.
+  const storeyHeight = getStoredLevelHeight(level)
+  const height = formatNumber(toDisplay(storeyHeight), {
+    locale,
+    min: Math.max(0, precision - 1),
+    max: precision,
+  })
+  return { isImperial, storeyHeight, storeyHeightLabel: `${height} ${displayUnit}` }
+}
+
+function CollapsedHeight({ level }: { level: LevelNode }) {
+  const { storeyHeightLabel } = useStoreyHeight(level)
+  return (
+    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+      {storeyHeightLabel}
+    </span>
+  )
+}
+
 // ── Main component ──────────────────────────────────────────────────────────
 
 export function FloatingLevelSelector() {
@@ -591,14 +627,15 @@ export function FloatingLevelSelector() {
   const locale = useLocale()
   // Desktop's view bar is a row above the stage; mobile's floats over it.
   const isMobile = useIsMobile()
-  const [opened, setOpened] = useState(false)
   const selectedBuildingId = useViewer((s) => s.selection.buildingId)
   const levelId = useViewer((s) => s.selection.levelId)
   const setSelection = useViewer((s) => s.setSelection)
-  const createNode = useScene((s) => s.createNode)
   const applyNodeChanges = useScene((s) => s.applyNodeChanges)
   const updateNodes = useScene((s) => s.updateNodes)
 
+  // A phone has no room for the stack: the current storey stands for it until it is opened.
+  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const [filter, setFilter] = useState('')
   const [deletingLevel, setDeletingLevel] = useState<LevelNode | null>(null)
   const [draggingLevelId, setDraggingLevelId] = useState<string | null>(null)
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
@@ -633,8 +670,8 @@ export function FloatingLevelSelector() {
     useShallow((state) => {
       if (!resolvedBuildingId) return [] as LevelNode[]
       const building = state.nodes[resolvedBuildingId]
-      if (!building || building.type !== 'building') return [] as LevelNode[]
-      return (building as BuildingNode).children
+      if (building?.type !== 'building') return [] as LevelNode[]
+      return building.children
         .map((id) => state.nodes[id])
         .filter((node): node is LevelNode => node?.type === 'level')
         .sort((a, b) => a.level - b.level)
@@ -679,10 +716,8 @@ export function FloatingLevelSelector() {
   }, [resolvedBuildingId, setSelection])
 
   const handleInsertBetween = useCallback(
-    (lowerIndex: number) => {
+    (lower: LevelNode) => {
       if (!resolvedBuildingId) return
-      const lower = levels[lowerIndex]
-      if (!lower) return
 
       const newLevelNumber = lower.level + 1
       const newLevel = LevelNode.parse({
@@ -712,12 +747,17 @@ export function FloatingLevelSelector() {
 
   const handleDuplicateLevel = useCallback(
     (level: LevelNode, preset: LevelDuplicatePreset = 'everything') => {
-      const { createOps, newLevelId, updateOps } = buildLevelDuplicateCreateOps({
+      const duplicate = buildLevelDuplicateCreateOps({
         nodes: useScene.getState().nodes,
         level,
         levels,
         preset,
       })
+      if ('kind' in duplicate) {
+        useFloorplanMode.getState().showNotice(roofRefusalWords(duplicate))
+        return
+      }
+      const { createOps, newLevelId, updateOps } = duplicate
 
       if (!commitOrSay(() => applyNodeChanges({ create: createOps, update: updateOps }))) return
 
@@ -733,6 +773,18 @@ export function FloatingLevelSelector() {
     void pasteSelectionAndPickUp(level.id)
   }, [])
 
+  const tall = levels.length >= 10
+  const collapsed = (tall || isMobile) && !(expanded ?? !isMobile)
+  const query = tall ? filter.trim().toLocaleLowerCase(locale) : ''
+  const currentIndex = levels.findIndex((level) => level.id === levelId)
+  const current = levels[currentIndex]
+  const activeRow = useRef<HTMLDivElement>(null)
+  // A floor picked on the canvas or added by a command must not stay hidden by an old filter.
+  useEffect(() => setFilter(''), [levelId])
+  useEffect(() => {
+    if (current?.id && !collapsed && !query) activeRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [current?.id, collapsed, query])
+
   const handleDragStart = useCallback((event: DragStartEvent) => {
     setDraggingLevelId(String(event.active.id))
   }, [])
@@ -742,7 +794,7 @@ export function FloatingLevelSelector() {
       setDraggingLevelId(null)
 
       const { active, over } = event
-      if (!over || active.id === over.id) return
+      if (query || !over || active.id === over.id) return
 
       const visualLevels = [...levels].reverse()
       const oldIndex = visualLevels.findIndex((level) => level.id === active.id)
@@ -773,7 +825,7 @@ export function FloatingLevelSelector() {
         updateNodes(updates)
       }
     },
-    [levels, updateNodes],
+    [levels, query, updateNodes],
   )
 
   const handleDragCancel = useCallback(() => {
@@ -783,114 +835,277 @@ export function FloatingLevelSelector() {
   if (levels.length === 0) return null
 
   const reversedLevels = [...levels].reverse()
-  // A phone has no room for the stack: the current storey stands for it until it is tapped.
-  const collapsed = isMobile && !opened
-  const shownLevels = collapsed
-    ? [levels.find(({ id }) => id === levelId) ?? levels.find(({ level }) => level === 0) ?? levels[0]!]
-    : reversedLevels
-  const sortableLevelIds = reversedLevels.map((level) => level.id)
+  // An exact floor number keeps “00” from matching heights like “200m”.
+  const floorNumber = /^-?\d+$/.test(query) ? Number(query) : null
+  const visibleLevels = query
+    ? reversedLevels.filter((level) =>
+        floorNumber !== null
+          ? level.level === floorNumber
+          : localizedLevelName(level, i18n, locale).toLocaleLowerCase(locale).includes(query),
+      )
+    : collapsed
+      ? [current ?? levels.find(({ level }) => level === 0) ?? levels[0]!]
+      : reversedLevels
+  // Only the complete stack registers draggable and droppable rows.
+  const Row = query ? LevelRow : SortableLevelRow
+  const selectLevel = (level: LevelNode) => {
+    navigateToLevel(level.id, { buildingId: resolvedBuildingId })
+    setFilter('')
+    if (isMobile) setExpanded(false)
+  }
 
   const addButtonClass =
     'absolute left-1/2 z-10 flex h-4 w-4 -translate-x-1/2 items-center justify-center rounded-full bg-background text-dim-foreground shadow-card ring-1 ring-border transition-colors hover:text-foreground dark:bg-selected'
+  const addAbove = topIsRoofLevel
+    ? i18n._({
+        id: 'editor.floatingLevelSelector.addAFloorUnderTheRoof',
+        message: 'Add a floor under the roof',
+      })
+    : i18n._({ id: 'editor.floatingLevelSelector.addLevelAbove', message: 'Add level above' })
+  const addBelow = i18n._({
+    id: 'editor.floatingLevelSelector.addLevelBelow',
+    message: 'Add level below',
+  })
+  const filterLabel = i18n._({
+    id: 'editor.floatingLevelSelector.filter',
+    message: 'Filter floors…',
+  })
 
   return (
     <>
+      {/* Leave the bottom dock (24px inset + 34px high) and both edge buttons clear. */}
       <div
-        className={cn('pointer-events-auto absolute left-3 z-20', isMobile ? 'top-14' : 'top-3')}
+        className={cn(
+          'pointer-events-auto absolute left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-start text-foreground',
+          isMobile ? 'top-14 max-h-[calc(100%-9rem)]' : 'top-3 max-h-[calc(100%-6.5rem)]',
+          tall && 'w-72',
+        )}
         data-surface="level-selector"
       >
-        <div className="relative">
-          {/* Floating + at top edge: a floor on top, under the roof level when one tops the stack */}
-          {!draggingLevelId && (
-            <button
-              className={cn(addButtonClass, 'top-0 -translate-y-1/2')}
-              // A stable hook for host-app onboarding to point at. Static, and
-              // read only from outside: nothing here depends on it.
-              data-guide-target="level-add"
-              onClick={handleAddAbove}
-              title={topIsRoofLevel ? i18n._({ id: 'editor.floatingLevelSelector.addAFloorUnderTheRoof', message: 'Add a floor under the roof' }) : i18n._({ id: 'editor.floatingLevelSelector.addLevelAbove', message: 'Add level above' })}
-              type="button"
-            >
-              <Plus className="h-2.5 w-2.5" />
-            </button>
+        <div
+          className={cn(
+            'relative flex min-h-0 w-full min-w-40 flex-col p-1',
+            tall && collapsed ? 'rounded-full' : 'rounded-[12px]',
+            FLOATING_SURFACE,
           )}
-
-          {/* Floating + at bottom edge */}
-          {!draggingLevelId && !collapsed && (
-            <button
-              className={cn(addButtonClass, 'bottom-0 translate-y-1/2')}
-              onClick={handleAddBelow}
-              title={i18n._({ id: 'editor.floatingLevelSelector.addLevelBelow', message: 'Add level below' })}
-              type="button"
-            >
-              <Plus className="h-2.5 w-2.5" />
-            </button>
+        >
+          {!tall && !collapsed && !draggingLevelId && (
+            <>
+              <button
+                className={cn(addButtonClass, 'top-0 -translate-y-1/2')}
+                data-guide-target="level-add"
+                onClick={handleAddAbove}
+                title={addAbove}
+                type="button"
+              >
+                <Plus className="h-2.5 w-2.5" />
+              </button>
+              <button
+                className={cn(addButtonClass, 'bottom-0 translate-y-1/2')}
+                onClick={handleAddBelow}
+                title={addBelow}
+                type="button"
+              >
+                <Plus className="h-2.5 w-2.5" />
+              </button>
+            </>
           )}
-
-          {/* Level list */}
-          <DndContext
-            collisionDetection={closestCenter}
-            onDragCancel={handleDragCancel}
-            onDragEnd={handleDragEnd}
-            onDragStart={handleDragStart}
-            sensors={sensors}
-          >
-            <SortableContext items={sortableLevelIds} strategy={verticalListSortingStrategy}>
-              <div className={cn('flex min-w-40 flex-col gap-0.5 rounded-[12px] p-1', FLOATING_SURFACE)}>
-                {shownLevels.map((level, i) => {
-                  const isSelected = level.id === levelId
-                  const sortedIndex = levels.indexOf(level)
-                  const showGapBelow = i < shownLevels.length - 1
-
-                  return (
-                    <Fragment key={level.id}>
-                    <div
-                      className="relative"
-                      // A stable hook for host-app onboarding to point at, on
-                      // the ground floor only — the one level a guide can name
-                      // without knowing the building. Static, and read only
-                      // from outside: nothing here depends on it.
-                      data-guide-target={collapsed || level.level === 0 ? 'level-ground' : undefined}
-                    >
-                      <SortableLevelRow
-                        isSelected={isSelected}
-                        level={level}
-                        unitDotColor={
-                          focusedUnitColor && focusedUnitLevelIds.includes(level.id)
-                            ? focusedUnitColor
-                            : undefined
-                        }
-                        onDuplicate={(preset) => handleDuplicateLevel(level, preset)}
-                        onPaste={() => handlePasteToLevel(level)}
-                        isGround={ground?.levelId === level.id && ground.seated}
-                        onRequestDelete={() => setDeletingLevel(level)}
-                        onSetGround={() => handleSetGround(level.id)}
-                        onSelect={() => {
-                          setOpened(collapsed)
-                          if (!collapsed) navigateToLevel(level.id, { buildingId: resolvedBuildingId })
-                        }}
-                      />
-
-                      {showGapBelow && !draggingLevelId && (
-                        <button
-                          className={cn(addButtonClass, 'bottom-0 translate-y-1/2')}
-                          onClick={() => handleInsertBetween(sortedIndex - 1)}
-                          title={i18n._({ id: 'editor.floatingLevelSelector.insertLevelHere', message: 'Insert level here' })}
-                          type="button"
+          {tall && (
+            <div className="flex h-7 shrink-0 items-center gap-1 pl-2">
+              {collapsed && current ? (
+                <>
+                  <span
+                    className="min-w-0 flex-1 truncate font-medium text-xs"
+                    title={localizedLevelName(current, i18n, locale)}
+                  >
+                    {localizedLevelName(current, i18n, locale)}
+                  </span>
+                  <CollapsedHeight level={current} />
+                  <button
+                    className={levelAction}
+                    disabled={currentIndex === 0}
+                    onClick={() => selectLevel(levels[currentIndex - 1]!)}
+                    title={i18n._({
+                      id: 'editor.floatingLevelSelector.floorBelow',
+                      message: 'Floor below',
+                    })}
+                    type="button"
+                  >
+                    <ArrowDown className="size-3.5" />
+                  </button>
+                  <button
+                    className={levelAction}
+                    disabled={currentIndex === levels.length - 1}
+                    onClick={() => selectLevel(levels[currentIndex + 1]!)}
+                    title={i18n._({
+                      id: 'editor.floatingLevelSelector.floorAbove',
+                      message: 'Floor above',
+                    })}
+                    type="button"
+                  >
+                    <ArrowUp className="size-3.5" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="font-medium text-xs">
+                    {i18n._({ id: 'editor.floatingLevelSelector.levels', message: 'Levels' })}
+                  </span>
+                  <span className="mr-auto rounded-full bg-foreground/8 px-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                    {levels.length}
+                  </span>
+                  {!collapsed && !query && (
+                    <>
+                      <button
+                        className={levelAction}
+                        data-guide-target="level-add"
+                        disabled={!!draggingLevelId}
+                        onClick={handleAddAbove}
+                        title={addAbove}
+                        type="button"
+                      >
+                        <Plus className="size-3" />
+                        <ArrowUp className="size-3" />
+                      </button>
+                      <button
+                        className={levelAction}
+                        disabled={!!draggingLevelId}
+                        onClick={handleAddBelow}
+                        title={addBelow}
+                        type="button"
+                      >
+                        <Plus className="size-3" />
+                        <ArrowDown className="size-3" />
+                      </button>
+                      <span className="h-3.5 w-px bg-border" />
+                    </>
+                  )}
+                </>
+              )}
+              <button
+                aria-expanded={!collapsed}
+                className={levelAction}
+                disabled={!!draggingLevelId}
+                onClick={() => {
+                  setFilter('')
+                  setExpanded(collapsed)
+                }}
+                title={
+                  collapsed
+                    ? i18n._({
+                        id: 'editor.floatingLevelSelector.expand',
+                        message: 'Expand levels',
+                      })
+                    : i18n._({
+                        id: 'editor.floatingLevelSelector.collapse',
+                        message: 'Collapse levels',
+                      })
+                }
+                type="button"
+              >
+                {collapsed ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
+              </button>
+            </div>
+          )}
+          {tall && !collapsed && (
+            <label className="mx-1 my-1.5 flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-foreground/5 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-primary/50">
+              <Search className="size-3.5 shrink-0" />
+              <input
+                aria-label={filterLabel}
+                className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground"
+                disabled={!!draggingLevelId}
+                onInput={(event) => setFilter(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  event.stopPropagation()
+                  if (event.key === 'Escape') setFilter('')
+                  if (
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing &&
+                    query &&
+                    visibleLevels[0]
+                  ) {
+                    event.preventDefault()
+                    selectLevel(visibleLevels[0])
+                  }
+                }}
+                placeholder={filterLabel}
+                type="search"
+                value={filter}
+              />
+            </label>
+          )}
+          {!(tall && collapsed) && (
+            <DndContext
+              collisionDetection={closestCenter}
+              onDragCancel={handleDragCancel}
+              onDragEnd={handleDragEnd}
+              onDragStart={handleDragStart}
+              sensors={sensors}
+            >
+              <SortableContext items={reversedLevels} strategy={verticalListSortingStrategy}>
+                <div className="flex min-h-0 scroll-py-1 flex-col gap-0.5 overflow-y-auto overscroll-contain">
+                  {visibleLevels.length === 0 && (
+                    <span className="px-2 py-3 text-center text-muted-foreground text-xs">
+                      {i18n._({
+                        id: 'editor.floatingLevelSelector.noMatches',
+                        message: 'No matching floors',
+                      })}
+                    </span>
+                  )}
+                  {visibleLevels.map((level, i) => {
+                    const isSelected = level.id === levelId
+                    const below = visibleLevels[i + 1]
+                    return (
+                      <Fragment key={level.id}>
+                        <div
+                          className="group/floor relative shrink-0"
+                          data-guide-target={
+                            collapsed || level.level === 0 ? 'level-ground' : undefined
+                          }
+                          ref={isSelected ? activeRow : undefined}
                         >
-                          <Plus className="h-2.5 w-2.5" />
-                        </button>
-                      )}
-                    </div>
-                    {ground?.levelId === level.id && !draggingLevelId && !collapsed && (
-                      <GroundLine ground={ground} onSeat={() => handleSetGround(level.id)} />
-                    )}
-                    </Fragment>
-                  )
-                })}
-              </div>
-            </SortableContext>
-          </DndContext>
+                          <Row
+                            isSelected={isSelected}
+                            level={level}
+                            unitDotColor={
+                              focusedUnitColor && focusedUnitLevelIds.includes(level.id)
+                                ? focusedUnitColor
+                                : undefined
+                            }
+                            onDuplicate={(preset) => handleDuplicateLevel(level, preset)}
+                            onPaste={() => handlePasteToLevel(level)}
+                            isGround={ground?.levelId === level.id && ground.seated}
+                            onRequestDelete={() => setDeletingLevel(level)}
+                            onSetGround={() => handleSetGround(level.id)}
+                            onSelect={() => (collapsed ? setExpanded(true) : selectLevel(level))}
+                          />
+                          {!query && below && !draggingLevelId && (
+                            <button
+                              className={cn(
+                                addButtonClass,
+                                'pointer-events-none bottom-0 left-2.5 translate-y-1/2 opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/floor:pointer-events-auto group-hover/floor:opacity-100',
+                              )}
+                              onClick={() => handleInsertBetween(below)}
+                              title={i18n._({
+                                id: 'editor.floatingLevelSelector.insertLevelHere',
+                                message: 'Insert level here',
+                              })}
+                              type="button"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </div>
+                        {ground?.levelId === level.id && !draggingLevelId && !collapsed && (
+                          <GroundLine ground={ground} onSeat={() => handleSetGround(level.id)} />
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
         </div>
         <UnitFocusChip />
         <LevelWallCopyPrompt />

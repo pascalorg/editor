@@ -1,9 +1,11 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
   drawsApartFromRoof,
   type RoofNode,
+  type RoofSegmentNode,
   roofFaceOf,
   shownNode,
   useDrawnOverrides,
@@ -26,7 +28,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type * as THREE from 'three'
 import { useShallow } from 'zustand/react/shallow'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
+import { supportsRoofCovering } from './covering-detail'
 import { getRoofDebugMaterials, getRoofMaterials } from './roof-materials'
+import { useRoofCoveringDetail } from './use-covering-detail'
 
 export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const ref = useRef<THREE.Group>(null!)
@@ -72,14 +76,14 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   // Collect roof element IDs (chimneys, skylights, etc.) hosted by any segment.
   // Rendered outside segments-wrapper (invisible during normal mode) so elements
   // stay visible at all times.
-  const readElementIds = useShallow(() =>
+  const readElementIds = (segmentOf: (id: string) => AnyNode | undefined) =>
     (node.children ?? []).flatMap((segmentId) => {
-      const segment = shownNode(segmentId)
+      const segment = segmentOf(segmentId)
       return segment?.type === 'roof-segment' ? ((segment.children ?? []) as AnyNodeId[]) : []
-    }),
-  )
-  useSceneNodeSelector(readElementIds)
-  const roofElementIds = useDrawnOverrides(readElementIds)
+    })
+  // The stored segments are read through the selector's own record: that is what subscribes to them.
+  useSceneNodeSelector(useShallow((nodes) => readElementIds((id) => nodes[id])))
+  const roofElementIds = useDrawnOverrides(useShallow(() => readElementIds(shownNode)))
 
   // Faces of other kinds (`capabilities.roofs`: a plugin's roof planes) render as their own kind,
   // in the roof's frame, beside the shell its segments merge into. A plugin registers its kinds
@@ -157,6 +161,33 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const material = debugColors
     ? getRoofDebugMaterials(shading)
     : customMaterial || getRoofMaterials(shading, textures, colorPreset)
+  // The merged shell wears its covering's near detail only when every segment supports it.
+  const coveringSupported = useSceneNodeSelector(
+    (nodes) =>
+      node.children.length > 0 &&
+      node.children.every((id) => {
+        const segment = nodes[id]
+        return (
+          segment?.type === 'roof-segment' && supportsRoofCovering(segment, node.covering?.profile)
+        )
+      }),
+  )
+  const readConical = (segmentOf: (id: string) => AnyNode | undefined) =>
+    node.children.flatMap((id): RoofSegmentNode[] => {
+      const segment = segmentOf(id)
+      return segment?.type === 'roof-segment' && segment.roofType === 'conical' ? [segment] : []
+    })
+  useSceneNodeSelector(useShallow((nodes) => readConical((id) => nodes[id])))
+  const conicalSegments = useDrawnOverrides(useShallow(() => readConical(shownNode)))
+  useRoofCoveringDetail(
+    ref,
+    material,
+    node.covering,
+    coveringSupported && !debugColors && textures && shading === 'rendered',
+    'merged-roof',
+    node,
+    conicalSegments,
+  )
   // The roof system swaps in the shell it builds; that goes with the mesh.
   const shell = useRef<THREE.Mesh>(null!)
   useEffect(() => {
