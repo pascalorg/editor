@@ -14,6 +14,7 @@ import { normalizeDoorNodeForRender } from '@pascal-app/viewer/geometry'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeDoorFloorplanLevelData } from '../shared/opening-documentation'
+import { openingShape } from '../shared/opening-template'
 import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
@@ -87,8 +88,13 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   compiledGeometry: {
     wall: {
       readScriptAsset,
-      openingSlots: (node) =>
-        isNativeDoor(node) ? doorMaterialSlots(normalizeDoorNodeForRender(node)) : undefined,
+      openingTemplate: (node) =>
+        isNativeDoor(node)
+          ? {
+              shape: openingShape(node),
+              slots: doorMaterialSlots(normalizeDoorNodeForRender(node)),
+            }
+          : undefined,
     },
     pure: true,
     createWorker: createGeometryWorker,

@@ -8,6 +8,7 @@ import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
+import { openingShape } from '../shared/opening-template'
 import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
@@ -86,7 +87,10 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   compiledGeometry: {
     wall: {
       readScriptAsset,
-      openingSlots: (node) => (isNativeWindow(node) ? windowMaterialSlots(node) : undefined),
+      openingTemplate: (node) =>
+        isNativeWindow(node)
+          ? { shape: openingShape(node), slots: windowMaterialSlots(node) }
+          : undefined,
     },
     pure: true,
     createWorker: createGeometryWorker,

@@ -1,5 +1,4 @@
-import type { DoorNode, WindowNode } from '@pascal-app/core'
-import type { JsonValue, PlainGeometryResult } from '@pascal-app/core/geometry'
+import type { PlainGeometryResult } from '@pascal-app/core/geometry'
 import { keepInputs, sameInputs } from '../engine/compiler/document-compiler'
 
 const MAX_BYTES = 4 * 1024 * 1024
@@ -11,18 +10,6 @@ type Entry = {
   inputs: unknown
   result: Shape | Promise<Shape>
   bytes: number
-}
-
-// Local opening meshes have no placement identity. The host has already resolved wall
-// thickness, casing, corners and operation state. Depth offset and facing still affect shape.
-function shapeInputs(node: DoorNode | WindowNode, deps: JsonValue) {
-  const { id, parentId, wallId, position, name, visible, metadata, slots, material, ...shape } =
-    node
-  // The parser and a spread update can insert the same named fields in different orders.
-  const fields = Object.fromEntries(
-    Object.entries(shape).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  )
-  return { shape: fields, depth: position[2], deps }
 }
 
 /** Per compiler. A pending job is shared too, but each caller publishes through its own ticket. */
@@ -48,11 +35,9 @@ export class OpeningTemplates {
 
   get(
     builder: object,
-    node: DoorNode | WindowNode,
-    deps: JsonValue,
+    inputs: unknown,
     build: () => Shape | Promise<Shape>,
   ): Shape | Promise<Shape> {
-    const inputs = shapeInputs(node, deps)
     const index = this.entries.findIndex(
       (e) => e.builder === builder && sameInputs(e.inputs, inputs),
     )

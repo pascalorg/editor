@@ -19,7 +19,9 @@ export interface WallCompilerHooks {
     renderer: unknown,
   ) => ScriptModel | Promise<ScriptModel>
   /** Opt in to immutable local opening templates. Resolve the current placement's paint anew. */
-  openingSlots?: (node: AnyNode) => Map<string, MaterialSlotDescriptor> | undefined
+  openingTemplate?: (
+    node: AnyNode,
+  ) => { shape: unknown; slots: Map<string, MaterialSlotDescriptor> } | undefined
   resolveLevelSolution?: (
     wall: WallNode,
     nodes: Readonly<Record<string, AnyNode>>,

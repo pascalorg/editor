@@ -560,9 +560,9 @@ export function CompilerBridge({
           acrossAppends: true,
           spent: took,
         }
-        const openingSlots =
+        const openingTemplate =
           opening && !opening.source && definition.pure && !nativeBands
-            ? wallCompilerHooks(opening.type)?.openingSlots
+            ? wallCompilerHooks(opening.type)?.openingTemplate?.(node)
             : undefined
         const finish = (
           result: ReturnType<typeof build>,
@@ -579,7 +579,8 @@ export function CompilerBridge({
           }
           const state = useViewer.getState()
           const slots =
-            openingSlots?.(node) ?? new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
+            openingTemplate?.slots ??
+            new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
           const baseStoreyId = findLevelAncestorId(node.id, liveFrameNodes()) ?? ''
           const centre = new Vector3(
             (result.bounds[0] + result.bounds[3]) / 2,
@@ -721,8 +722,8 @@ export function CompilerBridge({
           const template = (
             make: () => ReturnType<typeof build> | Promise<ReturnType<typeof build>>,
           ) =>
-            opening && openingSlots && !scriptsReady
-              ? openings.get(definition, opening, workerInputs, make)
+            openingTemplate && !scriptsReady
+              ? openings.get(definition, { shape: openingTemplate.shape, workerInputs }, make)
               : make()
           // A step of a drag that asks for little is built at once: the wall stays with the hand.
           if (atOnce && !nativeBands && !scriptsReady && !heavy())
@@ -738,7 +739,7 @@ export function CompilerBridge({
               | [number, number]
               | undefined
             try {
-              if (scriptsReady || !openingSlots) await scriptsReady
+              if (scriptsReady || !openingTemplate) await scriptsReady
             } catch {
               inputs = undefined
               // An unavailable script still leaves the native opening and host.
