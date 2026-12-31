@@ -26,11 +26,14 @@ const originalListeners = {
   remove: globalThis.removeEventListener,
 }
 const originalReport = globalThis.reportError
+let previousScene = useScene.getState()
 beforeEach(() => {
+  previousScene = useScene.getState()
   console.error = () => {}
   globalThis.reportError = () => {}
 })
 afterEach(() => {
+  useScene.setState(previousScene, true)
   console.error = originalError
   globalThis.reportError = originalReport
 })
