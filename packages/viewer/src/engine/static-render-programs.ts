@@ -9,6 +9,7 @@ import type {
 } from 'three'
 import { modelNormalMatrix, modelWorldMatrixInverse, objectGroup, velocity } from 'three/tsl'
 import type { Node, NodeFrame } from 'three/webgpu'
+import { resolveTextureMatrixUniform } from '../lib/three-internals'
 
 // Three's internals are untyped here: every node class keeps its inputs under another name.
 export type Loose = { [key: string]: any }
@@ -302,7 +303,10 @@ export class Program {
     const transforms = new Set<unknown>()
     for (const { textureNode } of bindings) {
       const base = textureNode?.referenceNode ?? textureNode
-      if (base) transforms.add(base._matrixUniform).add(base._flipYUniform)
+      if (!base) continue
+      const matrixUniform = resolveTextureMatrixUniform(base)
+      if (matrixUniform) transforms.add(matrixUniform)
+      if (base._flipYUniform) transforms.add(base._flipYUniform)
     }
     for (const node of state.updateNodes) {
       // `velocity` keeps the last matrices of the camera in shared uniforms: they follow the frame.
