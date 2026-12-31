@@ -2156,21 +2156,15 @@ function LiveWalkthroughSession({
   useFrame((_, delta) => {
     if (isDroneMode) return
     if (!controllerRef.current?.group) return
-    if (world?.revision !== useScene.document.revision()) {
-      if (interactableTargetRef.current) {
-        interactableTargetRef.current = null
-        useViewer.getState().setHoveredId(null)
-        useFirstPersonHud.getState().reset()
-      }
-      return
-    }
-
+    // Pause static collision queries while the registry catches up. The
+    // camera and riders still follow the live cab independently of the BVH.
+    const stale = world?.revision !== useScene.document.revision()
     const group = controllerRef.current.group
 
     // Crouch follows the held key; standing back up waits for headroom.
     // Frozen while the cursor pause or an active host overlay is active.
     if (
-      !(suspendRef.current || hostRef.current.externalOverlayActive) &&
+      !(stale || suspendRef.current || hostRef.current.externalOverlayActive) &&
       crouchKeyRef.current !== crouched
     ) {
       if (crouchKeyRef.current) setCrouched(true)
@@ -2186,7 +2180,7 @@ function LiveWalkthroughSession({
     // up below every collider it can never land, so put it back at the spawn.
     // Prefer the live spawn node over the mount-time start position so a spawn
     // moved mid-walkthrough doesn't respawn the player at stale coordinates.
-    const worldBounds = worldRef.current?.bounds
+    const worldBounds = stale ? null : worldRef.current?.bounds
     if (worldBounds && group.position.y < worldBounds.min.y - VOID_FALL_RESPAWN_DEPTH) {
       const respawnPosition = placedSpawn
         ? [
@@ -2212,7 +2206,9 @@ function LiveWalkthroughSession({
     camera.position.copy(group.position).add(cameraOffset)
     camera.updateMatrixWorld(true)
 
-    if (hostRef.current.externalOverlayActive) {
+    if (stale || hostRef.current.externalOverlayActive) {
+      if (stale && useViewer.getState().hoveredId === interactableTargetRef.current?.id)
+        useViewer.getState().setHoveredId(null)
       if (interactableTargetRef.current) {
         interactableTargetRef.current = null
         useFirstPersonHud.getState().setHud({
