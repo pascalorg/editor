@@ -7,8 +7,7 @@ import {
   normalizeConstructionDimensionChainMode,
   normalizeConstructionDimensionMode,
   resolveConstructionDimensionDraftDirection,
-  shouldConsumeConstructionDimensionPointerEvent,
-} from './floorplan-tool'
+} from './recipe'
 
 describe('continuous construction-dimension drafting', () => {
   test('derives a stable baseline direction from the first witness pair', () => {
@@ -203,15 +202,5 @@ describe('continuous construction-dimension drafting', () => {
     expect(buildCurvedWallConstructionDimensionDraft(straight, 'radius')).toBeNull()
     expect(buildCurvedWallConstructionDimensionDraft(curved, 'diameter')).toBeNull()
     expect(buildCurvedWallConstructionDimensionDraft(curved, 'linear')).toBeNull()
-  })
-
-  test('leaves middle-button drag moves available for floor-plan panning', () => {
-    expect(
-      shouldConsumeConstructionDimensionPointerEvent({
-        type: 'pointermove',
-        button: -1,
-        buttons: 4,
-      }),
-    ).toBe(false)
   })
 })

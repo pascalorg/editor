@@ -20,6 +20,20 @@ import { resolveFreestandingCanopyJoints } from './canopy-joint'
 import { leanToFacetCount } from './geometry'
 import { isDualSlopeLeanToCanopy, resolveLeanToLayout } from './layout'
 
+function ghost(ctx: GeometryContext, points: readonly FloorplanPoint[]): FloorplanGeometry {
+  const { valid } = ctx.extensions!['pascal:editor/drawing-outline'] as { valid: boolean }
+  return {
+    kind: 'polygon',
+    points,
+    fillRule: 'evenodd',
+    fill: valid ? 'rgba(14, 165, 233, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+    stroke: valid ? '#0ea5e9' : '#ef4444',
+    strokeDasharray: '6 4',
+    strokeWidth: 2,
+    vectorEffect: 'non-scaling-stroke',
+  }
+}
+
 function conicalSegmentPlanPose(
   segment: RoofSegmentNode,
   ctx: GeometryContext,
@@ -71,6 +85,8 @@ function buildConicalLeanToFloorplan(
     lowEdge.push(toWorld(localX, layout.projection + node.lowOverhang))
   }
 
+  if (ctx.extensions?.['pascal:editor/drawing-outline'])
+    return ghost(ctx, [...highEdge, ...lowEdge.reverse()])
   const selected = ctx.viewState?.selected ?? false
   const stroke = selected ? '#f97316' : '#475569'
   const children: FloorplanGeometry[] = [
@@ -170,6 +186,7 @@ function buildLevelLeanToFloorplan(
         toWorld(edgeXAtZ('right', low), low),
         toWorld(edgeXAtZ('left', low), low),
       ]
+  if (ctx.extensions?.['pascal:editor/drawing-outline']) return ghost(ctx, points)
   const selected = ctx.viewState?.selected ?? false
   const stroke = selected ? '#f97316' : '#475569'
   const children: FloorplanGeometry[] = [
@@ -341,6 +358,7 @@ export function buildLeanToExtensionFloorplan(
   }
   const points: readonly FloorplanPoint[] = [...highEdge, ...lowEdge.reverse()]
 
+  if (ctx.extensions?.['pascal:editor/drawing-outline']) return ghost(ctx, points)
   const selected = ctx.viewState?.selected ?? false
   const stroke = selected ? '#f97316' : '#475569'
   const children: FloorplanGeometry[] = [

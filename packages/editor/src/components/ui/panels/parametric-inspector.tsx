@@ -34,7 +34,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { Icon } from '@iconify/react'
 import { ArrowUp, Copy, Move, Trash2 } from 'lucide-react'
-import { type ComponentType, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentType, createRef, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { patchWith } from '../../../lib/node-with'
 import { canPickUpCopy, duplicateNodeAndPickUp } from '../../editor/duplicate-node'
@@ -42,6 +42,7 @@ import { resolveMoveActionNode } from '../../../lib/direct-manipulation'
 import { deleteByHand, editByHand } from '../../../lib/edit-consent'
 import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { commitParametricNodeFields } from '../../../lib/parametric-node-update'
+import { sayChanged } from '../../../lib/say-changed'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { wholeOf } from '../../../lib/whole-node'
 import useDrawingView from '../../../store/use-drawing-view'
@@ -391,7 +392,7 @@ export function ParametricInspector({
           nodeId={selectedId}
         >
           {target ? (
-            <TargetFieldRow
+            <TargetFieldRenderer
               context={targetContext}
               field={field as ParamField<AnyNode>}
               nodeId={selectedId}
@@ -794,40 +795,34 @@ function CustomFieldRenderer({
   return <Comp node={node} onUpdate={onUpdate} />
 }
 
-/** Whether another entry of the list is at `place` now: one came, went or changed places. */
-function holdsAnother(before: readonly unknown[], after: readonly unknown[], place: number) {
-  if (before.length !== after.length) return true
-  const stays = (at: number) => areSemanticValuesEqual(before[at], after[at])
-  if (stays(place)) return false
-  return before.some(
-    (entry, at) =>
-      at !== place &&
-      !stays(at) &&
-      (areSemanticValuesEqual(entry, after[place]) ||
-        areSemanticValuesEqual(before[place], after[at])),
-  )
-}
-
 /**
- * A row whose key names an entry of a stored list (`segments/1/inset`) belongs to that entry. When
- * its place holds another, or the list changes at all while the row is held (someone else can edit
- * it meanwhile), the row starts over, which lets go of what was held on it.
+ * A row whose key names an entry of a stored list (`segments/1/inset`) belongs to that entry as it
+ * stood when the row was pressed or got the focus: one that someone else changed or put in its
+ * place since is not written.
  */
-function TargetFieldRow(props: Omit<Parameters<typeof TargetFieldRenderer>[0], 'previewed'>) {
-  const previewed = useRef<Previewed>([])
-  const [list, place] = String(props.field.key).split('/')
-  const entries = useScene((s) => {
-    const stored = place === undefined ? undefined : (s.nodes[props.nodeId] as ParamValues)?.[list!]
-    return Array.isArray(stored) ? (stored as readonly unknown[]) : undefined
-  })
-  const seen = useRef({ entries, turn: 0 })
-  if (seen.current.entries !== entries) {
-    const { entries: before, turn } = seen.current
-    const held = previewed.current.length > 0 && !areSemanticValuesEqual(before, entries)
-    const another = held || holdsAnother(before ?? [], entries ?? [], Number(place))
-    seen.current = { entries, turn: another ? turn + 1 : turn }
-  }
-  return <TargetFieldRenderer key={seen.current.turn} previewed={previewed} {...props} />
+function useHeldEntry(nodeId: AnyNodeId, key: string) {
+  return useMemo(() => {
+    const [list, place] = key.split('/')
+    const row = createRef<HTMLDivElement>()
+    let taken: { entry: unknown } | null = null
+    const entry = () =>
+      (useScene.getState().nodes[nodeId] as Record<string, any> | undefined)?.[list!]?.[place!]
+    const take = () => {
+      taken = place === undefined ? null : { entry: entry() }
+    }
+    const letGo = () => {
+      taken = null
+    }
+    return {
+      isEntry: place !== undefined,
+      row,
+      take,
+      letGo,
+      isAnother: () => !!taken && !areSemanticValuesEqual(taken.entry, entry()),
+      /** Written or refused, it goes on from what stands there now for as long as it has the focus. */
+      settle: () => (row.current?.contains(document.activeElement) ? take() : letGo()),
+    }
+  }, [nodeId, key])
 }
 
 // What a drag shows, by node: its own fields, and those of the nodes that follow it.
@@ -839,17 +834,17 @@ function TargetFieldRenderer({
   context,
   field,
   nodeId,
-  previewed,
   target,
 }: {
   context: ParametricTargetContext
   field: ParamField<AnyNode>
   nodeId: AnyNodeId
-  previewed: { current: Previewed }
   target: ParametricTarget<AnyNode>
 }) {
   const i18n = usePascalI18n()
   const key = String(field.key)
+  const previewed = useRef<Previewed>([])
+  const held = useHeldEntry(nodeId, key)
   // Every row follows the node while it is held, by another row or in the scene.
   const read = () => {
     const node = useScene.getState().nodes[nodeId]
@@ -885,6 +880,7 @@ function TargetFieldRenderer({
     (patch: Partial<AnyNode>) => {
       const node = useScene.getState().nodes[nodeId]
       if (!node) return
+      if (held.isAnother()) return clearPreview()
       const fields = target.preview(node, patch as ParamValues, context)
       const plan = target.plan?.(node, patch as ParamValues, context)
       const related = plan
@@ -903,7 +899,7 @@ function TargetFieldRenderer({
       }
       previewed.current = next
     },
-    [nodeId, target, context, previewed],
+    [clearPreview, held, nodeId, target, context, previewed],
   )
   const commit = useCallback(
     (patch: Partial<AnyNode>) => {
@@ -911,7 +907,11 @@ function TargetFieldRenderer({
       const { nodes } = useScene.getState()
       const node = nodes[nodeId]
       if (!node) return
-      const write = () => target.commit(node, patch as ParamValues, context)
+      const write = () => {
+        if (held.isAnother()) sayChanged()
+        else target.commit(node, patch as ParamValues, context)
+        held.settle()
+      }
       // A whole edit asks for itself.
       if (!isNativeWall(node) || target.plan?.(node, patch as ParamValues, context)) return write()
       const typed = target.preview(node, patch as ParamValues, context)
@@ -924,7 +924,7 @@ function TargetFieldRenderer({
         write,
       )
     },
-    [clearPreview, nodeId, target, context],
+    [clearPreview, held, nodeId, target, context],
   )
   const isIntentTopField = useScene((s) => {
     if (context.subId !== null) return false
@@ -973,16 +973,26 @@ function TargetFieldRenderer({
       />
     )
   }
-  return (
+  const control = (
     <ParametricFieldControl
       field={field}
       max={resolvedBounds.max}
       min={resolvedBounds.min}
       mixed={mixed}
-      onCancel={clearPreview}
+      onCancel={() => {
+        clearPreview()
+        held.settle()
+      }}
       onChange={preview}
       onCommit={commit}
+      onDragStart={held.take}
       value={value}
     />
+  )
+  if (!held.isEntry) return control
+  return (
+    <div className="contents" onBlur={held.letGo} onFocusCapture={held.take} ref={held.row}>
+      {control}
+    </div>
   )
 }

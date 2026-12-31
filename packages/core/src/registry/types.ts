@@ -1722,7 +1722,8 @@ export type NodeDefinition<S extends NodeSchema> = {
   /**
    * HUD hints for the kind's own reshapes, keyed by reshape name (see
    * `affordanceTools`): shown while a node of this kind is in that `reshaping`
-   * scope, with the same chips and visibility rules as `toolHints`.
+   * scope, with the same chips and visibility rules as `toolHints`. `move` also
+   * stands in for the generic rows while such a node is carried.
    */
   affordanceHints?: Record<string, ToolHint[]>
 

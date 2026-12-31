@@ -12,6 +12,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { canDirectMoveNode } from './direct-manipulation'
+import { placementOf } from './drawing-outline-extension'
 import { drawnPoints } from './drawing-translation'
 import { isFreeRotatable, nodeYaw, ownsRotationKey, rotationPivot, yawPatch } from './node-rotation'
 
@@ -93,7 +94,7 @@ function footprint(node: AnyNode) {
  * ridge, an eave).
  */
 function moverTravel(node: AnyNode): Pick<PointHandle<AnyNode>, 'plane' | 'axis'> {
-  const needs = placementNeeds(nodeRegistry.forNode(node)?.placement, node)
+  const needs = placementNeeds(placementOf(nodeRegistry.forNode(node)), node)
   if (opensHost(needs))
     return {
       // An opening in a wall or a fence stands; one that only a roof takes lies in the slope.

@@ -59,6 +59,7 @@ import {
   Inspector as ParametricInspector,
   useDrawingView,
   useEditor,
+  useFloorplanMode,
   useHandleGroup,
   useInspectorExpanded,
 } from '@pascal-app/editor'
@@ -163,7 +164,10 @@ beforeEach(() => {
   }
 })
 
-afterEach(async () => restore())
+afterEach(async () => {
+  useFloorplanMode.getState().dismissNotice()
+  await restore()
+})
 
 function seedBaseScene() {
   const building = BuildingNode.parse({ id: 'building_s6b5d', children: [] })
@@ -1860,6 +1864,222 @@ describe('the special panels on the generated inspector: planting and lawn', () 
     expect(useLiveNodeOverrides.getState().get(lawn.id)).toBeUndefined()
     await drop()
     expect(live(lawn).flowers).toEqual(theirs)
+  })
+
+  describe('someone else edits the list while an entry is held', () => {
+    const open = async () => {
+      const { level } = seedBaseScene()
+      const lawn = LawnNode.parse({
+        id: 'lawn_held',
+        parentId: level.id,
+        outline,
+        flowers: [
+          { species: 'daisy', share: 1 },
+          { species: 'clover', share: 2 },
+        ],
+      })
+      addNode(lawn, level.id)
+      clearSceneHistory()
+      await mountInspector(lawn.id)
+      return lawn
+    }
+    const theirs = (lawn: LawnNode, ...entries: [string, number][]) => {
+      const flowers = entries.map(([species, share]) => ({ species, share }))
+      return act(async () =>
+        useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+          tx.updateNode(lawn.id, { flowers } as never),
+        ),
+      )
+    }
+    const shares = (lawn: LawnNode) =>
+      live(lawn).flowers.map(({ species, share }) => [species, share])
+    const steps = () => useScene.temporal.getState().pastStates.length
+    const send = (target: Element, type: string, clientX: number) =>
+      act(async () => {
+        target.dispatchEvent(
+          new dom.PointerEvent(type, { clientX, pointerId: 11, bubbles: true }) as never,
+        )
+      })
+    const type = async (text: string) => {
+      await act(async () => findSliderButton('Relative share')!.click())
+      const input = container.querySelector<HTMLInputElement>('input[aria-label="Relative share"]')!
+      await act(async () => {
+        input.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }) as never)
+        const { set } = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!
+        set!.call(input, text)
+        input.dispatchEvent(new dom.Event('input', { bubbles: true }) as never)
+        input.dispatchEvent(new dom.KeyboardEvent('keyup', { key: '0', bubbles: true }) as never)
+      })
+      // A click that puts the caret elsewhere in the text.
+      await send(input, 'pointerdown', 10)
+      await send(input, 'pointerup', 10)
+      return input
+    }
+    const leave = {
+      Enter: () => new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      blur: () => new dom.FocusEvent('focusout', { bubbles: true }),
+    }
+    const lists: [string, [string, number][]][] = [
+      [
+        'replaced',
+        [
+          ['yarrow', 7],
+          ['clover', 2],
+        ],
+      ],
+      [
+        'moved',
+        [
+          ['clover', 2],
+          ['daisy', 1],
+        ],
+      ],
+      ['gone', [['clover', 2]]],
+    ]
+
+    test.each(lists)('pressed and not yet dragged, its entry %s: it is let go', async (_, list) => {
+      const lawn = await open()
+      const handle = findDragHandleForSlider('Relative share')
+      await send(handle, 'pointerdown', 100)
+      await theirs(lawn, ...list)
+      await send(handle, 'pointermove', 140)
+      await send(handle, 'pointerup', 140)
+      expect(shares(lawn)).toEqual(list)
+      expect(steps()).toBe(0)
+      expect(useLiveNodeOverrides.getState().get(lawn.id)).toBeUndefined()
+    })
+
+    for (const [way, event] of Object.entries(leave))
+      test.each(lists)(`typed in, its entry %s: ${way} writes nothing`, async (_, list) => {
+        const lawn = await open()
+        const input = await type('5')
+        await theirs(lawn, ...list)
+        const now = container.querySelector('input[aria-label="Relative share"]') ?? input
+        await act(async () => void now.dispatchEvent(event() as never))
+        expect(shares(lawn)).toEqual(list)
+        expect(steps()).toBe(0)
+      })
+
+    const swap = (lawn: LawnNode, flowers: unknown) =>
+      useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+        tx.updateNode(lawn.id, { flowers } as never),
+      )
+    const yarrow = [
+      { species: 'yarrow', share: 7 },
+      { species: 'clover', share: 2 },
+    ]
+    const wasSaid = () => !!useFloorplanMode.getState().notice
+
+    for (const way of ['Enter', 'Tab', 'blur'])
+      test(`its entry replaced in the same moment as ${way}: nothing is written, and that is said`, async () => {
+        const lawn = await open()
+        const input = await type('5')
+        await act(async () => {
+          swap(lawn, yarrow)
+          if (way !== 'blur')
+            input.dispatchEvent(
+              new dom.KeyboardEvent('keydown', { key: way, bubbles: true }) as never,
+            )
+          if (way !== 'Enter') input.blur()
+        })
+        expect(live(lawn).flowers).toEqual(yarrow as never)
+        expect(steps()).toBe(0)
+        expect(wasSaid()).toBe(true)
+      })
+
+    test('its entry replaced in the same moment as a slider is let go: nothing is written', async () => {
+      const lawn = await open()
+      const handle = findDragHandleForSlider('Relative share')
+      await send(handle, 'pointerdown', 100)
+      await send(handle, 'pointermove', 140)
+      await act(async () => {
+        swap(lawn, [{ ...yarrow[0], share: 1 }, yarrow[1]])
+        handle.dispatchEvent(
+          new dom.PointerEvent('pointerup', {
+            clientX: 140,
+            pointerId: 11,
+            bubbles: true,
+          }) as never,
+        )
+      })
+      expect(shares(lawn)).toEqual([
+        ['yarrow', 1],
+        ['clover', 2],
+      ])
+      expect(steps()).toBe(0)
+    })
+
+    test('its entry replaced while its list of choices is open: the choice is not written', async () => {
+      const lawn = await open()
+      const pick = container.querySelector<HTMLSelectElement>('select[aria-label="Species"]')!
+      await act(async () => pick.focus())
+      await act(async () => swap(lawn, yarrow))
+      const choose = () =>
+        act(async () => {
+          pick.value = 'daisy'
+          pick.dispatchEvent(new dom.Event('change', { bubbles: true }) as never)
+        })
+      await choose()
+      expect(live(lawn).flowers).toEqual(yarrow as never)
+      expect(steps()).toBe(0)
+      expect(wasSaid()).toBe(true)
+      // Chosen again, it is of the entry that stands there now.
+      await choose()
+      expect(shares(lawn)[0]).toEqual(['daisy', 7])
+      expect(steps()).toBe(1)
+    })
+
+    const others: [string, [string, number][]][] = [
+      [
+        'added',
+        [
+          ['daisy', 1],
+          ['clover', 2],
+          ['yarrow', 4],
+        ],
+      ],
+      ['removed', [['daisy', 1]]],
+      [
+        'changed',
+        [
+          ['daisy', 1],
+          ['clover', 9],
+        ],
+      ],
+    ]
+    test.each(others)('an entry after it %s: typing and dragging go on', async (_, list) => {
+      const lawn = await open()
+      const input = await type('5')
+      await theirs(lawn, ...list)
+      expect(container.contains(input)).toBe(true)
+      await act(async () => void input.dispatchEvent(leave.Enter() as never))
+      expect(shares(lawn)).toEqual([['daisy', 5], ...list.slice(1)])
+      const slid = await open()
+      const handle = findDragHandleForSlider('Relative share')
+      await send(handle, 'pointerdown', 100)
+      await send(handle, 'pointermove', 140)
+      await theirs(slid, ...list)
+      await send(handle, 'pointerup', 140)
+      expect(shares(slid)[0]![1]).toBeGreaterThan(1)
+      expect(shares(slid).slice(1)).toEqual(list.slice(1))
+      expect(wasSaid()).toBe(false)
+    })
+
+    test('typed in, another entry changed: both are kept', async () => {
+      const lawn = await open()
+      const input = await type('5')
+      await theirs(lawn, ['daisy', 1], ['clover', 9])
+      await act(async () => void input.dispatchEvent(leave.Enter() as never))
+      expect(shares(lawn)).toEqual([
+        ['daisy', 5],
+        ['clover', 9],
+      ])
+      expect(steps()).toBe(1)
+      // The row is free again: what they do next does not start it over.
+      const button = findSliderButton('Relative share')
+      await theirs(lawn, ['daisy', 6], ['clover', 9])
+      expect(findSliderButton('Relative share')).toBe(button)
+    })
   })
 
   test('a lawn holds its flowers, their colors and its strokes', async () => {

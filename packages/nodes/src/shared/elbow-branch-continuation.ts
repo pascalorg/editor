@@ -5,12 +5,47 @@ import {
   nodeRegistry,
   PipeFittingNode,
 } from '@pascal-app/core'
-import type { ScenePort } from '@pascal-app/editor/distribution'
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
+import { Euler, Line3, Matrix4, Quaternion, Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { getPipeFittingPorts, WYE_BRANCH_RAD } from '../pipe-fitting/ports'
 
 type Point = [number, number, number]
+
+type Continuation = {
+  nodeId?: unknown
+  portId?: unknown
+  endpoint?: unknown
+  fittingId?: unknown
+  segmentIndex?: unknown
+  point?: unknown
+}
+
+export function continuationFrom(defaults: unknown) {
+  return (defaults as { continuation?: Continuation } | null)?.continuation
+}
+
+/** A saved handle must still touch the same segment when picked up again. */
+export function branchOn(
+  { id: nodeId, path }: { id: AnyNodeId; path: Point[] },
+  { segmentIndex, point }: Continuation,
+): RunBodyHit | null {
+  if (
+    typeof segmentIndex !== 'number' ||
+    !Array.isArray(point) ||
+    point.length !== 3 ||
+    !point.every(Number.isFinite)
+  )
+    return null
+  const a = path[segmentIndex],
+    b = path[segmentIndex + 1]
+  if (!a || !b) return null
+  const line = new Line3(new Vector3(...a), new Vector3(...b))
+  const pick = new Vector3(...point)
+  return line.closestPointToPoint(pick, true, new Vector3()).distanceToSquared(pick) < 1e-8
+    ? { nodeId, segmentIndex, point: pick.toArray() }
+    : null
+}
 
 export type ElbowBranchPromotion<T> = {
   fitting: T

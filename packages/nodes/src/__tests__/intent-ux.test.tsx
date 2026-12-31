@@ -80,6 +80,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { type BatchedMesh, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
 import { z } from 'zod'
+import { createDragSession } from '../../../editor/src/lib/drag-session'
 import { elementHandles } from '../element/target'
 import { builtinPlugin } from '../index'
 import {
@@ -1509,4 +1510,34 @@ describe('S6A-10 UX on intent primitives', () => {
     expect(useScene.document.byKind('level')).toHaveLength(levels + 1)
     expect(button('Duplicate level')).toBeUndefined()
   })
+})
+
+test('a wall whose top follows a storey someone else raises keeps the height in hand', () => {
+  const f = seedBuildingScene()
+  useScene.getState().updateNode(f.wall.id, {
+    top: { target: f.level3.id, feature: 'top', offset: 0.2 },
+  } as never)
+  const wall = () => useScene.document.get(f.wall.id) as WallNode
+  const was = wall().height!
+  const session = createDragSession<null, number>(
+    {
+      begin: () => null,
+      preview: (_, point) => point[0],
+      apply: (height, _, scene) => {
+        const top = { target: f.level3.id, feature: 'top', offset: 2.8 }
+        scene.update(f.wall.id, { height, top } as Partial<AnyNode>)
+        return [f.wall.id]
+      },
+      cancel: () => {},
+    },
+    createSceneApi(useScene),
+  )
+  session.start({ node: wall(), point: [0, 0] })
+  session.move([12, 0], { shift: false, alt: false, ctrl: false, meta: false })
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(f.level3.id, { height: 3.2 } as never),
+  )
+  expect(wall().height).not.toBe(was)
+  expect(session.commit()).toBe(true)
+  expect(wall().height).toBeCloseTo(12)
 })

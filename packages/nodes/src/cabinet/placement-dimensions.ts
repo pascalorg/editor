@@ -5,7 +5,9 @@ import {
   isCurvedWall,
   isNativeWall,
 } from '@pascal-app/core'
-import { runLocalToPlan } from './run-layout'
+import type { CabinetStretchPreview } from './continuous-placement'
+import type { CabinetItem, CabinetPin } from './placement'
+import { runLocalToPlan, runWalls } from './run-layout'
 import {
   collectCabinetWallSnapNeighbors,
   findClosestCabinetWallInPlan,
@@ -218,7 +220,8 @@ function createWallDimension({
   }
 }
 
-function findPlacementWallHit({
+export function findPlacementWallHit({
+  maxDistance,
   levelId,
   nodes,
   position,
@@ -228,17 +231,20 @@ function findPlacementWallHit({
   levelId: AnyNodeId
   nodes: Readonly<Record<AnyNodeId, AnyNode>>
   position: readonly [number, number, number]
-  rotation: number
+  rotation?: number
+  maxDistance?: number
   wallId?: AnyNodeId
 }) {
   const selectedWall = wallId ? nodes[wallId] : undefined
+  if (wallId && !isNativeWall(selectedWall)) return null
   const excludedWallIds = isNativeWall(selectedWall)
-    ? Object.values(nodes)
-        .filter((node) => isNativeWall(node) && node.id !== selectedWall.id)
+    ? runWalls(nodes, levelId)
+        .direct.filter((node) => node.id !== selectedWall.id)
         .map((node) => node.id as AnyNodeId)
     : []
   const hit = findClosestCabinetWallInPlan({
     excludeIds: excludedWallIds,
+    maxDistance,
     nodes: nodes as Record<AnyNodeId, AnyNode>,
     parentLevelId: levelId,
     planPoint: [position[0], position[2]],
@@ -442,5 +448,84 @@ export function resolveCabinetPlacementDimensionPosition({
       wallPoint[2] + frontNormal[1] * centerOffset,
     ],
     wallLocalX: clampedLocalX,
+  }
+}
+
+export function cabinetSpanCenter({ position, yaw }: CabinetPin, stretch?: CabinetStretchPreview) {
+  return stretch
+    ? runLocalToPlan({ position, rotation: yaw }, [stretch.centerLocalX, 0, 0])
+    : position
+}
+
+type Size = NonNullable<CabinetItem['size']>
+
+function resizedCabinet({ width, depth, carcassHeight }: Size, id: string, value: number) {
+  const size = { width, depth, carcassHeight }
+  if (id === 'cabinet-width') size.width = Math.min(3, Math.max(0.3, value))
+  else if (id === 'cabinet-depth') size.depth = Math.min(1.2, Math.max(0.3, value))
+  else if (id === 'cabinet-height') size.carcassHeight = Math.min(1.4, Math.max(0.4, value))
+  else return null
+  return size
+}
+
+export function resolveCabinetDimension({
+  current,
+  dimensionId,
+  levelId,
+  module,
+  nodes,
+  pin,
+  value,
+}: {
+  current: CabinetPin & { stretch?: CabinetStretchPreview }
+  dimensionId: string
+  levelId: AnyNodeId
+  module: Size
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>
+  pin?: CabinetPin | null
+  value: number
+}): { size: Size; pin?: CabinetPin | null } | Pick<CabinetPin, 'position' | 'wallLocalX'> | null {
+  const { stretch, yaw, wallId, wallLocalX } = current
+  const size = !stretch && resizedCabinet(module, dimensionId, value)
+  if (size) {
+    // A pinned cabinet stays back-flush after resizing. Otherwise the pointer holds it.
+    const seated =
+      pin?.wallId &&
+      resolveCabinetPlacementDimensionPosition({
+        depth: size.depth,
+        dimensionId: 'wall-clearance',
+        levelId,
+        nodes,
+        position: pin.position,
+        rotation: pin.yaw,
+        wallId: pin.wallId,
+        value: 0,
+        width: size.width,
+      })
+    return { size, pin: pin && { ...pin, ...seated } }
+  }
+
+  // Dimensions measure from the span's centre, but the run is held at its first module.
+  const resolved = resolveCabinetPlacementDimensionPosition({
+    depth: module.depth,
+    dimensionId,
+    levelId,
+    nodes,
+    position: cabinetSpanCenter(current, stretch),
+    rotation: yaw,
+    wallId,
+    value,
+    width: stretch?.length ?? module.width,
+  })
+  if (!resolved || !stretch) return resolved
+  return {
+    position: runLocalToPlan({ position: resolved.position, rotation: yaw }, [
+      -stretch.centerLocalX,
+      0,
+      0,
+    ]),
+    ...(wallId && wallLocalX != null
+      ? { wallLocalX: resolved.wallLocalX - stretch.centerLocalX }
+      : {}),
   }
 }

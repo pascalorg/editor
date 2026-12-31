@@ -98,7 +98,7 @@ export function faceOf(
   const surface =
     surfaces.find(({ endless }) => endless) ??
     surfaces
-      .filter((surface) => surfaceMeets(surface, needs) && linked(surface))
+      .filter((surface) => surfaceMeets(surface, needs) && (!cutsHost(needs) || linked(surface)))
       .reduce<Surface | undefined>((a, b) => (a && away(a) <= away(b) ? a : b), undefined)
   if (!surface) return
   if (cutsHost(needs) && 'position' in node && Array.isArray(node.position))

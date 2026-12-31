@@ -10,7 +10,6 @@ import {
   Color,
   Frustum,
   Group,
-  InstancedMesh,
   type Intersection,
   type Light,
   type LightShadow,
@@ -216,7 +215,7 @@ export class RenderCompiler {
   private readonly buckets = new Map<string, Set<number>>()
   private readonly previewMeshes = new Map<
     string,
-    { mesh?: InstancedMesh; indices?: Uint16Array | Uint32Array; start?: number }
+    { mesh?: Mesh; indices?: Uint16Array | Uint32Array; start?: number }
   >()
   private readonly previews = new Map<string, Matrix4>()
   private readonly partMotions = new Map<string, Matrix4>()
@@ -1266,7 +1265,9 @@ export class RenderCompiler {
     page.mesh.visible = page.splitCount < page.entries.size
     if (preview && visible && mask !== 0) {
       if (!preview.mesh) {
-        const mesh = new InstancedMesh(this.shape(entry).geometry, material, 1)
+        const mesh = new Mesh(this.shape(entry).geometry, material)
+        // Not an instance: it is drawn by the programs its page was drawn by.
+        mesh.matrixAutoUpdate = false
         mesh.frustumCulled = true
         mesh.raycast = () => {}
         mesh.userData = {
@@ -1289,9 +1290,8 @@ export class RenderCompiler {
       // Slot edits report shadow changes explicitly, including changes between two overrides.
       preview.mesh.userData.shadowNeutral = true
       preview.mesh.receiveShadow = page.mesh.receiveShadow
-      preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
-      preview.mesh.instanceMatrix.needsUpdate = true
-      preview.mesh.computeBoundingSphere()
+      preview.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
+      preview.mesh.matrixWorldNeedsUpdate = true
     } else if (preview?.mesh) {
       preview.mesh.removeFromParent()
       preview.mesh.dispose()

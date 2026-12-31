@@ -9,10 +9,14 @@ import {
   SITE_GROUND_DEPENDENCY_TYPES,
   type ToolOption,
 } from '@pascal-app/core'
-import { type FloorplanNodeExtension, polygonPointHandles } from '@pascal-app/editor'
+import {
+  DRAWING_STROKE_EXTENSION_KEY,
+  type DrawingStrokeExtension,
+  polygonPointHandles,
+} from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { siteFloorplanDependencies } from '../shared/site-ground-invalidation'
-import { LAWN_BRUSH_EFFECTS, useLawnAuthoring } from './brush'
+import { LAWN_BRUSH_EFFECTS, lawnBrushColor, lawnStroke, useLawnAuthoring } from './brush'
 import { lawnParametrics } from './parametrics'
 import { lawnRefusalMessage } from './refusal'
 
@@ -190,8 +194,8 @@ const toolOptions: ToolOption[] = [
 export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   snapProfile: 'structural',
   snapDraftDirectional: false,
-  // The outline is the draw-area family on Site ground; while the tool paints, the family hands
-  // input to the brush views below (`toolReady` follows the tool's mode option).
+  // The outline is the draw-area family on Site ground; while the tool paints, the shared
+  // stroke input runs its recipe instead (`toolReady` follows the tool's mode option).
   placement: {
     family: 'draw-area',
     options: { holes: false, elevation: 'ground' },
@@ -207,7 +211,6 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
     },
     validate: (node, nodes) => lawnRefusal(node, nodes),
   },
-  tool: () => import('./tool'),
   toolOptions,
   toolReady: () => useLawnAuthoring.getState().mode === 'area',
   floorplanDependencies: (node, nodes) =>
@@ -215,9 +218,13 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   handles: (node) => polygonPointHandles(node, 'outline', node.outline, 0),
   parametrics: lawnParametrics,
   extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<LawnNode>,
+    [DRAWING_STROKE_EXTENSION_KEY]: {
+      recipe: lawnStroke,
+      brush: {
+        radius: () => useLawnAuthoring.getState().radiusM,
+        color: () => lawnBrushColor[useLawnAuthoring.getState().effect],
+      },
+    } satisfies DrawingStrokeExtension,
   },
   toolHints: [
     {

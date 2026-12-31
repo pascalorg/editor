@@ -498,10 +498,13 @@ DECISIONS.md E-017. Framework packages never import a node pack to implement the
 
 ### Shared run tools
 
-Use `@pascal-app/editor/distribution` for `useDistributionRunTool`,
-`DistributionRunCursor`, port queries, connection compatibility and screen/angle
-snapping. It depends on the framework packages and never on `@pascal-app/nodes`.
-External plugins must not depend on the built-in node pack.
+Register a `LegRecipe` under `DRAWING_LEG_EXTENSION_KEY` from `@pascal-app/editor`.
+Pipe and duct recipes declare the section, plan one edit and return the next
+anchor. The drawing family handles input, checks the proposal against the live
+scene and paints the latest preview once per frame. A side tap ends the chain
+and leaves the tool armed. Use `@pascal-app/editor/distribution` for port queries,
+connection compatibility and run geometry. External plugins must not depend on
+the built-in node pack.
 
 ### Stair destination surfaces
 

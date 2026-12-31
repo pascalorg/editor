@@ -12,18 +12,20 @@ import {
 } from '@pascal-app/core'
 import {
   type EditorGridEvent,
+  PlacementFamilyTool,
   RegistryToolProvider,
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactElement, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { click as press } from '../__tests__/press-click'
 import { builtinPlugin } from '../index'
 import { pipeSegmentDefinition } from '../pipe-segment/definition'
-import PipeSegmentTool from '../pipe-segment/tool'
 import { ConnectionFeedback } from './connection-feedback'
 
 type CapturedHtml = {
@@ -57,7 +59,13 @@ function unwrapPortal(node: ReactNode): ReactElement {
 
 describe('ConnectionFeedback route preview compactness and cursor offset', () => {
   const captured: CapturedHtml[] = []
-  const globals = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const
+  const globals = [
+    'window',
+    'document',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const
   let savedGlobals: (PropertyDescriptor | undefined)[] = []
   let savedEditor: ReturnType<typeof useEditor.getState>
   let savedScope: ReturnType<typeof useInteractionScope.getState>
@@ -65,10 +73,15 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
   let htmlSpy: ReturnType<typeof spyOn>
   let restoreRegistry: () => void
 
+  let savedViewer: ReturnType<typeof useViewer.getState>
   beforeEach(() => {
+    savedViewer = useViewer.getState()
+    useViewer.getState().setSelection({ levelId: level.id, buildingId: building.id })
     savedGlobals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
     for (const [name, value] of [
       ['window', new EventTarget()],
+      ['requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0)],
+      ['cancelAnimationFrame', clearTimeout],
       ['document', { body: { nodeType: 1, style: {} } }],
       ['IS_REACT_ACT_ENVIRONMENT', true],
     ] as const) {
@@ -99,6 +112,7 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
   })
 
   afterEach(() => {
+    useViewer.setState(savedViewer, true)
     htmlSpy.mockRestore()
     restoreRegistry?.()
     useInteractionScope.setState(savedScope, true)
@@ -197,7 +211,7 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
         }}
       >
         <Viewport />
-        <PipeSegmentTool />
+        <PlacementFamilyTool />
       </RegistryToolProvider>,
     )
     const at = (x: number, y: number, z: number): EditorGridEvent => ({
@@ -205,9 +219,12 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
       localPosition: [x, y, z],
       nativeEvent: {} as EditorGridEvent['nativeEvent'],
     })
-    await act(async () => emitter.emit('grid:click', at(0, 1.5, 0)))
+    await act(async () => press('grid:click', at(0, 1.5, 0)))
     captured.length = 0
-    await act(async () => emitter.emit('grid:move', at(2, 1.5, 0)))
+    await act(async () => {
+      emitter.emit('grid:move', at(2, 1.5, 0))
+      await new Promise(requestAnimationFrame)
+    })
 
     const feedbackEntry = captured.find((entry) => {
       if (!entry.children) return false

@@ -20,7 +20,7 @@ import { pipeFittingLegLength } from '../pipe-fitting/ports'
 const MIN_TURN_RAD = (15 * Math.PI) / 180
 /** Elbows top out at 90°; anything sharper (doubling back) gets no
  *  fitting. Half a degree of slack absorbs float noise on right angles. */
-const MAX_TURN_RAD = (90.5 * Math.PI) / 180
+export const MAX_TURN_RAD = (90.5 * Math.PI) / 180
 
 type Point = [number, number, number]
 
@@ -145,6 +145,7 @@ export function planElbowAtPort(
   port: ScenePort,
   awayDir: Point,
   profile: DuctProfile,
+  id?: string,
 ): ElbowJointPlan | null {
   const joint = planCornerJoint(port, awayDir, fittingLegLength(profileDiameterM(profile)))
   if (!joint) return null
@@ -154,6 +155,7 @@ export function planElbowAtPort(
   // the fitting's definition here would drag the editor package into the
   // module graph, which test runners and non-editor embedders can't load.
   const fitting = DuctFittingNode.parse({
+    id,
     object: 'node',
     parentId: null,
     visible: true,
@@ -181,6 +183,15 @@ export function planElbowAtPort(
 }
 
 // ─── Tee taps (branch off a trunk's body) ────────────────────────────
+
+function hangerSettings({
+  autoHangers,
+  hangerStyle,
+  hangerSpacing,
+  hangerMaxReach,
+}: DuctSegmentNode | PipeSegmentNode) {
+  return { autoHangers, hangerStyle, hangerSpacing, hangerMaxReach }
+}
 
 export type TeeTapPlan = {
   /** Parsed tee node, its junction centered ON the tap point, run legs
@@ -216,6 +227,7 @@ export function planTeeAtRunBody(
   hit: RunBodyHit,
   awayDir: Point,
   branch: DuctProfile,
+  ids?: { fitting: string; tail: string },
 ): TeeTapPlan | null {
   const a = trunk.path[hit.segmentIndex]
   const b = trunk.path[hit.segmentIndex + 1]
@@ -286,6 +298,7 @@ export function planTeeAtRunBody(
   const collar = P.clone().addScaledVector(branchOutDir, legBranch)
 
   const fitting = DuctFittingNode.parse({
+    id: ids?.fitting,
     object: 'node',
     parentId: null,
     visible: true,
@@ -319,10 +332,8 @@ export function planTeeAtRunBody(
   ]
 
   const trunkTail = DuctSegmentNode.parse({
-    object: 'node',
-    parentId: null,
-    visible: true,
-    metadata: {},
+    id: ids?.tail,
+    ...hangerSettings(trunk),
     name: trunk.name ?? 'Duct run',
     path: tailPath,
     shape: trunk.shape,
@@ -384,6 +395,7 @@ export function planCrossAtRunBody(
   hit: RunBodyHit,
   awayDir: Point,
   branch: DuctProfile,
+  ids?: { fitting: string; tail: string },
 ): CrossTapPlan | null {
   const a = trunk.path[hit.segmentIndex]
   const b = trunk.path[hit.segmentIndex + 1]
@@ -425,6 +437,7 @@ export function planCrossAtRunBody(
   const collarNear = P.clone().addScaledVector(branchDir, -legBranch)
 
   const fitting = DuctFittingNode.parse({
+    id: ids?.fitting,
     object: 'node',
     parentId: null,
     visible: true,
@@ -455,10 +468,8 @@ export function planCrossAtRunBody(
   ]
 
   const trunkTail = DuctSegmentNode.parse({
-    object: 'node',
-    parentId: null,
-    visible: true,
-    metadata: {},
+    id: ids?.tail,
+    ...hangerSettings(trunk),
     name: trunk.name ?? 'Duct run',
     path: tailPath,
     shape: trunk.shape,
@@ -680,11 +691,13 @@ export function planPipeElbowAtPort(
   awayDir: Point,
   diameterM: number,
   pipeMaterial: PipeFittingNode['pipeMaterial'] = 'pvc',
+  id?: string,
 ): PipeElbowPlan | null {
   const joint = planCornerJoint(port, awayDir, pipeFittingLegLength(diameterM))
   if (!joint) return null
 
   const fitting = PipeFittingNode.parse({
+    id,
     object: 'node',
     parentId: null,
     visible: true,
@@ -732,6 +745,7 @@ export function planPipeBranchTap(
   hit: RunBodyHit,
   awayDir: Point,
   branchDiameterM: number,
+  ids?: { fitting: string; tail: string },
 ): PipeBranchTapPlan | null {
   const a = run.path[hit.segmentIndex]
   const b = run.path[hit.segmentIndex + 1]
@@ -771,6 +785,7 @@ export function planPipeBranchTap(
   const collar = P.clone().addScaledVector(branchDir, legBranch)
 
   const fitting = PipeFittingNode.parse({
+    id: ids?.fitting,
     object: 'node',
     parentId: null,
     visible: true,
@@ -795,10 +810,8 @@ export function planPipeBranchTap(
   ]
 
   const runTail = PipeSegmentNode.parse({
-    object: 'node',
-    parentId: null,
-    visible: true,
-    metadata: {},
+    id: ids?.tail,
+    ...hangerSettings(run),
     name: run.name ?? 'Drain',
     path: tailPath,
     diameter: run.diameter,
@@ -845,6 +858,7 @@ export function planPipeCrossAtRunBody(
   hit: RunBodyHit,
   awayDir: Point,
   branchDiameterM: number,
+  ids?: { fitting: string; tail: string },
 ): PipeCrossTapPlan | null {
   const a = run.path[hit.segmentIndex]
   const b = run.path[hit.segmentIndex + 1]
@@ -884,6 +898,7 @@ export function planPipeCrossAtRunBody(
   const collarNear = P.clone().addScaledVector(branchDir, -legBranch)
 
   const fitting = PipeFittingNode.parse({
+    id: ids?.fitting,
     object: 'node',
     parentId: null,
     visible: true,
@@ -908,10 +923,8 @@ export function planPipeCrossAtRunBody(
   ]
 
   const runTail = PipeSegmentNode.parse({
-    object: 'node',
-    parentId: null,
-    visible: true,
-    metadata: {},
+    id: ids?.tail,
+    ...hangerSettings(run),
     name: run.name ?? 'Drain',
     path: tailPath,
     diameter: run.diameter,

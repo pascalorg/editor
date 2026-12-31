@@ -3,20 +3,21 @@ import {
   type AnyNode,
   BuildingNode,
   getWallCurveLength,
+  keyTurn,
   LevelNode,
+  placementChoiceIndex,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
   WallNode,
 } from '@pascal-app/core'
 import { readLeanToCornerJointMetadata } from './corner-joint'
+import { leanToExtensionEditContribution } from './definition.edit'
 import { resolveLeanToLayout, resolveLeanToWallPlacement } from './layout'
 import {
   findLeanToSlabEdgePlacement,
-  nextLeanToCanopyForm,
-  nextLeanToPlacementRotation,
+  leanToPlacementRotation,
   reconcileLeanToSlabEdgePlacement,
-  resolveLeanToCommitTarget,
   resolveLeanToFreestandingPlacement,
   resolveLeanToFreestandingRunEndpointSnap,
   resolveLeanToFreestandingRunPlacement,
@@ -74,11 +75,19 @@ describe('lean-to canopy placement', () => {
   })
 
   test('maps R and T to opposite 45 degree placement rotations', () => {
-    expect(nextLeanToPlacementRotation(0, 'r')).toBeCloseTo(Math.PI / 4)
-    expect(nextLeanToPlacementRotation(0, 't')).toBeCloseTo(-Math.PI / 4)
+    expect(leanToPlacementRotation(keyTurn('r'))).toBeCloseTo(Math.PI / 4)
+    expect(leanToPlacementRotation(keyTurn('t'))).toBeCloseTo(-Math.PI / 4)
   })
 
   test('cycles freestanding placement through mono, gable, and butterfly forms', () => {
+    const nextLeanToCanopyForm = (canopyForm: string, key: string) => {
+      const choice = leanToExtensionEditContribution.toolChoices?.find(
+        (c) => c.key.toLowerCase() === key.toLowerCase(),
+      )
+      if (!choice) return canopyForm
+      const index = placementChoiceIndex(choice, { canopyForm })
+      return choice.patches[(index + 1) % choice.patches.length]?.canopyForm
+    }
     expect(nextLeanToCanopyForm('mono', 'f')).toBe('gable')
     expect(nextLeanToCanopyForm('gable', 'F')).toBe('butterfly')
     expect(nextLeanToCanopyForm('butterfly', 'f')).toBe('mono')
@@ -234,13 +243,6 @@ describe('lean-to canopy placement', () => {
     ).toBeNull()
   })
 
-  test('commits the visible ghost when the click ray resolves a different target', () => {
-    const visibleWallTarget = { kind: 'wall', span: 9 }
-    const clickRayTarget = { kind: 'freestanding', span: 4 }
-
-    expect(resolveLeanToCommitTarget(visibleWallTarget, clickRayTarget)).toBe(visibleWallTarget)
-  })
-
   test('snaps a ground-plane target near a wall before falling back to freestanding', () => {
     const building = BuildingNode.parse({ id: 'building_wall_snap' })
     const wallId = 'wall_snap_target'
@@ -272,7 +274,7 @@ describe('lean-to canopy placement', () => {
     })
 
     expect(target.valid).toBe(true)
-    expect(target.wall?.id).toBe(wall.id)
+    expect(nodes[target.node.parentId!]).toBe(wall)
     expect(target.node).toMatchObject({
       parentId: wall.id,
       hostKind: 'wall',
@@ -357,7 +359,7 @@ describe('lean-to canopy placement', () => {
       point: [1, -0.2],
     })
 
-    expect(target.wall?.id).toBe(walls[0]!.id)
+    expect(nodes[target.node.parentId!]).toBe(walls[0]!)
     expect(target.node.hostRoofSegmentId).toBe(segment.id)
     expect(target.valid).toBe(true)
   })
@@ -394,7 +396,7 @@ describe('lean-to canopy placement', () => {
     })
 
     expect(target.valid).toBe(true)
-    expect(target.wall?.id).toBe(wall.id)
+    expect(nodes[target.node.parentId!]).toBe(wall)
     expect(target.node).toMatchObject({
       parentId: wall.id,
       hostKind: 'wall',

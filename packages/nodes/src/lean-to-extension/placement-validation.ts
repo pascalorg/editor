@@ -9,6 +9,8 @@ import {
   isNativeRoof,
   isNativeWall,
   type LeanToExtensionNode,
+  queryNodes,
+  queryWalls,
   type RoofNode,
   type RoofSegmentNode,
   type WallNode,
@@ -232,8 +234,7 @@ function adjacentBuildingEndHits(
   const edges = leanToEndEdges(leanTo, wall, hostBuilding)
   let left = false
   let right = false
-  for (const node of Object.values(nodes)) {
-    if (!isNativeWall(node)) continue
+  for (const node of queryWalls(nodes)) {
     const building = ancestorBuilding(node, nodes)
     if (!(building && hostBuilding && building.id !== hostBuilding.id)) continue
     const hits = wallEndHits(edges, node, building)
@@ -359,9 +360,8 @@ export function leanToPlacementConflicts(
   const candidateWorldBounds = transformBounds(candidateBounds, hostBuilding)
   const permittedEndHits = adjacentBuildingEndHits(leanTo, wall, nodes)
   const endEdges = leanToEndEdges(leanTo, wall, hostBuilding)
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'lean-to-extension' || node.id === leanTo.id || node.parentId === wall.id)
-      continue
+  for (const node of queryNodes<LeanToExtensionNode>(nodes, { type: leanTo.type })) {
+    if (node.id === leanTo.id || node.parentId === wall.id) continue
     const host = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
     const supportedCornerJoint =
       isNativeWall(host) &&
@@ -381,8 +381,8 @@ export function leanToPlacementConflicts(
     }
   }
 
-  for (const node of Object.values(nodes)) {
-    if (!isNativeWall(node) || node.id === wall.id) continue
+  for (const node of queryWalls(nodes)) {
+    if (node.id === wall.id) continue
     const building = ancestorBuilding(node, nodes)
     if (!(building && hostBuilding && building.id !== hostBuilding.id)) continue
     if (boundsOverlap(candidateWorldBounds, wallWorldBounds(node, building))) {
@@ -405,7 +405,7 @@ export function leanToPlacementConflicts(
     buildingY + wallLevelY + leanTo.position[1] + resolveLeanToLayout(leanTo).lowEdgeHeight
   const candidateMaxY =
     buildingY + wallLevelY + leanTo.position[1] + leanTo.highEdgeHeight + leanTo.roofThickness
-  for (const roof of Object.values(nodes)) {
+  for (const roof of queryNodes(nodes, { type: 'roof' })) {
     if (!isNativeRoof(roof)) continue
     if ((roof.metadata as Record<string, unknown> | undefined)?.managedByLeanTo === leanTo.id)
       continue

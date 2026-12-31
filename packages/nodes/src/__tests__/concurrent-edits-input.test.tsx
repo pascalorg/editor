@@ -5,6 +5,7 @@ import {
   BeamNode,
   ColumnNode,
   emitter,
+  LevelNode,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
@@ -16,10 +17,17 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { getMovingNode, rebasePatch, useEditor, usePlacementPreview } from '@pascal-app/editor'
+import {
+  getMovingNode,
+  rebasePatch,
+  useEditor,
+  useFloorplanMode,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { act } from '@react-three/test-renderer'
 import { planHandleDescriptors } from '../../../editor/src/components/editor-2d/floorplan-handle-layer'
 import { startPlanHandleDrag } from '../../../editor/src/lib/floorplan/plan-handle-drag'
+import { flipWindow } from '../window/flip'
 import { installEditorScene, level, planPointer, Scene, seed, select } from './editor-scene'
 import { mountCompiled as mount, settle } from './harness'
 
@@ -78,6 +86,7 @@ const cases: Case[] = [
         parentId: 'wall_c',
         wallId: 'wall_c',
         position: [2, 1.5, 0],
+        side: 'front',
         frameThickness: 0.05,
       }),
     ],
@@ -163,6 +172,22 @@ for (const entry of cases) {
       await renderer.unmount()
     })
 
+  test(`${entry.family}: what someone else changes mid-move does not take it off the screen`, async () => {
+    const renderer = await pickUp()
+    const { transient } = useScene.document
+    const shown = () => {
+      const { transforms, overrides } = transient.proposed()
+      return !!(transforms?.[entry.id] ?? overrides?.[entry.id])
+    }
+    expect(shown()).toBe(true)
+    await peer(() =>
+      useScene.getState().updateNode(entry.id as AnyNodeId, structuredClone(entry.theirs)),
+    )
+    expect(shown()).toBe(true)
+    await renderer.unmount()
+    expect(shown()).toBe(false)
+  })
+
   test(`${entry.family}: one that someone else deletes leaves the hand and stays deleted`, async () => {
     const renderer = await pickUp()
     await peer(() => useScene.getState().deleteNode(entry.id as AnyNodeId))
@@ -177,6 +202,81 @@ for (const entry of cases) {
     await renderer.unmount()
   })
 }
+
+test('a window someone else turns round mid-move is put down turned round', async () => {
+  const entry = cases[1]!
+  seed(entry.nodes())
+  select(now(entry.id) as AnyNode, '2d')
+  const renderer = await mount(<Scene />)
+  await settle(renderer)
+  await act(async () => useEditor.getState().setMovingNode(now(entry.id) as never))
+  await settle(renderer)
+  await planPointer(2, 0)
+  await planPointer(4, 0)
+  await peer(() => flipWindow(entry.id as AnyNodeId))
+  const { side, rotation } = now(entry.id)
+  await planPointer(4, 0, true)
+  await settle(renderer)
+  expect(getMovingNode()).toBeNull()
+  expect(now(entry.id)).toMatchObject({ side, rotation })
+  expect(now(entry.id).position[0]).toBeCloseTo(4)
+  expect(rotation[1]).toBeCloseTo(Math.PI)
+  await renderer.unmount()
+})
+
+test('a drawn line someone else moves goes on from where they put it, onto the grid', async () => {
+  const beam = cases[4]!
+  seed(beam.nodes())
+  select(now(beam.id) as AnyNode, '3d')
+  const renderer = await mount(<Scene />)
+  await settle(renderer)
+  await act(async () => useEditor.getState().setMovingNode(now(beam.id) as never))
+  await settle(renderer)
+  const send = (type: 'grid:move' | 'grid:click', x: number) =>
+    act(async () =>
+      emitter.emit(type, {
+        position: [x, 0, 0],
+        localPosition: [x, 0, 0],
+        nativeEvent: { altKey: true },
+      } as never),
+    )
+  await send('grid:move', 0)
+  await send('grid:move', 2)
+  await peer(() =>
+    useScene.getState().updateNode(beam.id as AnyNodeId, { start: [0, 3], end: [4, 3] } as never),
+  )
+  await send('grid:move', 2)
+  await send('grid:click', 2)
+  await settle(renderer)
+  expect(now(beam.id)).toMatchObject({ start: [2, 3], end: [6, 3] })
+  await renderer.unmount()
+})
+
+test('a drawn line someone else puts on another storey leaves the hand, where they put it', async () => {
+  const beam = cases[4]!
+  const other = LevelNode.parse({ id: 'level_theirs', parentId: level.parentId, level: 1 })
+  seed([...beam.nodes(), other])
+  select(now(beam.id) as AnyNode, '3d')
+  const renderer = await mount(<Scene />)
+  await settle(renderer)
+  await act(async () => useEditor.getState().setMovingNode(now(beam.id) as never))
+  await settle(renderer)
+  await act(async () => {
+    for (const x of [0, 2])
+      emitter.emit('grid:move', { position: [x, 0, 0], localPosition: [x, 0, 0] } as never)
+  })
+  await peer(() =>
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+      tx.reparentNode(beam.id as AnyNodeId, other.id),
+    ),
+  )
+  await settle(renderer)
+  expect(getMovingNode()).toBeNull()
+  expect(now(beam.id)).toMatchObject({ parentId: other.id, start: [0, 0] })
+  expect(useFloorplanMode.getState().notice?.message).toContain('Someone else')
+  useFloorplanMode.getState().dismissNotice()
+  await renderer.unmount()
+})
 
 // Handles run through one runner in both views: every plan handle of one kind per handle family.
 const handleKinds: Record<string, () => AnyNode[]> = {

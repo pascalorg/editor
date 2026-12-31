@@ -23,7 +23,7 @@ import {
 } from 'three'
 import { DRAFTING_SURFACE_EXTENSION_KEY } from '../lib/interaction/registered-drafting'
 import useInteractionScope from '../store/use-interaction-scope'
-import { useGridEvents } from './use-grid-events'
+import { gridEventAt, useGridEvents } from './use-grid-events'
 
 test('grid moves throttle camera drags at 100 ms and resume immediately during tool drags', async () => {
   const previousViewer = useViewer.getState()
@@ -118,6 +118,18 @@ test('grid moves throttle camera drags at 100 ms and resume immediately during t
     send()
     expect(delivered).toHaveLength(before)
     expect(rectReads).toBe(before)
+
+    // A tool that was there before the grid hears each move first, and reads the same ones.
+    const read: (GridEvent | null)[] = []
+    canvas.addEventListener('pointermove', (event) => read.push(gridEventAt(event as PointerEvent)))
+    await act(async () => {
+      root.render(createElement(Grid))
+    })
+    useViewer.setState({ cameraDragging: true })
+    for (now of [1000, 1050, 1100]) send(60)
+    expect(read.map(Boolean)).toEqual([true, false, true])
+    expect(delivered).toHaveLength(before + 2)
+    expect(read[2]).toBe(delivered.at(-1)!)
   } finally {
     await act(async () => {
       root.render(null)

@@ -19,7 +19,12 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { useEditor, useInteractionScope, usePlacementPreview } from '@pascal-app/editor'
+import {
+  useEditor,
+  useFloorplanMode,
+  useInteractionScope,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Mesh } from 'three'
@@ -31,6 +36,7 @@ import { type DrawnView, openView, storey } from './drawn-views'
 import { detectRooms } from './edit-checker'
 import { installEditorScene, level } from './editor-scene'
 import { linkedPortFixture } from './linked-ports'
+import { JOINS, twoStoreyHouse } from './two-storeys'
 
 // Walls moved together keep the joins they have with the walls that stay, as one moved alone does.
 
@@ -75,6 +81,7 @@ afterEach(async () => {
   stop()
   stop = () => {}
   useLiveNodeOverrides.getState().clearAll()
+  useFloorplanMode.getState().dismissNotice()
 })
 installEditorScene()
 
@@ -124,6 +131,22 @@ const seedWalls = (own: WallNode[], extra: AnyNode[] = [], mode: '2d' | '3d' = '
   })
   useScene.temporal.getState().clear()
 }
+
+test('a group turn let go before its notice was seen springs back and says it', async () => {
+  stop = await twoStoreyHouse()
+  const v = await open('2d')
+  await select('wall_e', 'wall_n')
+  const corner = v.plan!.root().querySelector('[data-group-rotate-handle]')!
+  await v.plan!.event('pointerdown', [4, 4], { buttons: 1 }, corner as never)
+  await v.input('pointermove', [2, 5], { buttons: 1 })
+  const notice = reason()!
+  expect(notice).toMatch(JOINS)
+  await v.input('pointerup', [2, 5])
+  expect(inHand()).toBe(false)
+  expect(steps()).toBe(0)
+  expect(useFloorplanMode.getState().notice?.message).toBe(notice)
+})
+
 for (const mode of ['2d', '3d'] as const)
   describe(`${mode} walls moved together`, () => {
     test('keep every join they had, with each other and with the walls that stay', async () => {
@@ -373,6 +396,11 @@ for (const mode of ['2d', '3d'] as const)
       await open(mode)
       await pickUp(['wall_e', 'wall_n'], [4, 2], [5, 2])
       expect(reason()).toMatch(/^(Office will join Nursery|Nursery will join Office)\.$/)
+      await view!.input('pointerdown', [5, 2])
+      await view!.input('pointerup', [5, 2])
+      expect(inHand()).toBe(true)
+      expect(above()).toHaveLength(2)
+      expect(steps()).toBe(0)
       await view!.event('pointerdown', [5, 2])
       await view!.event('pointerup', [5, 2])
       expect(inHand()).toBe(false)

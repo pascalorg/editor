@@ -18,7 +18,7 @@
     "./locales/zh-CN": "./src/i18n/locales/zh-CN/index.ts",
     "./locales/pseudo": "./src/i18n/pseudo-locale.ts",
     "./procedural-items": "./src/components/procedural-items/inspector.tsx",
-    "./distribution": "./src/components/tools/distribution/distribution-public.ts",
+    "./distribution": "./src/lib/run/distribution-public.ts",
     "./lot-patch": "./src/lib/lot/lot-patch.ts"
   },
   "scripts": {

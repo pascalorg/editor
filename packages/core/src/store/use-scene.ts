@@ -1430,7 +1430,7 @@ export function applySceneSnapshot(
         quarantine: snapshot.quarantine,
       })
     if (options.origin === 'local') settleImportedScene(replace)
-    else runAsRemoteSceneChange(replace)
+    else runAsRemoteSceneChange(replace, options.origin)
     useScene.temporal.getState().clear()
   } finally {
     resumeSceneHistory(useScene)

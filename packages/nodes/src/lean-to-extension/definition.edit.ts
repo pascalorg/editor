@@ -7,16 +7,23 @@ import {
   keyLabel,
   type RoofSegmentNode,
   type SceneApi,
+  type ToolHint,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import {
   clearStructuralElevationGuide,
-  type FloorplanNodeExtension,
+  DRAWING_LEG_EXTENSION_KEY,
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingLegExtension,
+  type DrawingOutlineExtension,
+  getMovingNode,
   publishResolvedElevationGuide,
+  useInteractionScope,
 } from '@pascal-app/editor'
+import { drawLeanTo } from './draw-recipe'
+import { leanToPlacement } from './fit'
 import { leanToResizeAffordance, leanToRotateAffordance } from './floorplan-affordances'
-import { leanToFloorplanMoveTarget } from './floorplan-move'
 import {
   leanToWallLocalPose,
   resolveLeanToEdgeSnapTargets,
@@ -174,7 +181,11 @@ function highEdgeHeightHandle(): HandleDescriptor<LeanToExtensionNode> {
     connectionSnap: resolveHighEdgeConnectionSnap,
     apply: highEdgeHeightPatch,
     previewOverrides: (node, newValue, sceneApi) =>
-      leanToManagedPreviewOverrides(node, highEdgeHeightPatch(node, newValue, sceneApi), sceneApi),
+      leanToManagedPreviewOverrides(
+        node,
+        highEdgeHeightPatch(node, newValue, sceneApi),
+        sceneApi.nodes(),
+      ),
     onDrag: publishAdjacentHeightGuide,
     onDragEnd: (node) => clearStructuralElevationGuide(node.id),
     placement: {
@@ -213,7 +224,7 @@ function pitchHandle(): HandleDescriptor<LeanToExtensionNode> {
     currentValue: (node) => resolveLeanToLayout(node).lowEdgeHeight,
     apply: (node, lowEdgeHeight) => pitchPatch(node, lowEdgeHeight),
     previewOverrides: (node, lowEdgeHeight, sceneApi) =>
-      leanToManagedPreviewOverrides(node, pitchPatch(node, lowEdgeHeight), sceneApi),
+      leanToManagedPreviewOverrides(node, pitchPatch(node, lowEdgeHeight), sceneApi.nodes()),
     placement: {
       position: (node) => {
         const layout = resolveLeanToLayout(node)
@@ -306,7 +317,7 @@ function spanHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNod
     },
     apply: (node, span, sceneApi) => spanPatch(node, span, side, sceneApi),
     previewOverrides: (node, span, sceneApi) =>
-      leanToManagedPreviewOverrides(node, spanPatch(node, span, side, sceneApi), sceneApi),
+      leanToManagedPreviewOverrides(node, spanPatch(node, span, side, sceneApi), sceneApi.nodes()),
     visible: (node) => node.hostKind !== 'conical-roof',
     placement: {
       position: (node) => {
@@ -353,7 +364,7 @@ function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToEx
       const entries: Array<readonly [AnyNodeId, Partial<AnyNode>]> = host
         ? [[host.id as AnyNodeId, { width: radius * 2, depth: radius * 2 }]]
         : []
-      entries.push(...leanToManagedPreviewOverrides(node, patch, sceneApi))
+      entries.push(...leanToManagedPreviewOverrides(node, patch, sceneApi.nodes()))
       return entries
     },
     commit: (node, patch, sceneApi) => {
@@ -435,26 +446,47 @@ leanToExtensionHandles.push(spanHandle('right'), spanHandle('left'))
 leanToExtensionHandles.push(circularRadiusHandle('right'), circularRadiusHandle('left'))
 
 import type { NodeEditContribution } from '../definition-contributions'
+
+/** Shown while the canopy in hand hangs from one of these: elsewhere its key does nothing. */
+const whenHeldBy = (...kinds: LeanToExtensionNode['hostKind'][]): ToolHint['visible'] => ({
+  subscribe: (onChange) => useInteractionScope.subscribe(onChange),
+  value: () => {
+    const node = getMovingNode()
+    return node?.type === 'lean-to-extension' && kinds.includes(node.hostKind)
+  },
+})
+
 export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanToExtensionNode> = {
   snapProfile: 'structural',
+  drafting: { cancelOnHistoryJump: true },
   extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<LeanToExtensionNode>,
+    [DRAWING_LEG_EXTENSION_KEY]: {
+      recipe: drawLeanTo,
+      move: leanToPlacement,
+    } satisfies DrawingLegExtension,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [],
+
+      turns: true,
+      continues: 'canopy',
+    } satisfies DrawingOutlineExtension,
   },
   capabilities: {
     paint: leanToPaint,
   },
   parametrics: leanToExtensionParametrics,
   handles: leanToExtensionHandles,
-  floorplanMoveTarget: leanToFloorplanMoveTarget,
+  toolChoices: [
+    {
+      key: keyLabel('form'),
+      patches: [{ canopyForm: 'gable' }, { canopyForm: 'butterfly' }, { canopyForm: 'mono' }],
+    },
+  ],
   floorplanAffordances: {
     'lean-to-resize': leanToResizeAffordance,
     'lean-to-rotate': leanToRotateAffordance,
   },
-  affordanceTools: { move: () => import('./move-tool') },
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
   toolHints: [
     {
       key: 'Left click',
@@ -464,4 +496,16 @@ export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanTo
     { key: keyLabel('form'), label: 'Cycle mono / gable / butterfly' },
     { key: 'Esc', label: 'End run / cancel' },
   ],
+  // What `leanToPlacement` answers to: along a slab's edge there is no snap to let go of.
+  affordanceHints: {
+    move: [
+      { key: 'Alt', label: 'Free place', visible: whenHeldBy('freestanding', 'wall') },
+      {
+        key: keyLabel('turn', 'turnBack'),
+        label: 'Rotate',
+        visible: whenHeldBy('freestanding'),
+      },
+      { key: 'Esc', label: 'Cancel' },
+    ],
+  },
 }

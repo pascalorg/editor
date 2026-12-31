@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { getFloorplanNodeExtension } from '@pascal-app/editor'
+import { DRAWING_PICK_EXTENSION_KEY, getFloorplanNodeExtension } from '@pascal-app/editor'
 import { measurementDefinition } from './definition'
 
 describe('measurementDefinition', () => {
@@ -14,7 +14,12 @@ describe('measurementDefinition', () => {
       deletable: true,
       presettable: false,
     })
-    expect(typeof measurementDefinition.tool).toBe('function')
+    expect(measurementDefinition.extensions?.[DRAWING_PICK_EXTENSION_KEY]).toMatchObject({
+      recipe: expect.any(Function),
+      Preview: expect.any(Function),
+    })
+    expect(measurementDefinition.tool).toBeUndefined()
+    expect(getFloorplanNodeExtension(measurementDefinition)?.tool).toBeUndefined()
     expect(typeof measurementDefinition.affordanceTools?.selection).toBe('function')
     expect(typeof measurementDefinition.floorplanAffordances?.['move-measurement-vertex']).toBe(
       'object',

@@ -4,6 +4,8 @@ export type Press = {
   pointerType?: string
   button?: number
   target?: unknown
+  /** A grip can unmount before the mover receives its press. */
+  pane?: '2d' | '3d'
   /** Where on the page it went down. */
   clientX?: number
   clientY?: number
@@ -32,6 +34,7 @@ export const pressOf = (event: PressEvent): Press => {
     pointerType: native?.pointerType ?? event.pointerType,
     button: native?.button ?? event.button ?? 0,
     target: native?.target ?? event.target,
+    pane: event.pane ?? native?.pane ?? (ray ? '3d' : undefined),
     clientX: native?.clientX ?? event.clientX,
     clientY: native?.clientY ?? event.clientY,
     command: !!(ctrlKey || metaKey),

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach } from 'bun:test'
 import { nodeRegistry, useLiveNodeOverrides, useLiveTransforms, useScene } from '@pascal-app/core'
-import { useAlignmentGuides, useEditor, usePlacementPreview } from '@pascal-app/editor'
+import {
+  useAlignmentGuides,
+  useEditor,
+  useFloorplanMode,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 
 // bun runs every test file of this package in one process, in filesystem
@@ -16,6 +21,7 @@ const stores = [
   useLiveTransforms,
   useViewer,
   useEditor,
+  useFloorplanMode,
   usePlacementPreview,
   useAlignmentGuides,
 ] as {

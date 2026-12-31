@@ -4,36 +4,38 @@ import {
   type AnyNodeId,
   BuildingNode,
   createSceneApi,
-  type DuctSegmentNode,
+  DuctSegmentNode,
   DuctTerminalNode,
   emitter,
   LevelNode,
   type PipeFittingNode,
-  type PipeSegmentNode,
+  PipeSegmentNode,
   PipeTrapNode,
   registerNode,
   useScene,
 } from '@pascal-app/core'
 import {
   type EditorGridEvent,
+  PlacementFamilyTool,
   RegistryToolProvider,
+  useDrawingFamilyPreview,
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactElement, ReactNode } from 'react'
+import { click as press } from '../__tests__/press-click'
 import { ductFittingDefinition } from '../duct-fitting/definition'
 import { activateDuctCollarContinuation } from '../duct-segment/continuation'
 import { ductSegmentDefinition } from '../duct-segment/definition'
-import DuctSegmentTool from '../duct-segment/tool'
 import { ductTerminalDefinition } from '../duct-terminal/definition'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
 import { activatePipeCollarContinuation } from '../pipe-segment/continuation'
 import { pipeSegmentDefinition } from '../pipe-segment/definition'
 import { pipeGrade } from '../pipe-segment/slope'
-import PipeSegmentTool from '../pipe-segment/tool'
 import { pipeTrapDefinition } from '../pipe-trap/definition'
 
 type Vec3 = readonly [number, number, number]
@@ -74,8 +76,12 @@ const plan = (x: number, z: number): EditorGridEvent => ({
   screenProjection: { pointer: [x * 100, z * 100], localToScreen: [100, 0, 0, 100, 0, 0] },
   nativeEvent: {} as EditorGridEvent['nativeEvent'],
 })
-const move = (x: number, z: number) => act(async () => emitter.emit('grid:move', plan(x, z)))
-const click = (x: number, z: number) => act(async () => emitter.emit('grid:click', plan(x, z)))
+const move = (x: number, z: number) =>
+  act(async () => {
+    emitter.emit('grid:move', plan(x, z))
+    await new Promise(requestAnimationFrame)
+  })
+const click = (x: number, z: number) => act(async () => press('grid:click', plan(x, z)))
 const setRunDefaults = (kind: 'pipe-segment' | 'duct-segment', patch: Record<string, unknown>) =>
   act(async () => {
     const editor = useEditor.getState()
@@ -122,15 +128,26 @@ const mountTool = (tool: ReactElement) =>
     </RegistryToolProvider>,
   )
 
-const globals = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const
+const globals = [
+  'window',
+  'document',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'IS_REACT_ACT_ENVIRONMENT',
+] as const
 let savedGlobals: (PropertyDescriptor | undefined)[] = []
 let savedScope: ReturnType<typeof useInteractionScope.getState>
 let htmlLabels: ReturnType<typeof spyOn>
+let savedViewer: ReturnType<typeof useViewer.getState>
 beforeEach(() => {
+  savedViewer = useViewer.getState()
+  useViewer.getState().setSelection({ levelId: level.id, buildingId: building.id })
   savedGlobals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
   // Key listeners attach to window; labels portal into document.body.
   for (const [name, value] of [
     ['window', new EventTarget()],
+    ['requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0)],
+    ['cancelAnimationFrame', clearTimeout],
     ['document', { body: { nodeType: 1, style: {} } }],
     ['IS_REACT_ACT_ENVIRONMENT', true],
   ] as const)
@@ -172,6 +189,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  useViewer.setState(savedViewer, true)
   htmlLabels.mockRestore()
   useInteractionScope.setState(savedScope, true)
   globals.forEach((name, index) => {
@@ -181,6 +199,70 @@ afterEach(() => {
   })
 })
 
+const run = {
+  parentId: level.id,
+  path: [
+    [0, 0, 2],
+    [2, 0, 2],
+  ],
+}
+const duct = DuctSegmentNode.parse({ ...run, shape: 'round', diameter: 0.2032 })
+const pipe = PipeSegmentNode.parse({ ...run, diameter: 0.0762 })
+const outlet = PipeTrapNode.parse({ parentId: level.id, position: [1.83744, -0.04064, 2] })
+const register = DuctTerminalNode.parse({
+  parentId: level.id,
+  mount: 'wall',
+  position: [2, 0, 2.12],
+})
+
+for (const layout of ['2d', 'split'] as const)
+  for (const [tool, target, port, inches, from, cursor, feedback] of [
+    ['pipe-segment', pipe, 'end', 3, [2, 4], [2, 0, 2.08382], 'Matching system and size: waste'],
+    ['pipe-segment', outlet, 'outlet', 4, [4, 2], [2.22352, 0, 2], 'Reducer needed: 4″ / 2″'],
+    ['duct-segment', duct, 'end', 8, [2, 4], [2, 0, 2.254], 'Matching system and size: supply'],
+    ['duct-segment', duct, 'end', 6, [4, 2], [2.508, 0, 2], 'Reducer needed: 6″ / 8″'],
+    [
+      'duct-segment',
+      DuctSegmentNode.parse({ ...run, shape: 'rect' }),
+      'end',
+      6,
+      [4, 2],
+      [2.758294307823114, 0, 2],
+      '14 × 8 in rect → Ø6 in',
+    ],
+    ['duct-segment', register, 'collar', 8, [2, 0], [2, 0, 1.619], 'Reducer needed: 8″ / 6″'],
+  ] as const)
+    test(`${layout} plan keeps the ${inches}″ ${tool} snap on the ${target.type} ${port} with ${feedback}`, async () => {
+      useScene.getState().createNode(target, level.id)
+      useEditor.getState().setViewMode(layout)
+      useEditor.getState().setSnappingMode('wall', 'angles')
+      useEditor.setState({ tool })
+      useEditor.getState().setToolDefaults(tool, {
+        routingMode: 'horizontal',
+        elevation: 0,
+        diameter: inches * 0.0254,
+        shape: 'round',
+      })
+      const renderer = await mountTool(<PlacementFamilyTool />)
+      try {
+        expect(useDrawingFamilyPreview.getState().preview).toBeNull()
+        await click(from[0], from[1])
+        labels.length = 0
+        await move(2, 2)
+        const preview = useDrawingFamilyPreview.getState().preview!
+        expectPoint(preview.cursor!, cursor)
+        expect(preview.guide).toMatchObject({
+          mode: 'snap',
+          port: { nodeId: target.id, id: port },
+          snap: { x: 200, y: 200 },
+        })
+        expect(shown()).toContain(feedback)
+        expect(renderer.scene.findAllByProps({ color: '#22c55e' }).length).toBeGreaterThan(0)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+
 test('a pipe run from a fixed collar leaves along its axis, then takes the chosen grade', async () => {
   const [x, y, z] = trapPort('outlet').position
   useEditor.setState({ tool: 'pipe-segment' })
@@ -189,7 +271,7 @@ test('a pipe run from a fixed collar leaves along its axis, then takes the chose
     fall: 'sloped',
     gradePercent: 2,
   })
-  const renderer = await mountTool(<PipeSegmentTool />)
+  const renderer = await mountTool(<PlacementFamilyTool />)
   try {
     await move(x, z)
     await click(x, z)
@@ -230,7 +312,7 @@ test('a riser drawn from a vertical pipe collar continues on the plan route', as
   const [x, y, z] = inlet.position
   activatePipeCollarContinuation(trap, inlet)
   expect(runDefaults('pipe-segment')).toMatchObject({ routingMode: 'vertical' })
-  const renderer = await mountTool(<PipeSegmentTool />)
+  const renderer = await mountTool(<PlacementFamilyTool />)
   try {
     await click(x + 0.5, z)
     expect(pipes()).toHaveLength(1)
@@ -259,7 +341,7 @@ test('a riser drawn from a vertical duct collar continues on the horizontal rout
   const [x, y, z] = collar.position
   activateDuctCollarContinuation(diffuser, collar)
   expect(runDefaults('duct-segment')).toMatchObject({ routingMode: 'vertical' })
-  const renderer = await mountTool(<DuctSegmentTool />)
+  const renderer = await mountTool(<PlacementFamilyTool />)
   try {
     await click(x + 0.5, z)
     expect(ducts()).toHaveLength(1)
@@ -288,7 +370,7 @@ test('with snapping off a run still starts on the collar pointed at, and only on
     tool: 'pipe-segment',
     snappingModeByContext: { ...useEditor.getState().snappingModeByContext, wall: 'off' },
   })
-  const renderer = await mountTool(<PipeSegmentTool />)
+  const renderer = await mountTool(<PlacementFamilyTool />)
   try {
     await click(x + 0.03, z)
     await click(x + 1, z)

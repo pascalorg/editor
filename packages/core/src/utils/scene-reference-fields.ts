@@ -46,6 +46,15 @@ for (const row of EXISTING_REFERENCES) {
   list.push(row)
   byField.set(key, list)
 }
+/** A field (of this kind) that holds names to compare, never nodes to resolve: a plain value. */
+export function isSceneLabelField(field: string, kind?: string) {
+  return EXISTING_REFERENCES.some(
+    (row) =>
+      row.namespace === 'label' &&
+      (!kind || row.kind === '*' || row.kind === kind) &&
+      row.path.split(/[.[]/)[0] === field,
+  )
+}
 export function sceneReferenceDeclarations(field: string, kind?: string) {
   const refs = byField.get(field) ?? []
   return kind ? refs.filter((r) => r.kind === '*' || r.kind === kind) : refs

@@ -6,7 +6,9 @@ import type {
   SceneApi,
 } from '@pascal-app/core'
 import { createGestureScene } from './gesture-scene'
+import { isUnplaced } from './placement-metadata'
 import { type RunningGesture, runGesture } from './run-gesture'
+import { sayChanged } from './say-changed'
 
 const EMPTY_MODIFIERS: Modifiers = { shift: false, alt: false, ctrl: false, meta: false }
 type Input = { point: readonly [number, number]; modifiers: Modifiers }
@@ -17,7 +19,7 @@ export function createDragSession<Ctx, Draft>(
   scene: SceneApi,
   options: DragSessionOptions = {},
 ): DragSession<Ctx, Draft> {
-  const staged = createGestureScene(scene)
+  let staged: ReturnType<typeof createGestureScene>
   let gesture: RunningGesture<Input> | undefined
   let ctx: Ctx
   let draft: Draft | null = null
@@ -30,6 +32,7 @@ export function createDragSession<Ctx, Draft>(
       if (gesture?.active) return
       silent = false
       accepted = false
+      staged = createGestureScene(scene)
       gesture = runGesture(
         {
           begin: () => {
@@ -44,7 +47,9 @@ export function createDragSession<Ctx, Draft>(
             return staged.preview()
           },
           commit: (tx) => {
-            accepted = action.commit?.(draft as Draft, ctx, staged.api) ?? true
+            const theirs = !!id && staged.isTheirs(id)
+            if (theirs) sayChanged()
+            accepted = !theirs && (action.commit?.(draft as Draft, ctx, staged.api) ?? true)
             if (accepted) staged.commit(tx)
             else action.cancel(ctx, staged.api)
           },
@@ -55,6 +60,7 @@ export function createDragSession<Ctx, Draft>(
         {
           kind: 'drag-action',
           gesture: id,
+          holds: id && !isUnplaced(id) ? id : undefined,
           stale: stored ? () => !scene.get(id) : undefined,
           onEnd: () => {
             staged.clear()

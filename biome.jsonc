@@ -387,14 +387,10 @@
         // Drag and affordance sessions.
         "!packages/nodes/src/cabinet/floorplan-move.ts",
         "!packages/nodes/src/construction-dimension/floorplan-affordances.ts",
-        "!packages/nodes/src/lawn/brush.ts",
         "!packages/nodes/src/measurement/floorplan-affordance.ts",
         "!packages/nodes/src/shared/polygon-centroid-move.ts",
         // Tool helpers and commits.
         "!packages/nodes/src/column/hosted-resize.ts",
-        "!packages/nodes/src/duct-segment/continuation.ts",
-        "!packages/nodes/src/measurement/surface-query.ts",
-        "!packages/nodes/src/pipe-segment/continuation.ts",
         "!packages/nodes/src/roof/roof-level-target.ts",
         "!packages/nodes/src/shared/fitting-rotation.ts",
         "!packages/nodes/src/shared/opening-guides-runtime.ts",

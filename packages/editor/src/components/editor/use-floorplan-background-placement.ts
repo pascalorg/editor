@@ -15,8 +15,6 @@ type UseFloorplanBackgroundPlacementArgs = {
   ) => void
   getSnappedFloorplanPoint: (point: WallPlanPoint) => WallPlanPoint
   handleZonePlacementPoint: (point: WallPlanPoint) => void
-
-  isFreehandFenceActive: boolean
   isFloorplanGridInteractionActive: boolean
 
   isPolygonBuildActive: boolean
@@ -38,7 +36,6 @@ export function useFloorplanBackgroundPlacement({
 
   handleZonePlacementPoint,
 
-  isFreehandFenceActive,
   isFloorplanGridInteractionActive,
 
   isPolygonBuildActive,
@@ -49,9 +46,6 @@ export function useFloorplanBackgroundPlacement({
 }: UseFloorplanBackgroundPlacementArgs) {
   const handleBackgroundPlacementClick = useCallback(
     (planPoint: WallPlanPoint, event: ReactMouseEvent<SVGSVGElement>) => {
-      // Drawn by dragging: its press and release are the plan's own.
-      if (isFreehandFenceActive) return true
-
       // Slab / zone polygon build — local draft state + grid emit.
       // Must run BEFORE the `isFloorplanGridInteractionActive` catch-all
       // (since slab is registry-driven, the catch-all would otherwise
@@ -101,7 +95,6 @@ export function useFloorplanBackgroundPlacement({
 
       handleZonePlacementPoint,
 
-      isFreehandFenceActive,
       isFloorplanGridInteractionActive,
 
       isPolygonBuildActive,

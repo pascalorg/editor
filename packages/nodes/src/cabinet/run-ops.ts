@@ -4,15 +4,13 @@ import {
   CABINET_METRIC_DEFAULTS,
   type CabinetModuleNode,
   type CabinetNode,
-  calculateWallMiters,
   cloneNodesInto,
-  getWallPlanFootprint,
-  isNativeWall,
+  isCurvedWall,
   nodeRegistry,
+  queryNodes,
   resolveLevelId,
   type SceneApi,
   selectionProxyIdFromMetadata,
-  type WallNode,
 } from '@pascal-app/core'
 import { MAX_CABINET_WIDTH, MIN_CABINET_WIDTH } from './resize-limits'
 import {
@@ -21,9 +19,11 @@ import {
   planRunModuleInsertion,
   planRunModuleWidthEqualization,
   planToRunLocal,
+  type RunLike,
   runLocalToPlan,
   runLocalXExtent,
   runWallConstraints,
+  runWalls,
   sideInsertX,
   sortRunModules,
 } from './run-layout'
@@ -1295,7 +1295,7 @@ function composePose(
   }
 }
 
-function resolveCabinetWorldTransform(
+export function resolveCabinetWorldTransform(
   node: CabinetNode | CabinetModuleNode,
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
 ): { position: [number, number, number]; rotation: number } {
@@ -1475,7 +1475,15 @@ function overlappingPolygonXRangeWithinStrip(
   }
 }
 
+function wallPlans(
+  source: CabinetNode | CabinetModuleNode,
+  nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
+) {
+  return runWalls(nodes, resolveLevelId(source, nodes as Record<string, AnyNode>)).plans
+}
+
 function resolveWallLimitedWidth({
+  direction,
   backLeft,
   desiredWidth,
   depth,
@@ -1485,6 +1493,7 @@ function resolveWallLimitedWidth({
   sourceNode,
 }: {
   backLeft: readonly [number, number]
+  direction?: number
   desiredWidth: number
   depth: number
   leadingOffset: number
@@ -1492,57 +1501,53 @@ function resolveWallLimitedWidth({
   rotation: number
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(sourceNode, nodes)
-  if (!hostLevelId) return desiredWidth
-
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
   const candidateRun = {
     position: [backLeft[0], 0, backLeft[1]] as [number, number, number],
     rotation,
   }
+  if (direction) {
+    const span = leadingOffset + desiredWidth
+    const room = resolveSideAddedModuleWidth({
+      run: candidateRun,
+      side: direction > 0 ? 'right' : 'left',
+      centerX: (direction * span) / 2,
+      centerZ: depth / 2,
+      depth,
+      desiredWidth: span,
+      firstWidth: leadingOffset,
+      nodes,
+      sourceNode,
+    })
+    return room < span ? Math.max(0, room - leadingOffset) : desiredWidth
+  }
   const runAxis: readonly [number, number] = [Math.cos(rotation), -Math.sin(rotation)]
-  const miterData = calculateWallMiters(walls)
   let blockingDistance = Number.POSITIVE_INFINITY
 
-  for (const wall of walls) {
+  for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     const wallDx = wall.end[0] - wall.start[0]
     const wallDz = wall.end[1] - wall.start[1]
     const wallLength = Math.hypot(wallDx, wallDz)
     if (wallLength <= WALL_CLEARANCE_EPSILON) continue
     const axisDot = (wallDx * runAxis[0] + wallDz * runAxis[1]) / wallLength
     if (Math.abs(axisDot) > 0.2) continue
-    const footprint = getWallPlanFootprint(wall, miterData)
     if (footprint.length < 3) continue
 
     const localFootprint = footprint.map((point) => {
-      const local = planToRunLocal(candidateRun, point.x, 0, point.y)
-      return { x: local[0], z: local[2] }
+      const [x, , z] = planToRunLocal(candidateRun, point.x, 0, point.y)
+      return { x, z }
     })
-    const overlaps = [
-      overlappingPolygonXRangeWithinStrip(localFootprint, 0, depth),
-      overlappingPolygonXRangeWithinStrip(localFootprint, -depth, 0),
-    ].filter((overlap): overlap is { minX: number; maxX: number } => overlap != null)
-    if (overlaps.length === 0) continue
-
-    for (const overlap of overlaps) {
-      if (overlap.maxX <= WALL_CLEARANCE_EPSILON || overlap.minX <= WALL_CLEARANCE_EPSILON) {
-        continue
-      }
-      blockingDistance = Math.min(blockingDistance, Math.max(0, overlap.minX))
+    for (const minZ of [-depth, 0]) {
+      const overlap = overlappingPolygonXRangeWithinStrip(localFootprint, minZ, minZ + depth)
+      if (overlap && overlap.minX > WALL_CLEARANCE_EPSILON)
+        blockingDistance = Math.min(blockingDistance, overlap.minX)
     }
   }
 
-  if (!Number.isFinite(blockingDistance)) return desiredWidth
-  const cappedWidth = Math.min(desiredWidth, blockingDistance - leadingOffset)
-  return Math.max(0, cappedWidth)
+  return Math.max(0, Math.min(desiredWidth, blockingDistance - leadingOffset))
 }
 
-function resolveSideAddedModuleWidth({
+export function resolveSideAddedModuleWidth({
+  firstWidth,
   centerX,
   centerZ,
   depth,
@@ -1552,58 +1557,53 @@ function resolveSideAddedModuleWidth({
   side,
   sourceNode,
 }: {
+  firstWidth?: number
   centerX: number
   centerZ: number
   depth: number
   desiredWidth: number
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
-  run: CabinetNode
+  run: RunLike
   side: 'left' | 'right'
   sourceNode: CabinetNode | CabinetModuleNode
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(sourceNode, nodes)
-  if (!hostLevelId) {
-    return desiredWidth
-  }
-
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
-  const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateWallMiters(walls)
-  const minZ = centerZ - depth / 2
-  const maxZ = centerZ + depth / 2
-  const anchorEdge = side === 'right' ? centerX - desiredWidth / 2 : centerX + desiredWidth / 2
+  const sign = side === 'right' ? 1 : -1
+  const edge = centerX - (sign * desiredWidth) / 2
+  const strip = depth / 2 - (firstWidth ? 2 * WALL_CLEARANCE_EPSILON : 0)
+  const face = depth / 2 + WALL_CLEARANCE_EPSILON
+  let crossingEnd = -Infinity
   let cappedWidth = desiredWidth
 
-  for (const wall of walls) {
-    const footprint = getWallPlanFootprint(wall, miterData)
+  for (const { wall, footprint } of wallPlans(sourceNode, nodes)) {
     if (footprint.length < 3) continue
-
-    const overlap = overlappingPolygonXRangeWithinStrip(
-      footprint.map((point) => {
-        const local = planToRunLocal(runWorld, point.x, 0, point.y)
-        return { x: local[0], z: local[2] }
-      }),
-      minZ,
-      maxZ,
-    )
-    if (!overlap) continue
-
-    if (side === 'right') {
-      if (overlap.minX <= anchorEdge + WALL_CLEARANCE_EPSILON) continue
-      cappedWidth = Math.min(cappedWidth, Math.max(0, overlap.minX - anchorEdge))
+    const local = footprint.map((point) => {
+      const [x, , z] = planToRunLocal(run, point.x, 0, point.y)
+      return { x: sign * (x - edge), z: z - centerZ }
+    })
+    const overlap = overlappingPolygonXRangeWithinStrip(local, -strip, strip)
+    if (!overlap || overlap.maxX <= WALL_CLEARANCE_EPSILON) continue
+    if (overlap.minX > WALL_CLEARANCE_EPSILON) {
+      cappedWidth = Math.min(cappedWidth, overlap.minX)
       continue
     }
-
-    if (overlap.maxX >= anchorEdge - WALL_CLEARANCE_EPSILON) continue
-    cappedWidth = Math.min(cappedWidth, Math.max(0, anchorEdge - overlap.maxX))
+    if (firstWidth == null) continue
+    // Only walls crossing the start can be behind the first centre or alongside the row.
+    if (overlap.minX >= -WALL_CLEARANCE_EPSILON) return 0
+    const dx = wall.end[0] - wall.start[0]
+    const dz = wall.end[1] - wall.start[1]
+    const across = dx * Math.sin(run.rotation) + dz * Math.cos(run.rotation)
+    if (!isCurvedWall(wall) && Math.abs(across) < WALL_CLEARANCE_EPSILON) {
+      const zs = local.map(({ z }) => z)
+      const low = Math.min(...zs)
+      const high = Math.max(...zs)
+      if ((low < -face && high < 0) || (high > face && low > 0)) continue
+    }
+    crossingEnd = Math.max(crossingEnd, overlap.maxX)
   }
 
-  return cappedWidth
+  // A wall ahead can shorten the first cabinet after we have passed the starting wall.
+  const width = Math.min(firstWidth ?? desiredWidth, cappedWidth)
+  return crossingEnd >= width / 2 - WALL_CLEARANCE_EPSILON ? 0 : cappedWidth
 }
 
 function resolveCornerSourceSideWallLimitedWidth({
@@ -1619,25 +1619,14 @@ function resolveCornerSourceSideWallLimitedWidth({
   run: CabinetNode
   side: CornerSide
 }): number {
-  const hostLevelId = resolveCabinetHostLevelId(module, nodes)
-  if (!hostLevelId) return desiredWidth
-
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
-  )
-  if (walls.length === 0) return desiredWidth
-
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateWallMiters(walls)
   const minZ = module.position[2] - module.depth / 2
   const maxZ = module.position[2] + module.depth / 2
   const centerZ = module.position[2]
   const fixedEdge = side === 'right' ? moduleMinX(module) : moduleMaxX(module)
   let cappedWidth = desiredWidth
 
-  for (const wall of walls) {
-    const footprint = getWallPlanFootprint(wall, miterData)
+  for (const { footprint } of wallPlans(module, nodes)) {
     if (footprint.length < 3) continue
 
     const localFootprint = footprint.map((point) => {
@@ -1676,6 +1665,8 @@ function resolveCornerSourceSideWallLimitedWidth({
 }
 
 function computeCornerRunLayout({
+  requestedWidth,
+  clip,
   module,
   run,
   nodes,
@@ -1691,8 +1682,10 @@ function computeCornerRunLayout({
   side: CornerSide
   turnSide?: CornerSide
   sourceModuleOverride?: CabinetModuleNode
+  clip?: boolean
   baseLegDepthOverride?: number
   minConnectedWidth?: number
+  requestedWidth?: number
 }) {
   const sourceModule = sourceModuleOverride ?? module
   const sourceDepth = sourceModule.depth
@@ -1726,21 +1719,26 @@ function computeCornerRunLayout({
     turnSide === 'right' ? runWorld.rotation - Math.PI / 2 : runWorld.rotation + Math.PI / 2
   const legAxis: [number, number] = [Math.cos(legRotation), -Math.sin(legRotation)]
   const connectedWidth = resolveWallLimitedWidth({
+    direction: clip ? sign : undefined,
     backLeft:
-      side === 'right'
+      clip || side === 'right'
         ? shiftedCorner
         : [
             shiftedCorner[0] - legAxis[0] * (sourceDepth + sourceModule.width),
             shiftedCorner[1] - legAxis[1] * (sourceDepth + sourceModule.width),
           ],
-    desiredWidth: sourceModule.width,
+    desiredWidth: requestedWidth ?? sourceModule.width,
     depth: baseLegDepth,
     leadingOffset: sourceDepth,
     nodes,
     rotation: legRotation,
     sourceNode: sourceModule,
   })
-  if (connectedWidth < minConnectedWidth - WALL_CLEARANCE_EPSILON) return null
+  if (
+    connectedWidth <
+    Math.min(requestedWidth ?? Infinity, minConnectedWidth) - WALL_CLEARANCE_EPSILON
+  )
+    return null
   const connectedShelfCount = inheritedShelfCount(module)
 
   const baseLegLength = sourceDepth + connectedWidth
@@ -1819,11 +1817,13 @@ function computeCornerRunLayout({
 }
 
 function resolveCornerAdditionLayout({
+  depth,
   module,
   run,
   nodes,
   side,
 }: {
+  depth?: number
   module: CabinetModuleNode
   run: CabinetNode
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
@@ -1853,29 +1853,18 @@ function resolveCornerAdditionLayout({
   const initialSourceModule = sourceWasSideWallTrimmed
     ? adjustedCornerSourceModule(module, endSide, Number(maxSourceWidth.toFixed(4)))
     : module
-  const directLayout = computeCornerRunLayout({
-    module,
-    run,
-    nodes,
-    side: endSide,
-    turnSide,
-    sourceModuleOverride: initialSourceModule,
-    minConnectedWidth,
-  })
-  if (directLayout)
-    return { sourceModule: initialSourceModule, layout: directLayout, endSide, turnSide }
-
   for (
-    let sourceWidth = initialSourceModule.width - CORNER_WIDTH_SEARCH_STEP;
+    let sourceWidth = initialSourceModule.width;
     sourceWidth >= minConnectedWidth - WALL_CLEARANCE_EPSILON;
     sourceWidth -= CORNER_WIDTH_SEARCH_STEP
   ) {
-    const candidateModule = adjustedCornerSourceModule(
-      module,
-      endSide,
-      Number(sourceWidth.toFixed(4)),
-    )
+    const candidateModule =
+      sourceWidth === initialSourceModule.width
+        ? initialSourceModule
+        : adjustedCornerSourceModule(module, endSide, Number(sourceWidth.toFixed(4)))
     const layout = computeCornerRunLayout({
+      baseLegDepthOverride: depth,
+      clip: depth != null,
       module,
       run,
       nodes,
@@ -2562,60 +2551,68 @@ export function previewCornerRunsFromRunSources({
  * flush neighbor, subject to wall and filler capacity.
  */
 export function planCabinetModuleSideAddition({
+  clip,
+  preset,
   anchorModule,
   nodes,
   run,
   side,
 }: {
+  clip?: boolean
+  preset?: CabinetModuleNode
   anchorModule: CabinetModuleNode | null
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>
   run: CabinetNode
   side: 'left' | 'right'
 }): CabinetModuleNode | null {
   const modules = cabinetModulesForRun(run, nodes)
+  const desiredWidth = preset?.width ?? CABINET_BASE_WIDTH
   const directX = sideInsertX({
     anchorModule,
     modules,
     side,
-    width: CABINET_BASE_WIDTH,
+    width: desiredWidth,
     epsilon: CABINET_EDGE_EPSILON,
   })
   const x =
     directX ??
     (anchorModule
       ? side === 'left'
-        ? moduleMinX(anchorModule) - CABINET_BASE_WIDTH / 2
-        : moduleMaxX(anchorModule) + CABINET_BASE_WIDTH / 2
+        ? moduleMinX(anchorModule) - desiredWidth / 2
+        : moduleMaxX(anchorModule) + desiredWidth / 2
       : null)
   if (x == null) return null
   const sortedModules = sortRunModules(modules)
   const depthSource =
     anchorModule ?? (side === 'left' ? sortedModules[0] : sortedModules.at(-1)) ?? null
-  const depth = depthSource?.depth ?? run.depth
+  const depth = preset?.depth ?? depthSource?.depth ?? run.depth
   const z = depthSource ? backAnchoredModuleZ(depthSource.position[2], depthSource.depth, depth) : 0
-  const structureSource = anchorModule ?? depthSource
+  const structureSource = preset ?? depthSource
   const width = resolveSideAddedModuleWidth({
+    firstWidth: clip ? desiredWidth : undefined,
     centerX: x,
     centerZ: z,
     depth,
-    desiredWidth: CABINET_BASE_WIDTH,
+    desiredWidth,
     nodes,
-    run,
+    run: resolveCabinetWorldTransform(run, nodes),
     side,
     sourceNode: depthSource ?? run,
   })
-  if (width < MIN_CORNER_CONNECTED_WIDTH - WALL_CLEARANCE_EPSILON) return null
+  if (width < Math.min(desiredWidth, MIN_CORNER_CONNECTED_WIDTH) - WALL_CLEARANCE_EPSILON)
+    return null
   const module = CabinetModuleNodeSchema.parse({
-    name: `Base Cabinet ${modules.length + 1}`,
+    name: `${preset?.name ?? 'Base Cabinet'} ${modules.length + 1}`,
+    cabinetType: preset?.cabinetType,
     parentId: run.id,
     position: [
-      side === 'left' ? x + (CABINET_BASE_WIDTH - width) / 2 : x - (CABINET_BASE_WIDTH - width) / 2,
+      side === 'left' ? x + (desiredWidth - width) / 2 : x - (desiredWidth - width) / 2,
       runModuleBaseY(run),
       z,
     ],
     width,
     depth,
-    carcassHeight: run.carcassHeight,
+    carcassHeight: preset?.carcassHeight ?? run.carcassHeight,
     plinthHeight: run.plinthHeight,
     toeKickDepth: run.toeKickDepth,
     countertopThickness: 0,
@@ -2627,7 +2624,9 @@ export function planCabinetModuleSideAddition({
     frontOverlay: structureSource?.frontOverlay ?? run.frontOverlay,
     handleStyle: structureSource?.handleStyle ?? run.handleStyle,
     handlePosition: structureSource?.handlePosition ?? run.handlePosition,
-    ...(structureSource ? { stack: sideAdditionStack(structureSource) } : {}),
+    ...(structureSource
+      ? { stack: preset ? cloneCabinetStack(preset) : sideAdditionStack(structureSource) }
+      : {}),
   })
   if (directX == null && anchorModule) {
     const insertionPlan = planRunModuleInsertion({
@@ -2651,11 +2650,15 @@ export function planCabinetModuleSideAddition({
 }
 
 export function addCabinetModuleSide({
+  clip,
+  preset,
   anchorModule,
   run,
   sceneApi,
   side,
 }: {
+  clip?: boolean
+  preset?: CabinetModuleNode
   anchorModule: CabinetModuleNode | null
   run: CabinetNode
   sceneApi: SceneApi
@@ -2667,10 +2670,12 @@ export function addCabinetModuleSide({
     anchorModule,
     modules,
     side,
-    width: CABINET_BASE_WIDTH,
+    width: preset?.width ?? CABINET_BASE_WIDTH,
     epsilon: CABINET_EDGE_EPSILON,
   })
   const module = planCabinetModuleSideAddition({
+    clip,
+    preset,
     anchorModule,
     nodes,
     run,
@@ -2719,11 +2724,17 @@ export function addCabinetModuleSide({
  * read empty.
  */
 export function addCornerRun({
+  requestedWidth,
+  depth,
+  includeUpper = true,
   module,
   run,
   sceneApi,
   side,
 }: {
+  requestedWidth?: number
+  depth?: number
+  includeUpper?: boolean
   module: CabinetModuleNode
   run: CabinetNode
   sceneApi: SceneApi
@@ -2736,6 +2747,7 @@ export function addCornerRun({
   }
 
   const resolved = resolveCornerAdditionLayout({
+    depth,
     module: liveModule,
     run: liveRun,
     nodes: sceneApi.nodes(),
@@ -2745,10 +2757,10 @@ export function addCornerRun({
   const { layout, sourceModule: resolvedSourceModule, endSide, turnSide } = resolved
   let sourceModule = liveModule
   let sourceRun = liveRun
-  if (
+  const trimmed =
     resolvedSourceModule.width < liveModule.width - CABINET_EDGE_EPSILON ||
     layout.connectedWidth < liveModule.width - CABINET_EDGE_EPSILON
-  ) {
+  if (trimmed) {
     const sourcePatch = cornerSourceModulePatch({
       module: liveModule,
       side: endSide,
@@ -2757,27 +2769,30 @@ export function addCornerRun({
     sceneApi.update(liveModule.id as AnyNodeId, sourcePatch as Partial<AnyNode>)
     const existingWallTop = wallChildOf(liveModule, sceneApi.nodes())
     if (existingWallTop) {
-      sceneApi.update(
-        existingWallTop.id as AnyNodeId,
-        {
-          width: layout.connectedWidth,
-        } as Partial<AnyNode>,
-      )
+      sceneApi.update(existingWallTop.id as AnyNodeId, { width: layout.connectedWidth })
     }
     sourceModule = sceneApi.get<CabinetModuleNode>(liveModule.id as AnyNodeId) ?? liveModule
     sourceRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
   }
-  const resolvedLayout = computeCornerRunLayout({
-    module: sourceModule,
-    run: sourceRun,
-    nodes: sceneApi.nodes(),
-    side: endSide,
-    turnSide,
-    minConnectedWidth:
-      sourceModule.width < MIN_CORNER_CONNECTED_WIDTH - CABINET_EDGE_EPSILON
-        ? MIN_TRIMMED_CORNER_CONNECTED_WIDTH
-        : MIN_CORNER_CONNECTED_WIDTH,
-  })
+  const resolvedLayout =
+    !trimmed &&
+    resolvedSourceModule === liveModule &&
+    (requestedWidth ?? liveModule.width) === liveModule.width
+      ? layout
+      : computeCornerRunLayout({
+          requestedWidth,
+          baseLegDepthOverride: depth,
+          clip: depth != null,
+          module: sourceModule,
+          run: sourceRun,
+          nodes: sceneApi.nodes(),
+          side: endSide,
+          turnSide,
+          minConnectedWidth:
+            sourceModule.width < MIN_CORNER_CONNECTED_WIDTH - CABINET_EDGE_EPSILON
+              ? MIN_TRIMMED_CORNER_CONNECTED_WIDTH
+              : MIN_CORNER_CONNECTED_WIDTH,
+        })
   if (!resolvedLayout) return null
   const {
     baseRunPosition,
@@ -2793,13 +2808,15 @@ export function addCornerRun({
     wallCornerSpan,
   } = resolvedLayout
   const runWorld = resolveCabinetWorldTransform(sourceRun, sceneApi.nodes())
-  const sourceWallChildId = ensureWallCabinetAbove({
-    module: sourceModule,
-    run: sourceRun,
-    sceneApi,
-    shelfCount: connectedShelfCount,
-    openSide: endSide,
-  })
+  const sourceWallChildId =
+    includeUpper &&
+    ensureWallCabinetAbove({
+      module: sourceModule,
+      run: sourceRun,
+      sceneApi,
+      shelfCount: connectedShelfCount,
+      openSide: endSide,
+    })
   const existingWallTop = sourceWallChildId
     ? (sceneApi.get<CabinetModuleNode>(sourceWallChildId) ?? null)
     : wallChildOf(sourceModule, sceneApi.nodes())
@@ -2888,7 +2905,7 @@ export function addCornerRun({
       baseLeg.moduleIds[endSide === 'right' ? 1 : 0] ?? baseLeg.moduleIds[0]!,
     )
 
-  if (cornerFillerModule) {
+  if (includeUpper && cornerFillerModule) {
     if (bridgeWidth >= MIN_CORNER_BRIDGE_WIDTH) {
       const bridgeRunWorldPosition = anchoredBridgeRunWorldPosition({
         sourceWallTop: existingWallTop,
@@ -3002,7 +3019,7 @@ export function addCornerRun({
     }
   }
 
-  if (connectedBaseModule) {
+  if (includeUpper && connectedBaseModule) {
     const wallChildId = ensureWallCabinetAbove({
       module: connectedBaseModule,
       run: sceneApi.get<CabinetNode>(baseLeg.runId) ?? baseLegRunNode,
@@ -3117,8 +3134,8 @@ export function wallChildAdditionOverlaps(
     width: module.width,
   }
 
-  return Object.values(nodes).some((node) => {
-    if (node?.type !== 'cabinet-module' || !isWallTierModule(node, nodes)) return false
+  return queryNodes<CabinetModuleNode>(nodes, { type: 'cabinet-module' }).some((node) => {
+    if (!isWallTierModule(node, nodes)) return false
     if (hostLevelId && resolveCabinetHostLevelId(node, nodes) !== hostLevelId) return false
     const pose = resolveCabinetWorldTransform(node, nodes)
     return cabinetWorldBoxesOverlap(candidate, {

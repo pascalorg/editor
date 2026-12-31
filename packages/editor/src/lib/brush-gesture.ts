@@ -3,7 +3,7 @@ import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { strokePointerAction } from '../components/tools/site/stroke-pointer-ownership'
 import { markToolCancelConsumed } from '../hooks/use-keyboard'
 import { type RunningGesture, runGesture } from './run-gesture'
-import { swallowNextClick } from './swallow-click'
+import { swallowNextClick, swallowReleaseClick } from './swallow-click'
 
 /**
  * One press-and-drag brush lifecycle, shared by every tool that paints a stroke
@@ -15,8 +15,10 @@ import { swallowNextClick } from './swallow-click'
 export type BrushConsumer<S, P> = {
   /** Diagnostics and the history label. */
   kind: string
-  /** The interaction scope the stroke holds while it is live. */
-  scope: 'painting' | 'sculpting'
+  /** The interaction scope the stroke holds while it is live, if it steps other controls back. */
+  scope?: 'painting' | 'sculpting'
+  /** Hears presses made with Shift, Ctrl or Meta held as well; else they start nothing. */
+  modified?: boolean
   /** The first sample of a press; null refuses it (the consumer says why). */
   start(point: P, press: BrushPress): S | null
   /**
@@ -31,10 +33,20 @@ export type BrushConsumer<S, P> = {
    * motion); samples are skipped meanwhile, and the next one must not join the last.
    */
   cameraMoved?(state: S): void
-  /** The stroke no longer applies (its target changed or went away). */
-  stale?(state: S): boolean
+  /**
+   * Asked after every edit and editor change: whether the stroke no longer applies (its target
+   * changed or went away). One that now looks different calls `show` to preview it again.
+   */
+  stale?(state: S, show: () => void): boolean
+  /**
+   * The owning pointer let go at `point`, or Enter was pressed: write the stroke, drop it, or go
+   * on as if nothing happened. By default a release writes and Enter does nothing.
+   */
+  settle?(state: S, how: 'release' | 'finish', point: P | null): 'commit' | 'drop' | 'ignore'
   /** The one authored write, as one undo step. */
   commit(state: S, tx: DocumentTx): void
+  /** The write is done and the stroke has ended. */
+  committed?(state: S): void
   /** Runs once when the stroke ends, however it ends. */
   end?(state: S): void
 }
@@ -58,11 +70,14 @@ export type BrushGesture<S, P> = {
   /** A press: starts a stroke, or abandons the live one for a second pointer (pinch). */
   down(press: BrushPress, point: P | null, capture?: CaptureTarget): 'begin' | 'abandon' | 'ignore'
   move(pointerId: number, point: P | null): 'apply' | 'skip' | 'ignore'
-  /** The owning pointer's release commits once; any other release is ignored. */
-  up(pointerId: number): boolean
+  /** The owning pointer's release ends the stroke once; any other release is ignored. */
+  up(pointerId: number, point?: () => P | null): boolean
+  /** Enter: whether it ended the stroke. */
+  finish(): boolean
   /** The browser took the pointer away: abandon, never commit. */
   pointerCancel(pointerId: number): boolean
-  lostCapture(pointerId: number): boolean
+  /** Given `again`, the drawing button is still down: the stroke takes the pointer back. */
+  lostCapture(pointerId: number, again?: CaptureTarget): boolean
   /** Escape, blur, unmount: drops the live stroke. Returns whether one was live. */
   cancel(): boolean
 }
@@ -74,19 +89,27 @@ const watchViewerCamera: CameraWatch = (listener) =>
     if (next.cameraDragging && !previous.cameraDragging) listener()
   })
 
+/** The one stroke being drawn, in whichever view: a second pointer in any view ends it. */
+let held: { pointerId: number; cancel: () => void } | null = null
+
 export function createBrushGesture<S, P>(
   consumer: BrushConsumer<S, P>,
-  options: { isCameraDragging?: () => boolean; watchCamera?: CameraWatch } = {},
+  options: {
+    isCameraDragging?: () => boolean
+    watchCamera?: CameraWatch
+    /** The view it is pressed in: hiding that ends the stroke. */
+    view?: string
+  } = {},
 ): BrushGesture<S, P> {
   const cameraDragging = options.isCameraDragging ?? (() => useViewer.getState().cameraDragging)
   const watchCamera = options.watchCamera ?? (options.isCameraDragging ? null : watchViewerCamera)
   let state: S | null = null
   let owner: number | null = null
   let full = false
-  let running: RunningGesture<GesturePreview> | null = null
+  let running: RunningGesture<S> | null = null
 
   const publish = () => {
-    if (state !== null) running?.preview(consumer.preview(state))
+    if (state !== null) running?.preview(state)
   }
   const apply = (point: P) => {
     if (state === null || full) return 'skip' as const
@@ -98,6 +121,19 @@ export function createBrushGesture<S, P>(
   const cancel = () => {
     if (!running?.active) return false
     running.cancel()
+    return true
+  }
+  const settle = (how: 'release' | 'finish', point: P | null) => {
+    if (state === null || !running) return false
+    const stroke = state
+    const outcome =
+      consumer.settle?.(stroke, how, point) ?? (how === 'release' ? 'commit' : 'ignore')
+    if (outcome === 'ignore') return false
+    if (outcome === 'drop') running.end()
+    else {
+      running.commit()
+      consumer.committed?.(stroke)
+    }
     return true
   }
 
@@ -114,17 +150,15 @@ export function createBrushGesture<S, P>(
       const action = strokePointerAction({
         event: 'down',
         pointerId: press.pointerId,
-        ownerPointerId: running?.active ? owner : null,
+        ownerPointerId: held?.pointerId ?? null,
       })
       if (action === 'abandon') {
-        cancel()
+        held?.cancel()
         return 'abandon'
       }
       if (
         press.button !== 0 ||
-        press.ctrlKey ||
-        press.metaKey ||
-        press.shiftKey ||
+        (!consumer.modified && (press.ctrlKey || press.metaKey || press.shiftKey)) ||
         point === null ||
         cameraDragging()
       )
@@ -132,32 +166,38 @@ export function createBrushGesture<S, P>(
       const next = consumer.start(point, press)
       if (next === null) return 'ignore'
       const started = next
-      state = started
-      owner = press.pointerId
-      full = false
-      // A camera move can start without any pointer motion (a wheel zoom under a held button).
-      const unwatch = watchCamera?.(() => consumer.cameraMoved?.(started))
-      running = runGesture<GesturePreview>(
+      const mine = { pointerId: press.pointerId, cancel }
+      let unwatch: (() => void) | undefined
+      running = runGesture<S>(
         {
           begin() {},
-          preview: (preview) => preview,
+          preview: (stroke) => consumer.preview(stroke),
           commit: (tx) => consumer.commit(started, tx),
           cancel() {},
         },
         {
           kind: consumer.kind,
-          scope: { kind: consumer.scope },
-          stale: () => consumer.stale?.(started) ?? false,
+          scope: consumer.scope && { kind: consumer.scope },
+          stale: () => consumer.stale?.(started, publish) ?? false,
+          view: options.view,
           onEnd: () => {
             unwatch?.()
             state = null
             owner = null
+            if (held === mine) held = null
             full = false
             running = null
             consumer.end?.(started)
           },
         },
       )
+      // Held only once it runs: a start that throws leaves nothing in the way of the next press.
+      state = started
+      owner = press.pointerId
+      held = mine
+      full = false
+      // A camera move can start without any pointer motion (a wheel zoom under a held button).
+      unwatch = watchCamera?.(() => consumer.cameraMoved?.(started)) as typeof unwatch
       if (capture) running.capturePointer(capture, press.pointerId)
       publish()
       apply(point)
@@ -175,20 +215,24 @@ export function createBrushGesture<S, P>(
       }
       return point === null ? 'skip' : apply(point)
     },
-    up(pointerId) {
-      if (strokePointerAction({ event: 'up', pointerId, ownerPointerId: owner }) !== 'commit')
-        return false
-      running?.commit()
-      return true
+    up(pointerId, point) {
+      return (
+        strokePointerAction({ event: 'up', pointerId, ownerPointerId: owner }) === 'commit' &&
+        settle('release', (consumer.settle && point?.()) ?? null)
+      )
     },
+    finish: () => settle('finish', null),
     pointerCancel(pointerId) {
       return strokePointerAction({ event: 'cancel', pointerId, ownerPointerId: owner }) ===
         'abandon'
         ? cancel()
         : false
     },
-    lostCapture(pointerId) {
-      return pointerId === owner ? cancel() : false
+    lostCapture(pointerId, again) {
+      if (pointerId !== owner) return false
+      if (!again) return cancel()
+      running?.capturePointer(again, pointerId)
+      return false
     },
     cancel,
   }
@@ -224,31 +268,44 @@ export function installBrushInput<S, P>(args: {
     // Never stop the press: camera controls must still see both fingers of a pinch.
     if (gesture.down(event, point, element) === 'begin') event.preventDefault()
   }
+  /** Beside a stroke, in either view, another pointer moves nothing. */
+  const isBeside = (event: PointerEvent) => !!held && held.pointerId !== event.pointerId
   const move = (event: PointerEvent) => {
     // With no stroke and no cursor to draw, a move has nothing to aim.
     if (gesture.state === null && !args.hover) return
+    if (isBeside(event)) return
     const point = args.point(event, gesture.state)
     args.hover?.(point)
-    gesture.move(event.pointerId, point)
+    // Held to look around, the pointer draws nothing.
+    gesture.move(event.pointerId, navigation(event) ? null : point)
   }
   const up = (event: PointerEvent) => {
     // The click of the release that ended a stroke is part of the stroke: it must not select or
     // enter what lies under it, in either view.
-    if (gesture.up(event.pointerId)) swallowNextClick(event)
+    const point = () => (navigation(event) ? null : args.point(event, gesture.state))
+    if (gesture.up(event.pointerId, point)) swallowNextClick(event)
   }
   const pointerCancel = (event: PointerEvent) => {
     gesture.pointerCancel(event.pointerId)
   }
   const lostCapture = (event: PointerEvent) => {
-    gesture.lostCapture(event.pointerId)
+    // Camera controls let go of the pointer with their own button, the drawing one still down.
+    gesture.lostCapture(event.pointerId, event.buttons & 1 ? element : undefined)
   }
-  const leave = () => args.hover?.(null)
+  const leave = (event: PointerEvent) => {
+    if (!isBeside(event)) args.hover?.(null)
+  }
   const blur = () => {
     space = false
     gesture.cancel()
   }
   const keyDown = (event: KeyboardEvent) => {
-    if (event.code === 'Space' && !isTypingTarget(event.target)) space = true
+    if (isTypingTarget(event.target)) return
+    if (event.code === 'Space') space = true
+    if (event.key !== 'Enter' || !gesture.finish()) return
+    // Nor does it press the button that has the focus.
+    event.preventDefault()
+    swallowReleaseClick()
   }
   const keyUp = (event: KeyboardEvent) => {
     if (event.code === 'Space') space = false
@@ -258,7 +315,7 @@ export function installBrushInput<S, P>(args: {
   }
   element.addEventListener('pointerdown', down as EventListener)
   element.addEventListener('pointermove', move as EventListener)
-  element.addEventListener('pointerleave', leave)
+  element.addEventListener('pointerleave', leave as EventListener)
   element.addEventListener('lostpointercapture', lostCapture as EventListener)
   window.addEventListener('pointerup', up, true)
   window.addEventListener('pointercancel', pointerCancel, true)
@@ -269,7 +326,7 @@ export function installBrushInput<S, P>(args: {
   return () => {
     element.removeEventListener('pointerdown', down as EventListener)
     element.removeEventListener('pointermove', move as EventListener)
-    element.removeEventListener('pointerleave', leave)
+    element.removeEventListener('pointerleave', leave as EventListener)
     element.removeEventListener('lostpointercapture', lostCapture as EventListener)
     window.removeEventListener('pointerup', up, true)
     window.removeEventListener('pointercancel', pointerCancel, true)
