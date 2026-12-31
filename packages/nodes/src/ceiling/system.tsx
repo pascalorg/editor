@@ -1,16 +1,14 @@
 'use client'
 
 import { CeilingSystem } from '@pascal-app/viewer'
+import { CeilingScripts } from './script-models'
 
-/**
- * Registry-driven ceiling system bundle. Wraps `CeilingSystem` so it
- * mounts via `RegisteredSystems`.
- *
- * Future: extract polygon triangulation + hole CSG into a pure
- * `buildCeilingGeometry(node)` and migrate to `def.geometry`.
- */
-const CeilingSystems = () => {
-  return <CeilingSystem />
-}
+/** What draws ceilings beside their compiled geometry, mounted through `RegisteredSystems`. */
+const CeilingSystems = () => (
+  <>
+    <CeilingSystem />
+    <CeilingScripts />
+  </>
+)
 
 export default CeilingSystems

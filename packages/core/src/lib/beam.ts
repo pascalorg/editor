@@ -89,18 +89,6 @@ export const BEAM_MATERIAL_LABELS: Record<BeamMaterial, string> = {
 }
 
 /**
- * How each material looks, from the material library: fir for sawn lumber, a weathered grey-brown
- * for treated, the pale veneer of an LVL, the warm laminations of a glulam, steel.
- */
-export const BEAM_MATERIAL_LIBRARY_REFS: Record<BeamMaterial, string> = {
-  sawn: 'library:wood-woodfine2',
-  'pressure-treated': 'library:wood-woodplank19',
-  lvl: 'library:wood-woodfine22',
-  glulam: 'library:wood-woodfine13',
-  steel: 'library:metal-steel',
-}
-
-/**
  * A beam's size as a framing plan prints it: "6x8", "(2) 2x10", "6x8 PT", "1-3/4x11-7/8 LVL",
  * "W8x10"; a section that is no stock size by its actual inches ("3-1/2x9-1/4").
  */

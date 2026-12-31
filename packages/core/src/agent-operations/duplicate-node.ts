@@ -7,6 +7,7 @@ import type { AnyNode, AnyNodeId } from '../schema'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { freshCopyId } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
+import { refuseLinkedLevelChanges } from './linked-level-guard'
 import { hostedSeat, planNodeMove } from './move-plan'
 import { levelIdOf } from './scene-queries'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
@@ -138,6 +139,7 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
   const changes: SceneChanges = {
     create: clonedAll.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
+  refuseLinkedLevelChanges(nodes, changes)
   return {
     result: {
       ok: true as const,

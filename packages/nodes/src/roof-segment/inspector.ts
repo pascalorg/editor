@@ -267,11 +267,9 @@ function trimGroup(node: RoofSegmentNode): ParamGroup<ParamValues> {
             },
             ...(hasTrim(node) && {
               onRemove: () => {
-                triggerSFX('sfx:item-pick')
-                commitSeatedRoofEdit(
-                  [{ id: node.id as AnyNodeId, data: { trim: EMPTY_TRIM } }],
-                  node.id as AnyNodeId,
-                )
+                const id = node.id as AnyNodeId
+                if (!commitSeatedRoofEdit([{ id, data: { trim: EMPTY_TRIM } }], id))
+                  triggerSFX('sfx:item-pick')
               },
             }),
           },
@@ -856,9 +854,10 @@ function segmentActions(
               if (!current.buildUp) return
               const data = roofBuildUpPatch(current.buildUp)
               const planes = layeredPlanes(current, sceneApi.nodes() as Nodes)
-              sceneApi.applyChanges!({
-                update: planes.map(({ id }) => ({ id: id as AnyNodeId, data })),
-              })
+              commitSeatedRoofEdit(
+                planes.map(({ id }) => ({ id: id as AnyNodeId, data })),
+                null,
+              )
             },
           },
         ]

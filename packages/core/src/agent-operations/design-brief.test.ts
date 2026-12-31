@@ -1013,3 +1013,131 @@ describe('a source other than open quotes the request', () => {
     expect(outcome.result.brief).not.toHaveProperty('sourceQuote')
   })
 })
+
+describe('allowOpenCatalogFurniture (open brief)', () => {
+  const openBrief = open() as DesignBrief
+
+  test('explicit catalog furniture placement tools are allowed under open brief while furnish_room stays refused', () => {
+    expect(
+      furnishingRefusal('place_items', { items: [{ assetId: 'sofa', x: 1, z: 1 }] }, openBrief, {
+        allowOpenCatalogFurniture: true,
+      }),
+    ).toBeNull()
+    expect(
+      furnishingRefusal('place_in_room', { assetId: 'double-bed' }, openBrief, {
+        allowOpenCatalogFurniture: true,
+      }),
+    ).toBeNull()
+    expect(
+      furnishingRefusal(
+        'place_by_relation',
+        { items: [{ assetId: 'double-bed', place: { kind: 'center' } }] },
+        openBrief,
+        { allowOpenCatalogFurniture: true },
+      ),
+    ).toBeNull()
+
+    expect(
+      furnishingRefusal('furnish_room', { roomType: 'bedroom' }, openBrief, {
+        allowOpenCatalogFurniture: true,
+      })?.code,
+    ).toBe('brief_source_open')
+
+    // Missing brief and transversal rules still stay enforced.
+    expect(
+      furnishingRefusal('place_items', { items: [{ assetId: 'sofa', x: 1, z: 1 }] }, null, {
+        allowOpenCatalogFurniture: true,
+      })?.code,
+    ).toBe('design_brief_required')
+    expect(
+      furnishingRefusal(
+        'add_object',
+        { parentId: 'building_main', code: 'export default 1', reason: 'roof brace' },
+        openBrief,
+        { allowOpenCatalogFurniture: true },
+      )?.code,
+    ).toBe('transversal_required')
+
+    // Default behavior without the option stays unchanged.
+    expect(
+      furnishingRefusal('place_items', { items: [{ assetId: 'sofa', x: 1, z: 1 }] }, openBrief)
+        ?.code,
+    ).toBe('brief_source_open')
+  })
+
+  test('briefUnlocks and designBrief report curated catalog placement open when allowOpenCatalogFurniture is set', () => {
+    expect(briefUnlocks(openBrief, { allowOpenCatalogFurniture: true })).toEqual({
+      unlocks: [
+        'place_items, place_in_room and place_by_relation place curated catalog GLB furniture, technical equipment and plants.',
+        'add_object, place_design make bespoke built-ins and custom hero pieces.',
+      ],
+      closed: ['furnish_room places a whole stock set.'],
+    })
+
+    const input: DesignBriefInput = {
+      axes: {
+        ...OPEN_AXES,
+        form: {
+          ...OPEN_AXES.form,
+          massing: { plan: 'rectangle', volumes: 1, heights: 'one' },
+        },
+        facade: {
+          ...OPEN_AXES.facade,
+          treatment: { cladding: ['render'], rhythm: 'regular' },
+        },
+      },
+      rooms: HOUSE_ROOMS,
+      source: 'open',
+      vision: 'Warm oak and plaster.',
+      beyond: dressed,
+    }
+    const recorded = designBrief({}, input, {
+      activeLevelId: null,
+      allowOpenCatalogFurniture: true,
+    })
+    expect(recorded.result.closed).toEqual(['furnish_room places a whole stock set.'])
+    expect(recorded.result.unlocks).toEqual([
+      'place_items, place_in_room and place_by_relation place curated catalog GLB furniture, technical equipment and plants.',
+      'add_object, place_design make bespoke built-ins and custom hero pieces.',
+    ])
+  })
+
+  test('run_batch forwards allowOpenCatalogFurniture to each call while refusing furnish_room', () => {
+    const sofa = tagged('sofa', 'Sofa', 'seating')
+
+    const batch = AGENT_OPERATIONS.run_batch(
+      storeysScene().nodes as SceneNodes,
+      {
+        onRefusal: 'skip',
+        calls: [
+          {
+            tool: 'place_in_room',
+            input: {
+              assetId: 'sofa',
+              polygon: [
+                [0, 0],
+                [4, 0],
+                [4, 5],
+                [0, 5],
+              ],
+              levelId: 'level_ground',
+            },
+          },
+          { tool: 'furnish_room', input: { roomType: 'living' } },
+        ],
+      },
+      {
+        activeLevelId: 'level_ground',
+        catalog: [sofa],
+        designBrief: openBrief,
+        allowOpenCatalogFurniture: true,
+        session: EMPTY_SESSION,
+      },
+    )
+
+    expect(batch.result.calls).toMatchObject([
+      { index: 0, tool: 'place_in_room', status: 'ok' },
+      { index: 1, tool: 'furnish_room', status: 'refused', code: 'brief_source_open' },
+    ])
+  })
+})

@@ -42,6 +42,7 @@ import { type WallReferenceValue, wallReferenceModel } from './panel-model'
 import { railingFieldPatch, railingFieldValue, railingGroups } from './railing-fields'
 import { railingWallTypePatch } from './railing-wall-panel-model'
 import type { WallNode } from './schema'
+import { trimBoundFields, trimBoundPatch, trimBoundValue } from './trim-bounds'
 
 type Field = ParamField<ParamValues>
 type Nodes = Record<AnyNodeId, AnyNode>
@@ -107,7 +108,12 @@ const TRIMS: Record<
 
 const trimOf = (wall: WallNode, key: TrimKey) => ({ ...TRIMS[key].defaults, ...wall[key] })
 
-function trimGroups(wall: WallNode, key: TrimKey, height: number): ParamGroup<ParamValues>[] {
+function trimGroups(
+  wall: WallNode,
+  key: TrimKey,
+  height: number,
+  context: ParametricTargetContext,
+): ParamGroup<ParamValues>[] {
   const { section, toggle, profiles } = TRIMS[key]
   const trim = trimOf(wall, key)
   const size = { kind: 'number', unit: 'm', step: 0.01 } as const
@@ -133,6 +139,7 @@ function trimGroups(wall: WallNode, key: TrimKey, height: number): ParamGroup<Pa
             options: Object.keys(profiles),
             optionLabels: profiles as Record<string, MessageDescriptor>,
           },
+          ...trimBoundFields(wall, key, trim, context),
           {
             ...size,
             key: `${key}/height`,
@@ -333,7 +340,9 @@ function wallGroups(wall: WallNode, context: ParametricTargetContext): ParamGrou
               component: WallFaceScriptRows,
             },
           ]),
-          ...(Object.keys(TRIMS) as TrimKey[]).flatMap((key) => trimGroups(wall, key, height)),
+          ...(Object.keys(TRIMS) as TrimKey[]).flatMap((key) =>
+            trimGroups(wall, key, height, context),
+          ),
         ]
       : []),
   ]
@@ -347,8 +356,14 @@ export function wallFieldPatch(
 ): Partial<WallNode> | null {
   const [key, value] = Object.entries(patch)[0] ?? []
   if (key === undefined) return null
-  const [trim, property] = key.split('/')
-  if (trim! in TRIMS) return wallTrimPatch(wall, trim as TrimKey, { [property!]: value })
+  const [trimKey, property, index, bound] = key.split('/')
+  if (trimKey! in TRIMS) {
+    const trim = trimKey as TrimKey
+    const data = bound
+      ? trimBoundPatch(trimOf(wall, trim), index!, bound, value)
+      : { [property!]: value }
+    return wallTrimPatch(wall, trim, data)
+  }
   switch (key) {
     case 'wallType':
       return value === 'railing'
@@ -404,9 +419,11 @@ export const wallInspector: ParametricTarget<WallNode> = {
   groups: wallGroups,
   value(wall, key, context) {
     const nodes = context.sceneApi.nodes() as Nodes
-    const [trimKey, property] = key.split('/')
+    const [trimKey, property, index, bound] = key.split('/')
     if (trimKey! in TRIMS) {
-      const value = trimOf(wall, trimKey as TrimKey)[property as 'sides']
+      const trim = trimOf(wall, trimKey as TrimKey)
+      if (bound) return trimBoundValue(wall, trim, index!, bound)
+      const value = trim[property as 'sides']
       return value === 'interior' ? 'a' : value === 'exterior' ? 'b' : value
     }
     switch (key) {

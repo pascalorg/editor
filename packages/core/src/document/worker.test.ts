@@ -130,10 +130,11 @@ test('pool rejects a queued result after a revision changes and bounds concurren
   }
 })
 
-function controlledWorker() {
+function controlledWorker(holdHello = false) {
   const listeners = new Map<string, ((event: MessageEvent & Event) => void)[]>()
   let dead = false
   const posted: DocumentWorkerMessage<{}>[] = []
+  let firstHello: unknown
   let holdResults = false
   const held: unknown[] = []
   let dropPatch = false
@@ -146,7 +147,8 @@ function controlledWorker() {
     (result) =>
       queueMicrotask(() => {
         if (dead) return
-        if (holdResults && result.id !== 0) held.push(result)
+        if (holdHello && result.hello) firstHello ??= result
+        else if (holdResults && result.id !== 0) held.push(result)
         else emit('message', result)
       }),
   )
@@ -174,6 +176,10 @@ function controlledWorker() {
     port,
     posted,
     terminated: () => dead,
+    releaseHello: () => {
+      holdHello = false
+      if (firstHello) emit('message', firstHello)
+    },
     holdResults: () => {
       holdResults = true
     },
@@ -408,6 +414,44 @@ function silentWorker() {
   }
   return { port, posted, terminated: () => terminated }
 }
+
+test('a hello delivered after the first deadline recovers the original pool and current revision', async () => {
+  const document = new SceneDocument(scene())
+  const worker = controlledWorker(true)
+  const post = worker.port.postMessage.bind(worker.port)
+  let hellos = 0
+  const probedAgain = new Promise<void>((resolve) => {
+    worker.port.postMessage = (message) => {
+      if ((message as DocumentWorkerMessage<{}>).kind === 'hello' && ++hellos === 2) {
+        resolve()
+        return
+      }
+      post(message)
+    }
+  })
+  const pool = new DocumentWorkerPool<{}, { json: string }>(
+    document,
+    () => worker.port,
+    1,
+    undefined,
+    20,
+  )
+  try {
+    await probedAgain
+    expect(pool.available).toBe(true)
+    expect(pool.ready).toBe(false)
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name: 'after stall' }),
+    )
+    const job = pool.run({})
+    worker.releaseHello()
+    expect(JSON.parse((await job).json).nodes.element_active.name).toBe('after stall')
+    expect(pool.ready).toBe(true)
+    expect(worker.posted.filter((m) => m.kind === 'begin')).toHaveLength(1)
+  } finally {
+    pool.dispose()
+  }
+})
 
 test('a worker that starts but never answers hands its work to the main thread', async () => {
   const document = new SceneDocument(scene())
@@ -701,7 +745,7 @@ test('snapshot streaming yields on elapsed work before sending the remaining nod
     }),
   )
   const document = new SceneDocument({ ...sample, nodes, rootNodeIds: [] })
-  const worker = controlledWorker()
+  const worker = controlledWorker(true)
   let now = 0
   const time = spyOn(performance, 'now').mockImplementation(() => now)
   const post = worker.port.postMessage.bind(worker.port)
@@ -715,10 +759,16 @@ test('snapshot streaming yields on elapsed work before sending the remaining nod
     () => worker.port,
     1,
     () => new Promise((resolve) => resumes.push(resolve)),
+    10,
   )
   try {
     expect(resumes).toHaveLength(1)
     expect(worker.posted.some((message) => message.kind === 'ready')).toBe(false)
+    // Leave hydration suspended across both probe intervals while its first hello is queued.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(pool.available).toBe(true)
+    expect(worker.posted.filter((message) => message.kind === 'hello')).toHaveLength(1)
+    worker.releaseHello()
     while (!pool.ready) {
       resumes.shift()?.()
       for (let i = 0; i < 10; i++) await Promise.resolve()

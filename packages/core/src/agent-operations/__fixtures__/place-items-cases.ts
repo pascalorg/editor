@@ -47,12 +47,12 @@ const CATALOG = [
 const library = { activeLevelId: null, catalog: CATALOG }
 const SCRIPTED_SOFA = compiledSolid([2, 0.8, 0.9])
 
-const hosted = (
+export const hosted = (
   id: string,
   dimensions: [number, number, number],
   attachTo?: 'wall' | 'wall-side' | 'ceiling',
 ): AssetInput => ({ ...item(id, id, 'decor'), dimensions, ...(attachTo ? { attachTo } : {}) })
-const HOSTED_CATALOG = [
+export const HOSTED_CATALOG = [
   hosted('art', [0.8, 0.6, 0.04], 'wall'),
   hosted('sconce', [0.2, 0.3, 0.15], 'wall-side'),
   hosted('pendant', [0.4, 0.5, 0.4], 'ceiling'),
@@ -60,7 +60,7 @@ const HOSTED_CATALOG = [
   hosted('bench', [1.2, 0.45, 0.4]),
   hosted('wardrobe', [1, 2.8, 0.6]),
 ]
-const hosts = { activeLevelId: null, catalog: HOSTED_CATALOG }
+export const hosts = { activeLevelId: null, catalog: HOSTED_CATALOG }
 
 /**
  * A 6 × 5 m room: a wall along its south side, (0, 0) to (6, 0), 2.6 m high and 0.2 m thick, the
@@ -200,7 +200,7 @@ export const BATH_CATALOG = [
 ] as AssetInput[]
 const bath = { activeLevelId: null, catalog: BATH_CATALOG }
 
-type Placed = AnyNode & {
+export type Placed = AnyNode & {
   parentId: string
   position: number[]
   rotation: number[]
@@ -209,12 +209,12 @@ type Placed = AnyNode & {
   side?: string
 }
 /** The item placed for an asset, with its fields. */
-const placed = (nodes: Readonly<Record<string, AnyNode>>, assetId: string) =>
+export const placed = (nodes: Readonly<Record<string, AnyNode>>, assetId: string) =>
   Object.values(nodes).find(
     (node) => node.type === 'item' && (node as { asset: { id: string } }).asset.id === assetId,
   ) as Placed | undefined
-const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 1e-3
-const at = (node: Placed | undefined, position: number[], label: string) =>
+export const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 1e-3
+export const at = (node: Placed | undefined, position: number[], label: string) =>
   node && position.every((value, i) => near(node.position[i], value))
     ? []
     : [`${label} at ${node?.position}`]

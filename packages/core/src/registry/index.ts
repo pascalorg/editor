@@ -185,6 +185,8 @@ export type {
   MovableParentFrame,
   NodeCategory,
   NodeDefinition,
+  NodePerfCost,
+  NodePerfCostContext,
   NodePlace,
   NodePort,
   NodeQuickAction,

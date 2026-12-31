@@ -19,7 +19,7 @@ export const FloorFoundationPatch = z.strictObject({
     .min(0)
     .optional()
     .describe(
-      'Slab thickness in meters. On the ground it sits on the foundation (or the ground) and grows upward: a thicker slab raises the floor top and everything on it. Never below 0.01 m (smaller values are clamped). Upstairs the underside stays on the walls below.',
+      'Slab thickness in meters. On the ground it sits on the foundation (or the ground) and grows upward: a thicker slab raises the floor top and everything on it. Never below 0.01 m (smaller values are clamped). Upstairs the underside stays on the walls below, and a value under 0.02 m gives 0.02 m with the floor top left where it is.',
     ),
   foundationHeight: z
     .number()
@@ -136,11 +136,18 @@ export function setFloorFoundation(
         },
       ],
     }
+  const toHeight = Object.hasOwn(requested, 'floorHeight')
+  // Under a slab's minimum, as asked and before any rounding: raised to it, and no top moves.
+  const raised =
+    primarySupported &&
+    !toHeight &&
+    requested.thickness !== undefined &&
+    requested.thickness < MIN_SLAB_THICKNESS
   // How far the primary plate's top moves: every other plate of a group moves by as much.
   const delta = primarySupported
-    ? Object.hasOwn(requested, 'floorHeight')
+    ? toHeight
       ? (requested.floorHeight ?? supportDerivedFloorHeight(nodes, primary)) - topOf(primary)
-      : requested.thickness === undefined
+      : requested.thickness === undefined || raised
         ? undefined
         : requested.thickness - primary.thickness
     : touchesGroundConstruction(requested)
@@ -164,6 +171,8 @@ export function setFloorFoundation(
       ],
     }
   const { floorHeight: _top, foundationHeight: _foundation, ...upperRequested } = requested
+  // A plate on the ground beside them stays level with them.
+  const { thickness: _thickness, ...unthinned } = requested
   const changes = plates.map((plate, index) => {
     const supported = floorPlateHoldsUnderside(nodes, plate)
     const own = index === 0 || input.sameConstruction
@@ -179,7 +188,7 @@ export function setFloorFoundation(
       data = patch as Partial<SlabNode>
     } else
       data = own
-        ? groundPatch(nodes, plate, requested)
+        ? groundPatch(nodes, plate, raised ? unthinned : requested)
         : delta === undefined
           ? {}
           : groundPatch(nodes, plate, {

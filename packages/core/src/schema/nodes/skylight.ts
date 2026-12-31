@@ -8,11 +8,12 @@ import {
 } from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
+import { SKYLIGHT_TYPE_ORDER } from './roof-element-kinds'
 
 export const SkylightMaterialRole = z.enum(['frame', 'glass'])
 export type SkylightMaterialRole = z.infer<typeof SkylightMaterialRole>
 
-export const SKYLIGHT_TYPE_ORDER = ['flat', 'walk-on', 'lantern', 'opening', 'sliding'] as const
+export { SKYLIGHT_TYPE_ORDER } from './roof-element-kinds'
 
 export const SkylightType = z.enum(SKYLIGHT_TYPE_ORDER)
 export type SkylightType = (typeof SKYLIGHT_TYPE_ORDER)[number]

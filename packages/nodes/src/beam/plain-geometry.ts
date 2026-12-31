@@ -13,10 +13,14 @@ import { beamBox, buildBeamGeometry } from './geometry'
 /** Resolved top elevation when the node does not specify one. */
 export type BeamGeometryDeps = { top: number }
 
-export function beamMaterialSlots(material: BeamNode['material']): MaterialSlotDescriptor[] {
+export function beamMaterialSlots(
+  material: BeamNode['material'],
+  bodyRef?: string,
+): MaterialSlotDescriptor[] {
   return [
     {
       slotId: 'body',
+      materialRef: bodyRef,
       defaultRef: BEAM_MATERIAL_LIBRARY_REFS[material],
       surfaceRole: 'wall',
       shader: 'default',
@@ -69,7 +73,7 @@ export const buildPlainBeamGeometry: PlainGeometryBuilder<BeamNode, BeamGeometry
   }
   return {
     parts,
-    materialSlots: beamMaterialSlots(node.material),
+    materialSlots: beamMaterialSlots(node.material, node.slots?.body),
     bounds: geometryBounds(parts),
     geometryHash: hash,
     detail,

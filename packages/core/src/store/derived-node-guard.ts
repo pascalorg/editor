@@ -2,6 +2,7 @@ import { isDevelopmentOutsideTests } from '../lib/build-mode'
 import {
   floorPlateAtGroundContact,
   floorPlateHoldsUnderside,
+  isUpperFloorWrite,
   supportDerivedFloorHeight,
 } from '../lib/floor-foundation-datum'
 import { expandFloorIntentChanges, floorIntentConflicts } from '../lib/floor-intent-changes'
@@ -127,11 +128,8 @@ export function derivedFieldViolations(
     floorPlateHoldsUnderside(nodes, current) &&
     typeof patch.elevation === 'number' &&
     typeof patch.thickness === 'number' &&
-    Math.abs(
-      patch.elevation -
-        patch.thickness -
-        ((current.floorHeight ?? current.elevation) - current.thickness),
-    ) <= 1e-6
+    // The top moved over a held underside, put under it with the plate moved whole, or held.
+    isUpperFloorWrite(current, { elevation: patch.elevation, thickness: patch.thickness })
   const violations = PROTECTED_FIELDS[current.type].filter(
     (field) =>
       Object.hasOwn(patch, field) &&

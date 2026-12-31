@@ -1113,6 +1113,35 @@ describe('temporal writes update slab support dependencies', () => {
     expect(coveringDirtyIds()).toEqual(expected)
   })
 
+  test('a slab that changes level supports its new level only', () => {
+    const slab = makeSlab('slab_moved', 'level_0', { elevation: 0.6 } as Partial<AnyNode>)
+    useScene.setState({
+      nodes: nodesFor(
+        makeLevel('level_0', 0, 2.5, [slab.id]),
+        makeLevel('level_1', 1, 2.5, []),
+        slab,
+      ),
+      rootNodeIds: ['level_0', 'level_1'] as AnyNodeId[],
+      installedPlugins: [],
+      dirtyNodes: new Set(),
+      readOnly: false,
+    })
+    spatialGridManager.clear()
+    stop = initSpatialGridSync()
+    const tops = () =>
+      ['level_0', 'level_1'].map((level) => spatialGridManager.getSlabElevationAt(level, 2, 2))
+    expect(tops()).toEqual([0.6, 0])
+
+    useScene.setState({
+      nodes: nodesFor(makeLevel('level_0', 0, 2.5, []), makeLevel('level_1', 1, 2.5, [slab.id]), {
+        ...slab,
+        parentId: 'level_1',
+        containedIn: 'level_1',
+      } as AnyNode),
+    })
+    expect(tops()).toEqual([0, 0.6])
+  })
+
   test('slab elevation and level height subscribers fire during real temporal restoration', async () => {
     const level = LevelNode.parse({
       id: 'level_vertical_history',

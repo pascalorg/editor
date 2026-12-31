@@ -87,6 +87,14 @@ type Split<F> = { fitting: F } & (
 
 type Tap<F> = Split<F> & { branchCollar: RunPoint }
 type Cross<F> = Split<F> & { branchCollarNear: RunPoint; branchCollarFar: RunPoint }
+export type RunJunctions<F extends AnyNode> = {
+  dir: RunPoint
+  reverse: RunPoint
+  first: Tap<F> | null | undefined
+  last: Tap<F> | null | undefined
+  splits: { fitting: F; tail: Cut['tail']; update: Cut['update'] }[]
+  spans: (from: RunPoint, to: RunPoint, minimum: number) => [RunPoint, RunPoint][]
+}
 
 export function junctions<F extends AnyNode>(
   input: RunInput,
@@ -96,7 +104,7 @@ export function junctions<F extends AnyNode>(
   connect: boolean,
   tap: (hit: RunBodyHit, away: RunPoint, ids: SplitIds) => Tap<F> | null,
   through: (hit: RunBodyHit, away: RunPoint, ids: SplitIds) => Cross<F> | null,
-) {
+): RunJunctions<F> | null {
   const { start, sample, nodes, surface, id } = input
   const axis = new Vector3(...sample.point).sub(new Vector3(...start.point))
   if (axis.length() < 1e-4) return null

@@ -222,3 +222,72 @@ describe('getOpeningCutoutBottomPadding', () => {
     expect(getOpeningCutoutBottomPadding(WindowNode.parse({ openingShape: 'rounded' }), 0)).toBe(0)
   })
 })
+
+describe('circle', () => {
+  const rect = { left: 1, right: 3, bottom: 0.15, top: 2.15 }
+
+  test('cuts a closed 64-sided round that touches all four sides', () => {
+    const points = buildOpeningCutoutShape(
+      DoorNode.parse({ openingShape: 'circle', width: 2, height: 2 }),
+      rect,
+    ).getPoints()
+    expect(points).toHaveLength(65)
+    for (const [x, y] of [
+      [1, 1.15],
+      [3, 1.15],
+      [2, 0.15],
+      [2, 2.15],
+    ] as const)
+      expect(containsPoint(points, x, y)).toBe(true)
+    for (const { x, y } of points) expect(Math.hypot(x - 2, y - 1.15)).toBeCloseTo(1, 9)
+  })
+
+  test('has no flat bottom, so a cut on the floor is not drawn down through it', () => {
+    for (const openingKind of ['door', 'opening'] as const) {
+      const round = DoorNode.parse({ openingShape: 'circle', openingKind })
+      expect(hasFlatOpeningCutoutBottom(round)).toBe(false)
+      expect(getOpeningCutoutBottomPadding(round, 0)).toBe(0)
+    }
+  })
+
+  test('cuts the same round for every round window and a bare opening, a rectangle for the rest', () => {
+    const cut = (patch: Partial<WindowNode>) => {
+      const window = WindowNode.parse({ openingShape: 'circle', width: 2, height: 2, ...patch })
+      const geometry = buildOpeningCutoutGeometry(window, rect, 0.4, 0.2)
+      const position = geometry.getAttribute('position')
+      return {
+        flat: hasFlatOpeningCutoutBottom(window),
+        reach: Array.from({ length: position.count }, (_, i) =>
+          Math.hypot(position.getX(i) - 2, position.getY(i) - 1.15),
+        ),
+      }
+    }
+    for (const patch of [
+      {},
+      { windowType: 'casement' },
+      { windowType: 'awning' },
+      { windowType: 'tilt-turn' },
+      { openingKind: 'opening' },
+    ] as const) {
+      const { flat, reach } = cut(patch)
+      expect(flat).toBe(false)
+      expect(Math.min(...reach)).toBeCloseTo(1, 5)
+      expect(Math.max(...reach)).toBeCloseTo(1, 5)
+    }
+    const sashes = cut({ windowType: 'sliding' })
+    expect(sashes.flat).toBe(true)
+    expect(Math.max(...sashes.reach)).toBeCloseTo(Math.SQRT2, 5)
+  })
+
+  test('is a rectangle where the door has no round form', () => {
+    for (const patch of [
+      { doorType: 'sliding' },
+      { doorType: 'barn' },
+      { sidelightLeft: 0.3 },
+    ] as const) {
+      const door = DoorNode.parse({ openingShape: 'circle', ...patch })
+      expect(hasFlatOpeningCutoutBottom(door)).toBe(true)
+      expect(containsPoint(buildOpeningCutoutShape(door, rect).getPoints(), 1, 0.15)).toBe(true)
+    }
+  })
+})

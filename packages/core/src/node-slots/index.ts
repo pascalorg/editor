@@ -3,6 +3,7 @@ import type { SlotDeclaration } from '../registry/types'
 import { isGeneralElement } from '../schema/element-class-names'
 import type { AnyNode } from '../schema/types'
 
+export * from './beam'
 export * from './block'
 export * from './cabinet'
 export * from './ceiling'

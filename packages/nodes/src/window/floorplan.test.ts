@@ -35,6 +35,12 @@ function polygonSpans(values: Partial<WindowNode> = {}) {
     })
 }
 
+test('a round window is drawn at its full width, cut at its middle', () => {
+  const round = polygonSpans({ openingShape: 'circle', height: 1.2, columnRatios: [1, 1] })
+  expect(round.length).toBeGreaterThan(0)
+  expect(round).toEqual(polygonSpans({ height: 1.2 }))
+})
+
 describe('buildWindowFloorplan wall-local plane offset', () => {
   test('a centred window keeps its footprint in the wall cutout', () => {
     const [footprint] = polygonSpans()

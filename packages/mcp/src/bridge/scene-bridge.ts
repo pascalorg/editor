@@ -3,6 +3,7 @@ import './node-shims'
 import {
   applyStructureReconciliation,
   assertDerivedNodeWrites,
+  findSurvivingLinkedDependents,
   HIDDEN_SITE_NOTE,
   hierarchyCycleErrors,
   type NodeDeletionPlan,
@@ -146,7 +147,12 @@ export class SceneBridge {
       JSON.stringify({
         familyVersions: state.familyVersions,
         quarantine: state.quarantine,
-        nodes: reader.nodes,
+        // Undo can reinsert a node at a different map position. Keep saved bytes stable.
+        nodes: Object.fromEntries(
+          Object.keys(reader.nodes)
+            .sort()
+            .map((id) => [id, reader.nodes[id as AnyNodeId]]),
+        ),
         rootNodeIds: this.getRootNodeIds(),
         collections: reader.collections ?? {},
         materials,
@@ -585,6 +591,19 @@ export class SceneBridge {
         updateOps.delete(patch.id)
       }
     }
+    if (deleteIds.size > 0) {
+      const deleted = new Set<string>(deleteIds)
+      for (const id of deleteIds)
+        for (const descendant of this._collectDescendants(id)) deleted.add(descendant)
+      const dependents = findSurvivingLinkedDependents(
+        patchedNodes(nodes, createOps, updateOps, new Set()),
+        deleted,
+      )
+      if (dependents.length > 0)
+        throw new Error(
+          `Refusing to delete level referenced by surviving linked level instance(s): ${dependents.map((level) => level.id).join(', ')}`,
+        )
+    }
     // What was asked for, before the deletion planner adds its own writes.
     const requested = {
       create: [...createOps.values()],
@@ -594,7 +613,6 @@ export class SceneBridge {
     // Check the exact batch the store will receive. Later edits to a new node
     // have been folded into its create, including plugin schema transforms.
     assertDerivedNodeWrites(nodes, requested)
-
     // Plan the entire deletion selection before applying anything. Interleaved
     // update operations must not turn an all-boundaries deletion into balconies.
     // Only a deletion plans: the planner reads the whole scene for what the

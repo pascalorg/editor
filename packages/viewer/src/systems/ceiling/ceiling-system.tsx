@@ -1,20 +1,26 @@
 import {
   type AnyNodeId,
   CEILING_DRAW_OFFSET,
+  CEILING_RIBS_ROLE,
+  CEILING_RIBS_SLOT_DEFAULT,
   CEILING_SURFACE_ROLE,
   type CeilingNode,
+  type CeilingOrnaments,
   type CeilingSurfaceCell,
   ceilingCapLift,
+  ceilingOrnaments,
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
   dirtyNodeIdsForKind,
   getDrawnNode,
   nodeGeometryChanged,
   resolveCeilingHeight,
+  resolveCeilingVault,
   sceneRegistry,
   useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
@@ -27,6 +33,8 @@ import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 import {
   buildPlainCeilingGeometry,
   CEILING_CAP_MESH,
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
   CEILING_REGION_MESH,
   collectCeilingHoles,
   flatCeilingGeometry,
@@ -36,12 +44,18 @@ import {
 
 export { CEILING_CAP_MESH, CEILING_REGION_MESH, generateCeilingGeometry }
 
+/** Name of the child mesh that draws every rib of a barrel vault. */
+export const CEILING_RIBS_MESH = 'ceiling-ribs'
+
 /**
  * The material a ceiling draws a region finish with. The ceiling's renderer
  * owns materials (theme, textures, scene materials) and leaves this on the
  * registered mesh; the system builds geometry and asks it.
  */
 export type CeilingRegionMaterial = (finish: CeilingSurfaceCell['finish']) => THREE.Material
+
+/** The same for a medallion or a frame, whose faces look down into the room. */
+export type CeilingOrnamentMaterial = (finish: string | undefined) => THREE.Material
 
 type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
 
@@ -131,9 +145,10 @@ export function updateCeilingGeometry(
       )
     : null
 
+  const ornaments = node.polygon.length >= 3 ? ceilingOrnaments(node, nodes) : {}
   const plain = buildPlainCeilingGeometry({
     node,
-    deps: { extraHoles, paintRegions: regions } as never,
+    deps: { extraHoles, paintRegions: regions, ornaments } as never,
     // i18n-ignore: geometry detail level, not display copy
     detail: 'high',
     depsVersion: 'live',
@@ -156,13 +171,14 @@ export function updateCeilingGeometry(
   const regionParts = plain.parts.filter((part) => part.partId !== CEILING_SURFACE_ROLE)
   const regionCells = (cells ?? []).filter((cell) => cell.role !== CEILING_SURFACE_ROLE)
   syncCeilingRegionMeshes(mesh, regionCells, regionParts)
+  syncCeilingOrnamentMeshes(mesh, node, ornaments, regionParts)
 
-  // Full un-split geometry for the optional top cap and lazy ceiling-grid overlay.
-  // When no painted regions partition the underside, `mesh.geometry` IS already
-  // the full ceiling geometry — zero duplicate BufferGeometry needed.
+  // Full un-split geometry for the optional top cap and lazy ceiling-grid overlay, flat at the
+  // crown of a vault. When no painted regions partition a flat underside, `mesh.geometry` IS
+  // already the full ceiling geometry — zero duplicate BufferGeometry needed.
   const prevFullGeo = mesh.userData.__ceilingFullGeometry as THREE.BufferGeometry | undefined
   let fullGeo: THREE.BufferGeometry
-  if (cells) {
+  if (cells || resolveCeilingVault(node)) {
     const candidateFull = generateCeilingGeometry(node, extraHoles)
     if (prevFullGeo && sameGeometryShape(prevFullGeo, candidateFull)) {
       candidateFull.dispose()
@@ -214,6 +230,46 @@ export function updateCeilingGeometry(
   return roomShape
 }
 
+/** One child mesh for the medallion, the frame and the ribs, gone with the ornament they draw. */
+function syncCeilingOrnamentMeshes(
+  mesh: THREE.Mesh,
+  node: CeilingNode,
+  ornaments: CeilingOrnaments,
+  parts: readonly PlainMeshPart[],
+) {
+  const resolve = mesh.userData.ceilingOrnamentMaterial as CeilingOrnamentMaterial | undefined
+  for (const [name, partId, finish] of [
+    [CEILING_MEDALLION_MESH, CEILING_MEDALLION_MESH, ornaments.medallion?.finish],
+    [CEILING_FRAME_MESH, CEILING_FRAME_MESH, ornaments.frame?.finish],
+    [CEILING_RIBS_MESH, CEILING_RIBS_ROLE, node.slots?.ribs ?? CEILING_RIBS_SLOT_DEFAULT],
+  ] as const) {
+    let child = mesh.children.find((object) => object.name === name) as THREE.Mesh | undefined
+    const part = parts.find((candidate) => candidate.partId === partId)
+    if (!part) {
+      child?.geometry.dispose()
+      child?.removeFromParent()
+      continue
+    }
+    if (!child) {
+      child = new THREE.Mesh()
+      child.name = name
+      child.castShadow = true
+      child.receiveShadow = true
+      mesh.add(child)
+    }
+    const geometry = plainPartToOwnedGeometry(part)
+    if (sameGeometryShape(child.geometry, geometry)) geometry.dispose()
+    else {
+      child.geometry.dispose()
+      child.geometry = geometry
+    }
+    child.userData.__fromGeometry = true
+    child.userData.ornamentFinish = finish
+    if (partId === CEILING_RIBS_ROLE) child.userData.paintRole = CEILING_RIBS_ROLE
+    child.material = resolve?.(finish) ?? mesh.material
+  }
+}
+
 /**
  * One child mesh per region cell, reused by position so a repaint keeps its
  * mesh; surplus meshes go. The material comes from the renderer's resolver.
@@ -221,7 +277,7 @@ export function updateCeilingGeometry(
 function syncCeilingRegionMeshes(
   mesh: THREE.Mesh,
   cells: readonly CeilingSurfaceCell[],
-  parts: readonly import('@pascal-app/core/geometry').PlainMeshPart[],
+  parts: readonly PlainMeshPart[],
 ): boolean {
   const existing = mesh.children.filter(
     (child): child is THREE.Mesh =>

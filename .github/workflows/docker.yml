@@ -15,6 +15,7 @@ on:
       - apps/editor/proxy.ts
       - apps/editor/lib/self-host-auth.ts
       - apps/editor/lib/scene-api-security.ts
+      - packages/cli/scripts/bundle-services.ts
       - packages/cli/scripts/stage-runtime.ts
   workflow_dispatch:
 

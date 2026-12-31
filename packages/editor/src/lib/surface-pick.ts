@@ -33,6 +33,7 @@ import type {
   MeasurementPoint,
   MeasurementSurfacePoint,
 } from './measurement-draft'
+import { isWithinDrawnDepth } from './projected-depth'
 
 const SURFACE_VERIFY_HALF_SPAN = 0.08
 export const SURFACE_VERIFY_TOLERANCE = 0.012
@@ -489,9 +490,7 @@ export function worldPointScreenDistance(
 ): number {
   const rect = canvas.getBoundingClientRect()
   const projected = point.clone().project(camera)
-  if (!Number.isFinite(projected.z) || projected.z < -1 || projected.z > 1) {
-    return Number.POSITIVE_INFINITY
-  }
+  if (!isWithinDrawnDepth(projected, camera)) return Number.POSITIVE_INFINITY
   const x = rect.left + ((projected.x + 1) / 2) * rect.width
   const y = rect.top + ((1 - projected.y) / 2) * rect.height
   return Math.hypot(event.clientX - x, event.clientY - y)
@@ -799,7 +798,7 @@ export function createMeasurementSurfaceQuerySession(
 export function associateSurfaceHit(
   hit: LocalSurfaceHit,
   maxDistance = TUNING.measure.feature,
-  nodes = useScene.getState().nodes,
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
   need: 'binding' | 'label' | 'resolved' = 'resolved',
 ): MeasurementSurfacePoint {
   if (!hit.targetNodeId) return hit

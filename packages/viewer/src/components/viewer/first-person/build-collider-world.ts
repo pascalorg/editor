@@ -12,6 +12,7 @@ import {
   isOperationDoorType,
   nodeMechanism,
   nodeRegistry,
+  type Revision,
   sceneRegistry,
   terrainFieldOf,
   useInteractive,
@@ -42,6 +43,7 @@ const SITE_GROUND_COLLIDER_MIN_SIZE = 2000
 export const FIRST_PERSON_SPAWN_EYE_HEIGHT = SPAWN_EYE_HEIGHT
 
 export type FirstPersonColliderWorld = {
+  revision: Revision
   mesh: THREE.Mesh
   bounds: THREE.Box3 | null
   dispose: () => void
@@ -411,6 +413,7 @@ function collectColliderGeometriesFromNode(
 }
 
 export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonColliderWorld | null {
+  const revision = useScene.document.revision()
   const nodes = useScene.getState().nodes
   const geometries: THREE.BufferGeometry[] = []
   const visitedMeshes = new WeakSet<THREE.Object3D>()
@@ -510,6 +513,7 @@ export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonCollider
   mesh.updateMatrixWorld(true)
 
   return {
+    revision,
     mesh,
     bounds: bvhGeometry.boundingBox?.clone() ?? null,
     dispose: () => {

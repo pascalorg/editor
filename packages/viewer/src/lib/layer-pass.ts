@@ -17,6 +17,20 @@ export function trackCullingHooks(scene: Scene) {
   }
 }
 
+export function hasRenderCallbacks(source: Scene) {
+  return (
+    source.onBeforeRender !== Object3D.prototype.onBeforeRender ||
+    source.onAfterRender !== Object3D.prototype.onAfterRender
+  )
+}
+
+export function onlyCullingHooks(source: Scene) {
+  const hooks = cullingHooks.get(source)
+  return (
+    hooks?.onBeforeRender === source.onBeforeRender && hooks?.onAfterRender === source.onAfterRender
+  )
+}
+
 const maskObserver = Symbol('LayerPassIndex.maskObserver')
 
 /**
@@ -230,14 +244,8 @@ export class LayerPassNode extends PassNode {
     const source = this.index.source
     const hasBackground =
       source.background !== null || ('backgroundNode' in source && source.backgroundNode != null)
-    const hasSceneCallbacks =
-      source.onBeforeRender !== Object3D.prototype.onBeforeRender ||
-      source.onAfterRender !== Object3D.prototype.onAfterRender
-    const hooks = cullingHooks.get(source)
-    const onlyCulling =
-      hooks?.onBeforeRender === source.onBeforeRender &&
-      hooks?.onAfterRender === source.onAfterRender
-    if (drawable || hasBackground || (hasSceneCallbacks && !onlyCulling)) {
+    const hasSceneCallbacks = hasRenderCallbacks(source)
+    if (drawable || hasBackground || (hasSceneCallbacks && !onlyCullingHooks(source))) {
       this.needsClear = true
       // Shadows need all source casters; custom callbacks need the original
       // scene receiver and graph, including when they enable an empty layer.

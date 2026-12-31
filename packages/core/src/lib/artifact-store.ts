@@ -21,6 +21,8 @@ export type ArtifactStore = {
   ) => Promise<string>
   /** A stored text artifact (an authored object's script), or null when it is missing or unreadable here. */
   text: (sha256: string) => Promise<string | null>
+  /** The size of a stored artifact, where the host compresses what it stores. */
+  storedByteLength?: (sha256: string) => number | undefined
   /**
    * Brings artifacts another project holds into this store's project (a paste
    * from that project), under the reader's access there. Resolves to the

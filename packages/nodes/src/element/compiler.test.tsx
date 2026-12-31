@@ -20,6 +20,7 @@ import { SelectionManager, useEditor } from '@pascal-app/editor'
 import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import {
+  BatchedMesh,
   Box3,
   Group,
   type InstancedMesh,
@@ -169,7 +170,7 @@ test('compiled elements mount without source meshes, retain row picking and outl
   }
 })
 
-test('a 10k-row document edit builds one row, one page, and undoes without changing sibling buffers', async () => {
+test('a 10k-row pose edit updates one row in place and retains all page buffers', async () => {
   jest.useRealTimers()
   registerNode(elementRenderDefinition)
   const element = ElementNode.parse({
@@ -199,7 +200,13 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     const buildCpu = process.threadCpuUsage(buildStart)
     const fullBuildMs = (buildCpu.user + buildCpu.system) / 1000
     expect(engine.compiler.pages.size).toBe(20)
-    const untouched = [...engine.compiler.pages.values()].slice(1).map((page) => page.mesh)
+    const untouched = [...engine.compiler.pages.values()].map((page) => page.mesh)
+    const first = [...engine.compiler.identity.slots.values()].find(
+      (slot) => slot.primitive.address === `${element.id}#row_0`,
+    )!
+    const batch = engine.compiler.pages.get(first.pageId)!.mesh
+    expect(batch).toBeInstanceOf(BatchedMesh)
+    const position = new Matrix4()
     // Work done is the regression signal: an edit that rebuilt every row would publish 10k rows
     // and 20 pages. CPU time is only compared against the full build measured in this run.
     const compiler = engine.compiler
@@ -240,7 +247,9 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
       expect(published).toHaveLength(1)
       expect(new Set(published[0]!.upserted)).toEqual(new Set([`${element.id}#row_0`]))
       expect(new Set(published[0]!.removed)).toEqual(new Set([`${element.id}#row_0`]))
-      expect(engine.compiler.stats.rebuiltPages).toBe(1)
+      expect(engine.compiler.stats.rebuiltPages).toBe(0)
+      ;(batch as BatchedMesh).getMatrixAt(first.instanceId, position)
+      expect(position.elements[12]).toBeCloseTo(0.01 * i)
     }
     applySpy.mockRestore()
     applyAsyncSpy.mockRestore()
@@ -256,7 +265,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     expect(times[7]!).toBeLessThan(fullBuildMs / 10)
     expect(
       [...engine.compiler.pages.values()].filter((page) => untouched.includes(page.mesh)),
-    ).toHaveLength(19)
+    ).toHaveLength(20)
     const { elementPaint } = await import('./paint')
     const beforeProxies = [...engine.compiler.identity.slots.values()].filter((s) => s.proxy).length
     const role = JSON.stringify([`${element.id}#row_0`, 'body'])

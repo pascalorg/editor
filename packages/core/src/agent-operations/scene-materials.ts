@@ -1,7 +1,14 @@
+import type { z } from 'zod'
 import { refuse } from '../agent-tools/refusal'
 import { parseMaterialRef, toSceneMaterialRef } from '../material-library'
 import type { CompiledGeometryScript } from '../schema'
-import { MaterialSchema } from '../schema/material'
+import {
+  type MaterialClass,
+  type MaterialPresetPayload,
+  type MaterialProperties,
+  MaterialSchema,
+  resolveMaterial,
+} from '../schema/material'
 import {
   generateSceneMaterialId,
   type SceneMaterial,
@@ -27,6 +34,41 @@ function equal(a: unknown, b: unknown): boolean {
   )
 }
 
+/** A native material as a caller gives it: what it leaves out is not yet a default. */
+export type NativeMaterialInput = z.input<typeof MaterialSchema>
+
+/**
+ * The renderer multiplies a roughness or metalness map by its scalar. One left out beside its map
+ * is 1, so the map shows as it was authored: the schema's own defaults (0.5 and 0) would halve the
+ * roughness and mute the metalness without a word.
+ */
+export function withMapScalars(input: NativeMaterialInput): NativeMaterialInput {
+  const { texture, properties } = input
+  const roughness = texture?.roughnessMap && properties?.roughness === undefined
+  const metalness = texture?.metalnessMap && properties?.metalness === undefined
+  if (!(roughness || metalness)) return input
+  return {
+    ...input,
+    properties: {
+      ...(properties ?? resolveMaterial(input.preset ? { preset: input.preset } : undefined)),
+      ...(roughness ? { roughness: 1 } : {}),
+      ...(metalness ? { metalness: 1 } : {}),
+    },
+  }
+}
+
+/** The scalars of a material that scale its own maps down, by name; empty when none does. */
+export function scalarsOverMaps({ texture, properties }: NativeMaterialInput): {
+  roughness?: number
+  metalness?: number
+} {
+  const { roughness, metalness } = properties ?? {}
+  return {
+    ...(texture?.roughnessMap && roughness !== undefined && roughness < 1 ? { roughness } : {}),
+    ...(texture?.metalnessMap && metalness !== undefined && metalness < 1 ? { metalness } : {}),
+  }
+}
+
 /**
  * A native material as the editor's Paint keeps a one-off: the scene's equal material when it has
  * one (compared as the schema reads both), else a new scene material. Refused where the host
@@ -34,19 +76,24 @@ function equal(a: unknown, b: unknown): boolean {
  */
 export function resolveInlinePaintMaterial(
   materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
-  input: MaterialSchema,
+  input: NativeMaterialInput,
   name?: string,
+  materialClass?: MaterialClass,
 ): { ref: string; sceneMaterial: SceneMaterial; created: boolean } {
   if (!materials)
     refuse(
       'materials_unavailable',
       'This host cannot keep native materials: give a library material or a colour. Nothing was painted.',
     )
-  const parsed = MaterialSchema.safeParse(input)
+  const parsed = MaterialSchema.safeParse(withMapScalars(input))
   if (!parsed.success) refuse('invalid_material', `Not a native material: ${parsed.error.message}`)
   for (const existing of Object.values(materials)) {
     const normalized = MaterialSchema.safeParse(existing.material)
-    if (normalized.success && equal(normalized.data, parsed.data))
+    if (
+      normalized.success &&
+      equal(normalized.data, parsed.data) &&
+      (!materialClass || existing.class === materialClass)
+    )
       return { ref: toSceneMaterialRef(existing.id), sceneMaterial: existing, created: false }
   }
   let id = generateSceneMaterialId()
@@ -55,6 +102,7 @@ export function resolveInlinePaintMaterial(
     id,
     name: name ?? `Material ${Object.keys(materials).length + 1}`,
     material: parsed.data,
+    ...(materialClass ? { class: materialClass } : {}),
   }
   return { ref: toSceneMaterialRef(id), sceneMaterial, created: true }
 }
@@ -90,6 +138,89 @@ export function exactColorMaterial(
     surface.roughness === MATTE.roughness && surface.metalness === MATTE.metalness
       ? color
       : `${color}, roughness ${+surface.roughness.toFixed(2)}, metalness ${+surface.metalness.toFixed(2)}`,
+  )
+}
+
+function mapSide(side: number | undefined): MaterialProperties['side'] {
+  if (side === 1) return 'back'
+  if (side === 2) return 'double'
+  return 'front'
+}
+
+/**
+ * Derives a deduplicated scene material from a textured library preset, overriding
+ * `properties.color` with `tint` while keeping every PBR map and scalar intact.
+ */
+export function tintedLibraryMaterial(
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+  tint: string,
+  preset: MaterialPresetPayload,
+  name: string,
+) {
+  const { maps, mapProperties } = preset
+  if (!maps.albedoMap) return null
+  return resolveInlinePaintMaterial(
+    materials,
+    {
+      preset: 'custom',
+      properties: {
+        color: tint.toLowerCase(),
+        roughness: mapProperties.roughness,
+        metalness: mapProperties.metalness,
+        opacity: mapProperties.opacity,
+        transparent: mapProperties.transparent,
+        side: mapSide(mapProperties.side),
+      },
+      texture: {
+        url: maps.albedoMap,
+        repeat: [mapProperties.repeatX, mapProperties.repeatY],
+        wrapS: mapProperties.wrapS,
+        wrapT: mapProperties.wrapT,
+        flipY: mapProperties.flipY,
+        ...(maps.normalMap
+          ? { normalMap: maps.normalMap, normalScale: mapProperties.normalScaleX }
+          : {}),
+        ...(maps.bumpMap ? { bumpMap: maps.bumpMap, bumpScale: mapProperties.bumpScale } : {}),
+        ...(maps.roughnessMap ? { roughnessMap: maps.roughnessMap } : {}),
+        ...(maps.metalnessMap ? { metalnessMap: maps.metalnessMap } : {}),
+        ...(maps.aoMap
+          ? {
+              aoMap: maps.aoMap,
+              aoMapIntensity: mapProperties.aoMapIntensity,
+              ...(mapProperties.aoMapChannel !== undefined
+                ? { aoMapChannel: mapProperties.aoMapChannel }
+                : {}),
+            }
+          : {}),
+      },
+    },
+    name,
+  )
+}
+
+/**
+ * Derives a deduplicated scene material from an existing textured scene material,
+ * replacing only `properties.color` with `tint` while keeping `texture` intact.
+ */
+export function tintedSceneMaterial(
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+  tint: string,
+  source: SceneMaterial,
+  name: string,
+) {
+  if (!source.material.texture?.url) return null
+  const baseProps = resolveMaterial(source.material)
+  return resolveInlinePaintMaterial(
+    materials,
+    {
+      preset: source.material.preset ?? 'custom',
+      properties: {
+        ...baseProps,
+        color: tint.toLowerCase(),
+      },
+      texture: source.material.texture,
+    },
+    name,
   )
 }
 

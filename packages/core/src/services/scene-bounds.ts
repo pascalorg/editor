@@ -1,7 +1,12 @@
+import {
+  type ResolvedLinkedLevelPrototype,
+  resolveLinkedLevelPrototype,
+  transformLinkedLevelPoint,
+} from '../lib/level-instance'
 import { capabilityOf } from '../registry/registry'
 import { roofFaceOf, roofFaceShapes } from '../registry/roofs'
-import { levelById } from '../runtime/node-queries'
-import type { AnyNode, AnyNodeId, ItemNode, RoofNode } from '../schema'
+import { levelById, queryNodes } from '../runtime/node-queries'
+import type { AnyNode, AnyNodeId, ItemNode, LevelNode, RoofNode } from '../schema'
 import { getActiveRoofHeight } from '../schema'
 import {
   hasNativeTrait,
@@ -11,9 +16,12 @@ import {
 } from '../schema/element-base-kinds'
 import { planDatum } from './level-height'
 import { coveredStoreyId, isRoofGeometry } from './roof-level'
+import { boxAroundBoxes, type SceneViewBox } from './scene-box'
+import { siteElementBox, siteLandBox } from './site-land-bounds'
 import { EXPLODED_GAP, getLevelElevations } from './storey'
 
-export type SceneViewBox = { min: [number, number, number]; max: [number, number, number] }
+export { boxAroundBoxes, type SceneViewBox } from './scene-box'
+
 type Pt = [number, number]
 type V3 = [number, number, number]
 
@@ -218,9 +226,8 @@ export const onSite = ([px, pz]: Pt, at: Standing): Pt => [
   at.z - px * Math.sin(at.yaw) + pz * Math.cos(at.yaw),
 ]
 
-/** A box of the building's frame, on the site: the box of its turned corners. */
-function placedBox(box: SceneViewBox, at: Standing): SceneViewBox {
-  if (at === AT_ORIGIN) return box
+/** A box with its plan corners put through `turn`: the box of the turned corners. */
+function turnedBox(box: SceneViewBox, turn: (corner: Pt) => Pt, lift = 0): SceneViewBox {
   const corners = (
     [
       [box.min[0], box.min[2]],
@@ -228,19 +235,39 @@ function placedBox(box: SceneViewBox, at: Standing): SceneViewBox {
       [box.max[0], box.max[2]],
       [box.min[0], box.max[2]],
     ] as Pt[]
-  ).map((corner) => onSite(corner, at))
+  ).map(turn)
   return {
     min: [
       Math.min(...corners.map((c) => c[0])),
-      box.min[1] + at.y,
+      box.min[1] + lift,
       Math.min(...corners.map((c) => c[1])),
     ],
     max: [
       Math.max(...corners.map((c) => c[0])),
-      box.max[1] + at.y,
+      box.max[1] + lift,
       Math.max(...corners.map((c) => c[1])),
     ],
   }
+}
+
+/** A box of the building's frame, on the site. */
+const placedBox = (box: SceneViewBox, at: Standing): SceneViewBox =>
+  at === AT_ORIGIN ? box : turnedBox(box, (corner) => onSite(corner, at), at.y)
+
+/** An item's box on the site, through the host it stands on; null on a host with no place of its own. */
+export function itemBounds(
+  nodes: Readonly<Record<string, AnyNode>>,
+  item: ItemNode,
+  elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>),
+  baseOf = (levelId: string) => elevations.get(levelId)?.baseY ?? 0,
+): SceneViewBox | null {
+  const level = levelById(nodes, item.parentId)
+  if (level) return placedBox(itemBox(item, baseOf(level.id)), standingOf(nodes, level.id))
+  const pose = itemLevelPose(nodes, item, (id) => elevations.get(id)?.height ?? 2.5)
+  return (
+    pose &&
+    placedBox(hostedItemBox(item, pose, baseOf(pose.levelId)), standingOf(nodes, pose.levelId))
+  )
 }
 
 /**
@@ -258,17 +285,27 @@ export function sceneBounds(
     const level = levelId ? elevations.get(levelId) : undefined
     return (level?.baseY ?? 0) + (exploded ? (level?.ordinal ?? 0) * EXPLODED_GAP : 0)
   }
+  if (target?.type === 'site') {
+    const land = siteLandBox(target, nodes)
+    const buildings = queryNodes(nodes, { type: 'building', parentId: target.id }).flatMap(
+      (building) => sceneBounds(nodes, building, exploded) ?? [],
+    )
+    const boxes = [...(land ? [land] : []), ...buildings]
+    if (boxes.length) return boxAroundBoxes(boxes)
+  }
+  const lot = target?.parentId ? nodes[target.parentId] : undefined
+  if (target && lot?.type === 'site' && target.type !== 'building') {
+    const element = siteElementBox(target, lot, nodes)
+    if (element) return element
+  }
   const placed = (box: SceneViewBox, levelId: string | null | undefined) =>
     placedBox(box, standingOf(nodes, levelId))
   const opening = openingOf(nodes, target)
   if (opening)
     return placed(openingBox(opening, baseOf(opening.wall.parentId)), opening.wall.parentId)
   const owner = levelById(nodes, target?.parentId)
-  if (target?.type === 'item') {
-    if (owner) return placed(itemBox(target, baseOf(target.parentId)), target.parentId)
-    const pose = itemLevelPose(nodes, target, (id) => elevations.get(id)?.height ?? 2.5)
-    if (pose) return placed(hostedItemBox(target, pose, baseOf(pose.levelId)), pose.levelId)
-  }
+  const item = target?.type === 'item' ? itemBounds(nodes, target, elevations, baseOf) : null
+  if (item) return item
   const unreadFace = (id: string) => {
     const child = nodes[id]
     return !!child?.type.includes(':') && !roofFaceOf(child)
@@ -294,41 +331,56 @@ export function sceneBounds(
     const storey = elevations.get(levelId)
     if (storey) pluginTop = Math.max(pluginTop, baseOf(levelId) + storey.height + at.y)
   }
-  for (const node of Object.values(nodes)) {
-    const level = levelById(nodes, node.parentId)
-    if (!level) continue
-    const inTarget =
-      !target ||
-      target.id === node.id ||
-      target.id === level.id ||
-      level.id === coveredByTarget ||
-      (target?.type === 'building' && level.parentId === target.id)
-    if (!inTarget) continue
+  /** Adds what stands on a level; what a linked level repeats goes through its `link`. */
+  const frameOn = (node: AnyNode, level: LevelNode, link?: ResolvedLinkedLevelPrototype) => {
     const at = standingOf(nodes, level.id)
-    const space = node?.type === 'zone' ? node : undefined
-    if (isNativeWall(node))
+    const inLevel = (point: Pt): Pt =>
+      link
+        ? transformLinkedLevelPoint(point[0], point[1], link.rotationDeg, link.mirrorAxis)
+        : point
+    const outline = (points: readonly (readonly number[])[]) =>
       outlines.push({
-        points: [node.start, node.end].map((point) => onSite(point as Pt, at)),
+        points: points.map((point) => onSite(inLevel(point as Pt), at)),
         levelId: level.id,
       })
-    else if (space && target?.id === node.id)
-      outlines.push({
-        points: (space.polygon as Pt[]).map((point) => onSite(point, at)),
-        levelId: level.id,
-      })
-    else if (node?.type === 'item')
-      (isRoofGeometry(node) ? roofs : held).push(placedBox(itemBox(node, baseOf(level.id)), at))
+    const hold = (box: SceneViewBox, roof: boolean) =>
+      (roof ? roofs : held).push(placedBox(link ? turnedBox(box, inLevel) : box, at))
+    if (isNativeWall(node)) outline([node.start, node.end])
+    else if (node?.type === 'zone' && target?.id === node.id) outline(node.polygon)
+    else if (node?.type === 'item') hold(itemBox(node, baseOf(level.id)), isRoofGeometry(node))
     else if (node.type.includes(':')) upToStoreyTop(level.id, at)
     else {
       const box = levelChildBox(nodes, node, baseOf(level.id))
-      if (box) (isNativeRoof(node) ? roofs : held).push(placedBox(box, at))
+      if (box) hold(box, isNativeRoof(node))
       if (isNativeRoof(node) && (node.children ?? []).some(unreadFace)) upToStoreyTop(level.id, at)
     }
   }
+  const levelInTarget = (level: LevelNode) =>
+    !target ||
+    target.id === level.id ||
+    level.id === coveredByTarget ||
+    (target.type === 'building' && level.parentId === target.id)
+  for (const node of Object.values(nodes)) {
+    const level = levelById(nodes, node.parentId)
+    if (level && (target?.id === node.id || levelInTarget(level))) frameOn(node, level)
+  }
+  const repeated = new Map<string, AnyNode[]>()
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    const link =
+      level.instanceOf && levelInTarget(level) && resolveLinkedLevelPrototype(nodes, level)
+    if (!link) continue
+    const { id } = link.prototype
+    if (!repeated.has(id)) repeated.set(id, queryNodes(nodes, { parentId: id }))
+    for (const node of repeated.get(id)!) frameOn(node, level, link)
+  }
   const upTo = (box: SceneViewBox): SceneViewBox =>
     pluginTop > box.max[1] ? { min: box.min, max: [box.max[0], pluginTop, box.max[2]] } : box
-  if (!outlines.length && (held.length || roofs.length)) return upTo(union([...held, ...roofs]))
-  if (!outlines.length) return null
+  if (!outlines.length && (held.length || roofs.length))
+    return upTo(boxAroundBoxes([...held, ...roofs]))
+  if (!outlines.length) {
+    const site = target ? undefined : queryNodes(nodes, { type: 'site' })[0]
+    return site?.type === 'site' ? siteLandBox(site, nodes) : null
+  }
   const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
   const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
   for (const { points, levelId } of outlines) {
@@ -343,13 +395,5 @@ export function sceneBounds(
       max[2] = Math.max(max[2], z)
     }
   }
-  return upTo(union([{ min, max }, ...roofs]))
-}
-
-/** The box around boxes. */
-function union(boxes: SceneViewBox[]): SceneViewBox {
-  return {
-    min: [0, 1, 2].map((axis) => Math.min(...boxes.map((box) => box.min[axis]!))) as V3,
-    max: [0, 1, 2].map((axis) => Math.max(...boxes.map((box) => box.max[axis]!))) as V3,
-  }
+  return upTo(boxAroundBoxes([{ min, max }, ...roofs]))
 }

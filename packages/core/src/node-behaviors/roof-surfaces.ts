@@ -1,7 +1,11 @@
 import { roofSurfaceMembers } from '../intent/surfaces'
 import type { SurfaceHost } from '../registry/surface-host'
+import { isNativeRoof } from '../schema/element-base-kinds'
 import type { AnyNode } from '../schema/types'
 import { segmentUnderside } from './roof-segment-surfaces'
+
+/** How far off a covering a hit on its rendered triangles can be. */
+const ON_COVERING = 1e-3
 
 export const roofSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof' }>> = {
   hit: (
@@ -14,10 +18,25 @@ export const roofSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof' }>> = 
       surfaceCoordinates,
       openingHostFeatures,
       openingHostCoordinates,
+      roofCoveringSeat,
     },
   ) => {
     let best: AnyNode | undefined
     let distance = Infinity
+    // The segment whose covering was hit: a thick deck stands well over its structure, where the
+    // bare structure of another segment can be the nearer.
+    if (!opening && isNativeRoof(hit))
+      for (const candidate of roofSurfaceMembers(hit, (id) => nodes[id])) {
+        const at = localPoint(candidate.id)
+        const seat = roofCoveringSeat(hit, candidate, [at[0], at[2]], nodes)
+        if (seat.status !== 'supported') continue
+        const d = Math.abs(seat.value.position[1] - at[1])
+        if (d < distance && d <= ON_COVERING) {
+          distance = d
+          best = candidate
+        }
+      }
+    if (best) return { host: best }
     for (const candidate of roofSurfaceMembers(hit, (id) => nodes[id])) {
       const at = localPoint(candidate.id)
       const margin = candidate.wallThickness + candidate.overhang + 0.1

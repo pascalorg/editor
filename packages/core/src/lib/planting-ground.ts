@@ -99,16 +99,37 @@ export function plantingGroundGeometry(
   emitTriangle?: (a: Rgb, b: Rgb, c: Rgb, color: Rgb) => void,
 ): number {
   let triangles = 0
+  const heightCache = new Map<string, number>()
+  const regionCache = ground.regionAt ? new Map<string, string>() : null
+  const cachedHeightAt = (x: number, z: number): number => {
+    const key = `${x},${z}`
+    let y = heightCache.get(key)
+    if (y === undefined) {
+      y = ground.heightAt(x, z)
+      heightCache.set(key, y)
+    }
+    return y
+  }
+  const cachedRegionAt = (x: number, z: number): string | undefined => {
+    if (!ground.regionAt || !regionCache) return undefined
+    const key = `${x},${z}`
+    let region = regionCache.get(key)
+    if (region === undefined) {
+      region = ground.regionAt(x, z)
+      regionCache.set(key, region)
+    }
+    return region
+  }
   const home = (a: Rgb, b: Rgb, c: Rgb) => {
     if (![...a, ...b, ...c].every(Number.isFinite)) return false
     if (!ground.regionAt) return true
-    const region = ground.regionAt(a[0], a[2])
+    const region = cachedRegionAt(a[0], a[2])
     return (
-      ground.regionAt(b[0], b[2]) === region &&
-      ground.regionAt(c[0], c[2]) === region &&
-      ground.regionAt((a[0] + b[0]) / 2, (a[2] + b[2]) / 2) === region &&
-      ground.regionAt((b[0] + c[0]) / 2, (b[2] + c[2]) / 2) === region &&
-      ground.regionAt((c[0] + a[0]) / 2, (c[2] + a[2]) / 2) === region
+      cachedRegionAt(b[0], b[2]) === region &&
+      cachedRegionAt(c[0], c[2]) === region &&
+      cachedRegionAt((a[0] + b[0]) / 2, (a[2] + b[2]) / 2) === region &&
+      cachedRegionAt((b[0] + c[0]) / 2, (b[2] + c[2]) / 2) === region &&
+      cachedRegionAt((c[0] + a[0]) / 2, (c[2] + a[2]) / 2) === region
     )
   }
   const emit = (a: Rgb, b: Rgb, c: Rgb, color: Rgb) => {
@@ -120,7 +141,7 @@ export function plantingGroundGeometry(
     const color = linearColor(node.ground === 'soil' ? '#594333' : '#49392b')
     const height = (p: PlantingPoint): Rgb => [
       p[0],
-      ground.heightAt(p[0], p[1]) + plantingGroundLift(node, outline, ...p),
+      cachedHeightAt(p[0], p[1]) + plantingGroundLift(node, outline, ...p),
       p[1],
     ]
     const face = (a: PlantingPoint, b: PlantingPoint, c: PlantingPoint, depth: number) => {

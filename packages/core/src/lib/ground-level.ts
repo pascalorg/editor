@@ -1,4 +1,4 @@
-import { queryNodes } from '../runtime/node-queries'
+import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '../schema'
 import { getLevelElevations, isLevelBelowGrade } from '../services/storey'
 
@@ -18,6 +18,9 @@ export function groundLevelOf(
   nodes: Record<AnyNodeId, AnyNode>,
   buildingId: string,
 ): GroundLevel | null {
+  // Only deeply-frozen committed document records cannot be edited in place; plain mutable
+  // records and copy-on-write drafts may wrap or mutate entries without bumping a shared key.
+  if (!isImmutableNodeRecord(nodes)) return resolveGroundLevel(nodes, buildingId)
   let byBuilding = groundMemo.get(nodes)
   if (!byBuilding) {
     byBuilding = new Map()

@@ -3,11 +3,13 @@ import {
   type CutPublisher,
   getDoorOpeningSize,
   hasNativeTrait,
+  isCircularOpening,
   isNativeWall,
   openingHostFacing,
   throughCut,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { ellipseContour } from '../door/elliptical-sweep'
 
 export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from '@pascal-app/core'
 
@@ -54,6 +56,18 @@ export function buildOpeningCutoutShape(
   const width = Math.max(right - left, 1e-6)
   const height = Math.max(top - bottom, 1e-6)
   const shape = new THREE.Shape()
+
+  if (isCircularOpening(opening)) {
+    const centerX = (left + right) / 2
+    const centerY = (bottom + top) / 2
+    const points = ellipseContour(
+      width / 2,
+      height / 2,
+    )(0).map(({ a }) => a.set(centerX + a.x, centerY + a.y))
+    shape.setFromPoints(points)
+    shape.closePath()
+    return shape
+  }
 
   const size = getDoorOpeningSize(opening)
   const fixedLights = size.width !== opening.width || size.height !== opening.height

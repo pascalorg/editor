@@ -23,7 +23,10 @@ import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { settleScriptedOpening } from '../../lib/scripted-opening'
 import useViewer from '../../store/use-viewer'
-import { getOpeningCutoutProxyDepth } from '../wall/opening-cutout-geometry'
+import {
+  buildOpeningCutoutGeometry,
+  getOpeningCutoutProxyDepth,
+} from '../wall/opening-cutout-geometry'
 import {
   buildPlainDoorGeometry,
   createArchShape,
@@ -354,6 +357,13 @@ function syncDoorCutout(node: DoorNode, mesh: THREE.Mesh) {
         },
       )
       cutout.geometry.translate(0, 0, -depth / 2)
+    } else if (openingShape === 'circle') {
+      cutout.geometry = buildOpeningCutoutGeometry(
+        node,
+        { left: -width / 2, right: width / 2, bottom: -height / 2, top: height / 2 },
+        depth,
+        0,
+      )
     } else {
       cutout.geometry = new THREE.BoxGeometry(width, height, depth)
     }

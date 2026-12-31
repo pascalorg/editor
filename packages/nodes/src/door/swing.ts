@@ -19,14 +19,20 @@ export function canSwapDoorHinge(door: SwingDoor): boolean {
   return canSwapDoorSwing(door) && door.doorType === 'hinged'
 }
 
-/** The leaf hung from `side`'s jamb, with its handle on the free edge opposite the hinges. */
-export function hingesSidePatch(side: 'left' | 'right'): Partial<DoorNode> {
-  return { hingesSide: side, handleSide: flip(side) }
+/** The leaf hung from `side`'s jamb, its handle on the free edge, or left in the middle. */
+export function hingesSidePatch(
+  side: 'left' | 'right',
+  handleSide?: DoorNode['handleSide'],
+): Partial<DoorNode> {
+  return { hingesSide: side, handleSide: handleSide === 'center' ? handleSide : flip(side) }
 }
 
 /** The leaf hung from the other jamb: hinges and handle trade sides, so the handle stays on the free edge. */
 export function swapDoorHingePatch(door: SwingDoor): Partial<DoorNode> {
-  return { hingesSide: flip(door.hingesSide), handleSide: flip(door.handleSide) }
+  return {
+    hingesSide: flip(door.hingesSide),
+    handleSide: door.handleSide === 'center' ? door.handleSide : flip(door.handleSide),
+  }
 }
 
 /** The leaf swinging into the other side of the wall. */

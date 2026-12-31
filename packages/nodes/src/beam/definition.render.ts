@@ -1,4 +1,4 @@
-import { storedPlacementFrame } from '@pascal-app/core'
+import { beamSlots, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -24,6 +24,7 @@ export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kin
     deletable: true,
     drawTool: true,
     batchable: staticBatchable,
+    slots: (node) => beamSlots(node as BeamNode),
   },
   // The renderer reads the scene and live overrides itself; nothing consumes a dirty mark.
   dirtyTracking: false,

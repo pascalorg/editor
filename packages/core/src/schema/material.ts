@@ -37,14 +37,40 @@ export const MaterialSchema = z.object({
       scale: z.number().optional(),
       /** Shift of the pattern, in texture repeats, applied to every map below. */
       offset: z.tuple([z.number(), z.number()]).optional(),
+      wrapS: z.enum(['Repeat', 'ClampToEdge', 'MirroredRepeat']).optional(),
+      wrapT: z.enum(['Repeat', 'ClampToEdge', 'MirroredRepeat']).optional(),
+      flipY: z.boolean().optional(),
       normalMap: AssetUrl.optional(),
       normalScale: z.number().optional(),
       bumpMap: AssetUrl.optional(),
       bumpScale: z.number().optional(),
+      roughnessMap: AssetUrl.optional(),
+      metalnessMap: AssetUrl.optional(),
+      aoMap: AssetUrl.optional(),
+      aoMapIntensity: z.number().optional(),
+      aoMapChannel: z.union([z.literal(0), z.literal(2)]).optional(),
     })
     .optional(),
 })
 export type MaterialSchema = z.infer<typeof MaterialSchema>
+
+/** What a finish is made of or made for. `ceiling` and `cladding` are panels, whatever their stuff. */
+export const MaterialClass = z.enum([
+  'textile',
+  'leather',
+  'wood',
+  'stone',
+  'ceramic',
+  'masonry',
+  'metal',
+  'glass',
+  'ceiling',
+  'cladding',
+  'roofing',
+  'ground',
+  'paint',
+])
+export type MaterialClass = z.infer<typeof MaterialClass>
 
 export const MaterialTarget = z.enum([
   'wall',
@@ -109,6 +135,8 @@ export const MaterialMapPropertiesSchema = z.object({
   bumpScale: z.number().default(1),
   emissiveColor: z.string().default('#000000'),
   aoMapIntensity: z.number().default(1),
+  /** UV channel for `aoMap`: 0 for same-UV generated AO, 2 for legacy lightmap/bake UV2. */
+  aoMapChannel: z.union([z.literal(0), z.literal(2)]).optional(),
   side: z.number().default(0),
   opacity: z.number().min(0).max(1).default(1),
   lightMapIntensity: z.number().default(1),

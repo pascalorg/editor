@@ -1,4 +1,6 @@
 import {
+  CEILING_RIBS_ROLE,
+  CEILING_RIBS_SLOT_DEFAULT,
   CEILING_SLOT_DEFAULT_COLOR,
   type CeilingNode as CeilingNodeType,
   coreDefinitions,
@@ -10,6 +12,8 @@ import { ceilingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import { resolveSurfaceColor, type useViewer } from '@pascal-app/viewer'
 import {
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
   collectCeilingHoles,
   resolveCeilingGeometryDependencies,
 } from '@pascal-app/viewer/geometry'
@@ -19,7 +23,13 @@ import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { ceilingGeometry } from '../shared/structural-geometry'
 import { buildCeilingFloorplan } from './floorplan'
-import { ceilingColorFromRef, getCeilingMaterials, resolveCeilingFinish } from './materials'
+import {
+  ceilingColorFromRef,
+  ceilingOrnamentMaterial,
+  getCeilingMaterials,
+  resolveCeilingFinish,
+  resolveCeilingOrnamentFinish,
+} from './materials'
 import { CeilingNode } from './schema'
 
 export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> & {
@@ -29,6 +39,17 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
   extensions: { 'pascal:viewer': { family: 'roofs' } },
   schemaVersion: FAMILY_VERSIONS['ceiling'],
   schema: CeilingNode,
+  // Uncalibrated, report-only (verify_scene geometryBudget): the underside, a medallion, a frame, the ribs.
+  perfCost: (node) => ({
+    drawsEstimate:
+      1 +
+      (node.medallion ? 1 : 0) +
+      (node.frame ? 1 : 0) +
+      (node.vault?.kind === 'barrel' && node.vault.ribs ? 1 : 0),
+    lights: 0,
+    shadowLights: 0,
+    waterSurfaces: 0,
+  }),
   frame: ceilingFrame,
   compiledGeometry: {
     ...ceilingGeometry,
@@ -47,6 +68,14 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
         return getCeilingMaterials(color, state.shading).topMaterial
       }
       if (!state.textures || slot.slotId === 'ceiling-cap') return undefined
+      if (slot.slotId === CEILING_MEDALLION_MESH || slot.slotId === CEILING_FRAME_MESH)
+        return ceilingOrnamentMaterial(slot.materialRef, node, ctx.materials, state.shading)
+      if (slot.slotId === CEILING_RIBS_ROLE)
+        return (
+          resolveCeilingOrnamentFinish(slot.materialRef, ctx.materials, state.shading) ??
+          resolveCeilingOrnamentFinish(CEILING_RIBS_SLOT_DEFAULT, ctx.materials, state.shading) ??
+          undefined
+        )
       const finish = (value: Parameters<typeof resolveCeilingFinish>[0]) =>
         resolveCeilingFinish(value, ctx.materials, state.shading)
       return (
@@ -94,7 +123,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     ...coreDefinitions['ceiling'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     reveal: { phase: 'roof', style: 'settle', height: 0.08 },
-    revealOnEdit: ['polygon', 'holes', 'height'],
+    revealOnEdit: ['polygon', 'holes', 'height', 'vault'],
     batchable: surfaceBatchable,
     selectable: { hitVolume: 'bbox' },
     surfaces: {
@@ -106,8 +135,8 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     paintedRegions: (node, side) =>
       side === 'ceiling' ? ((node as CeilingNodeType).regions ?? []) : null,
     deletable: true,
-    // Unified slot model: one paintable underside surface with a declared
-    // default, painted through the registry `capabilities.paint` dispatch.
+    // Unified slot model: a paintable underside, and the ribs of a barrel vault, each with a
+    // declared default, painted through the registry `capabilities.paint` dispatch.
   },
   relations: {
     hosts: ['item', 'procedural-item'],
@@ -139,6 +168,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     paletteOrder: 40,
   },
   mcp: {
-    description: 'A polygon-bounded ceiling with optional cutout holes.',
+    description:
+      'A polygon-bounded ceiling with optional cutout holes; vault curves it into a barrel vault (with ribs) or a coved perimeter.',
   },
 }
