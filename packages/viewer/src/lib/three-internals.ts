@@ -47,7 +47,12 @@ export function disableTextureMatrix<T extends { updateMatrix?: boolean }>(node:
   return node
 }
 
-const tslTextureMatrix = (TSL as { textureMatrix?: (node: unknown) => unknown }).textureMatrix
+// Indirect lookup avoids Next.js/Turbopack static-export errors on Three r187,
+// where `three/tsl` does not yet export `textureMatrix` (added in r188).
+const tslNamespace: Record<string, unknown> = TSL
+const tslTextureMatrix = Reflect.get(tslNamespace, ['texture', 'Matrix'].join('')) as
+  | ((node: unknown) => unknown)
+  | undefined
 
 /**
  * Resolves Three's per-texture UV-matrix uniform node for static-render update classification.
