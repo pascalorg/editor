@@ -19,6 +19,8 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
+  canUndoDirectoryChange,
+  directoryChange,
   type EditorHostPanel,
   editorHostPanelRegistry,
   type PluginAccess,
@@ -49,7 +51,7 @@ const ACCESS_ICON: Record<PluginAccess['kind'], LucideIcon> = {
 
 type PluginEntry = {
   id: string
-  panel: EditorHostPanel
+  panel: Omit<EditorHostPanel, 'component'>
   category: string
   installed: boolean
 }
@@ -78,7 +80,7 @@ function useWidth<T extends HTMLElement>() {
   return [ref, width] as const
 }
 
-function usesCredits(panel: EditorHostPanel) {
+function usesCredits(panel: Omit<EditorHostPanel, 'component'>) {
   return panel.access?.some((access) => access.usesCredits) ?? false
 }
 
@@ -89,7 +91,13 @@ function creditsLabel(credits: PluginDirectoryContext['credits']) {
     : `${Math.ceil(credits.remaining).toLocaleString('en-US')} left`
 }
 
-function PluginIcon({ panel, size }: { panel: EditorHostPanel; size: 'md' | 'lg' }) {
+function PluginIcon({
+  panel,
+  size,
+}: {
+  panel: Omit<EditorHostPanel, 'component'>
+  size: 'md' | 'lg'
+}) {
   return (
     <span
       className={cn(
@@ -118,7 +126,7 @@ function StatusLine({ entry, projectName }: { entry: PluginEntry; projectName?: 
   )
 }
 
-function AccessChips({ panel }: { panel: EditorHostPanel }) {
+function AccessChips({ panel }: { panel: Omit<EditorHostPanel, 'component'> }) {
   const chips = new Map<string, LucideIcon>()
   for (const access of panel.access ?? []) {
     if (access.usesCredits) chips.set('Uses credits', Coins)
@@ -156,6 +164,9 @@ function PluginCard({
   onInstall: () => void
 }) {
   const { panel } = entry
+  const current = useScene((state) => state.installedPlugins)
+  const plan = !entry.installed && !lock ? directoryChange(entry.id, true, current) : null
+  const review = plan && ('error' in plan || plan.next.length > current.length + 1)
   return (
     <div
       aria-label={panel.label}
@@ -191,7 +202,7 @@ function PluginCard({
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <AccessChips panel={panel} />
-        {entry.installed ? (
+        {entry.installed || review ? (
           <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground text-xs">
             Manage
             <ChevronRight className="h-3.5 w-3.5" />
@@ -238,6 +249,9 @@ function PluginDetail({
 }) {
   const { panel } = entry
   const credits = creditsLabel(context.credits)
+  const current = useScene((state) => state.installedPlugins)
+  const plan = directoryChange(entry.id, !entry.installed, current)
+  const blocked = 'error' in plan ? plan.error : undefined
   return (
     <aside
       aria-label={`${panel.label} details`}
@@ -284,7 +298,7 @@ function PluginDetail({
           )}
           <Button
             className="h-10 flex-1 rounded-full"
-            disabled={readOnly}
+            disabled={readOnly || !!blocked}
             onClick={onToggle}
             variant="outline"
           >
@@ -292,11 +306,18 @@ function PluginDetail({
           </Button>
         </div>
       ) : (
-        <Button className="h-10 rounded-full" disabled={readOnly} onClick={onToggle}>
+        <Button className="h-10 rounded-full" disabled={readOnly || !!blocked} onClick={onToggle}>
           <Check />
           {context.projectName ? `Install in ${context.projectName}` : 'Install'}
         </Button>
       )}
+
+      {blocked && (entry.installed || !lock) && (
+        <p className="text-muted-foreground text-sm" role="status">
+          {blocked}
+        </p>
+      )}
+      {context.Details && <context.Details key={entry.id} pluginId={entry.id} />}
 
       <section>
         <h4 className="mb-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-[0.08em]">
@@ -404,7 +425,13 @@ export function PluginsView() {
   const [status, setStatus] = useState<Status>('all')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [undo, setUndo] = useState<{ id: string; installed: boolean } | null>(null)
+  const [undo, setUndo] = useState<{
+    id: string
+    installed: boolean
+    before: string[]
+    after: string[]
+    explicit: boolean
+  } | null>(null)
 
   useEffect(() => {
     if (!undo) return
@@ -415,7 +442,9 @@ export function PluginsView() {
   // One entry per plugin: a plugin can register several panels, the first carries its card.
   const entries: PluginEntry[] = Array.from(
     new Map(
-      panels.filter((panel) => panel.pluginId).map((panel) => [panel.pluginId as string, panel]),
+      [...(context.entries ?? []), ...panels]
+        .filter((panel) => panel.pluginId)
+        .map((panel) => [panel.pluginId as string, panel]),
     ),
   )
     .map(([id, panel]) => ({
@@ -434,7 +463,7 @@ export function PluginsView() {
   const shown = inCategory.filter(
     (entry) =>
       !needle ||
-      `${entry.panel.label} ${entry.panel.summary ?? ''} ${entry.panel.description ?? ''} ${entry.category}`
+      `${entry.panel.label} ${entry.id} ${entry.panel.summary ?? ''} ${entry.panel.description ?? ''} ${entry.category}`
         .toLowerCase()
         .includes(needle),
   )
@@ -460,16 +489,26 @@ export function PluginsView() {
     useEditor.getState().closeView(PLUGINS_VIEW_ID)
   }
 
-  const setInstalled = (id: string, next: boolean, remember = true) => {
-    const current = useScene.getState().installedPlugins
-    setInstalledPlugins(
-      next
-        ? [...current.filter((pluginId) => pluginId !== id), id]
-        : current.filter((pluginId) => pluginId !== id),
-      { explicit: true },
-    )
+  const setInstalled = (id: string, next: boolean) => {
     setSelectedId(id)
-    setUndo(remember ? { id, installed: next } : null)
+    const scene = useScene.getState()
+    const before = scene.installedPlugins
+    if (scene.readOnly || installedPlugins !== before || before.includes(id) === next) return
+    const plan = directoryChange(id, next, before)
+    if ('error' in plan) return
+    setInstalledPlugins(plan.next, { explicit: true })
+    const after = useScene.getState().installedPlugins
+    if (after.includes(id) === next)
+      setUndo({ id, installed: next, before, after, explicit: scene.hasExplicitPluginInstallState })
+  }
+
+  const undoChange = () => {
+    const scene = useScene.getState()
+    if (!undo || scene.readOnly || scene.installedPlugins !== undo.after) return
+    if (!canUndoDirectoryChange(undo)) return
+    // Restore just this edit, including its dependencies and the legacy install-state bit.
+    setInstalledPlugins(undo.before, { explicit: undo.explicit })
+    setUndo(null)
   }
 
   const statusOptions: [Status, string, number][] = [
@@ -502,7 +541,12 @@ export function PluginsView() {
       </section>
     )
 
-  const undoEntry = undo && entries.find((entry) => entry.id === undo.id)
+  const undoEntry =
+    undo &&
+    !readOnly &&
+    installedPlugins === undo.after &&
+    canUndoDirectoryChange(undo) &&
+    entries.find((entry) => entry.id === undo.id)
 
   return (
     <div
@@ -561,7 +605,7 @@ export function PluginsView() {
 
       <main className={cn('min-w-0 flex-1 overflow-y-auto pt-7 pb-12', wide ? 'px-8' : 'px-5')}>
         <div className="mb-6 flex flex-wrap items-end gap-4">
-          <div className={cn('min-w-0', wide ? 'flex-1' : 'basis-full')}>
+          <div className={cn('min-w-0', wide ? 'flex-[1_1_14rem]' : 'basis-full')}>
             <h1 className="font-semibold text-2xl text-foreground tracking-tight">Plugins</h1>
             <p className="mt-1 text-muted-foreground text-sm">
               Add focused tools and content to {context.projectName ?? 'this project'}.
@@ -651,7 +695,7 @@ export function PluginsView() {
           </span>
           <button
             className="h-8 rounded-lg px-2.5 font-semibold transition-colors hover:bg-accent"
-            onClick={() => setInstalled(undo.id, !undo.installed, false)}
+            onClick={undoChange}
             type="button"
           >
             Undo

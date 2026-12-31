@@ -19,6 +19,7 @@ import {
   editorHostPanelRegistry,
   type EditorHostPanel,
   managedPluginIds,
+  pluginDirectoryContext,
   showsPluginManager,
 } from '../../../lib/plugin-panels'
 import { IconRefImage } from '../icon-ref'
@@ -117,6 +118,11 @@ export function useHostPanels(hostPanels?: ExtraPanel[]): ExtraPanel[] {
     editorHostPanelRegistry.getSnapshot,
     editorHostPanelRegistry.getSnapshot,
   )
+  const directory = useSyncExternalStore(
+    pluginDirectoryContext.subscribe,
+    pluginDirectoryContext.getSnapshot,
+    pluginDirectoryContext.getSnapshot,
+  )
   const workspaceMode = useEditor((s) => s.workspaceMode)
   const installedPlugins = useScene((s) => s.installedPlugins)
   const readOnly = useScene((s) => s.readOnly)
@@ -154,7 +160,7 @@ export function useHostPanels(hostPanels?: ExtraPanel[]): ExtraPanel[] {
   const manager =
     !hostIds.has(pluginsManagerPanel.id) &&
     showsPluginManager({
-      managedPluginCount: managedPluginIds(registered).length,
+      managedPluginCount: managedPluginIds([...registered, ...(directory.entries ?? [])]).length,
       readOnly,
       workspaceMode,
     })
