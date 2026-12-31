@@ -26,7 +26,10 @@ import {
 } from '@pascal-app/core'
 import { hideFromScene, STAND_CLEARANCE, showInScene } from '@pascal-app/viewer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { flushAfterViewerFrame } from '../../../lib/frame-demand'
+import { holdLiveFrame } from '../../../lib/live-frame-hold'
 import { buildFirstPersonColliderWorldFromRegistry } from './build-collider-world'
+import { watchColliderEdits } from './collider-edits'
 
 function registerColliderDefinition(
   kind: AnyNode['type'],
@@ -97,6 +100,69 @@ describe('buildFirstPersonColliderWorldFromRegistry', () => {
     expect(world?.bounds?.min.x).toBeCloseTo(-0.5)
     expect(world?.bounds?.max.x).toBeCloseTo(4)
     world?.dispose()
+  })
+
+  test('a walk waits for the edited registry and skips an undone build, even on reload', () => {
+    registerColliderDefinition('column', ColumnNode, 'structure')
+    const column = ColumnNode.parse({ id: 'column_walk' })
+    setSceneNodes([column])
+    mountNode(column, [1, 2, 1], [0, 1, 0])
+    const root = sceneRegistry.nodes.get(column.id)!
+    const doc = useScene.document
+    const original = doc.snapshot()
+    const worlds = [buildFirstPersonColliderWorldFromRegistry()!]
+    let pending = 1
+    const stop = watchColliderEdits(
+      () => pending,
+      () => worlds.push(buildFirstPersonColliderWorldFromRegistry()!),
+      () => {
+        throw new Error('Unexpected walk exit')
+      },
+    )
+    const release = holdLiveFrame()
+    const draw = () => {
+      flushAfterViewerFrame()
+      flushAfterViewerFrame()
+    }
+    try {
+      doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode(column.id, { position: [3, 0, 0] }),
+      )
+      expect(worlds[0]?.revision).not.toEqual(doc.revision())
+      draw()
+      release()
+      draw()
+      expect(worlds).toHaveLength(1)
+      pending = 0
+      root.position.x = 3
+      root.updateMatrixWorld(true)
+      draw()
+      expect(worlds.at(-1)?.revision).toEqual(doc.revision())
+      expect(worlds.at(-1)?.bounds?.min.x).toBeCloseTo(2.5)
+      doc.history.undo()
+      flushAfterViewerFrame()
+      doc.history.redo()
+      flushAfterViewerFrame()
+      expect(worlds).toHaveLength(2)
+      draw()
+      draw()
+      expect(worlds).toHaveLength(3)
+      expect(worlds.at(-1)?.revision).toEqual(doc.revision())
+      doc.load(original)
+      root.position.x = 0
+      root.updateMatrixWorld(true)
+      draw()
+      expect(worlds.at(-1)?.bounds?.min.x).toBeCloseTo(-0.5)
+      expect(worlds.at(-1)?.revision.epoch).not.toBe(worlds[0]?.revision.epoch)
+      doc.load(original)
+      stop()
+      draw()
+      expect(worlds).toHaveLength(4)
+    } finally {
+      release()
+      stop()
+      for (const world of worlds) world.dispose()
+    }
   })
 
   test('keeps a procedural static body but excludes moving groups', () => {
