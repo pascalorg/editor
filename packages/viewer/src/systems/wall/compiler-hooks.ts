@@ -22,6 +22,8 @@ export interface WallCompilerHooks {
   openingTemplate?: (
     node: AnyNode,
   ) => { shape: unknown; slots: Map<string, MaterialSlotDescriptor> } | undefined
+  /** Allow exact replay of a recent cut, including all host and band inputs. */
+  reuseCut?: (wall: WallNode, inputs: unknown) => boolean
   resolveLevelSolution?: (
     wall: WallNode,
     nodes: Readonly<Record<string, AnyNode>>,

@@ -445,6 +445,42 @@ export class RenderCompiler {
     }
   }
 
+  // The GPU address of an instance is independent of the order of an edit patch.
+  // Hold writes until every replacement page is ready, including asynchronous wall cuts.
+  private retainBatches(changed: Map<number, Map<string, CompilerPrimitive>>) {
+    const retained = new Map<Page, CompilerPrimitive[]>()
+    pages: for (const [id, entries] of changed) {
+      const page = this.pages.get(id)
+      if (!page || !(page.mesh instanceof BatchedMesh) || page.entries.size !== entries.size)
+        continue
+      const updates: CompilerPrimitive[] = []
+      for (const [key, next] of entries) {
+        const old = page.entries.get(key)
+        if (old === next) continue
+        if (
+          !old ||
+          old.geometryHash !== next.geometryHash ||
+          next.part.mutable ||
+          old.part.mutable ||
+          old.nodeId !== next.nodeId ||
+          old.address !== next.address ||
+          old.material !== next.material ||
+          old.alternateMaterial !== next.alternateMaterial ||
+          page.mesh.castShadow !==
+            ((next.part.castShadow ?? false) && materialCastsShadow(next.material)) ||
+          old.part.materialSlot !== next.part.materialSlot ||
+          old.part.metadata?.slotId !== next.part.metadata?.slotId ||
+          old.part.metadata?.paintRole !== next.part.metadata?.paintRole
+        )
+          continue pages
+        updates.push(next)
+      }
+      retained.set(page, updates)
+      changed.delete(id)
+    }
+    return retained
+  }
+
   /** Prepare every affected page before publishing any GPU or identity replacement. */
   private stagePatch(patch: CompilerPatch): Map<number, Map<string, CompilerPrimitive>> | null {
     if (!this.accepts(patch.revision)) {
@@ -550,6 +586,7 @@ export class RenderCompiler {
   apply(patch: CompilerPatch): boolean {
     const changed = this.stagePatch(patch)
     if (!changed) return false
+    const retained = this.retainBatches(changed)
     const replacements = new Map<number, Page>()
     try {
       for (const [id, entries] of changed)
@@ -564,7 +601,7 @@ export class RenderCompiler {
       this.collectShapes()
       throw error
     }
-    return this.publishPages(changed, replacements)
+    return this.publishPages(changed, replacements, retained)
   }
 
   /**
@@ -605,6 +642,7 @@ export class RenderCompiler {
     if (!workers || workers.available === false) return this.apply(patch)
     const changed = this.stagePatch(patch)
     if (!changed) return false
+    const retained = this.retainBatches(changed)
     const shapes = new Map<string, CompilerPrimitive>()
     for (const entries of changed.values())
       for (const entry of entries.values())
@@ -664,14 +702,18 @@ export class RenderCompiler {
             bytes = 0
           }
         }
-        if (!this.accepts(patch.revision)) {
+        if (
+          !canContinue() ||
+          !this.accepts(patch.revision) ||
+          [...retained.keys()].some((page) => this.pages.get(page.id) !== page)
+        ) {
           this.stats.rejectedResults++
           return false
         }
         // Publication owns the pages from here: a throw inside it must not dispose live meshes.
         const published = new Map(replacements)
         replacements.clear()
-        this.publishPages(changed, published)
+        this.publishPages(changed, published, retained)
         this.stats.rebuiltPages = rebuiltPages
         // Queued even while the pool starts: a pick before a BVH lands builds it on demand, and
         // every pick on a shape without one pays that build (a load on the main thread left all).
@@ -696,6 +738,7 @@ export class RenderCompiler {
   private publishPages(
     changed: Map<number, Map<string, CompilerPrimitive>>,
     replacements: Map<number, Page>,
+    retained: Map<Page, CompilerPrimitive[]>,
   ): boolean {
     const shadows = new Map<Material, string | null>()
     for (const page of replacements.values())
@@ -797,6 +840,36 @@ export class RenderCompiler {
         if (old.nodeType === 'wall') this.overrides.delete(key)
         this.drawPreviews.delete(key)
       }
+    }
+    for (const [page, updates] of retained) {
+      for (const entry of updates) {
+        const key = entry.key
+        const slot = this.identity.slots.get(key)!
+        const old = slot.primitive
+        if (old.pickVolume !== entry.pickVolume) old.pickVolume?.dispose()
+        const material = this.overrides.get(key) ?? entry.material
+        const shadow = opaqueShadowState(material)
+        if (
+          old.part.visible !== entry.part.visible ||
+          !old.matrix.equals(entry.matrix) ||
+          shadow === null ||
+          shadow !== this.shadowMaterials.get(key)
+        )
+          this.shadowChange = true
+        this.shadowMaterials.set(key, shadow)
+        slot.primitive = entry
+        page.entries.set(key, entry)
+        affectedNodes.add(entry.nodeId)
+        this.refreshSlot(key, false, true)
+        this.stats.matrixWrites++
+      }
+      page.bounds.makeEmpty()
+      for (const entry of page.entries.values())
+        page.bounds.union(drawBounds(entry, this.pose(entry)))
+      this.syncDrawSphere(page)
+      const first = page.entries.values().next().value!
+      this.dirtyCells.add(cellKey(first))
+      this.staleBounds(first.storeyId)
     }
     this.stats.rebuiltPages = replacements.size
     this.pruneCells()

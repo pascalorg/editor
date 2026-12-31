@@ -4,6 +4,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildImportedMeshFloorplan } from './floorplan'
 import { buildImportedMeshGeometry } from './geometry'
+import { buildPlainImportedMeshGeometry } from './plain-geometry'
 import { ImportedMeshNode } from './schema'
 
 const primitiveKeyIds = new WeakMap<ImportedMeshNode['primitives'], number>()
@@ -44,6 +45,20 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   },
   geometry: buildImportedMeshGeometry,
   geometryKey: importedMeshGeometryKey,
+  compiledGeometry: {
+    pure: true,
+    dependencies: () => ({}),
+    build: (input) => {
+      const shape = buildPlainImportedMeshGeometry({ ...input, deps: {} })
+      // The import's one group is the static identity root. Its triangles can be
+      // packed by material without reserving a separate transform for every part.
+      return {
+        ...shape,
+        groups: undefined,
+        parts: shape.parts.map((part) => ({ ...part, parentId: undefined })),
+      }
+    },
+  },
   floorplan: buildImportedMeshFloorplan,
   presentation: {
     label: 'Imported mesh',

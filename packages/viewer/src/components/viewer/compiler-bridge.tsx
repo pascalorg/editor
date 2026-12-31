@@ -53,6 +53,7 @@ import {
   sliceCompiledPrimitives,
 } from '../../lib/compiled-level-slices'
 import { provideCompilerCensus } from '../../lib/compiler-census'
+import { GeometryTemplates } from '../../lib/geometry-templates'
 import {
   connectGeometryWorkers,
   connectPlainWorkerReader,
@@ -61,7 +62,6 @@ import {
 import { groupedGeometryToPlain } from '../../lib/grouped-plain-geometry'
 import { attachLegacyIntentFollowerPreview } from '../../lib/intent-follower-preview'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
-import { OpeningTemplates } from '../../lib/opening-templates'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
@@ -146,7 +146,9 @@ export function CompilerBridge({
     const support = provided ?? new DocumentSupport()
     const jointChanges = new Set<string>()
     const assets = new AssetTemplates(support)
-    const openings = new OpeningTemplates()
+    const openings = new GeometryTemplates()
+    // Independent of opening reuse. A sweep through new cuts cannot evict the moving leaf.
+    const cuts = new GeometryTemplates(8, 1024 * 1024)
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
       const item = standing(id)
@@ -225,6 +227,7 @@ export function CompilerBridge({
       ...engine.documentCompiler?.census(),
       pages: engine.compiler.pages.size,
       openings: openings.census(),
+      cuts: cuts.census(),
       assetStarts: assets.starts,
       assetFailures: assets.failures,
       fallbackObjects: sceneRegistry.mounted.size,
@@ -467,6 +470,7 @@ export function CompilerBridge({
         cutterModels.clear()
         assets.clear()
         openings.clear()
+        cuts.clear()
         support.reset()
         builtFrom.clear()
       },
@@ -718,17 +722,28 @@ export function CompilerBridge({
           } catch (error) {
             scriptsReady = Promise.reject(error)
           }
-          // Bind placement, pick target, paint and dependencies separately in finish().
+          // Only retain a host once it is edited. Cold loads of large projects should
+          // not fill this cache with one-off walls or retain scripted asset inputs.
+          const reuseCut =
+            definition.pure &&
+            !scriptsReady &&
+            !places &&
+            isNativeWall(node) &&
+            engine.compiler.identity.nodes.has(node.id) &&
+            wallCompilerHooks(node.type)?.reuseCut?.(node, workerInputs)
           const template = (
+            band: readonly [number, number] | undefined,
             make: () => ReturnType<typeof build> | Promise<ReturnType<typeof build>>,
-          ) =>
-            openingTemplate && !scriptsReady
-              ? openings.get(definition, { shape: openingTemplate.shape, workerInputs }, make)
-              : make()
+          ) => {
+            if (reuseCut) return cuts.get(definition, { node, workerInputs, band }, make)
+            if (openingTemplate && !scriptsReady)
+              return openings.get(definition, { shape: openingTemplate.shape, workerInputs }, make)
+            return make()
+          }
           // A step of a drag that asks for little is built at once: the wall stays with the hand.
           if (atOnce && !nativeBands && !scriptsReady && !heavy())
             try {
-              const shape = template(() => build())
+              const shape = template(undefined, () => build())
               if (!(shape instanceof Promise)) return finish(shape)
               // Already in flight. Join it below with the usual worker error handling.
             } catch {
@@ -739,7 +754,7 @@ export function CompilerBridge({
               | [number, number]
               | undefined
             try {
-              if (scriptsReady || !openingTemplate) await scriptsReady
+              if (scriptsReady || !(openingTemplate || reuseCut)) await scriptsReady
             } catch {
               inputs = undefined
               // An unavailable script still leaves the native opening and host.
@@ -747,7 +762,7 @@ export function CompilerBridge({
             }
             if (pool?.available) {
               try {
-                const shape = await template(() =>
+                const shape = await template(band, () =>
                   pool
                     .run(
                       {
@@ -768,7 +783,7 @@ export function CompilerBridge({
               }
             }
             try {
-              return finish(await template(() => build(band)), slice)
+              return finish(await template(band, () => build(band)), slice)
             } catch (error) {
               inputs = undefined
               // A failed band or malformed recipe has no legacy renderer to take
@@ -1049,6 +1064,7 @@ export function CompilerBridge({
       roofLevels.clear()
       assets.clear()
       openings.clear()
+      cuts.clear()
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -1255,6 +1271,7 @@ export function CompilerBridge({
       for (const pool of workers.values()) pool.dispose()
       assets.clear()
       openings.clear()
+      cuts.clear()
       sync()
       pending.set(false)
       root.raycast = raycast

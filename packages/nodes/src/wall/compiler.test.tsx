@@ -113,6 +113,10 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(panel(copy.id).address).toBe(copy.id)
     expect(panel(copy.id).matrix.equals(panel(door.id).matrix)).toBe(false)
     const traverse = spyOn(frame, 'traverse')
+    const hostBuffers = () =>
+      [...compiler.identity.nodes.get(wall.id)!].map(
+        (key) => compiler.identity.slots.get(key)!.primitive.part.positions,
+      )
     const revision = useScene.document.revision()
     await settle(() => {
       useLiveNodeOverrides.getState().set(door.id, { position: [2.6, 1, 0] })
@@ -121,6 +125,15 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(wallHit(2.5)).toBe(true)
     expect(wallHit(3.6)).toBe(false)
     expect(panel(door.id).part.positions).toBe(sharedPanel)
+    const moved = hostBuffers()
+    await settle(() => useLiveNodeOverrides.getState().clear(door.id))
+    expect(wallHit(2.5)).toBe(false)
+    expect(wallHit(3.6)).toBe(true)
+    await settle(() => useLiveNodeOverrides.getState().set(door.id, { position: [2.6, 1, 0] }))
+    expect(wallHit(2.5)).toBe(true)
+    expect(wallHit(3.6)).toBe(false)
+    expect(moved.length).toBeGreaterThan(0)
+    expect(hostBuffers().every((buffer, i) => buffer === moved[i])).toBe(true)
     await settle(() => useLiveNodeOverrides.getState().clear(door.id))
     expect(wallHit(2.5)).toBe(false)
     const paint = panel(door.id).material

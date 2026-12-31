@@ -98,7 +98,10 @@ try {
   await page.route('**/*', (r) =>
     r.request().url().startsWith(`${server.url.origin}/`) ? r.continue() : r.abort(),
   )
-  await page.goto(server.url.href)
+  const url = new URL(server.url)
+  if (process.env.OPENING_GPU_TRACE === '1') url.searchParams.set('trace', '1')
+  if (process.env.OPENING_SWEEP === '1') url.searchParams.set('sweep', '1')
+  await page.goto(url.href)
   await page.waitForFunction(() => 'run' in window, null, { timeout: 20000 })
   const result = await page.evaluate(
     (n) =>

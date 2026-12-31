@@ -1,9 +1,6 @@
 import type { PlainGeometryResult, PlainMeshPart } from '@pascal-app/core/geometry'
 import { keepInputs, sameInputs } from '../engine/compiler/document-compiler'
 
-const MAX_BYTES = 4 * 1024 * 1024
-const MAX_TEMPLATES = 64
-
 type Shape = PlainGeometryResult
 type Entry = {
   builder: object
@@ -48,7 +45,12 @@ function shareParts(shape: Shape, entries: Entry[]): Shape {
 }
 
 /** Per compiler. A pending job is shared too, but each caller publishes through its own ticket. */
-export class OpeningTemplates {
+export class GeometryTemplates {
+  constructor(
+    private readonly capacity = 64,
+    private readonly maxBytes = 4 * 1024 * 1024,
+  ) {}
+
   private readonly entries: Entry[] = []
   private readonly references = new Map<ArrayBufferLike, number>()
   private bytes = 0
@@ -97,7 +99,7 @@ export class OpeningTemplates {
     this.misses++
     const entry: Entry = { builder, inputs: keepInputs(inputs), result: build(), buffers: [] }
     this.entries.unshift(entry)
-    if (this.entries.length > MAX_TEMPLATES) this.drop(this.entries.length - 1)
+    if (this.entries.length > this.capacity) this.drop(this.entries.length - 1)
     const remember = (shape: Shape) => {
       // An old completion must never populate a new document or undo an eviction.
       if (!this.entries.includes(entry)) return shape
@@ -119,8 +121,8 @@ export class OpeningTemplates {
         if (!refs) this.bytes += buffer.byteLength
         this.references.set(buffer, refs + 1)
       }
-      if (size > MAX_BYTES) this.drop(this.entries.indexOf(entry))
-      while (this.bytes > MAX_BYTES) this.drop(this.entries.length - 1)
+      if (size > this.maxBytes) this.drop(this.entries.indexOf(entry))
+      while (this.bytes > this.maxBytes) this.drop(this.entries.length - 1)
       return result
     }
     if (!(entry.result instanceof Promise)) return remember(entry.result)
