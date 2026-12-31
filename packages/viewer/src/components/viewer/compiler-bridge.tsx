@@ -902,7 +902,7 @@ export function CompilerBridge({
             }
             try {
               if (reuseCut || (openingTemplate && !scriptsReady)) {
-                const shape = await template(band, () => build(band))
+                const shape = await template(band, () => admit(() => build(band)))
                 return await admit(() => finish(shape, slice))
               }
               return await admit(() => finish(build(band), slice))
