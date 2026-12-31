@@ -66,7 +66,8 @@ function buildCutGeometry(
   const shaped =
     node.openingKind === 'opening' ||
     node.openingShape === 'arch' ||
-    node.openingShape === 'rounded'
+    node.openingShape === 'rounded' ||
+    node.openingShape === 'circle'
 
   if (!shaped) {
     const geo = new THREE.BoxGeometry(size.width, size.height + bottomPad, depth)

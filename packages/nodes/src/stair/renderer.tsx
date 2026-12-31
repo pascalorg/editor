@@ -47,10 +47,6 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
 
   useRegistry(node.id, 'stair', ref)
 
-  useLayoutEffect(() => {
-    useScene.getState().markDirty(node.id)
-  }, [node.id])
-
   const handlers = useNodeEvents(node, 'stair')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
@@ -64,10 +60,12 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
   const renderData = useStairRenderData(node)
   const { segments, totalRise } = renderData
   useLayoutEffect(() => {
+    void node.stairType
     void node.construction
     void node.structure
+    useScene.getState().markDirty(node.id)
     for (const id of node.children) useScene.getState().markDirty(id)
-  }, [node.children, node.construction, node.structure])
+  }, [node.id, node.stairType, node.children, node.construction, node.structure])
   const detail = useMemo(() => measureStairDetail(node, segments), [node, segments])
   const mergedMaterials = useMemo(
     () =>
@@ -106,15 +104,6 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
     node.parentId ? state.nodes[node.parentId as AnyNodeId]?.type === 'level' : true,
   )
 
-  // Each flight contributes tread and body material groups to the merged mesh.
-  const straightPlaceholderGeometry = useMemo(() => createPlaceholderGeometry(2), [])
-
-  useEffect(() => {
-    return () => {
-      straightPlaceholderGeometry.dispose()
-    }
-  }, [straightPlaceholderGeometry])
-
   return (
     <group
       position-x={node.position[0]}
@@ -129,14 +118,7 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
       {...handlers}
     >
       {isSegmentBasedStair ? (
-        <mesh
-          castShadow
-          geometry={straightPlaceholderGeometry}
-          material={mergedMaterials}
-          name="merged-stair"
-          receiveShadow
-          userData={mergedSlotData}
-        />
+        <MergedStairMesh material={mergedMaterials} slotData={mergedSlotData} />
       ) : null}
       {isSegmentBasedStair || detail.error ? null : (
         <CurvedStairBody bodyMaterials={bodyMaterials} stair={node} rise={totalRise} />
@@ -171,6 +153,40 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
         </group>
       ) : null}
     </group>
+  )
+}
+
+function MergedStairMesh({
+  material,
+  slotData,
+}: {
+  material: THREE.Material[] | StairBodyMaterials
+  slotData: { surfaceNodeIds: string[]; segmentIds: string[]; slotIds: string[] }
+}) {
+  const meshRef = useRef<THREE.Mesh>(null)
+  // Each mount owns its placeholder: the stair system disposes the one it replaces, and a stair
+  // turned curved then straight again mounts a new mesh.
+  const placeholder = useMemo(() => createPlaceholderGeometry(2), [])
+
+  useEffect(() => {
+    const mesh = meshRef.current
+    return () => {
+      const current = mesh?.geometry
+      if (current && current !== placeholder) current.dispose()
+      placeholder.dispose()
+    }
+  }, [placeholder])
+
+  return (
+    <mesh
+      castShadow
+      geometry={placeholder}
+      material={material}
+      name="merged-stair"
+      receiveShadow
+      ref={meshRef}
+      userData={slotData}
+    />
   )
 }
 

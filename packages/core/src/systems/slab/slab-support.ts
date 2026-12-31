@@ -20,6 +20,17 @@ import {
   type WallJustification,
 } from '../wall/wall-frame'
 import { MIN_WALL_HEIGHT, wallFollowsStorey } from '../wall/wall-top'
+import {
+  asFractions,
+  fillBaseOverVoid,
+  floorlessRooms,
+  intervalsLength,
+  type LengthInterval,
+  mergeIntervals,
+  standsOnLowerStorey,
+  subtractIntervals,
+  type WallSupport,
+} from './wall-void-fill'
 
 export type SlabElevationClamp = {
   elevation: number
@@ -192,49 +203,55 @@ export function pointOnPolygonBoundary(
   return false
 }
 
-/** Sub-interval along a segment or polyline: [start, end] in length units. */
-type LengthInterval = [number, number]
-
-function mergeIntervals(intervals: LengthInterval[]): LengthInterval[] {
-  if (intervals.length <= 1) return intervals
-  const sorted = [...intervals].sort((a, b) => a[0] - b[0])
-  const merged: LengthInterval[] = [[sorted[0]![0], sorted[0]![1]]]
-  for (let i = 1; i < sorted.length; i++) {
-    const [intervalStart, intervalEnd] = sorted[i]!
-    const last = merged[merged.length - 1]!
-    if (intervalStart <= last[1] + 1e-9) {
-      last[1] = Math.max(last[1], intervalEnd)
-    } else {
-      merged.push([intervalStart, intervalEnd])
+/** Single-pass boundary + interior classification equivalent to pointOnPolygonBoundary ? includeBoundary : pointInPolygon. */
+function classifyPointInPolygon(
+  px: number,
+  pz: number,
+  polygon: Array<[number, number]>,
+  includeBoundary: boolean,
+): boolean {
+  const n = polygon.length
+  if (n === 0) return false
+  let inside = false
+  let prev = polygon[n - 1]!
+  let ax = prev[0]
+  let az = prev[1]
+  for (let i = 0; i < n; i++) {
+    const curr = polygon[i]!
+    const bx = curr[0]
+    const bz = curr[1]
+    const minX = ax < bx ? ax : bx
+    const maxX = ax > bx ? ax : bx
+    if (px >= minX - ON_BOUNDARY_EPSILON && px <= maxX + ON_BOUNDARY_EPSILON) {
+      const minZ = az < bz ? az : bz
+      const maxZ = az > bz ? az : bz
+      if (pz >= minZ - ON_BOUNDARY_EPSILON && pz <= maxZ + ON_BOUNDARY_EPSILON) {
+        const dx = bx - ax
+        const dz = bz - az
+        const lenSq = dx * dx + dz * dz
+        let distSq: number
+        if (lenSq < 1e-18) {
+          const ex = px - ax
+          const ez = pz - az
+          distSq = ex * ex + ez * ez
+        } else {
+          let t = ((px - ax) * dx + (pz - az) * dz) / lenSq
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const ex = px - (ax + dx * t)
+          const ez = pz - (az + dz * t)
+          distSq = ex * ex + ez * ez
+        }
+        if (distSq <= ON_BOUNDARY_EPSILON_SQ) return includeBoundary
+      }
     }
-  }
-  return merged
-}
-
-/** Total length of a merged (sorted, disjoint) interval list. */
-function intervalsLength(intervals: readonly LengthInterval[]): number {
-  let total = 0
-  for (const [intervalStart, intervalEnd] of intervals) total += intervalEnd - intervalStart
-  return total
-}
-
-/** `base` minus `cut`. Both inputs may be unsorted; the result is merged. */
-function subtractIntervals(base: LengthInterval[], cut: LengthInterval[]): LengthInterval[] {
-  if (base.length === 0 || cut.length === 0) return mergeIntervals(base)
-  const cuts = mergeIntervals(cut)
-  const result: LengthInterval[] = []
-  for (const [baseStart, baseEnd] of mergeIntervals(base)) {
-    let cursor = baseStart
-    for (const [cutStart, cutEnd] of cuts) {
-      if (cutEnd <= cursor) continue
-      if (cutStart >= baseEnd) break
-      if (cutStart > cursor) result.push([cursor, cutStart])
-      cursor = cutEnd
-      if (cursor >= baseEnd) break
+    if (bz > pz !== az > pz && px < ((ax - bx) * (pz - bz)) / (az - bz) + bx) {
+      inside = !inside
     }
-    if (cursor < baseEnd) result.push([cursor, baseEnd])
+    ax = bx
+    az = bz
   }
-  return result
+  return n >= 3 && inside
 }
 
 /**
@@ -330,10 +347,7 @@ function segmentInsideIntervals(
     const tm = (t0 + t1) / 2
     const mx = ax + dx * tm
     const mz = az + dz * tm
-    const midpointInside = pointOnPolygonBoundary(mx, mz, polygon)
-      ? includeBoundary
-      : pointInPolygon(mx, mz, polygon)
-    if (midpointInside) inside.push([t0, t1])
+    if (classifyPointInPolygon(mx, mz, polygon, includeBoundary)) inside.push([t0, t1])
   }
   return inside
 }
@@ -1018,6 +1032,7 @@ type RawWallSlabSupport = {
   baseSegments: WallSlabSupportSegment[]
   rawFaceDatumA: WallSlabSupportSegment[]
   rawFaceDatumB: WallSlabSupportSegment[]
+  supports: WallSupport[]
 }
 
 type PrevLevelSupportCache = {
@@ -1056,6 +1071,8 @@ type SupportMemo = {
   roomBases?: Map<string, RoomFaceBases>
   wallByEndpoints?: Map<string, WallNode[]>
   slabEntries?: MemoSlabEntry[]
+  /** What an upper storey's walls stand over, where it has a floorless room; else null. */
+  overVoid?: { bodies: readonly MultiPolygon[]; rooms: MultiPolygon } | null
   carrySource?: {
     rawByKey: Map<string, RawWallSlabSupport>
     changedSlabBounds: SupportBounds[]
@@ -1370,6 +1387,37 @@ function polygonPartBounds(polygon: MultiPolygon): PartBounds[] {
   return parts
 }
 
+/** The stretches of each line that lie in a polygon, near `band`. */
+function coveredIntervals(
+  lines: ReturnType<typeof wallTestPolylines>,
+  polygon: MultiPolygon,
+  partBounds: readonly PartBounds[],
+  band: SupportBounds,
+): LengthInterval[][] {
+  const apart = (part: SupportBounds) =>
+    part.minX > band.maxX || part.maxX < band.minX || part.minZ > band.maxZ || part.maxZ < band.minZ
+  return lines.map((line) => {
+    const allCovered: LengthInterval[] = []
+    for (let p = 0; p < polygon.length; p++) {
+      const { outer, holes } = polygon[p]!
+      const pb = partBounds[p]!
+      if (apart(pb.outer)) continue
+      let covered = polylineInsideIntervals(line, outer, true, pb.outer)
+      for (let h = 0; h < holes.length; h++) {
+        if (covered.length === 0) break
+        const hole = holes[h]!
+        if (hole.length < 3 || apart(pb.holes[h]!)) continue
+        covered = subtractIntervals(
+          covered,
+          polylineInsideIntervals(line, hole, false, pb.holes[h]!),
+        )
+      }
+      for (let c = 0; c < covered.length; c++) allCovered.push(covered[c]!)
+    }
+    return mergeIntervals(allCovered)
+  })
+}
+
 /** A cap may run this far past the wall's faces and ends and still be its cap. */
 const WALL_CAP_SLACK = 0.05
 
@@ -1626,6 +1674,36 @@ function ensureMemoSlabEntries(
   return entries
 }
 
+/**
+ * Every slab's own body and the floorless rooms of a storey that stands on another. Null on the
+ * lowest, and where every room has its floor: those fill nothing.
+ */
+function voidInputs(
+  memo: SupportMemo,
+  slabs: readonly SlabNode[],
+  levelWalls: WallNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): SupportMemo['overVoid'] {
+  if (memo.overVoid === undefined) {
+    const rooms = standsOnLowerStorey(memo.levelId, nodes)
+      ? floorlessRooms(memo.levelId, nodes)
+      : []
+    memo.overVoid = rooms.length
+      ? {
+          rooms,
+          bodies: slabs
+            .filter((slab) => slab.polygon.length >= 3)
+            .map((slab) =>
+              slab.plateRole || slab.support === 'open'
+                ? [{ outer: slab.polygon, holes: slab.holes ?? [] }]
+                : renderedSlabPolygon(slab, slabs, levelWalls, nodes),
+            ),
+        }
+      : null
+  }
+  return memo.overVoid
+}
+
 function wrapRawWallSlabSupport(
   raw: RawWallSlabSupport,
   memo: SupportMemo,
@@ -1636,7 +1714,26 @@ function wrapRawWallSlabSupport(
   nodes?: Readonly<Record<string, AnyNode>>,
 ): WallSlabSupport {
   const { start, end, curveOffset = 0 } = wallLike
-  const { wallLength, elevation, electedSlabId, baseElevation, baseSegments } = raw
+  const { wallLength, elevation, electedSlabId } = raw
+  let { baseElevation, baseSegments } = raw
+  const over = baseSegments.some((segment) => segment.elevation > levelBase)
+    ? voidInputs(memo, slabs, levelWalls, nodes)
+    : null
+  if (over) {
+    const polylines = wallTestPolylines(start, end, curveOffset, wallLike)
+    const lines = polylines.length >= 3 ? polylines.slice(1) : polylines
+    const lengths = lines.map(polylineLength)
+    const runsIn = (area: MultiPolygon) =>
+      asFractions(coveredIntervals(lines, area, polygonPartBounds(area), raw.band), lengths)
+    baseSegments = fillBaseOverVoid(
+      baseSegments,
+      levelBase,
+      over.bodies.map(runsIn),
+      runsIn(over.rooms),
+      raw.supports,
+    )
+    baseElevation = Math.min(...baseSegments.map((segment) => segment.elevation))
+  }
   const faceDatum: WallSlabSupport['faceDatum'] = {
     a: raw.rawFaceDatumA,
     b: raw.rawFaceDatumB,
@@ -1869,39 +1966,8 @@ function computeWallSlabSupportUncached(
       continue
 
     let supported = 0
-    const perPolyline = polylines.map((line) => {
-      const allCovered: LengthInterval[] = []
-      for (let p = 0; p < renderedPolygon.length; p++) {
-        const { outer, holes } = renderedPolygon[p]!
-        const pb = partBounds[p]!
-        if (
-          pb.outer.minX > band.maxX ||
-          pb.outer.maxX < band.minX ||
-          pb.outer.minZ > band.maxZ ||
-          pb.outer.maxZ < band.minZ
-        )
-          continue
-        let covered = polylineInsideIntervals(line, outer, true, pb.outer)
-        for (let h = 0; h < holes.length; h++) {
-          if (covered.length === 0) break
-          const hole = holes[h]!
-          if (hole.length < 3) continue
-          const hb = pb.holes[h]!
-          if (
-            hb.minX > band.maxX ||
-            hb.maxX < band.minX ||
-            hb.minZ > band.maxZ ||
-            hb.maxZ < band.minZ
-          )
-            continue
-          covered = subtractIntervals(covered, polylineInsideIntervals(line, hole, false, hb))
-        }
-        for (let c = 0; c < covered.length; c++) allCovered.push(covered[c]!)
-      }
-      const intervals = mergeIntervals(allCovered)
-      supported = Math.max(supported, intervalsLength(intervals))
-      return intervals
-    })
+    const perPolyline = coveredIntervals(polylines, renderedPolygon, partBounds, band)
+    for (const intervals of perPolyline) supported = Math.max(supported, intervalsLength(intervals))
     if (supported < minSupport) continue
 
     candidates.push({ slab, elevation, perPolyline, polygon: renderedPolygon })
@@ -1918,6 +1984,7 @@ function computeWallSlabSupportUncached(
     ...wallLike,
     thickness: Math.max(wallLike.thickness ?? DEFAULT_WALL_THICKNESS, 0),
   })
+  const supports: WallSupport[] = []
   for (const { slab, elevation, perPolyline, polygon } of candidates) {
     if (
       slab.id !== preferredSlabId &&
@@ -1937,6 +2004,7 @@ function computeWallSlabSupportUncached(
       groups.push(group)
     }
     group.slabIds.push(slab.id)
+    supports.push({ slab, elevation, runs: asFractions(perPolyline, polylineLengths) })
     for (let i = 0; i < perPolyline.length; i++) {
       group.perPolyline[i]!.push(...perPolyline[i]!)
     }
@@ -1950,18 +2018,9 @@ function computeWallSlabSupportUncached(
     mergedPerPolyline: group.perPolyline.map(mergeIntervals),
   }))
 
-  const normalizedIntervals = (group: EvaluatedGroup, polylineIndex: number) => {
-    const lineLength = polylineLengths[polylineIndex]!
-    if (lineLength < 1e-9) return []
-    return group.mergedPerPolyline[polylineIndex]!.map(
-      ([intervalStart, intervalEnd]) =>
-        [intervalStart / lineLength, intervalEnd / lineLength] as LengthInterval,
-    )
-  }
-
   const normalizedByGroup = evaluatedGroups.map((group) => ({
     elevation: group.elevation,
-    perPolyline: group.mergedPerPolyline.map((_, index) => normalizedIntervals(group, index)),
+    perPolyline: asFractions(group.mergedPerPolyline, polylineLengths),
   }))
   const breakpoints = [0, 1]
   for (const group of normalizedByGroup) {
@@ -2121,6 +2180,7 @@ function computeWallSlabSupportUncached(
     baseSegments,
     rawFaceDatumA: faceDatum.a,
     rawFaceDatumB: faceDatum.b,
+    supports,
   }
   if (rawKey && memo.rawByKey) {
     if (memo.rawByKey.size >= 1024) memo.rawByKey.clear()

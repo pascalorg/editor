@@ -210,10 +210,21 @@ function sameNodeRefs<T>(a: readonly T[], b: readonly T[]): boolean {
   return true
 }
 
+/** A slab its author tagged as an outdoor terrace: part of the level, not of the house's floor. */
+export function isOutdoorTerrace(slab: Pick<SlabNode, 'metadata'>): boolean {
+  const { metadata } = slab
+  return (
+    typeof metadata === 'object' &&
+    metadata !== null &&
+    (metadata as { terrace?: unknown }).terrace === true
+  )
+}
+
 /**
  * The floor slabs of the house on a level: not a basin, not site flatwork, with a plan, and on a
  * level with rooms, under one of them. A slab outside every room (an entry pad, a stoop) is the
- * site's, as flatwork is, not a floor the ground can bury.
+ * site's, as flatwork is, not a floor the ground can bury; on a level without rooms, a tagged
+ * terrace is left out while another slab makes the floor.
  */
 function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): SlabNode[] {
   const version = nodeRecordVersion(nodes)
@@ -250,7 +261,8 @@ function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): Slab
 
   let floors: SlabNode[]
   if (rooms.length === 0) {
-    floors = slabs
+    const indoors = slabs.filter((slab) => !isOutdoorTerrace(slab))
+    floors = indoors.length > 0 ? indoors : slabs
   } else {
     const roomEntries = rooms.map((room) => ({
       room,

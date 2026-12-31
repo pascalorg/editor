@@ -46,6 +46,19 @@
       }
     },
     {
+      "name": "add_dormer",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates one native dormer and its hosted window in the connected Pascal scene.",
+        "destructiveHint": "Adds the complete subtree without replacing or deleting existing authored scene nodes.",
+        "openWorldHint": "Uses only the connected scene and its configured material library without accessing the public internet."
+      }
+    },
+    {
       "name": "add_fence",
       "annotations": {
         "readOnlyHint": false,
@@ -121,6 +134,32 @@
         "readOnlyHint": "Adds a rock to a Site, or changes the fields given of an existing one, in the connected Pascal scene.",
         "destructiveHint": "Changing a rock replaces its outline, height, seed or looks; undo restores them. Floors it passes through derive their holes and are not edited.",
         "openWorldHint": "It operates on the connected Pascal scene and its persisted terrain without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_roof_element",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates one native roof accessory in the connected Pascal scene.",
+        "destructiveHint": "Adds one accessory without replacing or deleting existing scene nodes.",
+        "openWorldHint": "Uses only the connected scene without network access."
+      }
+    },
+    {
+      "name": "add_shelf",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates a new parametric shelf node in the active scene.",
+        "destructiveHint": "Only appends a new shelf node without altering existing scene nodes.",
+        "openWorldHint": "Operates only on the active Pascal scene."
       }
     },
     {
@@ -225,6 +264,19 @@
         "readOnlyHint": "It is not read-only because applies arbitrary scene patch operations that can update or remove existing Pascal nodes.",
         "destructiveHint": "A patch can update or delete existing nodes, so user-authored scene state can be overwritten or removed.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "array_nodes",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates new linear or polar array clones of existing nodes in the connected Pascal scene.",
+        "destructiveHint": "Only adds new cloned nodes without modifying or deleting the source nodes.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -345,6 +397,19 @@
       }
     },
     {
+      "name": "create_rooms",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates rooms and their walls, doors and windows on one level.",
+        "destructiveHint": "Adds geometry and reuses shared walls. Renaming a named room requires an explicit request.",
+        "openWorldHint": "Works only on the connected Pascal scene."
+      }
+    },
+    {
       "name": "create_stair",
       "annotations": {
         "readOnlyHint": false,
@@ -462,6 +527,19 @@
       }
     },
     {
+      "name": "detach_level_instance",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Materializes a linked level instance into independent cloned nodes in the connected Pascal scene.",
+        "destructiveHint": "Clears instanceOf on the existing linked level node so it no longer tracks prototype edits; undo restores the link.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
       "name": "divide_zone",
       "annotations": {
         "readOnlyHint": false,
@@ -472,6 +550,19 @@
         "readOnlyHint": "Updates room intent and reconciles construction in the connected scene.",
         "destructiveHint": "Can replace room intent or boundaries and retire derived construction.",
         "openWorldHint": "Uses only the connected scene; no public internet access."
+      }
+    },
+    {
+      "name": "dress_room",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Writes wall finish layers and native trims for selected rooms; an optional dry run does not make the tool read-only.",
+        "destructiveHint": "Replaces the selected rooms' previously owned paint regions and can replace existing trim settings or finishes; empty layers remove owned regions.",
+        "openWorldHint": "Uses only the connected scene and its configured material library, without accessing the public internet."
       }
     },
     {
@@ -774,6 +865,19 @@
       }
     },
     {
+      "name": "lighting_facts",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It reads how the lamps of the connected Pascal scene light each room without changing them.",
+        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
+        "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
+      }
+    },
+    {
       "name": "list_collections",
       "annotations": {
         "readOnlyHint": true,
@@ -927,6 +1031,19 @@
         "readOnlyHint": "Updates room intent and reconciles construction in the connected scene.",
         "destructiveHint": "Can replace room intent or boundaries and retire derived construction.",
         "openWorldHint": "Uses only the connected scene; no public internet access."
+      }
+    },
+    {
+      "name": "mirror_nodes",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates mirrored clones of existing nodes across a symmetry plane in the connected Pascal scene.",
+        "destructiveHint": "Only adds new mirrored clones without modifying or deleting the source nodes.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -1112,6 +1229,19 @@
       }
     },
     {
+      "name": "remove_level",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Deletes an existing level node and all children under it.",
+        "destructiveHint": "Removes a building level and all of its contents from the scene.",
+        "openWorldHint": "Operates only on the active Pascal scene."
+      }
+    },
+    {
       "name": "rename_project_file",
       "annotations": {
         "readOnlyHint": false,
@@ -1135,6 +1265,19 @@
         "readOnlyHint": "It is not read-only because changes persisted scene metadata by replacing the existing scene name.",
         "destructiveHint": "Renaming replaces persisted scene metadata and can overwrite the prior name.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "reorder_level",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Rewrites floor indices of the target level and sibling levels.",
+        "destructiveHint": "Reorders level indices across existing building levels.",
+        "openWorldHint": "Operates only on the active Pascal scene."
       }
     },
     {
@@ -1294,6 +1437,19 @@
       }
     },
     {
+      "name": "set_wall_trim",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Writes native wall trim dimensions, coverage, visibility and finishes in the connected scene.",
+        "destructiveHint": "Can replace existing trim settings or finishes and hide existing trim; undo restores the previous state.",
+        "openWorldHint": "Uses only the connected scene and its configured material library, without accessing the public internet."
+      }
+    },
+    {
       "name": "set_wall_type",
       "annotations": {
         "readOnlyHint": false,
@@ -1343,6 +1499,19 @@
         "readOnlyHint": "It is not read-only because reverses a recorded change and mutates the active Pascal scene and history state.",
         "destructiveHint": "Reversing history changes the active scene and can remove changes currently present in it.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "update_node",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Updates fields on an existing node in the active scene.",
+        "destructiveHint": "Overwrites properties or parent assignment on an existing scene node.",
+        "openWorldHint": "Operates only on the active Pascal scene."
       }
     },
     {

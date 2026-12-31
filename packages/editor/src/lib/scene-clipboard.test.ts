@@ -901,6 +901,32 @@ describe('scene clipboard', () => {
     expect(Object.keys(useScene.getState().nodes)).toHaveLength(before)
   })
 
+  test('a roof is not pasted into a built storey: the scene stays as it was and the person is told', () => {
+    const storey = LevelNode.parse({ level: 0 })
+    const above = LevelNode.parse({ level: 1 })
+    const { walls, roof } = seedHouse(storey, above)
+    const upper = roofedRoomOn(above.id).walls
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [above.id]: { ...state.nodes[above.id]!, children: upper.map((wall) => wall.id) },
+        ...Object.fromEntries(upper.map((wall) => [wall.id, wall])),
+      } as typeof state.nodes,
+    }))
+    expect(copySelectedNodesToEditorClipboard([...walls.map((wall) => wall.id), roof.id])).toBe(
+      true,
+    )
+    const before = useScene.getState().nodes
+    expect(pasteEditorClipboardToLevel(storey.id)).toMatchObject({
+      blockedBy: 'roof',
+      pastedIds: [],
+    })
+    expect(useScene.getState().nodes).toEqual(before)
+    expect(useFloorplanMode.getState().notice?.message).toBe(
+      'A storey above is in the way of this roof, so nothing was changed.',
+    )
+  })
+
   test('walls pasted on the roof level go to the storey it covers, the selection with them', () => {
     const storey = LevelNode.parse({ level: 0 })
     const roofLevel = LevelNode.parse({ level: 1, metadata: { role: 'roof' } })
@@ -1303,6 +1329,17 @@ describe('scene clipboard', () => {
           name: 'Hall',
           polygon: square,
           floor: { script: floorScript },
+        }),
+    ],
+    [
+      "a room copied to another project brings its ceiling script's artifacts",
+      () =>
+        ZoneNode.parse({
+          id: 'zone_clipboard-ceiling-script',
+          parentId: sourceLevelId,
+          name: 'Hall',
+          polygon: square,
+          ceiling: { script: floorScript },
         }),
     ],
     [

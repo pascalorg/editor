@@ -32,6 +32,61 @@ describe('room tools', () => {
     await Promise.all([server.connect(srvT), client.connect(cliT)])
   })
 
+  test('create_rooms returns derived surfaces and skipped rooms through the registered tool', async () => {
+    const level = Object.values(bridge.getNodes()).find((node) => node.type === 'level')!
+    const hall = {
+      name: 'Hall',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+      doors: [{ wallIndex: 0 }],
+    }
+    const result = await client.callTool({
+      name: 'create_rooms',
+      arguments: {
+        levelId: level.id,
+        rooms: [
+          hall,
+          { ...hall, name: 'Duplicate' },
+          {
+            name: 'Study',
+            polygon: [
+              [4, 0],
+              [8, 0],
+              [8, 4],
+              [4, 4],
+            ],
+          },
+        ],
+        onRefusal: 'skip',
+      },
+    })
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({
+      ok: true,
+      levelId: level.id,
+      count: 2,
+      rooms: [
+        {
+          slabId: expect.stringMatching(/^slab_/),
+          ceilingId: expect.stringMatching(/^ceiling_/),
+          doorIds: [expect.stringMatching(/^door_/)],
+        },
+        {
+          reusedWalls: 1,
+          slabId: expect.stringMatching(/^slab_/),
+          ceilingId: expect.stringMatching(/^ceiling_/),
+        },
+      ],
+      skipped: [{ index: 1, name: 'Duplicate', code: 'room_named_by_person' }],
+      achieved: { created: { zone: 2, wall: 7, door: 1 } },
+    })
+    expect(bridge.validateScene().valid).toBe(true)
+  })
+
   test('create_room writes walls and a room zone only; floor and ceiling are derived', async () => {
     const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
     const result = await client.callTool({

@@ -9,6 +9,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import type { NodePanelModel } from '@pascal-app/editor'
+import { commitSeatedRoofEdit } from '../roof/roof-level-target'
 
 const NONE = 'none'
 const CUSTOM = 'custom'
@@ -56,9 +57,10 @@ export const roofSegmentPanelModel: NodePanelModel<RoofSegmentNode> = {
           const patch = roofBuildUpPresetPatch(id)
           if (!patch) return
           runAsSingleSceneHistoryStep(useScene, () =>
-            useScene
-              .getState()
-              .updateNodes(planes.map((plane) => ({ id: plane.id as AnyNodeId, data: patch }))),
+            commitSeatedRoofEdit(
+              planes.map((plane) => ({ id: plane.id as AnyNodeId, data: patch })),
+              null,
+            ),
           )
         },
       },

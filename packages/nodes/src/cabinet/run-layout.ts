@@ -8,14 +8,37 @@ import type {
 } from '@pascal-app/core'
 import {
   getCachedLevelMiters,
+  getRunSpans,
   getWallBodyCenterOffset,
   getWallBodyLine,
   getWallFaceOffsets,
   getWallPlanFootprint,
+  moduleMaxX,
+  moduleMinX,
   nodeRecordVersion,
   queryWalls,
+  RUN_ADJACENCY_EPSILON,
+  type RunLike,
+  type RunSpan,
   recordBase,
   resolveLevelId,
+  runLocalToPlan,
+  runMaxX,
+  runMinX,
+} from '@pascal-app/core'
+
+export {
+  getRunSpanGroups,
+  getRunSpans,
+  moduleMaxX,
+  moduleMinX,
+  RUN_ADJACENCY_EPSILON,
+  type RunLike,
+  type RunSpan,
+  runLocalToPlan,
+  runLocalXExtent,
+  runMaxX,
+  runMinX,
 } from '@pascal-app/core'
 
 /**
@@ -24,15 +47,6 @@ import {
  * insert positions all live here so a future corner (L-shape) module changes
  * one file instead of five call sites.
  */
-
-export {
-  getRunSpanGroups,
-  getRunSpans,
-  RUN_ADJACENCY_EPSILON,
-  type RunSpan,
-} from '@pascal-app/core'
-
-import { getRunSpans, RUN_ADJACENCY_EPSILON, type RunSpan } from '@pascal-app/core'
 
 const ADJACENT_RUN_EPSILON = 1e-4
 const ADJACENT_RUN_Z_TOLERANCE = 0.03
@@ -74,12 +88,20 @@ export function sortRunModules<T extends ModuleLike>(modules: readonly T[]): T[]
   return [...modules].sort((a, b) => a.position[0] - b.position[0])
 }
 
-export function moduleMinX(module: Pick<CabinetModuleNode, 'position' | 'width'>): number {
-  return module.position[0] - module.width / 2
-}
-
-export function moduleMaxX(module: Pick<CabinetModuleNode, 'position' | 'width'>): number {
-  return module.position[0] + module.width / 2
+function levelIdForRun(
+  run: Pick<CabinetNode, 'parentId'>,
+  nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
+): AnyNodeId | null {
+  let parentId = run.parentId as AnyNodeId | null
+  const visited = new Set<AnyNodeId>()
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId)
+    const parent = nodes[parentId]
+    if (!parent) return null
+    if (parent.type === 'level') return parent.id as AnyNodeId
+    parentId = parent.parentId as AnyNodeId | null
+  }
+  return null
 }
 
 type Nodes = Readonly<Partial<Record<AnyNodeId, AnyNode>>>
@@ -228,14 +250,6 @@ export function runWallConstraints(
       widthGrowth,
     }),
   }
-}
-
-export function runMinX(modules: readonly ModuleLike[]): number {
-  return Math.min(...modules.map(moduleMinX))
-}
-
-export function runMaxX(modules: readonly ModuleLike[]): number {
-  return Math.max(...modules.map(moduleMaxX))
 }
 
 /**
@@ -988,36 +1002,6 @@ export function planRunModuleInsertion<T extends ModuleLike>({
     pushedSide,
     shrunkFillerIds,
   }
-}
-
-/** Full-run bounds in run-local frame (X along the run). */
-export function runLocalXExtent(modules: readonly ModuleLike[]): {
-  minX: number
-  maxX: number
-  centerX: number
-  width: number
-} | null {
-  if (modules.length === 0) return null
-  const minX = runMinX(modules)
-  const maxX = runMaxX(modules)
-  return { minX, maxX, centerX: (minX + maxX) / 2, width: Math.max(0.01, maxX - minX) }
-}
-
-export type RunLike = Pick<CabinetNode, 'position' | 'rotation'>
-
-/** Rotate + translate a run-local point into the plan (level) frame. */
-export function runLocalToPlan(
-  run: RunLike,
-  local: readonly [number, number, number],
-): [number, number, number] {
-  const cos = Math.cos(run.rotation)
-  const sin = Math.sin(run.rotation)
-  const [lx, ly, lz] = local
-  return [
-    run.position[0] + lx * cos + lz * sin,
-    run.position[1] + ly,
-    run.position[2] - lx * sin + lz * cos,
-  ]
 }
 
 /** Inverse of {@link runLocalToPlan}. */

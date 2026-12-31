@@ -160,7 +160,8 @@ test('apply_patch and delete_node heal collinear walls identically', () => {
       parentId: level.id,
     })),
   )
-  const before = bridge.exportJSON()
+  // The live map, not an export: an export sorts its nodes, and the walls are compared in order.
+  const before = { nodes: { ...bridge.getNodes() }, rootNodeIds: bridge.getRootNodeIds() }
   bridge.deleteNode(walls[2]!.id)
   const expected = bridge.findNodes({ type: 'wall' })
   expect(expected.find((w) => w.id === walls[0]!.id)).toMatchObject({

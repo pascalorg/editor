@@ -5,6 +5,7 @@ import {
   type StairSegmentNode,
   stairArcSliceCount,
 } from '@pascal-app/core'
+import { setGroupsSortedByMaterial } from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 import { stairBufferGeometry } from './buffer-geometry'
 
@@ -214,29 +215,9 @@ export function buildCurvedStepGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.clearGroups()
-
-  let currentMaterial = triangleMaterialIndices[0]
-  let groupStart = 0
-
-  for (let triangleIndex = 1; triangleIndex < triangleMaterialIndices.length; triangleIndex++) {
-    const materialIndex = triangleMaterialIndices[triangleIndex]
-    if (materialIndex === currentMaterial) continue
-
-    geometry.addGroup(groupStart * 3, (triangleIndex - groupStart) * 3, currentMaterial)
-    groupStart = triangleIndex
-    currentMaterial = materialIndex
-  }
-
-  if (triangleMaterialIndices.length > 0) {
-    geometry.addGroup(
-      groupStart * 3,
-      (triangleMaterialIndices.length - groupStart) * 3,
-      currentMaterial ?? STAIR_SIDE_MATERIAL_INDEX,
-    )
-  }
   geometry.setAttribute('uv2', new THREE.Float32BufferAttribute(uvs.slice(), 2))
   geometry.computeVertexNormals()
+  setGroupsSortedByMaterial(geometry, triangleMaterialIndices)
   return stairBufferGeometry(geometry)
 }
 

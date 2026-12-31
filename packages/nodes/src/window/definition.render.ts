@@ -38,6 +38,33 @@ export function resolveWindowHandlePortalTarget(
   )
 }
 
+/**
+ * What a window draws (verify_scene geometryBudget, uncalibrated and report-only): a scripted one
+ * its compiled meshes and lights; a framed one its frame and glass, plus sill, shutters and the
+ * handle of an opening sash. A bare opening draws nothing of its own.
+ */
+function windowPerfCost(node: WindowNodeType) {
+  const manifest = node.source?.manifest
+  if (manifest) {
+    return {
+      drawsEstimate: manifest.stats?.meshes ?? (manifest.parts.length || 1),
+      lights: manifest.lights.length,
+      shadowLights: manifest.lights.filter((light) => light.shadows === true).length,
+      waterSurfaces: 0,
+    }
+  }
+  const drawsEstimate =
+    node.openingKind === 'opening'
+      ? 0
+      : (node.windowType === 'louver' ? 1 : 2) +
+        (node.sill ? 1 : 0) +
+        (node.shutters && node.shutters !== 'none' ? 1 : 0) +
+        (node.windowType !== 'fixed' && node.windowType !== 'louver' && node.windowHandle !== false
+          ? 1
+          : 0)
+  return { drawsEstimate, lights: 0, shadowLights: 0, waterSurfaces: 0 }
+}
+
 export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   kind: 'window'
   compiledGeometry: { wall: WallCompilerHooks }
@@ -47,6 +74,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['window'],
   schema: WindowNode,
+  perfCost: windowPerfCost,
   frame: openingFrame,
   reconcileUpdate: (next, nodes) =>
     Object.entries(strayCornerClears(nodes, next.id)).map(([id, data]) => ({

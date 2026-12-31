@@ -8,9 +8,20 @@ import {
   type LodPolicy,
   resolveLodPolicy,
 } from './auto-lod'
-import { assetMeshes, runAutoUvPass } from './auto-uv'
+import {
+  assetMeshes,
+  runAutoUvPass,
+  type UvStretchDiagnostic,
+  uvStretchDiagnostics,
+} from './auto-uv'
 import { dropUndrawnInstances } from './instances'
 import { GEOMETRY_SCRIPT_LIMITS } from './limits'
+import {
+  type EncodedLods,
+  encoderRejection,
+  type LodRejectedDiagnostic,
+  LodRejection,
+} from './lod-rejection'
 import { encodeVisualLods } from './visual-lod-encode'
 import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
@@ -23,16 +34,22 @@ export type AssetCompilerPipelineOptions = {
   repeatCount?: number
 }
 
+type HeavyRepeatDiagnostic = {
+  severity: 'warning'
+  code: 'heavy_geometry_repeated_without_lod'
+  drawnTriangles: number
+  repeatCount: number
+  lodPolicy: LodPolicy
+  message: string
+}
+
+type LodFailedDiagnostic = { severity: 'warning'; code: 'visual_lods_failed'; message: string }
+
 export type AssetCompilerDiagnostic =
-  | {
-      severity: 'warning'
-      code: 'heavy_geometry_repeated_without_lod'
-      drawnTriangles: number
-      repeatCount: number
-      lodPolicy: LodPolicy
-      message: string
-    }
-  | { severity: 'warning'; code: 'visual_lods_failed'; message: string }
+  | HeavyRepeatDiagnostic
+  | LodFailedDiagnostic
+  | LodRejectedDiagnostic
+  | UvStretchDiagnostic
 
 export function collectHeavyRepeatDiagnostics({
   drawnTriangles,
@@ -44,7 +61,7 @@ export function collectHeavyRepeatDiagnostics({
   repeatCount?: number
   lodPolicy?: LodPolicy
   lods?: ManifestLodsV1
-}): AssetCompilerDiagnostic[] {
+}): HeavyRepeatDiagnostic[] {
   if (
     drawnTriangles <= AUTO_LOD_TRIANGLE_THRESHOLD ||
     repeatCount <= HEAVY_REPEAT_WITHOUT_LOD_THRESHOLD ||
@@ -151,8 +168,28 @@ export async function prepareAssetPipeline(
   // Counted as authored: synthesizing UVs can split a repeat into one InstancedMesh per scale.
   const repeatCount = effectiveRepeatCount(assetMeshes(root), options.repeatCount)
   const uvReport = heal(root)
+  const stretched = uvStretchDiagnostics(root)
+  const rejected: LodRejectedDiagnostic[] = []
+  const rejectLod = (tier: 1 | 2, error: unknown) => {
+    const why = error instanceof Error ? error.message : String(error)
+    rejected.push({
+      severity: 'warning',
+      code: 'lod_proxy_rejected',
+      tier,
+      ...(error instanceof LodRejection && error.caps),
+      message: `buildLod(${tier}) was not kept: ${why}. LOD${tier} falls back to Pascal's automatic tier, or to a finer one when there is none.`,
+    })
+  }
+  const readRejections = (result: EncodedLods) => {
+    for (const tier of [1, 2] as const) {
+      const authored = candidates[tier - 1] !== automatic[tier - 1]
+      const rejection = authored && encoderRejection(tier, result)
+      if (rejection) rejectLod(tier, rejection)
+    }
+    return result
+  }
   // The tiers never cost a build its base: whatever they cannot take leaves it without them.
-  const failures: AssetCompilerDiagnostic[] = []
+  const failures: LodFailedDiagnostic[] = []
   const failed = (error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error)
     failures.push({
@@ -184,8 +221,12 @@ export async function prepareAssetPipeline(
     uvReport,
     heal,
     candidates,
-    diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1) => [
+    /** Record that a tier `buildLod` made was not kept, and why. */
+    rejectLod,
+    diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1): AssetCompilerDiagnostic[] => [
+      ...stretched,
       ...failures,
+      ...rejected,
       ...collectHeavyRepeatDiagnostics({
         drawnTriangles,
         repeatCount,
@@ -200,7 +241,9 @@ export async function prepareAssetPipeline(
     async encodeLods(glb: ArrayBuffer) {
       if (!candidates.length) return null
       try {
-        const result = await encodeVisualLods(glb, candidates, encode, digest, automatic)
+        const result = readRejections(
+          await encodeVisualLods(glb, candidates, encode, digest, automatic),
+        )
         if (auto) {
           await fillMissingLods(
             result,

@@ -81,7 +81,14 @@ export async function withSelectionHarness(
   globalThis.requestAnimationFrame = () => 0
   const canvas = Object.assign(new EventTarget(), {
     style: { cursor: '' },
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }),
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 1000,
+      width: 1000,
+      height: 1000,
+    }),
   }) as unknown as HTMLCanvasElement
   const root = createRoot(canvas)
   try {

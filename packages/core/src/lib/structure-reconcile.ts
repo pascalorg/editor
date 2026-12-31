@@ -2,7 +2,14 @@ import { copyRecord, finishSteps } from '../ingress/steps'
 import { levelBoundaries } from '../intent/level-index'
 import { hasNodeQueries, indexNodeRecordSteps, queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys, editRecord, mirrorEdits, recordEdits } from '../runtime/record-edits'
-import type { AnyNode, AnyNodeId, FloorOpeningNode, SlabNode, SurfaceHoleMetadata } from '../schema'
+import type {
+  AnyNode,
+  AnyNodeId,
+  FloorOpeningNode,
+  SlabNode,
+  SurfaceHoleMetadata,
+  ZoneNode,
+} from '../schema'
 import { isNativeSlab, nativeRecord } from '../schema/element-base-kinds'
 import { getLevelBelow, getLevelElevations } from '../services/storey'
 import { isOpeningSurface } from '../systems/automatic-openings'
@@ -131,6 +138,12 @@ export function* reconcileSceneStructureSteps({
     const children = levelChildren(draft, levelId)
     const previousChildren = previousNodes ? levelChildren(previousNodes, levelId) : []
     const plates = children.filter((node) => isNativeSlab(node))
+    // A retired plate may have merged into another automatic carrier without losing floor intent.
+    const carried = new Set(
+      plates.flatMap((plate) =>
+        plate.boundary === 'auto' ? surfaceIntentZoneIds(plate, plates) : [],
+      ),
+    )
     for (const surface of previousChildren) {
       if (
         !isOpeningSurface(surface) ||
@@ -141,6 +154,7 @@ export function* reconcileSceneStructureSteps({
         continue
       // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
       for (const id of surfaceIntentZoneIds(surface, plates)) {
+        if (isNativeSlab(surface) && carried.has(id)) continue
         const zone = id ? draft[id] : undefined
         if (zone?.type === 'zone')
           write(zone.id, {
@@ -360,4 +374,21 @@ export function* reconcileSceneStructureSteps({
     ),
     levelMetrics,
   }
+}
+
+/**
+ * Returns whether the structure kernel can derive an automatic ceiling for `zone`
+ * (`hasCeiling !== false` and enclosing walls form a room face).
+ */
+export function canDeriveRoomCeiling(nodes: SceneNodes, zone: ZoneNode): boolean {
+  if (zone.hasCeiling === false || !zone.parentId || zone.polygon.length < 3) return false
+  let scratchSeq = 0
+  const reconciled = reconcileSceneStructure({
+    nodes,
+    levelIds: [zone.parentId],
+    mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
+  })
+  return queryNodes(reconciled.nodes, { type: 'ceiling' }).some(
+    (node) => node.type === 'ceiling' && node.zoneId === zone.id,
+  )
 }

@@ -270,6 +270,7 @@ describe('scene query tools', () => {
             [4, 3],
             [0, 3],
           ],
+          slots: { surface: 'library:wood-woodplank48' },
         }),
         levelId,
       )

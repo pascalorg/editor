@@ -11,6 +11,7 @@ export const SHAPED_WINDOW_TYPES: ReadonlySet<WindowType> = new Set([
   'awning',
   'hopper',
   'louvered',
+  'louver',
 ])
 
 /** The window types that project from the wall and have no sill. */

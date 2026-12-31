@@ -18,6 +18,9 @@ export function compiledAssetMatrix(
 }
 
 type Asset = NonNullable<AnyNodeDefinition['compiledAsset']>
+/** What a placement is made from, next to its own record. */
+export type AssetInputs = { node: AnyNode; key: string; storeyId: string; world: number[] }
+
 export function assetTemplateKey(node: AnyNode, asset: Asset, ctx: GeometryContext) {
   return `${node.type}\0${asset.key?.(node, ctx) ?? node.id}`
 }
@@ -75,7 +78,7 @@ export class AssetTemplates {
   }
 
   /** What a placement is made from, next to its own record. */
-  inputs(node: AnyNode, asset: Asset, ctx: GeometryContext, storeyId: string) {
+  inputs(node: AnyNode, asset: Asset, ctx: GeometryContext, storeyId: string): AssetInputs {
     const world = compiledAssetMatrix(node, false, this.support).elements.slice()
     return { node, key: assetTemplateKey(node, asset, ctx), storeyId, world }
   }
@@ -85,7 +88,7 @@ export class AssetTemplates {
     asset: Asset,
     ctx: GeometryContext,
     /** What {@link inputs} tells of the node, and what else its caller made it from. */
-    inputs: ReturnType<AssetTemplates['inputs']>,
+    inputs: AssetInputs,
     dependencies: string[],
   ) {
     const { key, storeyId } = inputs

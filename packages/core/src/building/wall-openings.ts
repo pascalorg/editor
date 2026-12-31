@@ -26,6 +26,7 @@ import { resolveWallExteriorSide } from '../systems/wall/wall-assembly'
 import { getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
 import { highestWallTop } from '../systems/wall/wall-top'
 import { doorTypeFields, NEW_DOOR_FRAME_THICKNESS } from './door-types'
+import { openingFormSize, windowFormFields } from './opening-form'
 import {
   type DoorStyle,
   doorStyleLook,
@@ -85,13 +86,13 @@ export type WallOpeningInput = {
   hingesSide?: 'left' | 'right'
   handleStyle?: DoorNode['handleStyle']
   /** Defaults to the side opposite the hinges. */
-  handleSide?: 'left' | 'right'
+  handleSide?: DoorNode['handleSide']
   swingDirection?: 'inward' | 'outward'
-  /** A door, or a passage with no leaf (a cased opening, an arch), as the editor's door panel. */
-  openingKind?: 'door' | 'opening'
+  /** A door or a window, or a hole with no leaf or glass, as the editor's panels offer. */
+  openingKind?: 'door' | 'window' | 'opening'
   style?: string
   force?: boolean
-  openingShape?: 'rectangle' | 'rounded' | 'arch'
+  openingShape?: DoorNode['openingShape']
   archHeight?: number
   cornerRadius?: number
   doorType?: DoorType
@@ -105,6 +106,8 @@ export type WallOpeningInput = {
   shutterWidth?: number
   openingDirection?: WindowNode['openingDirection']
   tiltTurnMode?: WindowNode['tiltTurnMode']
+  louverAngleDeg?: WindowNode['louverAngleDeg']
+  louverPitch?: WindowNode['louverPitch']
   sillOverhang?: WindowNode['sillOverhang']
   sillInteriorDepth?: WindowNode['sillInteriorDepth']
   sillInteriorThickness?: WindowNode['sillInteriorThickness']
@@ -273,8 +276,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
     refuse('wrong_mount', `A ${kind}'s script uses mount 'wall'.`, { mount: compiled.mount })
   if (compiled) requireMeasured(compiled, { label: `A ${kind}`, tool: `add_${kind}` })
   const [scriptedWidth, scriptedHeight] = compiled ? scriptedSize(compiled.manifest) : []
-  const width = scriptedWidth ?? input.width ?? DEFAULTS[kind].width
-  const height = railingGap?.height ?? scriptedHeight ?? input.height ?? DEFAULTS[kind].height
+  const drawn = openingFormSize(input, DEFAULTS[kind])
+  const width = scriptedWidth ?? drawn.width
+  const height = railingGap?.height ?? scriptedHeight ?? drawn.height
   const size =
     kind === 'door'
       ? getDoorOpeningSize({
@@ -322,7 +326,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           width,
           height,
           doorType: input.doorType,
-          openingKind: input.openingKind,
+          openingKind: input.openingKind === 'window' ? undefined : input.openingKind,
           sidelightLeft: input.sidelightLeft,
           sidelightRight: input.sidelightRight,
           transomHeight: input.transomHeight,
@@ -502,11 +506,13 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           frameThickness: NEW_WINDOW_FRAME_THICKNESS,
           ...getWindowStyleOverrides(input.style as WindowStyle | undefined),
           ...windowTypeFields(windowType),
+          ...windowFormFields(windowType, input),
           ...(input.hingesSide === undefined ? {} : { hingesSide: input.hingesSide }),
           ...(input.columns ? { columnRatios: equalRatios(input.columns) } : {}),
           ...(input.rows ? { rowRatios: equalRatios(input.rows) } : {}),
           ...(input.windowType &&
           !windowTakesStyle(input.windowType) &&
+          input.windowType !== 'louver' &&
           (input.columns || input.rows)
             ? { sashGrid: true }
             : input.sashGrid === undefined

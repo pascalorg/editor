@@ -18,7 +18,11 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFloorplan } from './floorplan'
 import { buildFenceGeometry } from './geometry'
-import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from './lift'
+import {
+  resolveFenceLiftElevation,
+  resolveFenceLiftElevationForNodes,
+  resolveFenceSupportSlabId,
+} from './lift'
 import { FenceNode } from './schema'
 
 export function fenceBaseElevation(
@@ -28,12 +32,13 @@ export function fenceBaseElevation(
 ): number {
   const nodes = sceneApi?.nodes()
   if (!nodes) return resolveFenceLiftElevation(n, () => undefined)
-  if (n.supportSlabId) return resolveFenceLiftElevationForNodes(n, nodes)
+  const hostSlabId = resolveFenceSupportSlabId(n)
+  if (hostSlabId) return resolveFenceLiftElevationForNodes(n, nodes)
   const levelId = findLevelAncestorId(n.id as AnyNodeId, nodes)
   if (levelId && ((n.path?.length ?? 0) >= 2 || Math.abs(n.curveOffset ?? 0) > 1e-4)) {
     const selectedHost =
       n.surfaceMode === 'selected'
-        ? ((n.supportSurfaceNodeId ?? n.supportSlabId) as AnyNodeId | undefined)
+        ? ((n.supportSurfaceNodeId ?? hostSlabId) as AnyNodeId | undefined)
         : undefined
     const samplePoint = n.surfaceMode === 'level' ? n.start : point
     return (
@@ -63,6 +68,8 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: FAMILY_VERSIONS['fence'],
   schema: FenceNode,
+  // Uncalibrated, report-only (verify_scene geometryBudget): posts, rails and infill.
+  perfCost: () => ({ drawsEstimate: 3, lights: 0, shadowLights: 0, waterSurfaces: 0 }),
   frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',

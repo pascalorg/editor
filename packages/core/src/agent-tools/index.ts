@@ -1,4 +1,5 @@
 import { addObjectTool, getSourceTool } from './add-object'
+import { addShelfTool } from './add-shelf'
 import { searchAssetsTool, viewAssetsTool } from './assets'
 import { authorSceneTool } from './author-scene'
 import { runBatchTool } from './batch'
@@ -9,8 +10,11 @@ import { addColumnTool } from './columns'
 import type { AgentToolContract } from './contract'
 import { addCornerWindowTool } from './corner-window'
 import { createRoomTool } from './create-room'
+import { createRoomsTool } from './create-rooms'
 import { designBriefTool } from './design-brief'
 import { placeDesignTool, validateDesignTool } from './designs'
+import { addDormerTool } from './dormers'
+import { dressRoomTool } from './dress-room'
 import { addFenceTool } from './fences'
 import { findByTypeTool } from './find-by-type'
 import { setFinishScriptTool } from './finish-script'
@@ -18,6 +22,7 @@ import { furnishRoomTool } from './furnish-room'
 import { addHedgeTool } from './hedge'
 import {
   addLevelTool,
+  detachLevelInstanceTool,
   duplicateLevelTool,
   getLevelSummaryTool,
   getWallsTool,
@@ -25,15 +30,19 @@ import {
   listLevelsTool,
   setGroundLevelTool,
 } from './levels'
+import { lightingFactsTool } from './lighting-facts'
 import { mergeWindowsTool } from './merge-windows'
-import { duplicateNodeTool, moveNodeTool } from './move-duplicate'
+import { arrayNodesTool, duplicateNodeTool, mirrorNodesTool, moveNodeTool } from './move-duplicate'
 import { deleteNodeTool, getNodeTool } from './nodes'
 import { paintTool } from './paint'
 import { placeInRoomTool } from './place-in-room'
 import { placeItemsTool } from './place-items'
 import { addPlantingTool } from './planting'
 import { queryBimTool } from './query-bim'
+import { removeLevelTool } from './remove-level'
+import { reorderLevelTool } from './reorder-level'
 import { addRockTool } from './rock'
+import { addRoofElementTool } from './roof-elements'
 import { createRoofTool, moveRoofsToRoofLevelTool } from './roofs'
 import { ROOM_TOOL_CONTRACTS } from './room-structure'
 import { searchMaterialsTool } from './search-materials'
@@ -42,13 +51,17 @@ import { addSiteSurfaceTool, addStepsTool } from './site-works'
 import { createStairTool, fitStairTool, measureStairTool } from './stairs'
 import { addTreeTool } from './tree'
 import { UNIT_TOOL_CONTRACTS } from './units'
+import { updateNodeTool } from './update-node'
 import { verifySceneTool } from './verify-scene'
 import { viewSceneTool } from './view-scene'
 import { addDoorTool, addWindowTool, reviewOpeningsTool } from './wall-openings'
+import { setWallTrimTool } from './wall-trim'
 import { addWallTool, setWallTypeTool } from './walls'
 
 export * from './achieved'
+export * from './acknowledge'
 export * from './add-object'
+export * from './add-shelf'
 export * from './assets'
 export * from './author-scene'
 export * from './clear-scene'
@@ -57,13 +70,18 @@ export * from './columns'
 export * from './contract'
 export * from './corner-window'
 export * from './create-room'
+export * from './create-rooms'
+export * from './dormers'
+export * from './dress-room'
 export * from './fences'
 export * from './find-by-type'
 export * from './finish-script'
 export * from './furnish-room'
+export * from './get-room-blueprint'
 export * from './hedge'
 export * from './hosted-services'
 export * from './levels'
+export * from './lighting-facts'
 export * from './measurement'
 export * from './merge-windows'
 export * from './move-duplicate'
@@ -76,10 +94,14 @@ export * from './planting'
 export * from './project-files'
 export * from './query-bim'
 export * from './refusal'
+export * from './remove-level'
+export * from './reorder-level'
 export * from './retired'
 export * from './rock'
+export * from './roof-elements'
 export * from './roofs'
 export * from './room-structure'
+export * from './run-scene-program'
 export * from './search-materials'
 export * from './site'
 export * from './site-works'
@@ -87,9 +109,11 @@ export { CATALOG_SOURCE, OTHER_SOURCES, OUTSIDE_SOURCES } from './sources'
 export * from './stairs'
 export * from './tree'
 export * from './units'
+export * from './update-node'
 export * from './verify-scene'
 export * from './view-scene'
 export * from './wall-openings'
+export * from './wall-trim'
 export * from './walls'
 export * from './write-target'
 
@@ -99,6 +123,8 @@ export * from './write-target'
  * surface drifts. See wiki/architecture/agent-surfaces.md.
  */
 export const AGENT_TOOL_CONTRACTS = [
+  addDormerTool,
+  addRoofElementTool,
   addColumnTool,
   measureStairTool,
   reviewOpeningsTool,
@@ -112,6 +138,7 @@ export const AGENT_TOOL_CONTRACTS = [
   getWallsTool,
   getZonesTool,
   duplicateLevelTool,
+  detachLevelInstanceTool,
   verifySceneTool,
   setCheckpointTool,
   designBriefTool,
@@ -119,6 +146,8 @@ export const AGENT_TOOL_CONTRACTS = [
   validateDesignTool,
   addWallTool,
   setWallTypeTool,
+  setWallTrimTool,
+  dressRoomTool,
   addFenceTool,
   addHedgeTool,
   addPlantingTool,
@@ -137,6 +166,8 @@ export const AGENT_TOOL_CONTRACTS = [
   deleteNodeTool,
   moveNodeTool,
   duplicateNodeTool,
+  mirrorNodesTool,
+  arrayNodesTool,
   addObjectTool,
   authorSceneTool,
   setFinishScriptTool,
@@ -147,6 +178,7 @@ export const AGENT_TOOL_CONTRACTS = [
   listCollectionsTool,
   clearSceneTool,
   createRoomTool,
+  createRoomsTool,
   furnishRoomTool,
   paintTool,
   placeInRoomTool,
@@ -154,10 +186,15 @@ export const AGENT_TOOL_CONTRACTS = [
   viewAssetsTool,
   searchMaterialsTool,
   getSiteTool,
+  lightingFactsTool,
   placeBuildingTool,
   ...ROOM_TOOL_CONTRACTS,
   ...UNIT_TOOL_CONTRACTS,
   runBatchTool,
+  updateNodeTool,
+  addShelfTool,
+  removeLevelTool,
+  reorderLevelTool,
 ] as const satisfies readonly AgentToolContract[]
 
 export { BATCHABLE_TOOLS, INDEPENDENT_BATCH_TOOLS, runBatchTool } from './batch'

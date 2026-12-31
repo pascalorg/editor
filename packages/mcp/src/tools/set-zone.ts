@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { isAllocatedRoomName, newZone, walledRoomAt } from '@pascal-app/core'
-import { roofLevelRefusal } from '@pascal-app/core/agent-operations'
+import { linkedHostRefusal, roofLevelRefusal } from '@pascal-app/core/agent-operations'
 import type { AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
@@ -43,8 +43,10 @@ export function registerSetZone(server: McpServer, bridge: SceneOperations): voi
           `Node ${levelId} is a ${parent.type}, expected level`,
         )
       }
-      const onRoofLevel = roofLevelRefusal(bridge.getNodes(), levelId, 'a zone')
-      if (onRoofLevel) return refusalResult(onRoofLevel)
+      const refused =
+        roofLevelRefusal(bridge.getNodes(), levelId, 'a zone') ??
+        linkedHostRefusal(bridge.getNodes(), levelId, 'a zone')
+      if (refused) return refusalResult(refused)
 
       const walled = walledRoomAt(bridge.getNodes(), levelId, polygon as Array<[number, number]>)
       if (walled && !isAllocatedRoomName(walled.name) && walled.name !== label) {

@@ -76,6 +76,18 @@ async function decodeStatic(
   return { meshes, bounds }
 }
 
+/** What a generated or authored tier may cost beside its base. */
+export const tierCaps = (level: 'mid' | 'far', lod0: TierCost) =>
+  level === 'mid'
+    ? {
+        triangles: 0.35 * lod0.drawnTriangles,
+        bytes: Math.min(524288, 0.5 * lod0.storedBytes),
+      }
+    : {
+        triangles: Math.min(48, lod0.drawnTriangles),
+        bytes: Math.min(16384, lod0.storedBytes),
+      }
+
 type MeshTier = Extract<VisualTier, { kind: 'mesh' }>
 type StaticOptions = {
   /** Encode with the same storage codec as the immutable base. */
@@ -115,8 +127,7 @@ async function encodeTiers(
     }
     const mid = level === 'mid'
     const proxy = level === 'far'
-    const triangles = mid ? 0.35 * lod0.drawnTriangles : Math.min(48, lod0.drawnTriangles)
-    const bytes = mid ? Math.min(524288, 0.5 * lod0.storedBytes) : Math.min(16384, lod0.storedBytes)
+    const { triangles, bytes } = tierCaps(level, lod0)
     const reasons: Rejection['reason'][] = []
     if (!cost.drawnTriangles) reasons.push('empty')
     if (cost.drawGroups > lod0.drawGroups || (proxy && cost.drawGroups !== 1)) reasons.push('group')

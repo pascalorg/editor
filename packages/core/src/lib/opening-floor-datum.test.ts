@@ -168,3 +168,53 @@ test('getOpeningWallCut footprints only nearby walls, reuses given miters and se
     footprintSpy.mockRestore()
   }
 })
+
+// A 0.3 m platform runs through the doorway of a wall standing on the 0.05 m floor.
+test('a round door keeps its own bottom where a flat one is cut down to the wall base', () => {
+  const slab = (id: string, x0: number, x1: number, elevation: number) =>
+    SlabNode.parse({
+      id,
+      parentId: 'level_round',
+      polygon: [
+        [x0, -4],
+        [x1, -4],
+        [x1, 4],
+        [x0, 4],
+      ],
+      elevation,
+    })
+  const wall = WallNode.parse({
+    id: 'wall_round',
+    parentId: 'level_round',
+    start: [0, 0],
+    end: [12, 0],
+    thickness: 0.2,
+    height: 2.7,
+    children: ['door_round'],
+  })
+  const cutOf = (openingShape: DoorNode['openingShape']) => {
+    const door = DoorNode.parse({
+      id: 'door_round',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2, 1, 0],
+      width: 2,
+      height: 2,
+      openingShape,
+    })
+    const nodes: Record<string, AnyNode> = {
+      slab_floor: slab('slab_floor', -1, 13, 0.05),
+      slab_platform: slab('slab_platform', 0.5, 3.5, 0.3),
+      [wall.id]: wall,
+      [door.id]: door,
+    }
+    return getOpeningWallCut(wall, door, nodes)
+  }
+  const flat = cutOf('rectangle')
+  const round = cutOf('circle')
+  expect(flat.covered).toBe(true)
+  expect(flat.bottom).toBeCloseTo(0.05, 9)
+  expect(round.datum).toBeCloseTo(0.3, 9)
+  expect(round.bottom).toBeCloseTo(0.3, 9)
+  expect(round.top - round.bottom).toBeCloseTo(2, 9)
+})

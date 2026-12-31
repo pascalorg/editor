@@ -11,3 +11,9 @@ export const windowTypeOptions: Array<{ label: string; value: WindowNode['window
   { label: 'Bow', value: 'bow' },
   { label: 'Louvered', value: 'louvered' },
 ]
+
+/** What a placed window can be turned into: the tool's choices, and the slatted louver of a vent or a belfry. */
+export const inspectorWindowTypes: WindowNode['windowType'][] = [
+  ...windowTypeOptions.map(({ value }) => value),
+  'louver',
+]

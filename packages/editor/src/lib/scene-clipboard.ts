@@ -52,6 +52,7 @@ import { type CarriedCopies, carryCopies, writeCopies } from './carried-copies'
 import { putAway } from './in-hand'
 import { nodeWith } from './node-with'
 import { floorIn } from './placement-scene'
+import { roofRefusalWords } from './roof-refusal'
 import { referencedSceneMaterialIds, remapSceneMaterialRefs } from './scene-material-refs'
 import { isBuildingWide } from './selection-routing'
 
@@ -66,7 +67,7 @@ type ClipboardPayload = SceneVersionFields & {
 
 export type PasteResult = {
   /** A geometric refusal cancels the whole paste before materials or nodes are added. */
-  blockedBy?: 'opening-span' | 'floor'
+  blockedBy?: 'opening-span' | 'floor' | 'roof'
   createdMaterialIds: SceneMaterialId[]
   /** The copies in hand, when they were asked for to be carried. */
   carried?: CarriedCopies
@@ -480,15 +481,20 @@ export async function pasteSystemEditorClipboardToLevel(
   return applyClipboardPayloadToLevel(payload, targetLevel.id, refused, carry)
 }
 
-/** The scripts of a node: a scripted object's, a room's floor, a slab's surface, a wall's faces. */
+/**
+ * The scripts a node is built by: its own, a room's floor and ceiling, a slab's or a ceiling's
+ * surface, a wall's faces.
+ */
 function scriptSources(node: AnyNode): GeometryScriptSource[] {
-  const { floor, surfaceScript, finishScripts, source } = node as {
+  const { floor, ceiling, surfaceScript, finishScripts, source } = node as {
     floor?: { script?: unknown }
+    ceiling?: { script?: unknown }
     surfaceScript?: unknown
     finishScripts?: { a?: unknown; b?: unknown }
     source?: unknown
   }
-  const sources = [floor?.script, surfaceScript, finishScripts?.a, finishScripts?.b, source]
+  const { a, b } = finishScripts ?? {}
+  const sources = [floor?.script, ceiling?.script, surfaceScript, a, b, source]
   return (sources as (GeometryScriptSource | null | undefined)[]).filter(
     (entry): entry is GeometryScriptSource => entry?.kind === 'script',
   )
@@ -746,18 +752,6 @@ function applyClipboardPayloadToLevel(
       if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
   }
 
-  // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
-  const { changes } = seatRoofs(scene.nodes, {
-    create: [...roots, ...pastedNodes].map((node) => ({
-      node,
-      parentId: (node.parentId as AnyNodeId | null) ?? undefined,
-      // A copy is in its source's collections; an item brings them in its own `collectionIds`.
-      ...(!('collectionIds' in node) &&
-        !sceneRoles.elementType.node(node) && {
-          collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
-        }),
-    })),
-  })
   const blocked = (
     blockedBy: NonNullable<PasteResult['blockedBy']>,
     message: string,
@@ -772,6 +766,20 @@ function applyClipboardPayloadToLevel(
       skippedIds,
     }
   }
+  // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
+  const seated = seatRoofs(scene.nodes, {
+    create: [...roots, ...pastedNodes].map((node) => ({
+      node,
+      parentId: (node.parentId as AnyNodeId | null) ?? undefined,
+      // A copy is in its source's collections; an item brings them in its own `collectionIds`.
+      ...(!('collectionIds' in node) &&
+        !sceneRoles.elementType.node(node) && {
+          collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
+        }),
+    })),
+  })
+  if ('kind' in seated) return blocked('roof', roofRefusalWords(seated))
+  const { changes } = seated
   // Check the destination, including the copied hosts, before writing even
   // the first material. The hosted patch writer checks the same floor intent.
   const proposed = new Map(pastedNodes.map((node) => [node.id, node]))

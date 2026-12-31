@@ -242,3 +242,31 @@ describe('opening casing', () => {
     expect(hitsCasing(unit.width / 2 - 0.01, unit.height / 2 - 0.45 - 0.05)).toBe(0)
   })
 })
+
+test('a round door or passage is cased with a full ring on each face', () => {
+  for (const openingKind of ['door', 'opening'] as const) {
+    const node = door({
+      openingKind,
+      openingShape: 'circle',
+      width: 2,
+      height: 2,
+      casingWidth: 0.08,
+    })
+    const mesh = built(() => buildDoorPreviewMesh(node))
+    const rings = mesh.children.filter(({ name }) => name === OPENING_CASING_MESH_NAME)
+    expect(rings.map(({ userData }) => userData.slotId).sort()).toEqual(['casing-a', 'casing-b'])
+    for (const ring of rings) {
+      const position = (ring as THREE.Mesh).geometry.getAttribute('position')
+      const quadrants = new Set<string>()
+      for (let i = 0; i < position.count; i++) {
+        const [x, y] = [position.getX(i), position.getY(i)]
+        expect(Math.hypot(x, y)).toBeGreaterThan(1 - 1e-6)
+        expect(Math.hypot(x, y)).toBeLessThan(1.08 + 1e-6)
+        expect(Math.abs(position.getZ(i))).toBeGreaterThan(THICKNESS / 2 - 1e-6)
+        expect(Math.abs(position.getZ(i))).toBeLessThan(THICKNESS / 2 + OPENING_CASING_PROUD + 1e-6)
+        quadrants.add(`${x > 0}${y > 0}`)
+      }
+      expect(quadrants.size).toBe(4)
+    }
+  }
+})

@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { GeometryArtifactManifest, type WallNode } from '@pascal-app/core/schema'
+import { useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  GeometryArtifactManifest,
+  type LevelNode,
+  type WallNode,
+} from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import type { GeometryScriptHost } from './add-object'
 import { hostFinishCompiler, registerSetFinishScript } from './finish-script'
@@ -110,5 +116,56 @@ describe('set_finish_script', () => {
     expect(refused.isError).toBe(true)
     expect(refused.body.code).toBe('surface_required')
     expect(compiledFor).toHaveLength(0)
+  })
+
+  test('derives missing ceiling via host reconciliation on set_finish_script surface: ceiling and refuses hasCeiling: false', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const room = await call('create_room', {
+      levelId: level.id,
+      name: 'Atelier',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 3],
+        [0, 3],
+      ],
+    })
+    // Strip the derived ceiling from the store without triggering migration or setting hasCeiling: false
+    const curNodes = { ...useScene.getState().nodes }
+    delete curNodes[room.body.ceilingId as AnyNodeId]
+    const lvl = curNodes[level.id as AnyNodeId] as LevelNode
+    curNodes[level.id as AnyNodeId] = {
+      ...lvl,
+      children: lvl.children.filter((id) => id !== room.body.ceilingId),
+    }
+    useScene.setState({ nodes: curNodes })
+    bridge.clearHistory()
+    const before = bridge.exportJSON()
+
+    const applied = await call('set_finish_script', {
+      targetId: room.body.zoneId,
+      surface: 'ceiling',
+      code: 'export default () => null',
+    })
+    expect(applied.isError).toBeFalsy()
+    expect(applied.body.ceilingCreated).toBe(true)
+    expect(applied.body.ceilingId).toBeDefined()
+    expect(bridge.getNodes()[applied.body.ceilingId]).toMatchObject({
+      type: 'ceiling',
+      boundary: 'auto',
+      zoneId: room.body.zoneId,
+    })
+    expect(bridge.undo()).toBe(1)
+    expect(bridge.exportJSON()).toEqual(before)
+
+    // hasCeiling: false refuses cleanly
+    bridge.applyPatch([{ op: 'update', id: room.body.zoneId, data: { hasCeiling: false } }])
+    const disabled = await call('set_finish_script', {
+      targetId: room.body.zoneId,
+      surface: 'ceiling',
+      code: 'export default () => null',
+    })
+    expect(disabled.isError).toBe(true)
+    expect(disabled.body.code).toBe('no_ceiling')
   })
 })

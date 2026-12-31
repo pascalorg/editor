@@ -67,7 +67,12 @@ export function structureProperties(node: Node, type?: Node): Array<[string, Ste
   ]
 }
 
-export function readStructure(type: string, entity: string, values: Fields, base: Fields) {
+export function readStructure(
+  type: string,
+  entity: string,
+  values: Fields,
+  base: Fields,
+): { node: Node; definition?: Fields } | undefined {
   if (!isStructuralKind(type) || entity !== 'IFC' + type.toUpperCase()) return
   try {
     if (hasStructuralRecipe(type) && typeof values.NativeConstruction === 'string') {

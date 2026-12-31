@@ -18,7 +18,7 @@ export function placementNoticeOf(
   nodes: Readonly<Record<string, AnyNode>>,
   nodeId: string,
   live?: LiveTransformLike,
-  sceneNodes = nodes,
+  sceneNodes: Readonly<Record<string, AnyNode>> = nodes,
 ): PlacementNotice | null {
   const node = nodes[nodeId as AnyNodeId]
   const notice = node ? nodeRegistry.forNode(node)?.placementNotice : undefined

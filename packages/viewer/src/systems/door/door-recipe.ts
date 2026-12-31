@@ -14,6 +14,7 @@ import {
   getSlidingLeaves,
   getSlidingRail,
   getWallThickness,
+  isCircularOpening,
   isNativeWall,
   isOutboardSlidingStyle,
   type OpeningCasingHost,
@@ -48,6 +49,7 @@ import {
 } from '../../lib/hardware-geometry'
 import { type MergePlainPartSpec, mergePlainTree } from '../../lib/merge-plain-parts'
 import { buildOpeningCasingMeshes, OPENING_CASING_MESH_NAME } from '../wall/opening-casing-geometry'
+import { addCircularDoor } from './circular-door-geometry'
 import { buildPanelField, panelProfile } from './leaf-profile'
 
 export const DOOR_HARDWARE_DEFAULT_REF = 'library:metal-chrome'
@@ -1376,7 +1378,9 @@ function addDoorLeaf(
     const handleX =
       handleSide === 'right'
         ? leafCenterX + leafWidth / 2 - 0.06
-        : leafCenterX - leafWidth / 2 + 0.06
+        : handleSide === 'center'
+          ? leafCenterX
+          : leafCenterX - leafWidth / 2 + 0.06
     const contentH = clearLeafHeight - 2 * contentPadding[1]
     const totalRatio = segments.reduce((sum, segment) => sum + segment.heightRatio, 0)
     let segmentTop = leafCenterY + contentH / 2
@@ -2637,6 +2641,7 @@ function addGarageTiltupDoor(
 }
 
 export function getEffectiveOpeningShape(node: DoorNode): DoorNode['openingShape'] {
+  if (node.openingShape === 'circle') return isCircularOpening(node) ? 'circle' : 'rectangle'
   const size = getDoorOpeningSize(node)
   return size.width !== node.width ||
     size.height !== node.height ||
@@ -2944,6 +2949,11 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
     const clampedSwingAngle = Math.max(0, Math.min(Math.PI / 2, swingAngle))
 
     if (openingKind === 'opening' || deps.renderContent === false) {
+      return root
+    }
+
+    if (openingShape === 'circle') {
+      addCircularDoor(root, node, clampedSwingAngle)
       return root
     }
 

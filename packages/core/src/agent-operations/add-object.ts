@@ -3,6 +3,7 @@ import { addObjectTool, type ObjectPiece } from '../agent-tools/add-object'
 import { isAgentRefusal, refuse } from '../agent-tools/refusal'
 import { CATALOG_SOURCE } from '../agent-tools/sources'
 import { artifactUrl } from '../lib/artifact-store'
+import { ceilingSurfaceScript } from '../lib/ceiling-surface'
 import {
   isScriptedNode,
   matchScriptSlotsToLibrary,
@@ -22,18 +23,32 @@ import {
   type GeometryScriptMount,
   type GeometryScriptParamValue,
   generateId,
+  getScaledDimensions,
   ItemNode,
   type SceneMaterial,
   type SceneMaterialId,
+  type TransversalKind,
   type WallFace,
 } from '../schema'
 import { hasNativeTrait, isNativeColumn } from '../schema/element-base-kinds'
 import { achievedChanges } from './achieved'
 import { requireFurnishing } from './design-brief'
+import {
+  detectSlabDoubleOffset,
+  formatSlabDoubleOffsetHint,
+  resolvePureFloorSupportSlab,
+} from './floor-object-observations'
+import { objectCost } from './geometry-perf-checks'
 import { targetLevel } from './level-target'
+import { refuseLinkedHost } from './linked-level-guard'
 import { roofLevelRefusal } from './roof-writes'
 import { exactColorMaterial, exactScriptSlots } from './scene-materials'
 import { queryNodes } from './scene-queries'
+import {
+  type TransversalObject,
+  type TransversalSummary,
+  validateTransversal,
+} from './transversal-host'
 import type { AgentContext, AgentOperation, BatchedObject, SceneNodes } from './types'
 
 type Vec3 = [number, number, number]
@@ -48,6 +63,8 @@ export type AddObjectInput = {
   /** Degrees about Y, as the contract parses it. */
   rotation?: number
   side?: 'front' | 'back'
+  /** Transversal role for building- or site-hosted multi-storey / cross-building assemblies. */
+  transversal?: TransversalKind
   /** The module's slot colours as written, not their library matches. */
   exact?: boolean
   name?: string
@@ -73,11 +90,26 @@ const ATTACH: Record<GeometryScriptMount, ItemNode['asset']['attachTo']> = {
 }
 
 const HOSTS: Record<GeometryScriptMount, readonly AnyNode['type'][]> = {
-  floor: ['level', 'item'],
+  floor: ['level', 'item', 'building', 'site'],
   wall: ['wall'],
   'wall-side': ['wall'],
   ceiling: ['ceiling'],
 }
+
+/** What the transversal rules read of an object this call builds. */
+const builtObject = (
+  { transversal: stated, name, category }: AddObjectInput,
+  { manifest }: CompiledGeometryScript,
+  [, y]: Vec3,
+  transversal: TransversalKind | undefined,
+): TransversalObject => ({
+  stated,
+  transversal,
+  name,
+  category,
+  manifest,
+  yRange: [y, y + scriptedSize(manifest)[1]],
+})
 
 function scriptAsset(
   compiled: CompiledGeometryScript,
@@ -254,6 +286,14 @@ function summary(node: { id: string }, compiled: CompiledGeometryScript, orphane
     params: params.map((spec) => ({ ...spec, value: compiled.params[spec.id] })),
     cutout,
     triangles,
+    cost: objectCost(compiled.manifest),
+    ...(compiled.diagnostics && compiled.diagnostics.length > 0
+      ? {
+          diagnostics: compiled.diagnostics.map((d) =>
+            typeof d.message === 'string' ? { code: d.code, message: d.message } : d,
+          ),
+        }
+      : {}),
     ...(orphanedSlots.length > 0
       ? {
           orphanedSlots,
@@ -315,6 +355,31 @@ export function planPiece(
   }
 }
 
+function floorDoubleOffsetHint(
+  nodes: SceneNodes,
+  parent: AnyNode | undefined,
+  node: ItemNode,
+  mount: GeometryScriptMount,
+  transversalInfo: TransversalSummary | null,
+): string | null {
+  if (mount !== 'floor' || parent?.type !== 'level' || transversalInfo) return null
+  if (Math.abs(node.position[1]) <= 0.05) return null
+  const support = resolvePureFloorSupportSlab(nodes, parent, {
+    position: node.position,
+    dimensions: getScaledDimensions(node),
+    rotation: node.rotation,
+    supportSlabId: node.supportSlabId,
+  })
+  if (!support || !detectSlabDoubleOffset(node.position[1], support.elevation)) return null
+  return formatSlabDoubleOffsetHint({
+    itemId: node.id,
+    itemName: node.name,
+    slabId: support.slab.id,
+    positionY: node.position[1],
+    slabElevation: support.elevation,
+  })
+}
+
 export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context) => {
   const { compiled } = input
   requireMeasured(compiled, { label: input.name, nodeId: input.nodeId, tool: 'add_object' })
@@ -349,12 +414,23 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
       )
     const slotIds = new Set(compiled.manifest.slots.map((slot) => slot.id))
     const orphanedSlots = Object.keys(previous.slots ?? {}).filter((id) => !slotIds.has(id))
+    const nextPosition = (input.position as Vec3 | undefined) ?? previous.position
+    const editParent = previous.parentId ? nodes[previous.parentId] : undefined
+    const transversalInfo = editParent
+      ? validateTransversal(
+          nodes,
+          editParent,
+          builtObject(input, compiled, nextPosition, input.transversal ?? previous.transversal),
+          { allowedTransversals: context.allowedTransversals },
+        )
+      : null
     const next = ItemNode.parse({
       ...previous,
       name: input.name ?? previous.name,
-      position: (input.position as Vec3 | undefined) ?? previous.position,
+      position: nextPosition,
       rotation: rotation ?? previous.rotation,
       ...(input.side === undefined ? {} : { side: input.side }),
+      ...(transversalInfo ? { transversal: transversalInfo.transversal } : {}),
       source: scriptSource(compiled, itemSourceMeta(input), previous.source),
       slots: slotsOf(
         matchScriptSlotsToLibrary(compiled.manifest, previous.slots, previous.source?.manifest),
@@ -371,10 +447,13 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
       if (!position || position.every((v, i) => Math.abs(v - child.position[i]!) < 1e-4)) continue
       resettled.push({ id: child.id, position })
     }
+    const editHint = floorDoubleOffsetHint(nodes, editParent, next, compiled.mount, transversalInfo)
     return {
       result: {
         ...summary(next, compiled, orphanedSlots),
+        ...(transversalInfo ?? {}),
         ...(resettled.length > 0 ? { resettled: resettled.map((entry) => entry.id) } : {}),
+        ...(editHint ? { hint: editHint } : {}),
       },
       changes: {
         update: [
@@ -397,6 +476,10 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
       { mount: compiled.mount, parentType: parent.type },
     )
   }
+  refuseLinkedHost(nodes, parent.id, 'an object')
+  const nextPosition = (input.position as Vec3 | undefined) ?? [0, 0, 0]
+  const built = builtObject(input, compiled, nextPosition, input.transversal)
+  const transversalInfo = validateTransversal(nodes, parent, built, context)
   if (compiled.mount === 'floor' && parent.type === 'level' && input.role !== 'roof') {
     // Given no host while the roof level is in view (a roof just placed selects it), the object
     // belongs on the storey it covers; one named onto the roof level goes up with the roof (a
@@ -416,7 +499,8 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
     name: input.name ?? asset.name,
     parentId: parent.id,
     ...(hasNativeTrait(parent, 'joins') ? { wallId: parent.id, side: input.side ?? 'front' } : {}),
-    position: (input.position as Vec3 | undefined) ?? [0, 0, 0],
+    ...(transversalInfo ? { transversal: transversalInfo.transversal } : {}),
+    position: nextPosition,
     rotation: rotation ?? [
       0,
       compiled.mount === 'wall-side' && input.side === 'back' ? Math.PI : 0,
@@ -429,14 +513,20 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
   })
   const hint = [
     typeHint(input),
-    compiled.mount === 'floor' &&
+    floorDoubleOffsetHint(nodes, parent, node, compiled.mount, transversalInfo),
+    !transversalInfo &&
+      compiled.mount === 'floor' &&
       wallSized(compiled) &&
       `It has a wall's size: if it is a wall, add_wall builds it so rooms, openings and facades work with it.`,
   ]
     .filter(Boolean)
     .join(' ')
   return {
-    result: { ...summary(node, compiled, []), ...(hint ? { hint } : {}) },
+    result: {
+      ...summary(node, compiled, []),
+      ...(transversalInfo ?? {}),
+      ...(hint ? { hint } : {}),
+    },
     changes: {
       create: [{ node, parentId: parent.id }],
       ...(createdMaterials.length ? { materials: createdMaterials } : {}),
@@ -482,6 +572,7 @@ export async function buildBatchObjects(
   calls: readonly { tool?: unknown; input?: unknown }[],
   build: (input: Omit<AddObjectInput, 'compiled'>) => Promise<CompiledGeometryScript>,
   designBrief?: AgentContext['designBrief'],
+  allowedTransversals?: AgentContext['allowedTransversals'],
 ): Promise<Record<number, BatchedObject>> {
   const parse = z.object(addObjectTool.input)
   const built: Record<number, BatchedObject> = {}
@@ -509,7 +600,7 @@ export async function buildBatchObjects(
   const worker = async () => {
     for (let job = jobs[next++]; job; job = jobs[next++]) {
       try {
-        requireFurnishing('add_object', job.input, designBrief)
+        requireFurnishing('add_object', job.input, designBrief, { allowedTransversals })
         requireAddObjectReason(job.input)
         built[job.index] = { compiled: await build(job.input) }
       } catch (error) {
@@ -684,25 +775,28 @@ export function scriptedFieldRefusal(node: AnyNode, data: Record<string, unknown
 }
 
 /**
- * What `get_source` reads: a scripted node, a room's floor script, a slab's surface script, or a
- * wall face's script.
+ * What `get_source` reads: a scripted node, a room's floor or ceiling script, a slab's or
+ * ceiling's surface script, or a wall face's script.
  */
 export type ScriptReadable = Pick<ScriptedNode, 'name' | 'source'> & {
   id: string
-  type: ScriptedNode['type'] | 'zone' | 'slab' | 'wall'
+  type: ScriptedNode['type'] | 'zone' | 'slab' | 'ceiling' | 'wall'
   /** The wall face whose script it is. */
   face?: WallFace
+  /** The room or ceiling surface whose script it is (set for ceiling scripts or explicit queries). */
+  surface?: 'floor' | 'ceiling'
 }
 
 /**
- * The script `get_source` reads at `nodeId`: an authored object's, a room's floor script by its
- * zone id, a slab's surface script by its slab id, or a wall's face script (`face`, which a wall
- * with one scripted face may leave out).
+ * The script `get_source` reads at `nodeId`: an authored object's, a room's floor or ceiling
+ * script by its zone id, a slab's or ceiling's surface script by its id, or a wall's face script
+ * (`face`, which a wall with one scripted face may leave out).
  */
 export function readableScript(
   nodes: Record<string, AnyNode>,
   nodeId: string,
   face?: WallFace,
+  surface?: 'floor' | 'ceiling',
 ): ScriptReadable {
   const node = nodes[nodeId]
   if (hasNativeTrait(node, 'joins')) {
@@ -736,10 +830,52 @@ export function readableScript(
       refuse('not_authored', `${node.name || nodeId} has no surface script.`, { id: nodeId })
     return { id: node.id, type: 'slab', name: node.name, source: node.surfaceScript }
   }
+  if (node?.type === 'ceiling') {
+    const source = ceilingSurfaceScript(node, nodes)
+    if (!source)
+      refuse('not_authored', `${node.name || nodeId} has no ceiling script.`, { id: nodeId })
+    return { id: node.id, type: 'ceiling', name: node.name, source, surface: 'ceiling' }
+  }
   if (node?.type !== 'zone') return authoredObject(nodes, nodeId)
-  if (!node.floor?.script)
-    refuse('not_authored', `${node.name || nodeId} has no floor script.`, { id: nodeId })
-  return { id: node.id, type: 'zone', name: node.name, source: node.floor.script }
+  if (surface === 'ceiling') {
+    if (!node.ceiling?.script)
+      refuse('not_authored', `${node.name || nodeId} has no ceiling script.`, { id: nodeId })
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.ceiling.script,
+      surface: 'ceiling',
+    }
+  }
+  if (surface === 'floor') {
+    if (!node.floor?.script)
+      refuse('not_authored', `${node.name || nodeId} has no floor script.`, { id: nodeId })
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.floor.script,
+      surface: 'floor',
+    }
+  }
+  if (node.floor?.script && node.ceiling?.script)
+    refuse(
+      'surface_required',
+      `Both the floor and ceiling of ${node.name || nodeId} have a script: name the surface, 'floor' or 'ceiling'.`,
+      { id: nodeId, surfaces: ['floor', 'ceiling'] },
+    )
+  if (node.floor?.script)
+    return { id: node.id, type: 'zone', name: node.name, source: node.floor.script }
+  if (node.ceiling?.script)
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.ceiling.script,
+      surface: 'ceiling',
+    }
+  refuse('not_authored', `${node.name || nodeId} has no floor or ceiling script.`, { id: nodeId })
 }
 
 /** What `get_source` answers once the host has the module's text. */
@@ -748,6 +884,7 @@ export function readSourceResult(node: ScriptReadable, code: string) {
     nodeId: node.id,
     type: node.type,
     ...(node.face ? { face: node.face } : {}),
+    ...(node.surface ? { surface: node.surface } : {}),
     name: node.name,
     language: node.source.language,
     code,
