@@ -66,7 +66,6 @@ import { proceduralFootprint } from '../procedural-items/footprint'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { frame } from '../procedural-items/spatial'
 import type {
-  AnyNode,
   BeamNode,
   BlockNode,
   CabinetModuleNode,
@@ -96,7 +95,6 @@ import { bimClassOf } from '../schema/element-classes'
 import { getScaledDimensions } from '../schema/nodes/item'
 import { ANY_NODE_KINDS } from '../schema/types'
 import { columnFootprintHalf } from '../services/column-profile'
-import { resolveElevatorLevels } from '../systems/elevator/elevator-service'
 import { getStairFloorPlacedFootprints } from '../systems/stair/stair-floor-footprints'
 import type { Capabilities } from './types'
 
@@ -266,16 +264,6 @@ const contributions: Record<string, Capabilities> = {
   elevator: {
     levelCopy: structure,
     slots: (node) => elevatorSlots(node as ElevatorNode),
-    transversal(raw, nodes) {
-      const elevator = raw as ElevatorNode
-      const shaft = resolveElevatorLevels(elevator, nodes as Record<string, AnyNode>)
-      return {
-        bottomY: elevator.position[1] + shaft.shaftBaseY,
-        topY: elevator.position[1] + shaft.shaftTopY,
-        exploded: 'whole',
-        sliceable: true,
-      }
-    },
   },
   facade: {
     duplicable: false,
