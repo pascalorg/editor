@@ -1,4 +1,5 @@
 import type { IconRef, LazyComponent } from '@pascal-app/core'
+import type { ComponentType } from 'react'
 
 export type EditorHostPanelWorkspace = string & {}
 
@@ -53,6 +54,14 @@ export type PluginDirectoryContext = {
   projectName?: string
   credits?: { remaining: number } | { unlimited: true } | null
   notes?: readonly string[]
+  /** Optional host controls mounted only for the selected plugin. */
+  Details?: ComponentType<{ pluginId: string }>
+  /** Pure preflight. Include required plugins in the same project edit, or explain why it is blocked. */
+  planChange?: (
+    id: string,
+    install: boolean,
+    current: readonly string[],
+  ) => { next: string[] } | { error: string }
 }
 
 /**
@@ -235,4 +244,40 @@ export function showsPluginManager({
 }): boolean {
   if (workspaceMode !== 'edit') return false
   return managedPluginCount > 0 || !readOnly
+}
+
+/** Recheck locks at click time, including requirements and a reinstall via Undo. */
+export function directoryChange(id: string, install: boolean, current: readonly string[]) {
+  const locks = pluginInstallLocks.getSnapshot()
+  const plan = pluginDirectoryContext.getSnapshot().planChange?.(id, install, current)
+  if (plan && 'error' in plan) return plan
+  const next = plan?.next ?? (install ? [...current, id] : current.filter((item) => item !== id))
+  for (const added of next) {
+    if (!current.includes(added) && locks[added]) return { error: locks[added].reason }
+  }
+  return { next }
+}
+
+/** Undo must still be allowed to remove each new requirement or restore the original install. */
+export function canUndoDirectoryChange({
+  id,
+  installed,
+  before,
+  after,
+}: {
+  id: string
+  installed: boolean
+  before: string[]
+  after: string[]
+}) {
+  let current = after
+  const changes = installed
+    ? [id, ...after.filter((item) => item !== id && !before.includes(item))]
+    : [id]
+  for (const item of changes) {
+    const plan = directoryChange(item, !installed, current)
+    if ('error' in plan) return false
+    current = plan.next
+  }
+  return current.length === before.length && before.every((item) => current.includes(item))
 }

@@ -19,6 +19,8 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
+  canUndoDirectoryChange,
+  directoryChange,
   type EditorHostPanel,
   editorHostPanelRegistry,
   type PluginAccess,
@@ -156,6 +158,9 @@ function PluginCard({
   onInstall: () => void
 }) {
   const { panel } = entry
+  const current = useScene((state) => state.installedPlugins)
+  const plan = !entry.installed && !lock ? directoryChange(entry.id, true, current) : null
+  const review = plan && ('error' in plan || plan.next.length > current.length + 1)
   return (
     <div
       aria-label={panel.label}
@@ -203,12 +208,13 @@ function PluginCard({
             onClick={(event) => {
               event.stopPropagation()
               if (lock) lock.onAction()
+              else if (review) onOpen()
               else onInstall()
             }}
             size="sm"
             variant="outline"
           >
-            {lock ? lock.actionLabel : 'Install'}
+            {lock ? lock.actionLabel : review ? 'Details' : 'Install'}
           </Button>
         )}
       </div>
@@ -238,6 +244,9 @@ function PluginDetail({
 }) {
   const { panel } = entry
   const credits = creditsLabel(context.credits)
+  const current = useScene((state) => state.installedPlugins)
+  const plan = directoryChange(entry.id, !entry.installed, current)
+  const blocked = 'error' in plan ? plan.error : undefined
   return (
     <aside
       aria-label={`${panel.label} details`}
@@ -284,7 +293,7 @@ function PluginDetail({
           )}
           <Button
             className="h-10 flex-1 rounded-full"
-            disabled={readOnly}
+            disabled={readOnly || !!blocked}
             onClick={onToggle}
             variant="outline"
           >
@@ -292,11 +301,18 @@ function PluginDetail({
           </Button>
         </div>
       ) : (
-        <Button className="h-10 rounded-full" disabled={readOnly} onClick={onToggle}>
+        <Button className="h-10 rounded-full" disabled={readOnly || !!blocked} onClick={onToggle}>
           <Check />
           {context.projectName ? `Install in ${context.projectName}` : 'Install'}
         </Button>
       )}
+
+      {blocked && (entry.installed || !lock) && (
+        <p className="text-muted-foreground text-sm" role="status">
+          {blocked}
+        </p>
+      )}
+      {context.Details && <context.Details key={entry.id} pluginId={entry.id} />}
 
       <section>
         <h4 className="mb-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-[0.08em]">
@@ -404,7 +420,13 @@ export function PluginsView() {
   const [status, setStatus] = useState<Status>('all')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [undo, setUndo] = useState<{ id: string; installed: boolean } | null>(null)
+  const [undo, setUndo] = useState<{
+    id: string
+    installed: boolean
+    before: string[]
+    after: string[]
+    explicit: boolean
+  } | null>(null)
 
   useEffect(() => {
     if (!undo) return
@@ -460,16 +482,26 @@ export function PluginsView() {
     useEditor.getState().closeView(PLUGINS_VIEW_ID)
   }
 
-  const setInstalled = (id: string, next: boolean, remember = true) => {
-    const current = useScene.getState().installedPlugins
-    setInstalledPlugins(
-      next
-        ? [...current.filter((pluginId) => pluginId !== id), id]
-        : current.filter((pluginId) => pluginId !== id),
-      { explicit: true },
-    )
+  const setInstalled = (id: string, next: boolean) => {
     setSelectedId(id)
-    setUndo(remember ? { id, installed: next } : null)
+    const scene = useScene.getState()
+    const before = scene.installedPlugins
+    if (scene.readOnly || installedPlugins !== before || before.includes(id) === next) return
+    const plan = directoryChange(id, next, before)
+    if ('error' in plan) return
+    setInstalledPlugins(plan.next, { explicit: true })
+    const after = useScene.getState().installedPlugins
+    if (after.includes(id) === next)
+      setUndo({ id, installed: next, before, after, explicit: scene.hasExplicitPluginInstallState })
+  }
+
+  const undoChange = () => {
+    const scene = useScene.getState()
+    if (!undo || scene.readOnly || scene.installedPlugins !== undo.after) return
+    if (!canUndoDirectoryChange(undo)) return
+    // Restore just this edit, including its dependencies and the legacy install-state bit.
+    setInstalledPlugins(undo.before, { explicit: undo.explicit })
+    setUndo(null)
   }
 
   const statusOptions: [Status, string, number][] = [
@@ -502,7 +534,12 @@ export function PluginsView() {
       </section>
     )
 
-  const undoEntry = undo && entries.find((entry) => entry.id === undo.id)
+  const undoEntry =
+    undo &&
+    !readOnly &&
+    installedPlugins === undo.after &&
+    canUndoDirectoryChange(undo) &&
+    entries.find((entry) => entry.id === undo.id)
 
   return (
     <div
@@ -651,7 +688,7 @@ export function PluginsView() {
           </span>
           <button
             className="h-8 rounded-lg px-2.5 font-semibold transition-colors hover:bg-accent"
-            onClick={() => setInstalled(undo.id, !undo.installed, false)}
+            onClick={undoChange}
             type="button"
           >
             Undo
