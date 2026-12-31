@@ -31,6 +31,14 @@ Blender instead (language 'bpy'): when the shape is easier with Blender's modell
   def build(params): ...   # add objects to the empty scene; everything in it is exported, modifiers applied
 The same conventions in Blender terms: metres, Z up, the front faces -Y (Blender's Front view); part:<id>, light:<id> (a point or spot light object; its custom properties intensity sets the brightness, default 2, shadows = True casts shadows, glow = {"size": 0.2, "strength": 1} draws the halo), anchor:<id> (an empty), cutout, cut:wall|ceiling|slab and collider are object names; userData is the object's custom properties (obj["type"] = "panel"); slot_<finish> are material names. A clip is one action named open, close, loop or anything else, assigned to every object that moves in it. Use the data API and bmesh, not operators that need a 3D viewport. A Blender build takes a few seconds.
 
+Forma instead (language 'forma'): when the shape needs crisp watertight solids, bevels, shells, booleans, extrusions or profiles without Blender's startup cost, write a Forma-Pipe module:
+  # @mount floor
+  # @params {"width": {"default": 1.2, "min": 0.6, "max": 2.4, "step": 0.05, "unit": "m"}}
+  # @part_types {"body": "cabinet"}
+  # @anchors {"top": [0, 0, 0.9]}
+  part_body = box(width, 0.5, 0.9) | bevel("all", 0.01, 2) | move(0, 0, 0.45) | mat("slot_wood", color=(0.55, 0.35, 0.2), roughness=0.6)
+The same conventions in Forma terms: metres, Z up, the front faces -Y; name parts part_<id> (mapped to part:<id>), cutters cutout or cut_wall|cut_ceiling|cut_slab, collider collider, and materials slot_<finish>. Declare numeric/boolean parameters with # @params JSON, mount with # @mount, optional part types with # @part_types, and optional sockets with # @anchors (Z-up coordinates). Forma builds run in milliseconds and enforce watertight manifold geometry.
+
 Several objects: they do not depend on each other, so several add_object calls can go in one step, or in one run_batch call (a call per object; each is reported on its own with its receipt, and one that fails does not stop the others).
 
 From words instead of code: pass piece (what it is in your own words, its size and mount) with name, category and reason. Pascal's own model writes its module in the background under these conventions, compile-checked and repaired, many at a time; the call answers at once with the piece's id and status pending, so go on working. Where the host offers it; each piece spends credits. Given position (or parentId), the object is placed there when its module lands; given neither, it is only made, and author_scene items place it, as many times as they name its id (piece). A piece that fails comes back in author_scene's report.
@@ -85,7 +93,7 @@ export const scriptParams = z
 
 /** The `language` field every scripted tool shares. */
 export const scriptLanguage = GeometryScriptLanguage.optional().describe(
-  "The code's language: 'three' (default) for a three.js module, 'bpy' for a Blender module (see add_object). On an edit it defaults to the language the object was built in.",
+  "The code's language: 'three' (default) for a three.js module, 'bpy' for a Blender module, or 'forma' for a Forma-Pipe module (see add_object). On an edit it defaults to the language the object was built in.",
 )
 
 export const addObjectTool = {

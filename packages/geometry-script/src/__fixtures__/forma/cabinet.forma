@@ -1,0 +1,17 @@
+# @mount floor
+# @params {"width": {"default": 1.2, "min": 0.6, "max": 2.4, "step": 0.05, "unit": "m", "label": "Width"}}
+# @part_types {"body": "cabinet"}
+# @anchors {"top": [0, 0, 0.9]}
+
+part_body = box(width, 0.5, 0.9)
+  | bevel("all", 0.01, 2)
+  | move(0, 0, 0.45)
+  | mat("slot_wood", color=(0.55, 0.35, 0.2), roughness=0.6)
+
+part_door_left = box(width / 2 - 0.01, 0.02, 0.86)
+  | move(-width / 4, -0.26, 0.45)
+  | mat("slot_metal", color=(0.7, 0.7, 0.72), metallic=0.85, roughness=0.25)
+
+part_door_right = box(width / 2 - 0.01, 0.02, 0.86)
+  | move(width / 4, -0.26, 0.45)
+  | mat("slot_metal", color=(0.7, 0.7, 0.72), metallic=0.85, roughness=0.25)
