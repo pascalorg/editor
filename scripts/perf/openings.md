@@ -1,0 +1,22 @@
+# Live opening benchmark
+
+Build the public packages and bundle the production viewer, render plugin and both workers. From the repository root with Bun, Chrome or Playwright Chromium installed, run these commands. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE to select a different executable. On shared machines reserve the browser for the full live run.
+
+```sh
+bunx turbo run build --filter=@pascal-app/nodes --filter=@pascal-app/viewer
+bun scripts/perf/openings.bench.ts build /tmp/openings-after
+bun scripts/perf/openings.bench.ts /tmp/openings-after fixtures/viewer-live/scene.json 30
+bun scripts/perf/openings.bench.ts /tmp/openings-after repeated 30
+```
+
+For a control, copy the two benchmark scripts into a checkout of the earlier revision, build that revision into a different output directory and alternate the two bundles in fresh browsers on the same host. The repeated case adds 23 copies of the live fixture's walls and openings. A local scene file must have a building, level and at least one editable door. Only local fixture assets are served. Use an even edit count. OPENING_SCREENSHOT saves the final view.
+
+## What to compare
+
+- **Cold** spans scene installation through the first post-render callback with no pending compiler work. It excludes page transfer, module evaluation and plugin registration.
+- **Frame** intervals use 30 camera moves after six warmups. Compare medians and tails by run. Browser pacing and GPU scheduling affect these intervals.
+- **Edit** latency starts immediately before alternating a door's local X by 100 mm and back. It ends at the post-render callback when the compiler has settled. Four warmups are discarded. This measures submission of a frame, without a GPU fence or physical display measurement.
+- **Memory** includes unique backing buffers reachable through the compiled opening parts and a separate CDP main-isolate heap and backing store sample before and after forced collection. These overlap. Neither measures total browser, worker or GPU memory. Check the number of renderer geometries, draw calls, and worker completions alongside timings.
+- **Correctness** requires a populated compiler identity table for every opening, matching owners, a changed and restored door pose, matching opening signatures after the edits and real draw calls. Compare signatures across revisions. The separate mounted compiler test checks paint, wall cuts and resizes. The benchmark does not prove pixel parity.
+
+The compiler keeps up to 32 native opening templates and 4 MiB of their typed arrays per mounted compiler. The same local recipe can serve multiple owners and moves. Every placement still resolves its own dependencies, world matrix, paint, pick volume and storey. Facing, depth, dimensions, operation state and resolved host inputs still participate in shape comparison. Scripted openings and wall cuts take their normal build paths. The compiler census reports hits (including joins on pending builds), misses and current template bytes. Cached buffers may also be in live use.

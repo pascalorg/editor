@@ -61,6 +61,7 @@ import {
 import { groupedGeometryToPlain } from '../../lib/grouped-plain-geometry'
 import { attachLegacyIntentFollowerPreview } from '../../lib/intent-follower-preview'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
+import { OpeningTemplates } from '../../lib/opening-templates'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
@@ -145,6 +146,7 @@ export function CompilerBridge({
     const support = provided ?? new DocumentSupport()
     const jointChanges = new Set<string>()
     const assets = new AssetTemplates(support)
+    const openings = new OpeningTemplates()
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
       const item = standing(id)
@@ -222,6 +224,7 @@ export function CompilerBridge({
     const stopCensus = provideCompilerCensus(() => ({
       ...engine.documentCompiler?.census(),
       pages: engine.compiler.pages.size,
+      openings: openings.census(),
       assetStarts: assets.starts,
       assetFailures: assets.failures,
       fallbackObjects: sceneRegistry.mounted.size,
@@ -463,6 +466,7 @@ export function CompilerBridge({
         roofLevels.clear()
         cutterModels.clear()
         assets.clear()
+        openings.clear()
         support.reset()
         builtFrom.clear()
       },
@@ -556,6 +560,10 @@ export function CompilerBridge({
           acrossAppends: true,
           spent: took,
         }
+        const openingSlots =
+          opening && !opening.source && definition.pure && !nativeBands
+            ? wallCompilerHooks(opening.type)?.openingSlots
+            : undefined
         const finish = (
           result: ReturnType<typeof build>,
           nativeSlice?: (typeof slices)[number],
@@ -570,7 +578,8 @@ export function CompilerBridge({
             visibleParent = parent.parentId
           }
           const state = useViewer.getState()
-          const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
+          const slots =
+            openingSlots?.(node) ?? new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
           const baseStoreyId = findLevelAncestorId(node.id, liveFrameNodes()) ?? ''
           const centre = new Vector3(
             (result.bounds[0] + result.bounds[3]) / 2,
@@ -663,7 +672,7 @@ export function CompilerBridge({
           )
           for (const id of (deps as { dependencyIds?: string[] }).dependencyIds ?? [])
             dependencies.add(id)
-          for (const slot of result.materialSlots) {
+          for (const slot of slots.values()) {
             for (const ref of [slot.materialRef, slot.fallbackRef])
               if (ref?.startsWith('scene:')) dependencies.add(`material:${ref.slice(6)}`)
           }
@@ -708,10 +717,19 @@ export function CompilerBridge({
           } catch (error) {
             scriptsReady = Promise.reject(error)
           }
+          // Bind placement, pick target, paint and dependencies separately in finish().
+          const template = (
+            make: () => ReturnType<typeof build> | Promise<ReturnType<typeof build>>,
+          ) =>
+            opening && openingSlots && !scriptsReady
+              ? openings.get(definition, opening, workerInputs, make)
+              : make()
           // A step of a drag that asks for little is built at once: the wall stays with the hand.
           if (atOnce && !nativeBands && !scriptsReady && !heavy())
             try {
-              return finish(build())
+              const shape = template(() => build())
+              if (!(shape instanceof Promise)) return finish(shape)
+              // Already in flight. Join it below with the usual worker error handling.
             } catch {
               // Told below, where the last good shape is kept.
             }
@@ -720,7 +738,7 @@ export function CompilerBridge({
               | [number, number]
               | undefined
             try {
-              await scriptsReady
+              if (scriptsReady || !openingSlots) await scriptsReady
             } catch {
               inputs = undefined
               // An unavailable script still leaves the native opening and host.
@@ -728,24 +746,28 @@ export function CompilerBridge({
             }
             if (pool?.available) {
               try {
-                const output = await pool.run(
-                  {
-                    ...away,
-                    // With the openings it is cut by, which may be fewer than it lists.
-                    override: node !== stored ? node : undefined,
-                    dependencies: band
-                      ? { ...(workerInputs as Record<string, JsonValue>), band }
-                      : workerInputs,
-                  },
-                  options,
+                const shape = await template(() =>
+                  pool
+                    .run(
+                      {
+                        ...away,
+                        // With the openings it is cut by, which may be fewer than it lists.
+                        override: node !== stored ? node : undefined,
+                        dependencies: band
+                          ? { ...(workerInputs as Record<string, JsonValue>), band }
+                          : workerInputs,
+                      },
+                      options,
+                    )
+                    .then((output) => output.result),
                 )
-                return finish(output.result, slice)
+                return finish(shape, slice)
               } catch (error) {
                 if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
               }
             }
             try {
-              return finish(build(band), slice)
+              return finish(await template(() => build(band)), slice)
             } catch (error) {
               inputs = undefined
               // A failed band or malformed recipe has no legacy renderer to take
@@ -1025,6 +1047,7 @@ export function CompilerBridge({
       // All is read again, with the kinds there are now.
       roofLevels.clear()
       assets.clear()
+      openings.clear()
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -1230,6 +1253,7 @@ export function CompilerBridge({
       engine.compiler.onShadowsChanged = undefined
       for (const pool of workers.values()) pool.dispose()
       assets.clear()
+      openings.clear()
       sync()
       pending.set(false)
       root.raycast = raycast

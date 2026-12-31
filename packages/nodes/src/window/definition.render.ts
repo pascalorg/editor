@@ -1,5 +1,5 @@
 import type { AnyNodeId, SceneApi, WindowNode as WindowNodeType } from '@pascal-app/core'
-import { coreDefinitions, isNativeWall, useInteractive } from '@pascal-app/core'
+import { coreDefinitions, isNativeWall, isNativeWindow, useInteractive } from '@pascal-app/core'
 import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
@@ -17,6 +17,7 @@ import { windowMechanism } from './mechanism'
 import {
   buildPlainWindowGeometry,
   resolveWindowGeometryDependenciesForNodes,
+  windowMaterialSlots,
 } from './plain-geometry'
 import { WindowNode } from './schema'
 
@@ -83,7 +84,10 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   },
   rendersChildren: false,
   compiledGeometry: {
-    wall: { readScriptAsset },
+    wall: {
+      readScriptAsset,
+      openingSlots: (node) => (isNativeWindow(node) ? windowMaterialSlots(node) : undefined),
+    },
     pure: true,
     createWorker: createGeometryWorker,
     dependencies: (node, ctx) => {

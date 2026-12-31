@@ -1,12 +1,14 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  applyScenePatch,
   BuildingNode,
   DoorNode,
   initializeWallLayout,
   LevelNode,
   RoofNode,
   registerNode,
+  SceneMaterial,
   SlabNode,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -46,7 +48,7 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     thickness: 0.2,
     frontSide: 'exterior',
     parentId: level.id,
-    children: ['door_main', 'window_main'],
+    children: ['door_main', 'window_main', 'door_copy'],
   })
   const door = DoorNode.parse({
     id: 'door_main',
@@ -61,7 +63,8 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     wallId: wall.id,
     position: [4, 1.5, 0],
   })
-  const all = [level, wall, door, window]
+  const copy = DoorNode.parse({ ...door, id: 'door_copy', position: [5.4, 1, 0] })
+  const all = [level, wall, door, window, copy]
   useScene.setState({
     nodes: Object.fromEntries(all.map((node) => [node.id, node])),
     rootNodeIds: [level.id],
@@ -101,6 +104,14 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(compiler.standIns.get(door.id)!.matrixWorld.elements[12]).toBeCloseTo(2.5)
     expect(wallHit(3.6)).toBe(true)
     expect(wallHit(2.5)).toBe(false)
+    const panel = (id: string) =>
+      [...compiler.identity.nodes.get(id)!]
+        .map((key) => compiler.identity.slots.get(key)!.primitive)
+        .find((p) => p.part.materialSlot === 'panel')!
+    const sharedPanel = panel(door.id).part.positions
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
+    expect(panel(copy.id).address).toBe(copy.id)
+    expect(panel(copy.id).matrix.equals(panel(door.id).matrix)).toBe(false)
     const traverse = spyOn(frame, 'traverse')
     const revision = useScene.document.revision()
     await settle(() => {
@@ -109,8 +120,31 @@ test('compiler owns a wall and its openings through a live move, cancel, cutaway
     expect(useScene.document.revision()).toBe(revision)
     expect(wallHit(2.5)).toBe(true)
     expect(wallHit(3.6)).toBe(false)
+    expect(panel(door.id).part.positions).toBe(sharedPanel)
     await settle(() => useLiveNodeOverrides.getState().clear(door.id))
     expect(wallHit(2.5)).toBe(false)
+    const paint = panel(door.id).material
+    const material = SceneMaterial.parse({
+      id: 'mat_copy',
+      name: 'Door blue',
+      material: { properties: { color: '#1842bf' } },
+    })
+    await settle(() =>
+      useScene.getState().updateNode(copy.id, { slots: { panel: 'scene:mat_copy' } }),
+    )
+    const fallback = panel(copy.id).material
+    await settle(() => {
+      applyScenePatch({ materialChanges: [{ id: material.id, material }], nodeUpdates: [] })
+    })
+    expect(panel(copy.id).material).not.toBe(fallback)
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
+    expect(panel(copy.id).material).not.toBe(paint)
+    expect(panel(door.id).material).toBe(paint)
+    await settle(() => useScene.getState().updateNode(copy.id, { width: 0.72 }))
+    expect(panel(copy.id).part.positions).not.toBe(sharedPanel)
+    expect(panel(door.id).part.positions).toBe(sharedPanel)
+    await settle(() => useScene.getState().updateNode(copy.id, { width: door.width }))
+    expect(panel(copy.id).part.positions).toBe(sharedPanel)
     // Parts can move between shared pages. Compare each semantic key with its own geometry.
     const shape = () =>
       Object.fromEntries(

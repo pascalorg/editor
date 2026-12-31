@@ -5,6 +5,7 @@ import {
   type WallMiterData,
   type WallNode,
 } from '@pascal-app/core'
+import type { MaterialSlotDescriptor } from '@pascal-app/core/geometry'
 import type { AnimationClip, Object3D } from 'three'
 import type { WallMaterialsResolver } from './wall-materials'
 
@@ -17,6 +18,8 @@ export interface WallCompilerHooks {
     source: GeometryScriptSource,
     renderer: unknown,
   ) => ScriptModel | Promise<ScriptModel>
+  /** Opt in to immutable local opening templates. Resolve the current placement's paint anew. */
+  openingSlots?: (node: AnyNode) => Map<string, MaterialSlotDescriptor> | undefined
   resolveLevelSolution?: (
     wall: WallNode,
     nodes: Readonly<Record<string, AnyNode>>,
