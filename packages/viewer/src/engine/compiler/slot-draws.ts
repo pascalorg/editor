@@ -86,7 +86,7 @@ export class SlotDraws {
     }
     if (!(page.mesh instanceof BatchedMesh)) page.mesh.visible = page.splitCount < page.entries.size
     if (preview && visible && mask !== 0) {
-      const { geometry } = this.shapes.posedShape(entry, pose)
+      const { geometry } = this.shapes.shape(entry)
       if (!preview.mesh) {
         const mesh = new Mesh(geometry, material)
         // Not an instance: it is drawn by the programs its page was drawn by.
@@ -116,6 +116,7 @@ export class SlotDraws {
       preview.mesh.renderOrder = page.mesh.renderOrder
       preview.mesh.matrix.copy(cellMatrix(page.cell, pose))
       preview.mesh.matrixWorldNeedsUpdate = true
+      preview.mesh.updateWorldMatrix(true, false)
       touchDraw(preview.mesh)
     } else if (preview?.mesh) {
       preview.mesh.removeFromParent()
@@ -133,6 +134,7 @@ export class SlotDraws {
     } else if (!page.ranges) {
       page.mesh.matrix.copy(cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
+      page.mesh.updateWorldMatrix(true, false)
     }
     // A bulk lift recomputes each affected page and cell once.
     if (!deferBounds) {
