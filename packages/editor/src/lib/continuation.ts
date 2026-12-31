@@ -1,4 +1,5 @@
 import { type DrawnOutline, type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
+import { outlineExtension } from './drawing-outline-extension'
 export type ContinuationContext = 'wall' | 'fence' | 'point' | 'cabinet' | 'canopy'
 export type ContinuationMode = string
 
@@ -16,6 +17,8 @@ export const CONTINUATION_PROFILES: Record<
     chosenInPanel?: boolean
     /** The outline each mode draws, for a kind on the drawing family. */
     outlines?: Readonly<Record<ContinuationMode, DrawnOutline['source']>>
+    /** What T goes through, as it is named: C cycles only the modes that share the first one. */
+    shapes?: Readonly<Record<ContinuationMode, MessageDescriptor>>
   }
 > = {
   // The wall tool's drawing mode: a chain that closes into a room ('room', the
@@ -56,6 +59,14 @@ export const CONTINUATION_PROFILES: Record<
       freehand: 'lucide:scribble',
     },
     outlines: { continuous: 'polygon', single: 'line', curved: 'curve' },
+    shapes: {
+      continuous: /* i18n */ {
+        id: 'editor.lib.continuation.fenceTypeStraight',
+        message: 'Straight',
+      },
+      curved: /* i18n */ { id: 'editor.lib.continuation.fenceTypeCurved', message: 'Curved' },
+      freehand: /* i18n */ { id: 'editor.lib.continuation.fenceTypeFreehand', message: 'Freehand' },
+    },
   },
   point: {
     options: ['once', 'repeat'],
@@ -99,9 +110,21 @@ export function nextContinuation(
   current: ContinuationMode,
 ): ContinuationMode {
   const profile = CONTINUATION_PROFILES[context]
-  const index = profile.options.indexOf(current)
+  const own = Object.keys(profile.shapes ?? {}).slice(1)
+  if (own.includes(current)) return current
+  const options = profile.options.filter((option) => !own.includes(option))
+  const index = options.indexOf(current)
   if (index === -1) return profile.default
-  return profile.options[(index + 1) % profile.options.length] ?? profile.default
+  return options[(index + 1) % options.length] ?? profile.default
+}
+
+/** The next shape T draws, where the context has some: a mode without its own is of the first. */
+export function nextShape(
+  context: ContinuationContext | null,
+  current: ContinuationMode,
+): ContinuationMode | null {
+  const shapes = Object.keys((context && CONTINUATION_PROFILES[context].shapes) ?? {})
+  return shapes[(Math.max(0, shapes.indexOf(current)) + 1) % shapes.length] ?? null
 }
 
 /**
@@ -118,6 +141,7 @@ export function continuationContextOf(kind: string): ContinuationContext | null 
   if (kind === 'wall') return 'wall'
   if (kind === 'fence') return 'fence'
   if (kind === 'cabinet') return 'cabinet'
-  if (kind === 'lean-to-extension') return 'canopy'
+  const profile = outlineExtension(kind)?.continues
+  if (typeof profile === 'string') return profile
   return nodeRegistry.get(kind)?.placement || POINT_KINDS.has(kind) ? 'point' : null
 }

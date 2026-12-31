@@ -12,6 +12,7 @@ import {
 import { worldBounds } from '@pascal-app/viewer'
 import { Vector3 } from 'three'
 import { steppedRotation } from '../components/tools/item/placement-math'
+import { placementOf } from './drawing-outline-extension'
 import { documentFrameMatrix } from './handle-frame'
 import { triggerSFX } from './sfx-bus'
 
@@ -56,7 +57,7 @@ export function isFreeRotatable(node: AnyNode): boolean {
     )
       return false
   }
-  const needs = placementNeeds(nodeRegistry.forNode(node)?.placement, node)
+  const needs = placementNeeds(placementOf(nodeRegistry.forNode(node)), node)
   const constrained =
     opensHost(needs) || (needs.length > 0 && needs.every(({ dim }) => dim === 'curve'))
   return !constrained && nodeYaw(node) !== null && !ownsRotationKey(node)

@@ -321,7 +321,7 @@ export type Picked = {
   /** What is under that, for what has no room on it. */
   under?: Picked
   /** Not a place for it: something else under the pointer may be. */
-  refused?: boolean
+  refused?: 'edge' | 'host'
   /** What it is pointed at can take it in: a run of its own system. */
   joins?: boolean
   /** The height it goes back to where nothing takes it. */
@@ -393,7 +393,7 @@ export function pickFace(args: {
       return {
         point: less(hit.world, offset),
         unopenable: hasNoOpeningChart(host),
-        refused: true,
+        refused: surface ? 'edge' : 'host',
       }
     return {
       host,

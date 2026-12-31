@@ -13,12 +13,16 @@ import {
   opensHost,
   placementNeeds,
   resolveBuildingForLevel,
+  useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionRenderer, FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { memo, useMemo } from 'react'
+import { DRAWING_OUTLINE_EXTENSION_KEY } from '../../../lib/drawing-outline'
+import { same } from '../../../lib/gesture-changes'
 import useEditor from '../../../store/use-editor'
+import { useMovingNode } from '../../../store/use-interaction-scope'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
 import { PlanSaidLabel } from '../../editor/said-label'
@@ -94,25 +98,19 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       const child = contextNodes[id]
       return child ? [child] : []
     })
-    const siblings = useScene.document
-      .byParent(node.parentId)
-      .filter(
-        (candidate) =>
-          candidate.id !== node.id &&
-          candidate.type === node.type &&
-          candidate.parentId === node.parentId,
-      )
-    const levelData = definition.computeFloorplanLevelData?.({
-      siblings: [node, ...siblings],
-      nodes: contextNodes,
-    })
+    let siblings: AnyNode[] | undefined
     const ctx: GeometryContext = {
       resolve: <N = AnyNode>(id: AnyNodeId) => contextNodes[id] as N | undefined,
       children,
-      siblings,
+      get siblings() {
+        siblings ??= useScene.document
+          .byParent(node.parentId)
+          .filter((n) => n.id !== node.id && n.type === node.type && n.parentId === node.parentId)
+        return siblings
+      },
       parent: resolvedParent,
-      levelData,
       sceneNodes: contextNodes,
+      extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { valid: !refused } },
       viewState: renderContext
         ? {
             selected,
@@ -124,6 +122,12 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
           }
         : undefined,
     }
+    ctx.levelData = definition.computeFloorplanLevelData?.({
+      get siblings() {
+        return [node, ...ctx.siblings]
+      },
+      nodes: contextNodes,
+    })
 
     const built = (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(
       node,
@@ -159,13 +163,33 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     unit,
   ])
   if (!geometry) return null
+  // A composite preview can keep unchanged symbols across pointer moves.
+  const parts =
+    previewContextNodes.length &&
+    !transform &&
+    geometry.kind === 'group' &&
+    !geometry.transform &&
+    !geometry.metadata &&
+    geometry.children.every(
+      (c): c is FloorplanGeometry & { partId: string } => c.kind === 'group' && c.partId != null,
+    )
+      ? geometry.children
+      : null
 
   return (
-    <g className={className} opacity={opacity} pointerEvents="none">
-      <FloorplanGeometryRenderer
-        geometry={transform ? { kind: 'group', transform, children: [geometry] } : geometry}
-        pointerEventsOverride="none"
-      />
+    <g className={className} opacity={parts ? undefined : opacity} pointerEvents="none">
+      {parts ? (
+        parts.map((part) => (
+          <g key={part.partId} opacity={nodes[part.partId as AnyNodeId] ? 1 : opacity}>
+            <FloorplanGeometryRenderer geometry={part} pointerEventsOverride="none" />
+          </g>
+        ))
+      ) : (
+        <FloorplanGeometryRenderer
+          geometry={transform ? { kind: 'group', transform, children: [geometry] } : geometry}
+          pointerEventsOverride="none"
+        />
+      )}
     </g>
   )
 })
@@ -189,6 +213,10 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   const reason = usePlacementPreview((s) => s.reason)
   const reasonAt = usePlacementPreview((s) => s.reasonAt)
   const node = usePlacementPreview((s) => s.node)
+  const visible = useDrawnOverrides((s) => node && s.overrides.get(node.id)?.visible)
+  const moving = useMovingNode()
+  const carried =
+    node && (visible ?? (moving?.id === node.id && same(node, useScene.document.get(node.id))))
   const parentNode = usePlacementPreview((s) => s.parentNode)
   const contextNodes = usePlacementPreview((s) => s.contextNodes)
   const dimensions = usePlacementPreview((s) => s.dimensions)
@@ -212,7 +240,7 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
         data-invalid={!valid || undefined}
         style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
       >
-        {node && (
+        {node && !carried && (
           <FloorplanNodePreview
             contextNodes={contextNodes}
             node={node}

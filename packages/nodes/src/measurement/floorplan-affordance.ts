@@ -5,6 +5,7 @@ import {
   MeasurementNode,
   type MeasurementNode as MeasurementNodeType,
   type MeasurementPoint,
+  matchMeasurementFeatureForNode,
   resolveLevelId,
   TUNING,
   useLiveNodeOverrides,
@@ -17,7 +18,7 @@ import {
   refreshMeasurementAnchorFallbacks,
   replaceMeasurementAnchor,
 } from './edit'
-import { matchMeasurementFeatureForNode, resolveMeasurementNode } from './resolve'
+import { resolveMeasurementNode } from './resolve'
 
 function semanticWallAnchor(
   point: MeasurementPoint,
@@ -44,7 +45,7 @@ function semanticWallAnchor(
       kind: 'feature',
       reference: {
         nodeId: closest.node.id,
-        featureId: closest.match.feature.id,
+        featureId: closest.match.featureId,
         parameters: closest.match.parameters,
       },
       fallback: closest.match.point,

@@ -46,7 +46,9 @@ import { moveTo, onPlacementDragEnd } from '../../../lib/placement-drag-release'
 import { isUnplaced } from '../../../lib/placement-metadata'
 import { meetPlane } from '../../../lib/placement-scene'
 import { runGesture } from '../../../lib/run-gesture'
+import { sayChanged } from '../../../lib/say-changed'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { dragNotice } from '../../../lib/shown-edit'
 import { writeSurfaceEdit } from '../../../lib/surface-edit'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import { swallowNextClick } from '../../../lib/swallow-click'
@@ -172,6 +174,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
     const points = source.position ? [source.position] : (drawnPoints(node) ?? [])
     // A kind that declares its own grip moves by it: the same snaps and the same commit.
     const grip = ownMoveHandle(node)
+    const notice = dragNotice()
     const sceneApi = createSceneApi(useScene)
     let drag: ReturnType<typeof createPointDrag> | null = null
     let committedId = node.id
@@ -240,8 +243,14 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
       }
     }
     /** What the preview changes, whatever it looked like when it was worked out. */
-    const shownKey = () =>
-      drag?.plan ? drag.plan()?.key : JSON.stringify([valid, connected.map(({ id }) => id)])
+    const shown = () =>
+      drag?.plan ? drag.plan() : { key: JSON.stringify([valid, connected.map(({ id }) => id)]) }
+    /** What the hand itself last led to: shown anew after someone else's edit, it is not agreed to. */
+    let agreed: ReturnType<typeof shown> = null
+    const lead = (event: GridEvent) => {
+      gesture.preview(event)
+      agreed = shown()
+    }
     const finish = () => {
       useEditor.getState().setMovingNode(null)
       usePlacementPreview.getState().clear()
@@ -274,7 +283,9 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
             if (grip) {
               const preview = gripPreview(point, rayOf(event))
               const { stop } = useHandleReadout.getState()
-              valid = !drag?.plan?.()?.refused
+              const plan = drag?.plan?.()
+              notice.show(plan?.refused ? null : plan?.notice)
+              valid = !plan?.refused
               usePlacementPreview
                 .getState()
                 .setValidity(!stop || stop.notice, stop?.reason, stop && point)
@@ -362,10 +373,16 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
         {
           kind: 'family-move',
           keepSelection: true,
+          holds: stored && !isUnplaced(node.id) ? node.id : undefined,
           stale: stored ? () => !useScene.document.get(node.id) : undefined,
-          onEnd: () => {
+          onEnd: (cancelled) => {
+            notice.show()
             clearSurfacePlanSnapFeedback()
             clearHandleReadout()
+            // Someone else hung it elsewhere: it is out of hand, where they put it.
+            if (cancelled !== 'stale' || !useScene.document.get(node.id)) return
+            finish()
+            selectReleasedNode(node)
           },
         },
       )
@@ -380,7 +397,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
       )
         return
       free = native?.altKey ?? false
-      gesture.preview(event)
+      lead(event)
     }
     let carriedTo: ReturnType<typeof carryPlane> | null = null
     const overBody = (clientX: number, clientY: number) => {
@@ -441,22 +458,25 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
     }
     /** Someone else's edit since the last preview: what comes out otherwise is shown first. */
     const asShown = () => {
-      if (!held || !lastEvent || seen === useScene.getState().nodes) return true
-      const before = shownKey()
-      gesture.preview(lastEvent)
-      return shownKey() === before
+      if (!held || !lastEvent) return true
+      if (seen !== useScene.getState().nodes) gesture.preview(lastEvent)
+      const before = agreed
+      agreed = shown()
+      if (agreed?.key === before?.key) return true
+      sayChanged()
+      return false
     }
     const commit = (event: PointerEvent | null) => {
       if (!asShown()) return stay(event)
       if (!held || !gesture.active) return
-      if (!valid) return stay(event)
+      if (!valid || notice.unseen) return stay(event)
       const { nodes } = useScene.getState()
       if (!commitOrSay(() => gesture.commit())) {
         committed = false
         stay(event)
         // It stays in hand, to be put down elsewhere.
         gesture = createGesture()
-        if (lastEvent) gesture.preview(lastEvent)
+        if (lastEvent) lead(lastEvent)
         return
       }
       if (nodes !== useScene.getState().nodes) triggerSFX('sfx:item-place')
@@ -496,7 +516,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
     const alt = (event: KeyboardEvent) => {
       if (event.key !== 'Alt' || free === (event.type === 'keydown')) return
       free = !free
-      if (held && lastEvent) gesture.preview(lastEvent)
+      if (held && lastEvent) lead(lastEvent)
     }
     const key = (event: KeyboardEvent) => {
       alt(event)
@@ -514,7 +534,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
       if (carried) carried = { ...carried, turns }
       seen = null
       playRotationKeySFX()
-      if (lastEvent) gesture.preview(lastEvent)
+      if (lastEvent) lead(lastEvent)
     }
     window.addEventListener('keydown', key)
     window.addEventListener('keyup', alt)

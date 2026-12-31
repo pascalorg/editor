@@ -1,4 +1,4 @@
-import { expect, jest, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   CabinetModuleNode,
@@ -6,13 +6,18 @@ import {
   ElementNode,
   emitter,
   FenceNode,
+  FloorOpeningNode,
   type FloorplanPalette,
+  ItemNode,
   LevelNode,
   nodeRegistry,
   RoofNode,
   RoofSegmentNode,
+  ShelfNode,
   SlabNode,
+  StairNode,
   sceneRegistry,
+  useLiveTransforms,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -28,7 +33,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { type Mesh, Ray, Raycaster, Vector3 } from 'three'
 import { FloorplanHandleLayer } from '../../../editor/src/components/editor-2d/floorplan-handle-layer'
@@ -48,7 +53,7 @@ import {
   site,
   snapshot,
 } from './editor-scene'
-import { advance, mountCompiled as mount, settle } from './harness'
+import { advance, boxAsset, mountCompiled as mount, settle } from './harness'
 import { pressDown } from './press-click'
 
 installEditorScene()
@@ -876,6 +881,69 @@ async function withPlan(
     resumeFakeTimers()
   }
 }
+
+const pose = { parentId: level.id, position: [1, 0, 1] }
+const shelf = ShelfNode.parse(pose)
+const cabinet = CabinetNode.parse(pose)
+const stair = StairNode.parse({ ...pose, fromLevelId: level.id })
+for (const [host, child, at] of [
+  [
+    shelf,
+    ItemNode.parse({ parentId: shelf.id, asset: boxAsset }),
+    (x: number) => `${x - 0.05},${x - 0.05}`,
+  ],
+  [
+    cabinet,
+    CabinetModuleNode.parse({ parentId: cabinet.id }),
+    (x: number) => `translate(${x} ${x})`,
+  ],
+  [
+    stair,
+    FloorOpeningNode.parse({
+      parentId: level.id,
+      source: 'stair',
+      ownerId: stair.id,
+      polygon: [
+        [0.5, 0.5],
+        [1.5, 0.5],
+        [1.5, 1.5],
+        [0.5, 1.5],
+      ],
+    }),
+    (x: number) => `M ${x - 0.5} ${x - 0.5}`,
+  ],
+] as const)
+  test(`a new ${child.type} sees its host move in the same layout pass`, async () => {
+    seed([host])
+    select(host, '2d')
+    const live = useLiveTransforms.getState()
+    function Drag() {
+      const present = useScene((state) => !!state.nodes[child.id])
+      useLayoutEffect(() => {
+        if (present) live.set(host.id, { position: [5, 0, 5], rotation: 0 })
+      }, [present])
+      return null
+    }
+    await withPlan(
+      async ({ container }) => {
+        const symbol = () => container.querySelector(`[data-node-id="${child.id}"]`)?.innerHTML
+        await act(async () => useScene.getState().createNode(child, child.parentId!))
+        expect(symbol()).toContain(at(5))
+        const draw = spyOn(nodeRegistry.forNode(child)!, 'floorplan')
+        try {
+          await act(async () => live.clear(host.id))
+          expect(symbol()).toContain(at(1))
+          expect(draw).toHaveBeenCalledTimes(1)
+        } finally {
+          draw.mockRestore()
+        }
+      },
+      <>
+        <FloorplanRegistryLayer />
+        <Drag />
+      </>,
+    )
+  })
 
 for (const kind of ['wall', 'elevator', 'tree']) {
   test(`${kind}: Select parent excludes hierarchy containers`, async () => {

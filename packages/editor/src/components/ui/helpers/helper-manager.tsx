@@ -843,6 +843,19 @@ export function HelperManager({
     const movingTitle = nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
     if (movingNode.type === 'building') return <BuildingHelper showRotate title={movingTitle} />
     const movingContinuationContext = isFreshPlacement ? 'point' : null
+    // A kind that fits itself where it is carried says which keys it answers to.
+    const moveHints = nodeRegistry.forNode(movingNode)?.affordanceHints?.move
+    if (moveHints)
+      return (
+        <RegisteredToolHelper
+          continuationContext={movingContinuationContext}
+          hints={moveHints}
+          notice={placementNotice?.line ?? null}
+          shiftPressed={modifiers.shift}
+          snapContext={snapContext}
+          title={movingTitle}
+        />
+      )
     const collisionValidatesDrop = floorPlacedCollides(
       nodeRegistry.forNode(movingNode)?.capabilities.floorPlaced,
       movingNode,

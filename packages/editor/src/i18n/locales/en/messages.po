@@ -1754,6 +1754,10 @@ msgid "editor.helpers.contextualHelperPanel.eraseScopeLabel"
 msgstr "Erase scope: {scope}"
 
 #: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+msgid "editor.helpers.contextualHelperPanel.fenceType"
+msgstr "Fence type: {type}"
+
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
 msgid "editor.helpers.contextualHelperPanel.fenceTypeClickOrPressT"
 msgstr "Fence type — click or press T to switch between straight, curved and freehand"
 
@@ -1848,6 +1852,10 @@ msgstr "Straight fence continuation — click or press C to toggle"
 #: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "Straight: Single"
+
+#: packages/editor/src/components/ui/helpers/contextual-helper-panel.tsx
+msgid "editor.helpers.contextualHelperPanel.type"
+msgstr "Type: {type}"
 
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
 msgid "editor.helpers.helperManager.addOrRemoveElement"
@@ -5070,6 +5078,18 @@ msgstr "Continuous run"
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.curvedFence"
 msgstr "Curved fence"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.fenceTypeCurved"
+msgstr "Curved"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.fenceTypeFreehand"
+msgstr "Freehand"
+
+#: packages/editor/src/lib/continuation.ts
+msgid "editor.lib.continuation.fenceTypeStraight"
+msgstr "Straight"
 
 #: packages/editor/src/lib/continuation.ts
 msgid "editor.lib.continuation.freehandFence"
@@ -8321,6 +8341,7 @@ msgid "editor.toolHint.forcePlace.1hq1nr"
 msgstr "Force place"
 
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "Free place"
 
@@ -8656,21 +8677,9 @@ msgstr "Waste / vent"
 msgid "editor.toolHint.wideGrid.bmdk86"
 msgstr "Wide grid"
 
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.lengthField"
-msgstr "Length: {field} m"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.tabDirection"
-msgstr "Tab: direction"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
+#: packages/editor/src/components/tools/families/run-cursor.tsx
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
 msgstr "Target elevation: {elevation} m · click or Enter to place"
-
-#: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
-msgid "editor.tools.distribution.distributionRunTool.typeALength"
-msgstr "type a length"
 
 #: packages/editor/src/components/editor/views/host-view.tsx
 msgid "editor.views.hostView.loading"
@@ -9269,6 +9278,10 @@ msgstr "No space in this run"
 #: packages/nodes/src/cabinet/placement.ts
 msgid "node.cabinet.placement.opening"
 msgstr "Placement blocked: overlaps a wall opening"
+
+#: packages/nodes/src/cabinet/placement.ts
+msgid "node.cabinet.placement.outside"
+msgstr "Cabinets can only turn toward the room."
 
 #: packages/nodes/src/cabinet/placement.ts
 msgid "node.cabinet.placement.overlap"
@@ -12155,7 +12168,7 @@ msgstr "This lawn’s {pointBudget}-point budget is full. Remove older strokes t
 msgid "node.lawn.brush.invalid"
 msgstr "This stroke has invalid coordinates or settings. Check the brush settings and try again."
 
-#: packages/nodes/src/lawn/brush-feedback.ts
+#: packages/nodes/src/lawn/refusal.ts
 msgid "node.lawn.brush.nearBudget"
 msgstr "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
 
@@ -12368,9 +12381,21 @@ msgstr "Standalone refrigerant liquid line — a thin bare-copper run; Follow mo
 msgid "node.liquidLine.label"
 msgstr "Liquid line"
 
+#: packages/nodes/src/measurement/preview.tsx
+msgid "node.measurement.align"
+msgstr "ALIGN {axis}"
+
+#: packages/nodes/src/measurement/height.tsx
+msgid "node.measurement.create"
+msgstr "Create"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.description"
 msgstr "A persistent distance, angle, area, perimeter, or volume annotation."
+
+#: packages/nodes/src/measurement/height.tsx
+msgid "node.measurement.extrusionHeight"
+msgstr "Extrusion height"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.label"
@@ -12424,6 +12449,7 @@ msgstr "Pipe fitting"
 msgid "node.pipeSegment.description"
 msgstr "Drain / waste / vent pipe run — draw level or choose grade and downhill direction."
 
+#: packages/nodes/src/duct-segment/preview.tsx
 #: packages/nodes/src/pipe-segment/grade-label.ts
 msgid "node.pipeSegment.grade.chooseEndpoint"
 msgstr "Choose an endpoint"
@@ -12628,7 +12654,7 @@ msgstr "This segment"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "Unable to resize pipe."
 
-#: packages/nodes/src/pipe-segment/tool.tsx
+#: packages/nodes/src/pipe-segment/preview.tsx
 msgid "node.pipeSegment.tool.gradeDetail"
 msgstr "{grade} · {start} → {end} m"
 

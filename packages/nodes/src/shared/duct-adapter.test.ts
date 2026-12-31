@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
-import { DuctSegmentNode, useScene } from '@pascal-app/core'
+import { DuctSegmentNode, placementEditChanges, useScene } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
+import { planDuctDraw } from '../duct-segment/__tests__/draw-leg'
 import { ductEndpointPort } from '../duct-segment/continuation-handle'
-import { planDuctDraw } from '../duct-segment/tool'
 import type { DuctProfile } from './auto-fitting'
 
 const original = useScene.getState().nodes
@@ -163,10 +163,7 @@ test('adapter and duct are committed, undone, and redone together', () => {
     profiles[0]!,
     useScene.getState().nodes,
   )!
-  useScene.getState().applyNodeChanges({
-    create: [...plan.fittings, ...plan.ducts].map((node) => ({ node, parentId: null })),
-    update: plan.updates,
-  })
+  useScene.getState().applyNodeChanges(placementEditChanges(plan.edit!))
   expect(Object.values(useScene.getState().nodes)).toHaveLength(4)
   history.undo()
   expect(Object.values(useScene.getState().nodes)).toEqual([run])

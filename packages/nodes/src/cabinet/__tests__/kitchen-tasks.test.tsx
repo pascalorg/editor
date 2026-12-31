@@ -10,6 +10,7 @@ import {
   LevelNode,
   registerNode,
   SiteNode,
+  sceneRegistry,
   spatialGridManager,
   subscribeSceneCommits,
   useLiveNodeOverrides,
@@ -24,10 +25,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createExtentDrag } from '../../../../editor/src/components/editor/handles/descriptor-drag'
 import { PlacementReason3DLayer } from '../../../../editor/src/components/editor/placement-reason-3d-layer'
 import { FloorplanPlacementPreviewLayer } from '../../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
+import { startFloorplanGesture } from '../../../../editor/src/lib/floorplan-gesture'
 import { renderCurrentMarkup } from '../../../../editor/src/test-utils/render-current-markup'
-import { installMountedScene, mount, settle } from '../../__tests__/harness'
+import { installMountedScene, mount, paintFrame, settle } from '../../__tests__/harness'
 import { wallDefinition } from '../../wall/definition'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
+import { isCabinetRun } from '../definition.render'
 import { cabinetModuleFloorplanMoveTarget } from '../floorplan-move'
 import useCabinetPlacementStatus from '../placement-status'
 import useCabinetPlacementType from '../placement-type'
@@ -38,6 +41,7 @@ import {
   normalizeCabinetStack,
   resizeCabinetCompartmentStack,
 } from '../stack'
+import CabinetAnimationSystem from '../system'
 import CabinetTool from '../tool'
 
 let htmlChildren: ReactNode[] = []
@@ -51,8 +55,8 @@ installMountedScene({
 })
 
 const SITE_ID = 'site_kitchen-tasks' as AnyNodeId
-const BUILDING_ID = 'building_kitchen-tasks' as AnyNodeId
-const LEVEL_ID = 'level_kitchen-tasks' as AnyNodeId
+const BUILDING_ID = 'building_kitchen-tasks'
+const LEVEL_ID = 'level_kitchen-tasks'
 
 function dispatchKey(key: string) {
   window.dispatchEvent(
@@ -121,7 +125,7 @@ function makeWallEvent(wall: WallNode, localX: number, timeStamp = 20, altKey = 
   return {
     node: wall,
     position: [worldX, 0.5, worldZ] as [number, number, number],
-    localPosition: [localX, 0.5, wall.thickness / 2] as [number, number, number],
+    localPosition: [localX, 0.5, wall.thickness! / 2] as [number, number, number],
     normal: [0, 0, 1] as [number, number, number],
     nativeEvent: { altKey, timeStamp, detail: 1, button: 0, stopPropagation() {} },
     stopPropagation() {},
@@ -207,7 +211,10 @@ function makeStraightRunOnBackWall({
 }
 
 const hover = (x: number, z: number, alt = false) =>
-  act(async () => void emitter.emit('grid:move', makeGridEvent(x, z, alt, nextStamp++) as never))
+  act(async () => {
+    emitter.emit('grid:move', makeGridEvent(x, z, alt, nextStamp++) as never)
+    paintFrame()
+  })
 const click = (x: number, z: number, alt = false) =>
   act(async () => void emitter.emit('grid:click', makeGridEvent(x, z, alt, nextStamp++) as never))
 let nextStamp = 1000
@@ -244,6 +251,36 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     usePlacementTyping.getState().clear()
     useLiveNodeOverrides.getState().clearAll()
     useScene.temporal.getState().clear()
+  })
+
+  test('two people move two modules of one run at once: both moves are kept', async () => {
+    const { modA, modB, extra } = makeStraightRunOnBackWall({ constrained: false })
+    makeBaseScene(extra)
+    const sceneApi = createSceneApi(useScene)
+    const target = (node: CabinetModuleNode, scene = sceneApi) =>
+      cabinetModuleFloorplanMoveTarget({
+        node,
+        nodes: useScene.getState().nodes,
+        sceneApi: scene,
+      })!
+    const to = (x: number) => ({
+      planPoint: [x, 0.4] as [number, number],
+      modifiers: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false },
+    })
+    const x = (id: string) =>
+      (useScene.document.get(id as AnyNodeId) as CabinetModuleNode).position[0]
+    const [a, b] = [x(modA.id), x(modB.id)]
+    const mine = startFloorplanGesture((scene) => target(modA, scene), modA.id)
+    mine.apply(to(1.25))
+    const theirs = target(modB)
+    theirs.apply(to(2.75))
+    theirs.commit!()
+    const put = x(modB.id)
+    mine.commit!()
+    expect(mine.refused).toBe(false)
+    expect(put).toBeGreaterThan(b)
+    expect(x(modB.id)).toBe(put)
+    expect(x(modA.id)).toBeLessThan(a)
   })
 
   test('single placement commits a run and its first module in one undo step', async () => {
@@ -470,7 +507,7 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       )
       await hover(2.8, 0.42, true)
       expect(useCabinetPlacementStatus.getState().target).toBeNull()
-      expect(usePlacementPreview.getState().node?.position).toEqual([2.8, 0, 0.42] as never)
+      expect((usePlacementPreview.getState().node as CabinetNode).position).toEqual([2.8, 0, 0.42])
       await hover(2.8, 0.42)
       await click(2.8, 0.42)
       const live = useScene.getState().nodes
@@ -496,6 +533,8 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       await act(async () =>
         useScene.getState().updateNode(modB.id, { width: 0.9, position: [0.45, 0.1, 0] }),
       )
+      await click(2, 0.4)
+      expect((useScene.getState().nodes[run.id] as CabinetNode).children).toHaveLength(2)
       await click(2, 0.4)
       const live = useScene.getState().nodes
       expect((live[modB.id] as CabinetModuleNode).width).toBeCloseTo(0.9, 5)
@@ -529,6 +568,139 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       ).toHaveLength(1)
       await again.unmount()
     } finally {
+      await renderer.unmount()
+    }
+  })
+
+  for (const action of ['move', 'undo', 'delete', 'move both neighbors'])
+    test(`the worktop refreshes again on the very next frame: ${action}`, async () => {
+      const run = (x: number) =>
+        CabinetNode.parse({ parentId: LEVEL_ID, position: [x, 0, 0.4], width: 1 })
+      const a = run(1.5)
+      const b = run(2.5)
+      const left = run(0.5)
+      const row = action === 'move both neighbors' ? [left, a, b] : [a, b]
+      makeBaseScene(row)
+      const renderer = await mount(<CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />)
+      const registered = sceneRegistry.byType.cabinet!
+      for (const node of row) registered.add(node.id)
+      const revision = () => useScene.getState().nodes[a.id]!.metadata.cabinetAdjacencyRevision
+      const frame = () => settle(renderer, 1)
+      try {
+        await frame()
+        useScene.getState().updateNode(b.id, { position: [action === 'undo' ? 5 : 2.51, 0, 0.4] })
+        await frame()
+        expect(revision()).toBe(1)
+        const dirty = useScene.getState().dirtyNodes
+        dirty.clear()
+        if (action === 'undo') useScene.temporal.getState().undo()
+        else if (action === 'delete') useScene.getState().deleteNode(b.id)
+        else {
+          useScene.getState().updateNode(b.id, { position: [5, 0, 0.4] })
+          if (action === 'move both neighbors')
+            useScene.getState().updateNode(left.id, { position: [-3, 0, 0.4] })
+        }
+        await frame()
+        expect(revision()).toBe(2)
+        expect(useScene.getState().dirtyNodes.has(a.id)).toBe(true)
+        useScene.getState().dirtyNodes.clear()
+        await frame()
+        expect(revision()).toBe(2)
+        expect(useScene.getState().dirtyNodes.has(a.id)).toBe(false)
+      } finally {
+        for (const node of row) registered.delete(node.id)
+        await renderer.unmount()
+      }
+    })
+
+  test('a straight and corner beside a counter publish one edit each, including on undo', async () => {
+    const { run, extra } = makeStraightRunOnBackWall({ constrained: false })
+    makeBaseScene(extra)
+    useEditor.getState().setContinuation('cabinet', 'continuous')
+    const renderer = await mount(
+      <>
+        <CabinetTool />
+        <CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />
+      </>,
+    )
+    let writes = 0
+    const stop = subscribeSceneCommits(() => writes++)
+    const registered = sceneRegistry.byType.cabinet!
+    const tick = async () => {
+      for (const node of Object.values(useScene.getState().nodes))
+        if (isCabinetRun(node)) registered.add(node.id)
+      await settle(renderer)
+    }
+    try {
+      await tick()
+      await hover(2.75, 0.4)
+      await click(2.75, 0.4)
+      await hover(3.5, 0.4)
+      await click(3.5, 0.4)
+      await tick()
+      expect(writes).toBe(1)
+      await hover(4.1, 2.6)
+      await click(4.1, 2.6)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(2)
+      await tick()
+      expect(writes).toBe(2)
+      await act(async () => emitter.emit('tool:cancel'))
+      for (const n of [1, 0]) {
+        await act(async () => useScene.temporal.getState().undo())
+        const count = writes
+        await tick()
+        expect(writes).toBe(count)
+        expect(useScene.temporal.getState().pastStates).toHaveLength(n)
+      }
+      expect(useScene.getState().nodes[run.id]).toEqual(run)
+    } finally {
+      stop()
+      registered.clear()
+      await renderer.unmount()
+    }
+  })
+
+  test('the worktop watcher leaves one undo for an insertion beside another run', async () => {
+    const { run, extra } = makeStraightRunOnBackWall({ constrained: false })
+    const other = CabinetNode.parse({ parentId: LEVEL_ID, position: [2, 0, 1.5] })
+    makeBaseScene([...extra, other])
+    useEditor.getState().setSnappingMode('item', 'lines')
+    const renderer = await mount(
+      <>
+        <CabinetTool />
+        <CabinetAnimationSystem sceneApi={createSceneApi(useScene)} />
+      </>,
+    )
+    const registered = sceneRegistry.byType.cabinet!
+    registered.add(run.id)
+    registered.add(other.id)
+    const writes: string[][] = []
+    const unsubscribe = subscribeSceneCommits(({ changedNodeIds }) =>
+      writes.push([...(changedNodeIds ?? [])]),
+    )
+    try {
+      await settle(renderer)
+      await hover(2.8, 0.42)
+      await click(2.8, 0.42)
+      const children = () => (useScene.getState().nodes[run.id] as CabinetNode).children
+      expect(children()).toHaveLength(3)
+      const saved = useScene.getState().nodes
+      await settle(renderer)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      expect(writes).toHaveLength(1)
+      expect(writes[0]).toContain(other.id)
+      expect(saved[other.id]!.metadata.cabinetAdjacencyRevision).toBe(1)
+      expect(useScene.getState().nodes[other.id]).toEqual(saved[other.id])
+      await act(async () => useScene.temporal.getState().undo())
+      await settle(renderer)
+      expect(children()).toEqual(run.children)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      await act(async () => useScene.temporal.getState().redo())
+      expect(children()).toHaveLength(3)
+    } finally {
+      unsubscribe()
+      registered.delete(run.id)
+      registered.delete(other.id)
       await renderer.unmount()
     }
   })
@@ -578,7 +750,10 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       await act(async () => void emitter.emit('wall:move', makeWallEvent(backWall, 2) as never))
       for (const key of '1.2') await act(async () => dispatchKey(key))
       expect(usePlacementTyping.getState().isActive).toBe(true)
-      expect(usePlacementPreview.getState().node?.position[0]).toBeCloseTo(1.2 + 0.25, 4)
+      expect((usePlacementPreview.getState().node as CabinetNode).position[0]).toBeCloseTo(
+        1.2 + 0.25,
+        4,
+      )
       await act(async () => dispatchKey('Tab'))
       for (const key of '0.3') await act(async () => dispatchKey(key))
       // The pointer does not take it back while it is typed.
@@ -666,12 +841,14 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       })
       await settle(renderer)
       expect(usePlacementPreview.getState().contextNodes.length).toBeGreaterThanOrEqual(2)
+      const { node, contextNodes } = usePlacementPreview.getState()
 
       await act(async () => {
         emitter.emit('grid:click', makeGridEvent(2.5, 1, false, 21) as never)
       })
       await settle(renderer)
 
+      for (const n of [node!, ...contextNodes]) expect(useScene.getState().nodes[n.id]).toEqual(n)
       const runs = Object.values(useScene.getState().nodes).filter((n) => n.type === 'cabinet')
       expect(runs).toHaveLength(1)
       expect((runs[0] as CabinetNode).children.length).toBeGreaterThanOrEqual(2)
@@ -705,7 +882,7 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     clearSceneHistory()
     const saved = new Set<string>()
     const unsubscribe = subscribeSceneCommits(({ changedNodeIds }) => {
-      for (const id of changedNodeIds) saved.add(id)
+      for (const id of changedNodeIds ?? []) saved.add(id)
     })
     const cabinets = () =>
       Object.values(useScene.getState().nodes).filter(({ type }) => type.startsWith('cabinet'))
@@ -714,10 +891,14 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
     const click = async (x: number, z: number, time: number) => {
       await act(async () => emitter.emit('grid:move', makeGridEvent(x, z, false, time) as never))
       await settle(renderer)
+      const before = steps()
+      const { node, contextNodes } = usePlacementPreview.getState()
       await act(async () =>
         emitter.emit('grid:click', makeGridEvent(x, z, false, time + 1) as never),
       )
       await settle(renderer)
+      if (steps() > before)
+        for (const n of [node!, ...contextNodes]) expect(useScene.getState().nodes[n.id]).toEqual(n)
     }
     try {
       await click(1, 1, 10)
@@ -812,8 +993,8 @@ describe('cabinet kitchen tasks (2D and 3D)', () => {
       planPoint: [1, 1.5],
       modifiers: { shiftKey: false, altKey: true, ctrlKey: false, metaKey: false },
     })
-    expect(session.canCommit()).toBe(true)
-    session.commit()
+    expect(session.canCommit!()).toBe(true)
+    session.commit!()
 
     const moved = useScene.getState().nodes[mod.id] as CabinetModuleNode
     expect(moved.position[0]).toBeCloseTo(0.5, 4)

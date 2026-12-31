@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { clearSceneHistory, useScene } from '@pascal-app/core'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { ColumnNode, clearSceneHistory, useScene } from '@pascal-app/core'
 import { Window } from 'happy-dom'
+import useInteractionScope from '../store/use-interaction-scope'
 import { type BrushConsumer, createBrushGesture, installBrushInput } from './brush-gesture'
-import { cancelGestures } from './gesture-lifecycle'
+import { cancelGestures, hasLiveGestures } from './gesture-lifecycle'
 
 type Point = [number, number]
 const GLOBALS = ['window', 'document'] as const
@@ -125,4 +126,123 @@ test('moves between strokes aim nothing unless a cursor is drawn', () => {
   } finally {
     cursor.uninstall()
   }
+})
+
+test('a stroke someone else edits under is shown again as it is by then', async () => {
+  const ground = ColumnNode.parse({ id: 'column_ground' })
+  useScene.getState().setScene({ [ground.id]: ground }, [ground.id])
+  const { consumer } = recorder()
+  const gesture = createBrushGesture<{ points: Point[] }, Point>({
+    ...consumer,
+    preview: ({ points }) => ({
+      overrides: {
+        [ground.id]: { height: points.length, name: useScene.document.get(ground.id)?.name },
+      },
+    }),
+  })
+  gesture.down({ pointerId: 1, button: 0 }, [0, 0])
+  gesture.move(1, [1, 0])
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(ground.id, { name: 'Theirs' }),
+  )
+  await Promise.resolve()
+  expect(useScene.document.transient.proposed().overrides?.[ground.id]).toEqual({
+    height: 3,
+    name: 'Theirs',
+  })
+  gesture.cancel()
+})
+
+test('a stroke that can no longer be shown ends at pointer-up, unwritten', () => {
+  const ground = ColumnNode.parse({ id: 'column_ground' })
+  useScene.getState().setScene({ [ground.id]: ground }, [ground.id])
+  const warned = spyOn(console, 'warn').mockImplementation(() => {})
+  const { committed, consumer } = recorder()
+  let broken = false
+  const gesture = createBrushGesture<{ points: Point[] }, Point>({
+    ...consumer,
+    preview: () => {
+      if (broken) throw new Error('no such ground')
+      return { overrides: { [ground.id]: { height: 1 } } }
+    },
+  })
+  gesture.down({ pointerId: 1, button: 0 }, [0, 0])
+  gesture.move(1, [1, 0])
+  broken = true
+  useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+    tx.updateNode(ground.id, { name: 'Theirs' }),
+  )
+  gesture.up(1)
+  expect(gesture.state).toBeNull()
+  expect(hasLiveGestures()).toBe(false)
+  expect(committed).toHaveLength(0)
+  warned.mockRestore()
+})
+
+test('a consumer settles its release at the point it was let go, and Enter only when it says so', () => {
+  const { consumer, committed } = recorder()
+  const settled: unknown[] = []
+  const ended: string[] = []
+  let answer: 'commit' | 'drop' | 'ignore' = 'ignore'
+  const element = dom.document.createElement('div') as unknown as HTMLElement
+  const uninstall = installBrushInput({
+    element,
+    gesture: createBrushGesture(
+      {
+        ...consumer,
+        settle: (_, how, point) => {
+          settled.push([how, point])
+          return answer
+        },
+        committed: () => void ended.push('committed'),
+        end: () => void ended.push('end'),
+      },
+      { isCameraDragging: () => false },
+    ),
+    point: (event) => [event.clientX, 0],
+  })
+  const enter = () =>
+    dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  try {
+    enter()
+    expect(settled).toEqual([])
+    pointer(element, 'pointerdown', 1)
+    enter()
+    expect(ended).toEqual([])
+    answer = 'drop'
+    pointer(dom as unknown as EventTarget, 'pointerup', 4)
+    expect(settled).toEqual([
+      ['finish', null],
+      ['release', [4, 0]],
+    ])
+    expect(committed).toEqual([])
+    expect(ended).toEqual(['end'])
+    answer = 'commit'
+    pointer(element, 'pointerdown', 2)
+    enter()
+    // The release of the finished stroke is nobody's.
+    pointer(dom as unknown as EventTarget, 'pointerup', 5)
+    expect(settled).toHaveLength(3)
+    expect(committed).toHaveLength(1)
+    expect(ended).toEqual(['end', 'end', 'committed'])
+  } finally {
+    uninstall()
+  }
+})
+
+test('a start that fails leaves nothing in the way of the next press', () => {
+  const gesture = createBrushGesture(recorder().consumer, { isCameraDragging: () => false })
+  const press = { pointerId: 1, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }
+  const stop = useInteractionScope.subscribe(() => {
+    throw new Error('scope')
+  })
+  try {
+    expect(() => gesture.down(press as never, [0, 0])).toThrow('scope')
+  } finally {
+    stop()
+  }
+  useInteractionScope.getState().end()
+  expect(gesture.state).toBeNull()
+  expect(() => useScene.getState().setScene({}, [])).not.toThrow()
+  expect(gesture.down(press as never, [0, 0])).toBe('begin')
 })

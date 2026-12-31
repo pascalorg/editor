@@ -595,7 +595,24 @@ export {
   subscribeToDrawingOutline,
   useDrawingOutline,
 } from './lib/drawing-outline'
+export {
+  DRAWING_LEG_EXTENSION_KEY,
+  type DrawingLegExtension,
+  type LegMove,
+} from './lib/drawing-outline-extension'
 export { useDrawingPull } from './lib/drawing-pull'
+export {
+  clearDrawingContinuation,
+  DRAWING_STROKE_EXTENSION_KEY,
+  type DrawingRecipe,
+  type DrawingRecipeReply,
+  type DrawingStrokeExtension,
+  type LegInput,
+  type LegNext,
+  type LegRecipe,
+  type LegSample,
+  recipeStroke,
+} from './lib/drawing-recipe'
 export {
   drawingPointSnapper,
   drawingSnapTargets,
@@ -742,7 +759,7 @@ export {
   editorFinishScriptHost,
   finishScriptCode,
 } from './lib/geometry-script/finish-scripts'
-export { rebasePatch } from './lib/gesture-changes'
+export { rebasePatch, same } from './lib/gesture-changes'
 export {
   beginGesture,
   type GestureCancelReason,
@@ -755,7 +772,7 @@ export {
   type GridEventScreenProjection,
   getGridEventScreenProjection,
 } from './lib/grid-event-presentation'
-export { type HeldPress, holdPress } from './lib/held-press'
+export { type HeldPress, holdPress, watchPressEvents } from './lib/held-press'
 export {
   getHistoryCommandState,
   type HistoryCommandDelegate,
@@ -848,6 +865,22 @@ export {
 } from './lib/material-paint'
 export { useMaterialPaintPanelModel } from './lib/material-paint-panel-model'
 export {
+  changeMeasurement,
+  createMeasurementNode,
+  emptyMeasurement,
+  type MeasurementAxis,
+  type MeasurementAxisGuide,
+  type MeasurementDraft,
+  type MeasurementKind,
+  type MeasurementPoint,
+  measurementAnchors,
+  measurementPayload,
+  measurementPolygonMidpoints,
+  measurementVertexSnapAnchors,
+  projectPointToPlane,
+  standingMeasurementPlane,
+} from './lib/measurement-draft'
+export {
   CREATABLE_MEASUREMENT_KINDS,
   type CreatableMeasurementKind,
   DEFAULT_CREATABLE_MEASUREMENT_KIND,
@@ -862,7 +895,6 @@ export {
   type ParseMeasurementOptions,
   parseMeasurement,
 } from './lib/measurement-parser'
-export { holdMeasurementPoint, measurementVertexSnapAnchors } from './lib/measurement-point-drag'
 export type {
   ModelExport,
   ModelExportArtifact,
@@ -876,6 +908,7 @@ export {
   turnActions,
   turnPatch,
 } from './lib/node-rotation'
+export { onePress } from './lib/one-press'
 export { openedFloorWords, sayWhenFloorOpens } from './lib/opened-floor-notice'
 export { eyedropperMaterial } from './lib/paint-eyedropper'
 export { usePaintRegionMode } from './lib/paint-region-mode'
@@ -900,6 +933,13 @@ export {
   type PathPointHandlesOptions,
   pathPointHandles,
 } from './lib/path-point-handles'
+export {
+  DRAWING_PICK_EXTENSION_KEY,
+  type DrawingPickExtension,
+  type PickControls,
+  type PickFrame,
+  type PickRecipe,
+} from './lib/pick-sequence'
 export { consumePlacementDragRelease, onPlacementDragEnd } from './lib/placement-drag-release'
 export { createPlacementFamilyGesture } from './lib/placement-family'
 export { type PlacementInput, placeNode } from './lib/placement-land'
@@ -949,11 +989,7 @@ export type { PressEvent } from './lib/press'
 export { buildPrintableRoofSegmentSolids } from './lib/print-roof-solids'
 export { configureManifoldRuntime } from './lib/print-shell-compiler-manifold-worker'
 export type { ManifoldRuntimeOptions } from './lib/print-shell-compiler-protocol'
-export {
-  createQuickMeasurementPointerScheduler,
-  quickMeasurementContext,
-  resolveQuickMeasurementReport,
-} from './lib/quick-measurement'
+export { resolveQuickMeasurementReport } from './lib/quick-measurement'
 export { jointsCannotFollow, showRefusal } from './lib/refusal'
 export { clearRoofDuplicateMetadata, duplicateRoofSubtree } from './lib/roof-duplication'
 // Roof wall-face hit resolution + overlap guard — shared by the
@@ -1023,10 +1059,35 @@ export {
 } from './lib/stair-levels'
 export { surfaceAttachmentId, surfaceFramePose, updateSurfaceNode } from './lib/surface-attachment'
 export {
+  associateSurfaceHit,
+  castVisibleMeasurementSurface,
+  collectMeasurementSurfaceRoots,
+  createMeasurementSurfaceQuerySession,
+  isMeasurementSurfaceMaterialVisible,
+  type LocalSurfaceHit,
+  localNormalToPreviewFrame,
+  localToPreviewFrame,
+  type MeasurementAxisSurfaceIntersection,
+  type MeasurementSurfacePreference,
+  type MeasurementSurfaceQuerySession,
+  measurementIntersectionWorldNormal,
+  projectMeasurementPointToAxes,
+  projectMeasurementPointToPlanarAxes,
+  resolveSmartMeasurementSurfaceHit,
+  SURFACE_VERIFY_TOLERANCE,
+  selectAxisCandidateForSurfaceVerification,
+  selectClosestMeasurementVertexIndex,
+  selectClosestVerifiedAxisProjection,
+  selectMeasurementSurfaceHit,
+  setRayFromPointer,
+  worldPointScreenDistance,
+} from './lib/surface-pick'
+export {
   clearSurfacePlanSnapFeedback,
   resolveSurfacePlanPointSnap,
   type SurfacePlanSnapInput,
   type SurfacePlanSnapResult,
+  showPlanWallSnap,
 } from './lib/surface-plan-snap'
 // The Build panel's Outdoor → Terrace tool (an outdoor room: no walls, no ceiling).
 export {
@@ -1187,21 +1248,6 @@ export {
   useReshapingNode,
 } from './store/use-interaction-scope'
 export {
-  commitMeasurementDraft,
-  finishMeasurementDraft,
-  handleMeasurementDraftEscape,
-  type MeasurementAxis,
-  type MeasurementAxisGuide,
-  type MeasurementDraftOwner,
-  type MeasurementDraftPayload,
-  type MeasurementDraftStage,
-  type MeasurementKind,
-  type MeasurementPoint,
-  type MeasurementSurfacePoint,
-  measurementPolygonMidpoints,
-  useMeasurementDraft,
-} from './store/use-measurement-draft'
-export {
   default as useOpeningGuides,
   type OpeningGuide3D,
   type OpeningGuideVec3,
@@ -1211,13 +1257,6 @@ export {
   type PaletteViewProps,
   usePaletteViewRegistry,
 } from './store/use-palette-view-registry'
-export {
-  type PathDraftKind,
-  type PathDraftParameter,
-  type PathDraftParameters,
-  type PathDraftPoint,
-  usePathDraftPreview,
-} from './store/use-path-draft-preview'
 export {
   default as usePlacementPreview,
   type PlacementPreviewDimension,
@@ -1243,7 +1282,6 @@ export {
 } from './store/use-placement-typing'
 export { usePointAsk } from './store/use-point-ask'
 export {
-  activateQuickMeasurementHudSource,
   clearQuickMeasurementHudSource,
   publishQuickMeasurementHudSource,
   type QuickMeasurementHudEntry,

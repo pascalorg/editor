@@ -102,13 +102,15 @@ for (const { name, at, index } of places)
           await pointer.send(point, i % 2 ? 'node first' : 'grid first')
           await settle(renderer)
           const { node, contextNodes, valid, reason } = usePlacementPreview.getState()
-          expect({ valid, reason, run: node?.id, cabinets: contextNodes.length }).toEqual({
+          const row = contextNodes.filter((n) => n.parentId === run.id)
+          expect(contextNodes).toHaveLength(5) // Four cabinets and the neighboring worktop it re-cuts.
+          expect({ valid, reason, run: node?.id, cabinets: row.length }).toEqual({
             valid: true,
             reason: null,
             run: run.id,
             cabinets: 4,
           })
-          const at = contextNodes.map((entry) => (entry as CabinetModuleNode).position[0])
+          const at = row.map((entry) => (entry as CabinetModuleNode).position[0])
           shown ??= at
           expect(at).toEqual(shown)
         }

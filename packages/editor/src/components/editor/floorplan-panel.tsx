@@ -92,6 +92,7 @@ import {
   roomPickingEnabled,
 } from '../../hooks/use-selected-room'
 import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
+import { placementOf } from '../../lib/drawing-outline-extension'
 import {
   buildFloorplanItemEntry,
   collectLevelDescendants,
@@ -180,7 +181,6 @@ import { FloorplanCursorIndicatorOverlay as Editor2dFloorplanCursorIndicatorOver
 import { FloorplanGroupActionMenu } from '../editor-2d/floorplan-group-action-menu'
 import { FloorplanHandleLayer } from '../editor-2d/floorplan-handle-layer'
 import { FloorplanSiteKeyHandler } from '../editor-2d/floorplan-hotkey-handlers'
-import { FloorplanMeasurementToolLayer } from '../editor-2d/floorplan-measurement-tool-layer'
 import { FloorplanOpenWallEndsLayer } from '../editor-2d/floorplan-open-wall-ends-layer'
 import { FloorplanRegisteredToolLayer } from '../editor-2d/floorplan-registered-tool-layer'
 import { FloorplanRegistryActionMenu } from '../editor-2d/floorplan-registry-action-menu'
@@ -3726,17 +3726,14 @@ export function FloorplanPanel({
   const isZoneBuildActive = mode === 'build' && tool === 'zone'
   const isPolygonBuildActive = isZoneBuildActive
   const isPolygonDraftBuildActive = isPolygonBuildActive
-  // Drawn by dragging, by the kind's own tool: every other fence is the drawing family's.
-  const isFreehandFenceActive =
-    useEditor((s) => s.getContinuation('fence') === 'freehand') &&
-    mode === 'build' &&
-    tool === 'fence'
   const isFenceMoveActive = movingNode?.type === 'fence'
   const isWallMoveActive = isNativeWall(movingNode)
   // The armed build tool, a registered kind's or one the host app brings (a saved
   // room), reads the plan's `grid:click` / `grid:move` as it does the 3D grid's.
   const isGridToolBuildActive =
-    mode === 'build' && tool != null && !(movingNode && nodeRegistry.forNode(movingNode)?.placement)
+    mode === 'build' &&
+    tool != null &&
+    !(movingNode && placementOf(nodeRegistry.forNode(movingNode)))
   const isDrawingFamilyHole = !!useDrawnHole()
   const isFloorplanGridInteractionActive =
     isDrawingFamilyHole || isFenceMoveActive || isWallMoveActive || isGridToolBuildActive
@@ -5636,12 +5633,12 @@ export function FloorplanPanel({
   }, [clearSiteBoundaryInteraction, clearZonePlacementDraft, setCursorPoint])
 
   useEffect(() => {
-    if (isFreehandFenceActive || isPolygonDraftBuildActive) {
+    if (isPolygonDraftBuildActive) {
       return
     }
 
     clearDraft()
-  }, [clearDraft, isFreehandFenceActive, isPolygonDraftBuildActive])
+  }, [clearDraft, isPolygonDraftBuildActive])
 
   useEffect(() => {
     emitter.on('tool:cancel', clearDraft)
@@ -6019,7 +6016,7 @@ export function FloorplanPanel({
   // tools that subscribe to these grid events.
   const emitFloorplanGridEvent = useCallback(
     (
-      eventType: 'move' | 'click' | 'double-click' | 'pointerdown' | 'pointerup',
+      eventType: 'move' | 'click' | 'double-click',
       planPoint: WallPlanPoint,
       nativeEvent: ReactMouseEvent<SVGSVGElement> | ReactPointerEvent<SVGSVGElement>,
     ) => {
@@ -6160,15 +6157,6 @@ export function FloorplanPanel({
         return
       }
 
-      if (isFreehandFenceActive) {
-        useAlignmentGuides.getState().clear()
-        emitFloorplanGridEvent('move', planPoint, event)
-        setCursorPoint((previousPoint) =>
-          previousPoint && pointsEqual(previousPoint, planPoint) ? previousPoint : planPoint,
-        )
-        return
-      }
-
       // Slab / zone polygon build — local draft state + grid emit, same
       // reordering rationale as `handleBackgroundPlacementClick`: must
       // run BEFORE the `isFloorplanGridInteractionActive` catch-all so
@@ -6240,7 +6228,6 @@ export function FloorplanPanel({
       emitFloorplanGridEvent,
       getPlanPointFromClientPoint,
       activePolygonDraftPoints,
-      isFreehandFenceActive,
       isFloorplanGridInteractionActive,
       isMarqueeSelectionToolActive,
       isPolygonBuildActive,
@@ -6314,7 +6301,6 @@ export function FloorplanPanel({
     emitFloorplanGridEvent,
     getSnappedFloorplanPoint,
     handleZonePlacementPoint,
-    isFreehandFenceActive,
     // Exclude the door/window MOVE case: `isGridToolBuildActive` makes the
     // grid catch-all true for it, but the overlay owns its commit (its own
     // pointerup). Letting the catch-all emit `grid:click` here would consume
@@ -6509,33 +6495,11 @@ export function FloorplanPanel({
       if (usePointAsk.getState().active) {
         return
       }
-      if (isFreehandFenceActive && event.button === 0) {
-        const point = getPlanPointFromClientPoint(event.clientX, event.clientY)
-        if (point) {
-          event.currentTarget.setPointerCapture(event.pointerId)
-          emitFloorplanGridEvent('pointerdown', point, event)
-        }
-      }
       // One beside its handles only ends it: it does not also pick up what the hole is in.
       if (event.button === 0) leaveHoleEdit()
       handlePointerDown(event)
     },
-    [emitFloorplanGridEvent, getPlanPointFromClientPoint, handlePointerDown, isFreehandFenceActive],
-  )
-  const handleSvgPointerUp = useCallback(
-    (event: ReactPointerEvent<SVGSVGElement>) => {
-      if (isFreehandFenceActive && event.button === 0) {
-        const point = getPlanPointFromClientPoint(event.clientX, event.clientY)
-        if (point) emitFloorplanGridEvent('pointerup', point, event)
-      }
-      endFloorplanNavigation(event)
-    },
-    [
-      emitFloorplanGridEvent,
-      endFloorplanNavigation,
-      getPlanPointFromClientPoint,
-      isFreehandFenceActive,
-    ],
+    [handlePointerDown],
   )
   const handleBackgroundDoubleClick = useCallback(
     (event: ReactMouseEvent<SVGSVGElement>) => {
@@ -7913,7 +7877,7 @@ export function FloorplanPanel({
             onPointerDownCapture={handleNavigationPointerDown}
             onPointerLeave={handleSvgPointerLeave}
             onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
+            onPointerUp={endFloorplanNavigation}
             ref={svgRef}
             style={{
               cursor:
@@ -8077,7 +8041,6 @@ export function FloorplanPanel({
                   <FloorplanAdjacentWallsLayer levelId={levelNode?.id} />
                 )}
                 {activeDrawingType !== 'site-plan' && <FloorplanOpenWallEndsLayer />}
-                <FloorplanMeasurementToolLayer />
                 <FloorplanRegisteredToolLayer />
                 {activeDrawingType !== 'site-plan' && <FloorplanHandleLayer />}
                 {floorplanSceneSlot}
@@ -8086,7 +8049,9 @@ export function FloorplanPanel({
                   active kind is registry-driven. Renders via a portal
                   into the floor-plan scene <g> (the data-floorplan-scene
                   attribute below); see floorplan-registry-move-overlay.tsx. */}
-              <FloorplanRegistryMoveOverlay />
+              {(!movingNode || !placementOf(nodeRegistry.forNode(movingNode))) && (
+                <FloorplanRegistryMoveOverlay />
+              )}
 
               {/* Figma-style alignment guides published by the move
                   overlay during a free-translate drag. Sits above the

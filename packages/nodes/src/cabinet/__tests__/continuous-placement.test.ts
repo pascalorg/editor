@@ -30,6 +30,13 @@ describe('cabinet continuous placement', () => {
     expect(fillCabinetContinuousSpan(1.07)).toEqual([0.5, 0.5])
   })
 
+  test('an exact span borrows only when both modules can be at least 10 cm', () => {
+    expect(fillCabinetContinuousSpan(0.15, 0.12)).toEqual([0.12])
+    expect(fillCabinetContinuousSpan(0.15, 0.12, true)).toEqual([0.15])
+    expect(fillCabinetContinuousSpan(0.2, 0.12, true)).toEqual([0.1, 0.1])
+    expect(fillCabinetContinuousSpan(0.05, 0.12, true)).toEqual([0.1])
+  })
+
   test('plans module offsets to the right of the anchored cabinet', () => {
     const stretch = planCabinetContinuousStretch({
       anchor: ANCHOR,

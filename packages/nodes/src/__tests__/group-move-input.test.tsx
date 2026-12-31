@@ -14,7 +14,13 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { SelectionManager, useEditor, useInteractionScope, useKeyboard } from '@pascal-app/editor'
+import {
+  SelectionManager,
+  useEditor,
+  useFloorplanMode,
+  useInteractionScope,
+  useKeyboard,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
@@ -267,11 +273,11 @@ test('dragging a group in plan moves it; another edit to a member meanwhile does
   const ids = s.columns.map((n) => n.id)
   startFloorplanGroupMove(ids[0]!, { clientX: 400, clientY: 300, pointerId: 1 })
   await s.fire('pointermove', 500, 400)
-  // Another window renames a carried column, which clears the shared previews.
+  // Another window renames a carried column, which takes back the preview: it is shown again at once.
   await act(async () => {
     useScene.getState().updateNode(ids[0]!, { name: 'Entrance' })
   })
-  expect(useLiveNodeOverrides.getState().get(ids[0]!)).toBeUndefined()
+  expect(useLiveNodeOverrides.getState().get(ids[0]!)).toBeDefined()
   await s.fire('pointerup', 500, 400)
   expect(at(s.read(ids))).toEqual([
     [5, 0.05, 4],
@@ -302,6 +308,25 @@ test('a group turns about its middle from the plan handle and from R', async () 
       .toSorted((a, b) => a - b)
       .map((x) => Number(x.toFixed(3))),
   ).toEqual([4, 5])
+  await s.renderer.unmount()
+})
+
+test('a turn that comes out otherwise after an edit by someone else springs back, and says so', async () => {
+  const s = await open()
+  const ids = s.columns.map((n) => n.id)
+  startFloorplanGroupRotate({ clientX: 650, clientY: 300, pointerId: 1 })
+  await s.fire('pointermove', 450, 500)
+  await act(async () => {
+    for (const data of [{ name: 'Theirs' }, { rotation: 1 }])
+      useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+        tx.updateNode(ids[0]!, data as never),
+      )
+  })
+  const theirs = s.read(ids)
+  await s.fire('pointerup', 450, 500)
+  expect(s.read(ids)).toEqual(theirs)
+  expect(useFloorplanMode.getState().notice?.message).toContain('Someone else')
+  useFloorplanMode.getState().dismissNotice()
   await s.renderer.unmount()
 })
 

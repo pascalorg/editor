@@ -1,4 +1,5 @@
-import { expect, jest, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -11,6 +12,7 @@ import {
   nodeRegistry,
   type PlacedDefinition,
   RockNode,
+  ShelfNode,
   SiteNode,
   SlabNode,
   sceneRegistry,
@@ -59,6 +61,7 @@ import { placeNode } from '../../../editor/src/lib/placement-land'
 import { renderCurrentMarkup } from '../../../editor/src/test-utils/render-current-markup'
 import { ItemGLTFLoader } from '../item/model-loader'
 import {
+  boxAsset,
   installMountedScene,
   LevelScene,
   mountCompiled as mount,
@@ -828,6 +831,46 @@ test('hostless gate fallback follows yaw and is shown only for refused plan prev
     })
     await dom.happyDOM.close()
     jest.useFakeTimers()
+  }
+})
+
+for (const kind of ['item', 'shelf'] as const)
+  test(`the ${kind} plan preview reads no siblings per move at 2,000 nodes`, () => {
+    const make = () =>
+      kind === 'item'
+        ? ItemNode.parse({ parentId: level.id, asset: boxAsset })
+        : ShelfNode.parse({ parentId: level.id })
+    seed(Array.from({ length: 1996 }, make), kind)
+    expect(useScene.document.nodeCount).toBe(2000)
+    const draft = make()
+    const draw = (x: number) =>
+      renderCurrentMarkup(<FloorplanNodePreview node={{ ...draft, position: [x, 0, 2] }} />)
+    const first = draw(1)
+    const queries = spyOn(core, 'queryNodes')
+    const parents = spyOn(useScene.document, 'byParent')
+    try {
+      expect(draw(2)).not.toEqual(first)
+      expect(draw(3)).not.toEqual(first)
+      const reads = [...queries.mock.results, ...parents.mock.results]
+      expect(reads.flatMap(({ value }) => value).length).toBe(0)
+    } finally {
+      parents.mockRestore()
+      queries.mockRestore()
+    }
+  })
+
+test('a wall plan preview only sees siblings on its own parent', () => {
+  seed([], 'wall')
+  const draft = WallNode.parse({ parentId: level.id, start: [2, 1], end: [5, 1] })
+  const levelData = spyOn(nodeRegistry.get('wall')!, 'computeFloorplanLevelData')
+  try {
+    renderCurrentMarkup(<FloorplanNodePreview node={draft} />)
+    expect(levelData.mock.calls.at(-1)![0].siblings.map((n) => n.id)).toEqual([draft.id, wall.id])
+    Reflect.deleteProperty(draft, 'parentId')
+    renderCurrentMarkup(<FloorplanNodePreview node={draft} />)
+    expect(levelData.mock.calls.at(-1)![0].siblings.map((n) => n.id)).toEqual([draft.id])
+  } finally {
+    levelData.mockRestore()
   }
 })
 

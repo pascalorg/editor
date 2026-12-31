@@ -2,6 +2,7 @@ import {
   type AnyNode,
   isNativeWall,
   type LeanToExtensionNode,
+  queryNodes,
   unionPolygons,
   WallNode,
 } from '@pascal-app/core'
@@ -1371,8 +1372,8 @@ export function resolveLeanToCornerJoints(
     const endpoint = endWorldPoint(wall, cornerLeanTo, side)
     const roofEndpoint = roofEndWorldPoint(wall, cornerLeanTo, side)
     if (!(endpoint && roofEndpoint)) continue
-    for (const candidate of Object.values(nodes)) {
-      if (candidate.type !== 'lean-to-extension' || candidate.id === sourceLeanTo.id) continue
+    for (const candidate of queryNodes<LeanToExtensionNode>(nodes, { type: sourceLeanTo.type })) {
+      if (candidate.id === sourceLeanTo.id) continue
       const storedCandidateWall = candidate.parentId ? nodes[candidate.parentId] : undefined
       const candidateFrame = resolveLeanToJointFrame(
         candidate,

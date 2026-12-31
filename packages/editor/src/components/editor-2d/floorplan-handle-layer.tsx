@@ -30,6 +30,7 @@ import { type HeldPress, holdPress, pressTravel } from '../../lib/held-press'
 import { movingNodeOf } from '../../lib/interaction/scope'
 import { nodeWith } from '../../lib/node-with'
 import { outlineOfHandles } from '../../lib/outline-refusal'
+import { pressOf } from '../../lib/press'
 import { runGesture } from '../../lib/run-gesture'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import { swallowNextClick } from '../../lib/swallow-click'
@@ -512,19 +513,19 @@ function engage(
   event: ReactPointerEvent<SVGElement>,
 ) {
   swallowNextClick(event)
+  const editor = createEditorApi({ ...pressOf(event), pane: VIEW_2D })
   if (descriptor.kind === 'action') {
     runGesture<void>(
       {
         begin: () => {},
         preview: () => ({}),
         cancel: () => {},
-        commit: () =>
-          descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi(event)),
+        commit: () => descriptor.onActivate?.(node as never, createSceneApi(useScene), editor),
       },
       { kind: 'handle-action' },
     ).commit()
   } else {
-    createEditorApi(event).engageMoveDrag(node)
+    editor.engageMoveDrag(node)
   }
   if (!movingNodeOf(useInteractionScope.getState().scope)) return
   useEditor.getState().setMovingNodeOrigin('2d')

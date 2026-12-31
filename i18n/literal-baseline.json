@@ -109,12 +109,6 @@
       "· Updated",
       "“{name}” will be removed from this editor, along with everything in it."
     ],
-    "packages/editor/src/components/editor-2d/floorplan-measurement-tool-layer.tsx": [
-      "ALIGN ",
-      "Create",
-      "Extrusion height",
-      "Extrusion height"
-    ],
     "packages/editor/src/components/editor-2d/floorplan-open-wall-ends-layer.tsx": [
       "Wall end not joined"
     ],
@@ -630,11 +624,6 @@
     ],
     "packages/nodes/src/measurement/selection.tsx": [
       "Align "
-    ],
-    "packages/nodes/src/measurement/tool.tsx": [
-      "Create",
-      "Extrusion height",
-      "Extrusion height"
     ],
     "packages/ui/src/button.tsx": [
       "Hello from your {appName} app!"

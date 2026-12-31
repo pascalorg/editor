@@ -65,9 +65,9 @@ import {
   Vector3,
   type WebGLRenderer,
 } from 'three'
+import { PlanStroke } from '../../../editor/src/components/tools/families/stroke-tool'
 import { builtinPlugin } from '../index'
 import { useLawnAuthoring } from '../lawn/brush'
-import FloorplanLawnTool from '../lawn/floorplan-tool'
 import { buildTerrainMesh } from '../site/terrain-geometry'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, mountCompiled, SceneSystems, settle } from './harness'
@@ -551,16 +551,7 @@ test('native lawn plan: a press-and-drag brush stroke commits once, and a second
     await act(async () =>
       root.render(
         <svg>
-          <FloorplanLawnTool
-            sceneApi={createSceneApi(useScene)}
-            activeLevelId={c.level.id}
-            unit="metric"
-            metricNotation="meters"
-            gridSnapStep={0.5}
-            toolDefaults={null}
-            selectNode={() => {}}
-            finishTool={() => {}}
-          />
+          <PlanStroke drawingType="floor-plan" kind="lawn" />
         </svg>,
       ),
     )

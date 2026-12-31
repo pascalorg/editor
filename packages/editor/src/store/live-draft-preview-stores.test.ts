@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { DuctFittingNode } from '@pascal-app/core'
+import { DuctFittingNode, useScene } from '@pascal-app/core'
 import useFenceCurveDraft from './use-fence-curve-draft'
 import { useFloorplanDraftPreview } from './use-floorplan-draft-preview'
-import { usePathDraftPreview } from './use-path-draft-preview'
+
+const { transient } = useScene.document
 
 afterEach(() => {
   useFenceCurveDraft.getState().reset()
   useFloorplanDraftPreview.getState().reset()
-  usePathDraftPreview.getState().reset()
+  transient.clear('path')
 })
 
 describe('live draft preview stores', () => {
@@ -59,7 +60,7 @@ describe('live draft preview stores', () => {
 
   test('dedupes path drafts and owns immutable point, parameter, and related-node copies', () => {
     let changes = 0
-    const unsubscribe = usePathDraftPreview.subscribe(() => {
+    const unsubscribe = transient.subscribe(() => {
       changes += 1
     })
     const points: Array<[number, number, number]> = [[0, 1, 2]]
@@ -71,18 +72,14 @@ describe('live draft preview stores', () => {
         position: [1, 2, 3],
       }),
     ]
-    usePathDraftPreview
-      .getState()
-      .setDraft('duct-segment', points, [3, 4, 5], parameters, relatedNodes)
-    usePathDraftPreview
-      .getState()
-      .setDraft('duct-segment', points, [3, 4, 5], parameters, relatedNodes)
+    const draft = { kind: 'duct-segment', points, cursor: [3, 4, 5], parameters, relatedNodes }
+    for (let i = 0; i < 2; i++) transient.publish('path', { overrides: { path: draft } })
     points[0]![0] = 9
     parameters.diameter = 12 * 0.0254
     relatedNodes[0]!.position[0] = 9
 
     expect(changes).toBe(1)
-    expect(usePathDraftPreview.getState()).toMatchObject({
+    expect(transient.read('path')?.overrides?.path).toMatchObject({
       cursor: [3, 4, 5],
       kind: 'duct-segment',
       parameters: { diameter: 6 * 0.0254, shape: 'round' },

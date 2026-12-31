@@ -1,9 +1,11 @@
-import { type AnyNode, type AnyNodeId, type NodePort, useScene } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, NodePort } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
 import { useViewer } from '@pascal-app/viewer'
 import type { PipeFittingNode } from '../pipe-fitting/schema'
 import {
+  branchOn,
+  continuationFrom,
   findMatedScenePorts,
   planPipeElbowBranchPromotion,
   planPipeTeeCrossPromotion,
@@ -21,22 +23,11 @@ export type PipeContinuationSeed = {
   promotedFitting?: PipeFittingNode
 }
 
-type PipeContinuationDefaults = {
-  continuation?: {
-    nodeId?: unknown
-    portId?: unknown
-    endpoint?: unknown
-    fittingId?: unknown
-    segmentIndex?: unknown
-    point?: unknown
-  }
-}
-
 export function resolvePipeContinuationSeed(
   defaults: unknown,
   nodes: Record<string, AnyNode>,
 ): PipeContinuationSeed | null {
-  const continuation = (defaults as PipeContinuationDefaults | null)?.continuation
+  const continuation = continuationFrom(defaults)
   if (typeof continuation?.nodeId === 'string' && typeof continuation.portId === 'string') {
     const source = nodes[continuation.nodeId]
     const port = pipeCollar(nodes, continuation.nodeId, continuation.portId)
@@ -50,37 +41,19 @@ export function resolvePipeContinuationSeed(
     })
     return profile.success ? { pipe: profile.data, port, body: null } : null
   }
-  const endpoint = continuation?.endpoint
-  const nodeId = continuation?.nodeId
-  if (endpoint === 'branch' && typeof nodeId === 'string') {
-    const node = nodes[nodeId as AnyNodeId]
-    const segmentIndex = continuation?.segmentIndex
-    const point = continuation?.point
-    if (
-      isPortKind(node, 'pipe-segment') &&
-      typeof segmentIndex === 'number' &&
-      Array.isArray(point) &&
-      point.length === 3
-    ) {
-      return {
-        pipe: node,
-        port: null,
-        body: { nodeId: node.id, segmentIndex, point: point as [number, number, number] },
-      }
-    }
-  }
-  if (
-    (endpoint !== 'start' && endpoint !== 'end') ||
-    typeof nodeId !== 'string' ||
-    nodeId.length === 0
-  )
-    return null
-  const node = nodes[nodeId as AnyNodeId]
+  if (!continuation || typeof continuation.nodeId !== 'string') return null
+  const { endpoint, nodeId } = continuation
+  const node = nodes[nodeId]
   if (!isPortKind(node, 'pipe-segment')) return null
+  if (endpoint === 'branch') {
+    const body = branchOn(node, continuation)
+    return body ? { pipe: node, port: null, body } : null
+  }
+  if (endpoint !== 'start' && endpoint !== 'end') return null
   const port = pipeEndpointPort(node, endpoint)
   if (!port) return null
-  if (typeof continuation?.fittingId !== 'string') return { pipe: node, port, body: null }
-  const fitting = nodes[continuation.fittingId as AnyNodeId]
+  if (typeof continuation.fittingId !== 'string') return { pipe: node, port, body: null }
+  const fitting = nodes[continuation.fittingId]
   if (!isPortKind(fitting, 'pipe-fitting')) return null
   const fittingPort = findMatedScenePorts(port, nodes).find((mate) => mate.nodeId === fitting.id)
   if (!fittingPort) return null
@@ -169,11 +142,4 @@ export function activatePipeCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('pipe-segment')
-}
-
-export function currentPipeContinuationSeed(): PipeContinuationSeed | null {
-  return resolvePipeContinuationSeed(
-    useEditor.getState().toolDefaults['pipe-segment'],
-    useScene.getState().nodes,
-  )
 }

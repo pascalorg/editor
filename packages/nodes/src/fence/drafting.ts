@@ -1,28 +1,14 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   type DrawnOutline,
   FenceNode,
-  getFenceSplineLength,
   queryNodes,
   resolveFenceConstructionSupport,
-  type SceneApi,
 } from '@pascal-app/core'
-import {
-  drawingSurface,
-  drawingSurfaceId,
-  triggerSFX,
-  useEditor,
-  type WallPlanPoint,
-} from '@pascal-app/editor'
+import { drawingSurface, drawingSurfaceId, useEditor, type WallPlanPoint } from '@pascal-app/editor'
 
 export type FencePlanPoint = WallPlanPoint
 type Nodes = Readonly<Record<string, AnyNode>>
-
-export type FenceDraftContext = {
-  sceneApi: SceneApi
-  levelId: AnyNodeId | null
-}
 
 const INHERITED_FENCE_FIELDS = [
   'height',
@@ -130,48 +116,4 @@ export function planDrawnFence(node: FenceNode, nodes: Nodes, drawn?: DrawnOutli
       },
     ),
   }
-}
-
-/**
- * Commit a smooth spline fence from a list of drawn control points. The
- * centerline becomes a Catmull-Rom curve through `path`; `start`/`end` are
- * pinned to the first/last point so endpoint handles, bbox, and miter
- * references stay valid. Requires >= 2 points spanning a usable distance.
- */
-export function createSplineFenceOnCurrentLevel(
-  path: FencePlanPoint[],
-  tangents: FenceNode['tangents'] | undefined,
-  context: FenceDraftContext,
-): FenceNode | null {
-  const { sceneApi, levelId: currentLevelId } = context
-  const nodes = sceneApi.nodes()
-
-  if (!currentLevelId || path.length < 2) {
-    return null
-  }
-  const start = path[0]!
-  const end = path[path.length - 1]!
-  // A degenerate single-point-ish path (all clicks on one spot) is rejected
-  // the same way a too-short straight segment is.
-  if (getFenceSplineLength(path, tangents) < 0.01) {
-    return null
-  }
-
-  const defaults = {
-    ...getFenceDefaultsForCurrentLevel(),
-    ...getFenceInheritedDefaults(start, currentLevelId, nodes),
-  }
-  const fence = FenceNode.parse({
-    ...defaults,
-    name: nextFenceName(nodes),
-    start,
-    end,
-    path,
-    tangents,
-  })
-
-  sceneApi.upsert(fence, currentLevelId)
-  triggerSFX('sfx:structure-build')
-
-  return fence
 }

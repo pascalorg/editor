@@ -603,6 +603,11 @@ export {
 export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
 export { collectLocalAssetUrls } from './lib/local-asset-lifecycle'
 export {
+  closestMeasurementFeature,
+  matchMeasurementFeatureForNode,
+  measurementGeometryContext,
+} from './lib/measurement-binding'
+export {
   areMeasurementPointsCoplanar,
   closestMeasurementFeatureBinding,
   MEASUREMENT_PLANAR_TOLERANCE,
@@ -1270,6 +1275,7 @@ export {
   isRestoringSceneHistory,
   pauseSceneHistory,
   readSceneSnapshot,
+  remoteSceneChanges,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
   runAsSceneCommitAuthor,
@@ -1865,7 +1871,7 @@ export {
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
 export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
-export { areSemanticValuesEqual } from './utils/semantic-equal'
+export { areSavedValuesEqual, areSemanticValuesEqual } from './utils/semantic-equal'
 export { isObject } from './utils/types'
 export {
   checkOpeningWithinWall,

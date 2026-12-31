@@ -10,6 +10,7 @@ import {
   isNativeRoof,
   type LeanToExtensionNode,
   type LeanToRoofEdge,
+  queryNodes,
   type RoofNode,
   type RoofSegmentNode,
   type WallNode,
@@ -237,7 +238,7 @@ export function resolveLeanToRoofAttachment(
   const halfSpan = Math.max(posReach, negReach)
   let best: { attachment: LeanToRoofAttachment; score: number } | null = null
 
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes, { type: 'roof' })) {
     if (!isNativeRoof(candidate)) continue
     if (metadataRecord(candidate.metadata).managedByLeanTo) continue
     const roof = candidate
@@ -416,10 +417,9 @@ export function applyLeanToAvailableWallSpan(
   const domainEnd = leanTo.position[0] + leanTo.span / 2 + leanTo.rightOverhang
   const sameSide = Math.sign(Math.cos(leanTo.rotation[1])) || 1
   const wallChildIds = new Set(wall.children ?? [])
-  const occupied = Object.values(nodes)
+  const occupied = queryNodes<LeanToExtensionNode>(nodes, { type: leanTo.type })
     .filter(
-      (candidate): candidate is LeanToExtensionNode =>
-        candidate.type === 'lean-to-extension' &&
+      (candidate) =>
         candidate.id !== leanTo.id &&
         (candidate.parentId === wall.id || wallChildIds.has(candidate.id)) &&
         (Math.sign(Math.cos(candidate.rotation[1])) || 1) === sameSide,

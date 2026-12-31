@@ -79,3 +79,10 @@ export function lawnRefusalMessage(code: LawnRefusal, i18n: PascalI18n): string 
       })
   }
 }
+
+export const lawnNearBudgetMessage = (i18n: PascalI18n): string =>
+  i18n._({
+    id: 'node.lawn.brush.nearBudget',
+    message: 'Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room.',
+    values: { pointBudget: LAWN_LIMITS.maxStrokePoints.toLocaleString(i18n.getLocale()) },
+  })

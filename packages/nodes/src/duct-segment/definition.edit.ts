@@ -1,12 +1,15 @@
 import { type AnyNode, keyLabel, TUNING, useScene } from '@pascal-app/core'
+import { DRAWING_LEG_EXTENSION_KEY, type DrawingLegExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { ductBodyPaint } from '../shared/duct-body-paint'
 import { isPortKind } from '../shared/linked-port'
 import { ductHandles } from '../shared/run-handles'
 import { createRunHangerToolHint } from '../shared/run-hanger-mode'
 import { ductRunToolOptions } from '../shared/run-tool-options'
+import { drawDuct } from './draw-plan'
 import { ductMoveHandle } from './move'
 import { ductSegmentParametrics } from './parametrics'
+import { DuctPicture } from './preview'
 import type { DuctSegmentNode } from './schema'
 
 /**
@@ -46,7 +49,19 @@ export const ductSegmentEditContribution: NodeEditContribution<typeof DuctSegmen
   },
   handles: (duct, sceneApi) => [ductMoveHandle(duct), ...ductHandles(duct, sceneApi)],
   floorplanDependsOnSiblings: true,
-  tool: () => import('./tool'),
+  extensions: {
+    [DRAWING_LEG_EXTENSION_KEY]: {
+      recipe: drawDuct,
+      Preview: DuctPicture,
+    } satisfies DrawingLegExtension,
+  },
+  toolChoices: [
+    {
+      key: keyLabel('system'),
+      patches: [{ shape: 'oval' }, { shape: 'round' }, { shape: 'rect' }],
+    },
+    { key: keyLabel('hangers'), patches: [{ autoHangers: true }, { autoHangers: false }] },
+  ],
   toolOptions: ductRunToolOptions,
   toolHints: [
     { key: 'Click', label: 'Start segment' },
