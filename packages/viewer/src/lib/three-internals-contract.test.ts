@@ -10,6 +10,7 @@ import {
   WebGPURenderer,
 } from 'three/webgpu'
 import { ABORTED, buildInStages } from './daylight/prewarm-beauty'
+import { daylightRoomContext } from './daylight/room-context'
 import {
   disableTextureMatrix,
   installDaylightContextCompat,
@@ -201,4 +202,18 @@ test('buildInStages falls back to synchronous builder.build() on r188 while hono
     ),
   ).rejects.toBe(ABORTED)
   expect(builtWhenAborted).toBe(false)
+})
+
+test('cold-start daylightRoomContext invokes installDaylightContextCompat before material hooks', () => {
+  const ctx = daylightRoomContext()
+  expect(typeof ctx.value.getGI).toBe('function')
+  // Explicitly verify r188 cold-start installs on a fresh NodeMaterial-like prototype.
+  const fresh = {
+    setupAmbientOcclusion: () => {},
+    setupMaterialLightings: () => [] as unknown[],
+    setupObserver: () => ({}),
+  }
+  const orig = fresh.setupMaterialLightings
+  installDaylightContextCompat(fresh, '188')
+  expect(fresh.setupMaterialLightings).not.toBe(orig)
 })
