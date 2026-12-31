@@ -1,19 +1,31 @@
-import { coreDefinitions, doorWallOpening, isNativeWall, useInteractive } from '@pascal-app/core'
+import {
+  coreDefinitions,
+  doorWallOpening,
+  isNativeDoor,
+  isNativeWall,
+  useInteractive,
+} from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { WallCompilerHooks } from '@pascal-app/viewer'
+import { normalizeDoorNodeForRender } from '@pascal-app/viewer/geometry'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeDoorFloorplanLevelData } from '../shared/opening-documentation'
+import { openingShape } from '../shared/opening-template'
 import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildDoorFloorplan } from './floorplan'
 import { doorMechanism } from './mechanism'
-import { buildPlainDoorGeometry, resolveDoorGeometryDependenciesForNodes } from './plain-geometry'
+import {
+  buildPlainDoorGeometry,
+  doorMaterialSlots,
+  resolveDoorGeometryDependenciesForNodes,
+} from './plain-geometry'
 import { DoorNode } from './schema'
 
 export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
@@ -74,7 +86,16 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   },
   rendersChildren: false,
   compiledGeometry: {
-    wall: { readScriptAsset },
+    wall: {
+      readScriptAsset,
+      openingTemplate: (node) =>
+        isNativeDoor(node)
+          ? {
+              shape: openingShape(node),
+              slots: doorMaterialSlots(normalizeDoorNodeForRender(node)),
+            }
+          : undefined,
+    },
     pure: true,
     createWorker: createGeometryWorker,
     dependencies: (node, ctx) => {
