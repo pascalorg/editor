@@ -214,10 +214,13 @@ export function runAutoUvPass(
   const meshes = assetMeshes(root, { skipped, includeHidden })
   const triangles = ({ geometry: g }: THREE.Mesh) =>
     (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3
-  let spare = meshes.reduce<number>(
-    (left, m) => left - triangles(m),
-    GEOMETRY_SCRIPT_LIMITS.triangles,
-  )
+  // Count every non-helper mesh the same way `readConventions` enforces the stored cap,
+  // including hidden meshes and descendants of helper groups, so UV splits cannot exceed it.
+  let spare = GEOMETRY_SCRIPT_LIMITS.triangles
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh && !helperName.test(mesh.name)) spare -= triangles(mesh)
+  })
   const scales = new Map<THREE.Mesh, THREE.Vector3>()
   /** One draw has one UV stream: copies drawn at another scale move to a draw of their own. */
   const metricScale = (mesh: THREE.Mesh) => {
