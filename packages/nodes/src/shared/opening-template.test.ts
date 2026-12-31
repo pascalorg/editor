@@ -27,6 +27,7 @@ test('translated, repainted openings match independent builds including their ow
       id: node.type === 'door' ? 'door_other' : 'window_other',
       position: [4, 1.5, 0],
       parentId: 'wall_other',
+      hostedBy: { hostId: 'wall_other', surfaceId: 'a', cutMode: 'through' },
       name: 'Other',
       slots: { frame: 'scene:blue' },
     } as typeof node

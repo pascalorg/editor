@@ -42,11 +42,13 @@ function Probe() {
     const snapshot = () => {
       const buffers = new Set<ArrayBufferLike>()
       const shapes = openings.map(({ id }) =>
-        parts(id).map((p) => {
-          if (p.address !== id || p.nodeId !== id) throw new Error('Wrong owner')
-          for (const v of Object.values(p.part)) if (ArrayBuffer.isView(v)) buffers.add(v.buffer)
-          return [p.key, p.geometryHash, p.matrix.elements.slice(), p.material.type]
-        }),
+        parts(id)
+          .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+          .map((p) => {
+            if (p.address !== id || p.nodeId !== id) throw new Error('Wrong owner')
+            for (const v of Object.values(p.part)) if (ArrayBuffer.isView(v)) buffers.add(v.buffer)
+            return [p.key, p.geometryHash, p.matrix.elements.slice(), p.material.type]
+          }),
       )
       if (shapes.some((s) => !s.length)) throw new Error('Missing opening geometry')
       return {
@@ -94,7 +96,6 @@ function Probe() {
       }
       orbit(0)
       await frame()
-      const initial = snapshot()
       const frameMs: number[] = [],
         editMs: number[] = []
       let t = await frame()
@@ -104,6 +105,9 @@ function Probe() {
         if (i >= 6) frameMs.push(end - t)
         t = end
       }
+      // Sample at the same camera pose before and after the edit sequence.
+      await settled()
+      const initial = snapshot()
       const start = parts(door.id)[0]!.matrix.elements.slice()
       for (let i = 0; i < count + 4; i++) {
         const t = performance.now()
