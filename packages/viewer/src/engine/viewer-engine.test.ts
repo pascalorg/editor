@@ -1340,6 +1340,38 @@ test('ViewerEngine drains pending texture prewarm across frames and stops waking
   }
 })
 
+test('ViewerEngine does not wake for texture prewarm it cannot drain', async () => {
+  clearMaterialCache()
+  const texture = new Texture({ complete: true, naturalWidth: 16, naturalHeight: 16 } as never)
+  texture.needsUpdate = true
+  const { enqueueTexturePrewarm } = await import('../lib/materials')
+
+  // Renderer without initTexture must not spin on global prewarm entries.
+  const withoutInit = await webglEngine({ externalLoop: true })
+  const otherRenderer = { initTexture() {} }
+  const withInit = await webglEngine({ externalLoop: true })
+  Object.assign(withInit.renderer, { _initialized: true, initTexture() {} })
+  try {
+    expect(enqueueTexturePrewarm(texture)).toBe(true)
+    const noInitSpy = spyOn(withoutInit.engine, 'requestFrame')
+    withoutInit.engine.step()
+    expect(noInitSpy).not.toHaveBeenCalledWith('texture-prewarm')
+
+    // Renderer with initTexture must not spin on prewarm entries owned by another renderer.
+    clearMaterialCache()
+    const owned = new Texture({ complete: true, naturalWidth: 16, naturalHeight: 16 } as never)
+    owned.needsUpdate = true
+    expect(enqueueTexturePrewarm(owned, otherRenderer)).toBe(true)
+    const otherOwnerSpy = spyOn(withInit.engine, 'requestFrame')
+    withInit.engine.step()
+    expect(otherOwnerSpy).not.toHaveBeenCalledWith('texture-prewarm')
+  } finally {
+    clearMaterialCache()
+    await withoutInit.engine.dispose()
+    await withInit.engine.dispose()
+  }
+})
+
 test('resolved material maps prewarm once per renderer version, with an oversized map occupying its own frame', async () => {
   const { engine, renderer } = await webglEngine({ externalLoop: true })
   const cache = new Map<Texture, { initialized: boolean; version: number }>()

@@ -212,7 +212,7 @@ export interface StaticSceneGuard {
 
 export interface EngineRenderResources {
   materialMapsSettled(material: Material): boolean
-  hasPendingTexturePrewarm(): boolean
+  hasPendingTexturePrewarm(renderer?: unknown): boolean
   drainTexturePrewarmQueue(renderer: unknown, maxCount: number): number
   enforceHarvestedLightLayers(): void
   cullDistantTransmissiveParticles(scene: Scene, camera: Camera): Object3D[]
