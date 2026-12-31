@@ -165,6 +165,37 @@ describe('buildFirstPersonColliderWorldFromRegistry', () => {
     }
   })
 
+  test('pre-existing dirty marks do not block a walk but a changed node cannot reuse one', () => {
+    registerColliderDefinition('column', ColumnNode, 'structure')
+    const a = ColumnNode.parse({ id: 'column_first' })
+    const b = ColumnNode.parse({ id: 'column_other' })
+    setSceneNodes([a, b])
+    const { dirtyNodes } = useScene.getState()
+    dirtyNodes.add(b.id)
+    let rebuilds = 0
+    const stop = watchColliderEdits(
+      (existing) => Number(!existing.has(b.id)),
+      () => {
+        rebuilds++
+      },
+      () => {
+        throw new Error('Unexpected walk exit')
+      },
+    )
+    try {
+      for (const node of [a, b]) {
+        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+          tx.updateNode(node.id, { position: [1, 0, 0] }),
+        )
+        flushAfterViewerFrame()
+        flushAfterViewerFrame()
+        expect(rebuilds).toBe(1)
+      }
+    } finally {
+      stop()
+    }
+  })
+
   test('keeps a procedural static body but excludes moving groups', () => {
     registerColliderDefinition('shelf', ShelfNode, 'furnish')
     const shelf = ShelfNode.parse({ id: 'shelf_motion_test' })

@@ -1,31 +1,54 @@
-import { useScene } from '@pascal-app/core'
+import { type AnyNodeId, onSceneDirty, useScene } from '@pascal-app/core'
 import { afterNextViewerFrame } from '../../../lib/frame-demand'
 import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
 
 // A commit precedes the registry update. Even a synchronous replacement can
 // have zero queued builds before its first render. Wait through that frame.
-export function watchColliderEdits(pending: () => number, rebuild: () => void, exit: () => void) {
+export function watchColliderEdits(
+  pending: (existing: ReadonlySet<AnyNodeId>) => number,
+  rebuild: () => void,
+  exit: () => void,
+) {
   let cancel: (() => void) | undefined
   let closed = false
-  const stop = useScene.document.subscribe(({ revision }) => {
+  // The walk may have started with dirty marks that no builder consumes.
+  // Only exempt those original marks. A new mark, changed node, changed
+  // host or epoch replacement must wait again. Compiler queues always count.
+  const existing = new Set(useScene.getState().dirtyNodes)
+  const unwatch = onSceneDirty((id) => existing.delete(id))
+  const stop = useScene.document.subscribe(({ base, revision, changedIds, patch }) => {
+    if (base.epoch !== revision.epoch) existing.clear()
+    for (const { parentId } of patch.orderChanges ?? []) {
+      if (parentId) existing.delete(parentId)
+    }
+    for (const id of changedIds) {
+      if (!existing.size) break
+      existing.delete(id)
+      const parent = useScene.document.get(id)?.parentId
+      if (parent) existing.delete(parent as AnyNodeId)
+    }
     cancel?.()
     let settled = false
-    let blockedAt: number | undefined
+    let blocked = 0
+    let last = performance.now()
     function afterFrame() {
       // A frame callback can already be in the flush list when undo arrives.
       if (closed || useScene.document.revision() !== revision) return
       const held = isLiveFrameHeld()
-      const ready = !held && pending() === 0
+      const ready = !held && pending(existing) === 0
       // An unresolved build must neither freeze the controls forever nor let
       // the walker through a placeholder. Leave the walk with the edit intact.
-      if (held || ready) blockedAt = undefined
+      const now = performance.now()
+      if (held || ready) blocked = 0
       else {
-        blockedAt ??= performance.now()
-        if (performance.now() - blockedAt > 12_000) {
+        // Do not count time spent in a background tab.
+        blocked += Math.min(100, now - last)
+        if (blocked > 12_000) {
           exit()
           return
         }
       }
+      last = now
       if (ready && settled) {
         cancel = undefined
         rebuild()
@@ -39,6 +62,7 @@ export function watchColliderEdits(pending: () => number, rebuild: () => void, e
   return () => {
     closed = true
     stop()
+    unwatch()
     cancel?.()
   }
 }

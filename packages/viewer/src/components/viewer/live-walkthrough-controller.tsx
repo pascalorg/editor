@@ -126,7 +126,7 @@ import {
   STAND_FLOAT_HEIGHT,
   WALKTHROUGH_FOV,
 } from './glb-walkthrough-controller'
-import { hasCommittedSceneRoot, pendingSceneBuildCount } from './index'
+import { hasCommittedSceneRoot, pendingBuildsAfterEdit, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 
@@ -1459,7 +1459,7 @@ function LiveWalkthroughSession({
     // cost there. Switching modes disposes it and rebuilds on the way back.
     if (isDroneMode) return
     rebuildColliderWorld()
-    const stop = watchColliderEdits(pendingSceneBuildCount, rebuildColliderWorld, exit)
+    const stop = watchColliderEdits(pendingBuildsAfterEdit, rebuildColliderWorld, exit)
     return () => {
       stop()
       worldRef.current?.dispose()
