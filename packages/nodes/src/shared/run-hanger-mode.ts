@@ -1,37 +1,23 @@
 import type { ToolHint } from '@pascal-app/core'
 import { keyLabel } from '@pascal-app/core'
-import { create } from 'zustand'
+import { useEditor } from '@pascal-app/editor'
+import { updateToolDefaults } from './tool-options'
 
 export type RunHangerTool = 'duct-segment' | 'pipe-segment'
 
-type RunHangerModeState = {
-  enabled: Record<RunHangerTool, boolean>
-  setEnabled: (tool: RunHangerTool, enabled: boolean) => void
-  toggle: (tool: RunHangerTool) => void
-}
-
-export const useRunHangerMode = create<RunHangerModeState>((set) => ({
-  enabled: {
-    'duct-segment': false,
-    'pipe-segment': false,
-  },
-  setEnabled: (tool, enabled) =>
-    set((state) => ({ enabled: { ...state.enabled, [tool]: enabled } })),
-  toggle: (tool) =>
-    set((state) => ({ enabled: { ...state.enabled, [tool]: !state.enabled[tool] } })),
-}))
-
 export function createRunHangerToolHint(tool: RunHangerTool): ToolHint {
+  const enabled = () => !!useEditor.getState().toolDefaults[tool]?.autoHangers
   return {
     key: keyLabel('hangers'),
     label: 'Auto hangers',
     chip: {
       subscribe: (onChange) =>
-        useRunHangerMode.subscribe((state, previous) => {
-          if (state.enabled[tool] !== previous.enabled[tool]) onChange()
+        useEditor.subscribe((state, previous) => {
+          if (state.toolDefaults[tool]?.autoHangers !== previous.toolDefaults[tool]?.autoHangers)
+            onChange()
         }),
-      value: () => (useRunHangerMode.getState().enabled[tool] ? 'on' : 'off'),
-      cycle: () => useRunHangerMode.getState().toggle(tool),
+      value: () => (enabled() ? 'on' : 'off'),
+      cycle: () => updateToolDefaults(tool, { autoHangers: !enabled() }),
       labels: {
         off: 'Auto hangers: Off',
         on: 'Auto hangers: On',

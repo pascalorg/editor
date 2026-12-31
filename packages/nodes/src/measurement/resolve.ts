@@ -1,7 +1,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  closestMeasurementFeatureBinding,
   type GeometryContext,
   type MeasurementAnchor,
   type MeasurementFeature,
@@ -9,6 +8,7 @@ import {
   type MeasurementNode,
   type MeasurementPayload,
   type MeasurementPoint,
+  measurementGeometryContext,
   nodeRegistry,
   remapMeasurementReferences,
 } from '@pascal-app/core'
@@ -30,94 +30,6 @@ export type ResolvedMeasurement = {
 type NodeResolver = (id: AnyNodeId) => AnyNode | undefined
 /** The scene the resolved nodes belong to, for kinds whose features read beyond their own node. */
 type SceneNodes = GeometryContext['sceneNodes']
-
-export type MeasurementFeatureMatch = {
-  feature: MeasurementFeature
-  point: MeasurementPoint
-  t: number
-  parameters: Record<string, string | number | boolean>
-  distance: number
-}
-
-function childIds(node: AnyNode): AnyNodeId[] {
-  return 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
-}
-
-function geometryContext(
-  node: AnyNode,
-  resolve: NodeResolver,
-  sceneNodes: SceneNodes,
-): GeometryContext {
-  const parent = node.parentId ? (resolve(node.parentId as AnyNodeId) ?? null) : null
-  const children = childIds(node)
-    .map(resolve)
-    .filter((child): child is AnyNode => child !== undefined)
-  const siblings = parent
-    ? childIds(parent)
-        .map(resolve)
-        .filter(
-          (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
-        )
-    : []
-
-  const contextResolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
-    resolve(id) as N | undefined
-  return { resolve: contextResolve, parent, children, siblings, sceneNodes }
-}
-
-export function matchMeasurementFeatureForNode(
-  node: AnyNode,
-  resolve: NodeResolver,
-  point: MeasurementPoint,
-  maxDistance: number,
-  sceneNodes: SceneNodes,
-): MeasurementFeatureMatch | null {
-  const contribution = nodeRegistry.forNode(node)?.measurement
-  if (!contribution) return null
-  const context = geometryContext(node, resolve, sceneNodes)
-  const custom = contribution.match?.(node, context, point, maxDistance)
-  if (custom) {
-    const reference: MeasurementFeatureReference = {
-      nodeId: node.id,
-      featureId: custom.featureId,
-      parameters: custom.parameters,
-    }
-    const feature =
-      contribution.resolve?.(node, context, reference) ??
-      contribution.features(node, context).find((candidate) => candidate.id === custom.featureId) ??
-      null
-    if (feature) {
-      const t = typeof custom.parameters?.t === 'number' ? custom.parameters.t : 0.5
-      return {
-        feature,
-        point: custom.point,
-        t,
-        parameters: custom.parameters ?? { t },
-        distance: custom.distance,
-      }
-    }
-  }
-  return closestMeasurementFeature(contribution.features(node, context), point, maxDistance)
-}
-
-export function closestMeasurementFeature(
-  features: readonly MeasurementFeature[],
-  point: MeasurementPoint,
-  maxDistance: number,
-): MeasurementFeatureMatch | null {
-  const binding = closestMeasurementFeatureBinding(features, point, maxDistance)
-  if (!binding) return null
-  const feature = features.find((candidate) => candidate.id === binding.featureId)
-  if (!feature) return null
-  const t = typeof binding.parameters?.t === 'number' ? binding.parameters.t : 0.5
-  return {
-    feature,
-    point: binding.point,
-    t,
-    parameters: binding.parameters ?? { t },
-    distance: binding.distance,
-  }
-}
 
 function pointOnPath(points: readonly MeasurementPoint[], t: number, closed: boolean) {
   if (points.length === 0) return null
@@ -190,7 +102,7 @@ export function resolveMeasurementAnchor(
     return { point: anchor.fallback, normal: null, dangling: anchor.reference }
   }
 
-  const context = geometryContext(referencedNode, resolve, sceneNodes)
+  const context = measurementGeometryContext(referencedNode, resolve, sceneNodes)
   const feature =
     contribution.resolve?.(referencedNode, context, anchor.reference) ??
     contribution

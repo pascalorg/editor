@@ -6,6 +6,7 @@ import { Fragment, useEffect, useId, useState, useSyncExternalStore } from 'reac
 import {
   CONTINUATION_PROFILES,
   type ContinuationContext,
+  nextShape,
 } from '../../../lib/continuation'
 import type { ContextualShortcutHint } from '../../../lib/contextual-help'
 import { hintText, toolHintChipLabel, toolHintLabel } from '../../../i18n/node-messages'
@@ -289,48 +290,44 @@ function ContinuationChip({ context }: { context: ContinuationContext }) {
   )
 }
 
-function FenceContinuationChips() {
+function ShapeContinuationChips({ context }: { context: ContinuationContext }) {
   const i18n = usePascalI18n()
-  const mode = useEditor((s) => s.getContinuation('fence'))
+  const mode = useEditor((s) => s.getContinuation(context))
   const setContinuation = useEditor((s) => s.setContinuation)
+  const cycleContinuation = useEditor((s) => s.cycleContinuation)
   const sketched = useFenceCurveDraft((s) => s.pointCount > 0)
   const curveStarted = useEditor((s) => s.draftVertexCount > 0) || sketched
 
-  const isCurved = mode === 'curved'
-  const isFreehand = mode === 'freehand'
-  const straightMode = isCurved ? 'continuous' : mode
-  const typeLabel = isFreehand ? 'Type: Freehand' : isCurved ? 'Type: Curved' : 'Type: Straight'
-  const typeIcon = isFreehand ? 'lucide:scribble' : isCurved ? 'lucide:spline' : 'lucide:minus'
-  const nextType =
-    mode === 'continuous' || mode === 'single'
-      ? 'curved'
-      : mode === 'curved'
-        ? 'freehand'
-        : 'continuous'
+  const { icons, outlines, shapes = {} } = CONTINUATION_PROFILES[context]
+  const [straight] = Object.keys(shapes)
+  const shaped = mode !== straight && mode in shapes
+  // Drawn by dragging: an outline has corners to finish.
+  const dragged = !outlines?.[mode]
+  const straightMode = mode === 'single' ? 'single' : 'continuous'
+  const type = i18n._(shapes[shaped ? mode : straight!]!)
+  const nextType = nextShape(context, mode)!
 
   return (
     <>
       <ChipRow
-        ariaLabel={`Fence type: ${typeLabel.replace('Type: ', '')}`}
-        icon={typeIcon}
-        label={typeLabel}
-        onClick={() => setContinuation('fence', nextType)}
+        ariaLabel={i18n._({ id: 'editor.helpers.contextualHelperPanel.fenceType', message: 'Fence type: {type}', values: { type } })}
+        icon={shaped ? icons[mode]! : 'lucide:minus'}
+        label={i18n._({ id: 'editor.helpers.contextualHelperPanel.type', message: 'Type: {type}', values: { type } })}
+        onClick={() => setContinuation(context, nextType)}
         shortcut="T"
         tooltip={i18n._({ id: 'editor.helpers.contextualHelperPanel.fenceTypeClickOrPressT', message: 'Fence type — click or press T to switch between straight, curved and freehand' })}
       />
       <ChipRow
         ariaLabel={`Fence continuation: ${straightMode === 'single' ? 'Single' : 'Continuous'}`}
-        disabled={isCurved || isFreehand}
-        icon={straightMode === 'single' ? 'lucide:minus' : 'lucide:waypoints'}
+        disabled={shaped}
+        icon={icons[straightMode]!}
         label={straightMode === 'single' ? i18n._({ id: 'editor.helpers.contextualHelperPanel.straightSingle', message: 'Straight: Single' }) : i18n._({ id: 'editor.helpers.contextualHelperPanel.straightContinuous', message: 'Straight: Continuous' })}
         onClick={
-          isCurved || isFreehand
-            ? undefined
-            : () => setContinuation('fence', straightMode === 'single' ? 'continuous' : 'single')
+          shaped ? undefined : () => cycleContinuation(context)
         }
         shortcut="C"
         tooltip={
-          isCurved || isFreehand
+          shaped
             ? i18n._({ id: 'editor.helpers.contextualHelperPanel.straightContinuationIsUnavailableForCurved', message: 'Straight continuation is unavailable for curved or freehand fences' })
             : i18n._({ id: 'editor.helpers.contextualHelperPanel.straightFenceContinuationClickOrPress', message: 'Straight fence continuation — click or press C to toggle' })
         }
@@ -338,11 +335,11 @@ function FenceContinuationChips() {
       {/* Curved fences are committed by a closing gesture rather than per-click,
           so the finish keys aren't discoverable on their own — surface them, but
           only once the user has placed a point and a curve is actually in flight. */}
-      {(isCurved || isFreehand) && curveStarted ? (
+      {shaped && curveStarted ? (
         <ChipRow
           icon="lucide:circle-check"
-          label={isFreehand ? i18n._({ id: 'editor.helpers.contextualHelperPanel.dragToDrawFence', message: 'Drag to draw fence' }) : i18n._({ id: 'editor.helpers.contextualHelperPanel.finishCurveOrDoubleClick', message: 'Finish curve (or double-click)' })}
-          shortcut={isFreehand ? 'Release' : 'Enter'}
+          label={dragged ? i18n._({ id: 'editor.helpers.contextualHelperPanel.dragToDrawFence', message: 'Drag to draw fence' }) : i18n._({ id: 'editor.helpers.contextualHelperPanel.finishCurveOrDoubleClick', message: 'Finish curve (or double-click)' })}
+          shortcut={dragged ? 'Release' : 'Enter'}
         />
       ) : null}
     </>
@@ -581,10 +578,12 @@ export function ContextualHelperPanel({
         <div className="col-span-2 my-0.5 h-px bg-border" />
       ) : null}
       {snapContext ? <SnappingChips context={snapContext} /> : null}
-      {continuationContext === 'fence' ? <FenceContinuationChips /> : null}
-      {continuationContext && continuationContext !== 'fence' ? (
-        <ContinuationChip context={continuationContext} />
-      ) : null}
+      {continuationContext &&
+        (CONTINUATION_PROFILES[continuationContext].shapes ? (
+          <ShapeContinuationChips context={continuationContext} />
+        ) : (
+          <ContinuationChip context={continuationContext} />
+        ))}
       {modeChips.map((hint) => (
         <ToolHintChipRow
           hint={hint as ToolHint & { chip: NonNullable<ToolHint['chip']> }}

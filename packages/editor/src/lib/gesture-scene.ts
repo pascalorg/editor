@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, DocumentTx, GesturePreview, SceneApi } from '@pascal-app/core'
-import { rebasePatch } from './gesture-changes'
+import { isTheirs, rebasePatch } from './gesture-changes'
 import { nodePatchesPreview } from './node-patch-preview'
 import { nodeWith, patchWith } from './node-with'
 
@@ -21,6 +21,14 @@ export function createGestureScene(scene: SceneApi) {
     const patch = patches.get(id)
     return node && patch ? nodeWith(node, patch) : node
   }
+  /** The staged patches, each for its node as it stands; one someone else deleted stays deleted. */
+  const updates = () =>
+    [...patches].flatMap(([id, data]) => {
+      const current = scene.get(id)
+      if (!current) return creates.has(id) ? [{ id, data }] : []
+      const patch = start[id] ? rebasePatch(start[id], data, current) : data
+      return Object.keys(patch).length ? [{ id, data: patch }] : []
+    })
   const api: SceneApi = {
     ...scene,
     get: get as SceneApi['get'],
@@ -74,24 +82,20 @@ export function createGestureScene(scene: SceneApi) {
   return {
     api,
     clear,
+    /** Whether it would write over what someone else made of this node. */
+    isTheirs(id: AnyNodeId) {
+      const [was, patch, now] = [start[id], patches.get(id), scene.get(id)]
+      return !!was && !!patch && !!now && isTheirs(was, patch, now)
+    },
     hasChanges: () => patches.size > 0 || creates.size > 0 || deletes.size > 0,
     preview: (): GesturePreview => ({
-      ...nodePatchesPreview(
-        [...patches].map(([id, data]) => ({ id, data })),
-        scene.nodes(),
-      ),
+      ...nodePatchesPreview(updates(), scene.nodes()),
       draftNodes: [...creates.values()],
     }),
     commit(tx: DocumentTx) {
       tx.applyNodeChanges({
         create: [...creates.values()].map((node) => ({ node })),
-        update: [...patches].flatMap(([id, data]) => {
-          const current = scene.get(id)
-          // Deleted by someone else meanwhile: it stays deleted.
-          if (!current) return creates.has(id) ? [{ id, data }] : []
-          const patch = start[id] ? rebasePatch(start[id], data, current) : data
-          return Object.keys(patch).length ? [{ id, data: patch }] : []
-        }),
+        update: updates(),
         delete: [...deletes].filter((id) => scene.get(id)),
       })
     },

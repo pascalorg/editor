@@ -6,6 +6,7 @@ import {
   defaultI18n,
   elementBaseKind,
   type FitContext,
+  type Fitted,
   findLevelAncestorId,
   GROUND,
   isElementNode,
@@ -33,6 +34,7 @@ import {
 } from '@pascal-app/core'
 import { composeFrames } from '@pascal-app/core/procedural-items'
 import { isSnappingOff } from '../store/use-editor'
+import { type LegPicture, legExtension } from './drawing-outline-extension'
 import { translateDrawing } from './drawing-translation'
 import { familyGroundPoint } from './family-surface-point'
 import { changedFields } from './gesture-changes'
@@ -96,6 +98,7 @@ export type PlacementInput = Turns & {
   /** The height it goes back to where nothing takes it. */
   height?: number
   view: '2d' | '3d'
+  contact?: Point
   side?: 'front' | 'back'
   /** It stands somewhere already, and in plan stays on that class of surface. */
   moving?: boolean
@@ -113,7 +116,7 @@ export type PlacementInput = Turns & {
   under?: Omit<PlacementInput, 'parentId' | 'gridStep' | 'view'>
 }
 
-export type PlacementProposal = {
+export type PlacementProposal = LegPicture & {
   /** Parent-local landing point when the rendered support differs from the node origin. */
   placementPoint?: [number, number, number]
   node: AnyNode
@@ -667,6 +670,24 @@ export function placeNode(
   input: PlacementInput,
   nodes: Nodes,
 ): PlacementProposal {
+  // A drawn assembly fits its own parts in the frame it was drawn in.
+  if (node.parentId && legExtension(node.type)?.move === definition) {
+    const host = nodes[node.parentId]
+    if (!host) return { node, valid: false }
+    const point = between(input.point, input.host?.id ?? input.parentId, host.id, nodes)
+    const context = {
+      ...fitting(input, nodes),
+      point,
+      host,
+      surface: surfaceNear(host, point, (id) => nodes[id]),
+      free: !!input.alt,
+      view: input.view,
+      contact: input.contact,
+      from: node,
+      turned: (yaw: number) => turnedYaw(yaw, input.turn ?? 0),
+    }
+    return fitted(node, definition, context)
+  }
   const { under, ...first } = input
   const placed = placeOn(node, definition, first, nodes)
   if (placed.valid || placed.taken || !under) return placed
@@ -692,7 +713,7 @@ function fitted(
   definition: PlacedDefinition,
   { alt, ...at }: FitContext & { alt: boolean },
 ): PlacementProposal {
-  const made = definition.fit?.(node, at)
+  const made: (Fitted & LegPicture) | undefined = definition.fit?.(node, at)
   if (!made) return { node, valid: true }
   const refused = made.refused && !(made.refused.alt && alt) ? made.refused : null
   return {
@@ -700,6 +721,8 @@ function fitted(
     valid: !refused,
     ...(made.guides && { guides: made.guides }),
     changes: made.changes,
+    preview: made.preview,
+    selection: made.selection,
     fitted: changedFields(node, made.node),
     ...(refused && { reason: refused.reason }),
   }

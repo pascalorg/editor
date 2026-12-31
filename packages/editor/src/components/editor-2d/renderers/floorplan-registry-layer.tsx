@@ -189,6 +189,7 @@ import {
 import { useFloorplanReveal } from './floorplan-reveal'
 import {
   affectedFloorplanSiblingIds,
+  notifyFloorplanEntries,
   useFloorplanEntryNodes,
   useFloorplanTopology,
 } from './floorplan-scene'
@@ -341,8 +342,11 @@ export function holdAffordanceDrag(
         drag.historyPaused = false
       }
       drag.session.commit()
-      commitPerfAction()
-      sfxEmitter.emit('sfx:structure-build')
+      if (drag.session.refused) cancelPerfAction()
+      else {
+        commitPerfAction()
+        sfxEmitter.emit('sfx:structure-build')
+      }
       clearSurfacePlanSnapFeedback()
       setActiveDragId(null)
       setRotationOverlay(null)
@@ -785,7 +789,6 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const [rotationOverlay, setRotationOverlay] = useState<RotationOverlayState | null>(null)
   const geometryCacheRef = useRef<Map<string, CacheEntry>>(new Map())
   const levelDataCacheRef = useRef<Map<string, LevelDataCacheEntry>>(new Map())
-  const [siblingEpochs, setSiblingEpochs] = useState<Map<AnyNodeId, number>>(() => new Map())
   // Per-node sibling epoch (replaces a single global epoch). Bumped only for the
   // nodes affected by this frame's live drags, so an unaffected wall/opening
   // keeps its epoch and stays cached. `prevLiveFlaggedIdsRef` remembers which
@@ -804,7 +807,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     const liveOverrides = useDrawnOverrides.getState().overrides
     const liveFlaggedIds: AnyNodeId[] = []
 
-    for (const [id] of liveTransforms) {
+    for (const id of [...liveTransforms.keys(), ...liveOverrides.keys()]) {
       const node = sceneNodes[id as AnyNodeId]
       const def = node ? nodeRegistry.forNode(node) : null
       if (
@@ -816,19 +819,6 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         liveFlaggedIds.push(id as AnyNodeId)
       }
     }
-    for (const [id] of liveOverrides) {
-      const node = sceneNodes[id as AnyNodeId]
-      const def = node ? nodeRegistry.forNode(node) : null
-      if (
-        node &&
-        (def?.floorplanDependsOnSiblings ||
-          def?.floorplanSiblingOverrides ||
-          def?.floorplanAffectedIds)
-      ) {
-        liveFlaggedIds.push(id as AnyNodeId)
-      }
-    }
-
     const expandFrom = Array.from(new Set([...liveFlaggedIds, ...prevLiveFlaggedIdsRef.current]))
     const affectedSiblingIds = affectedFloorplanSiblingIds(expandFrom, sceneNodes, liveOverrides)
     const nodeSiblingEpochs = nodeSiblingEpochRef.current
@@ -836,9 +826,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       nodeSiblingEpochs.set(id, (nodeSiblingEpochs.get(id) ?? 0) + 1)
     }
     prevLiveFlaggedIdsRef.current = liveFlaggedIds
-    if (affectedSiblingIds.size > 0) {
-      setSiblingEpochs(new Map(nodeSiblingEpochs))
-    }
+    if (affectedSiblingIds.size) notifyFloorplanEntries(affectedSiblingIds)
   }, [floorplanVisible])
 
   useEffect(() => {
@@ -1568,7 +1556,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         pass={pass}
         sceneRotationDeg={sceneRotationDeg}
         setMovingNodeOrigin={setMovingNodeOrigin}
-        siblingEpoch={entry.dependsOnSiblingInputs ? (siblingEpochs.get(entry.id) ?? 0) : 0}
+        siblingEpochs={entry.dependsOnSiblingInputs ? nodeSiblingEpochRef.current : undefined}
         unit={unit}
         metricNotation={metricNotation}
         wallDimensionFaces={wallDimensionFaces}
@@ -1934,7 +1922,7 @@ type FloorplanRegistryEntryProps = {
   pass: FloorplanRenderPass
   sceneRotationDeg: number
   setMovingNodeOrigin: ReturnType<typeof useEditor.getState>['setMovingNodeOrigin']
-  siblingEpoch: number
+  siblingEpochs: ReadonlyMap<AnyNodeId, number> | undefined
   unit: 'metric' | 'imperial'
   metricNotation: 'meters' | 'millimeters'
   wallDimensionFaces: FloorplanWallDimensionFaces
@@ -1972,7 +1960,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   pass,
   sceneRotationDeg,
   setMovingNodeOrigin,
-  siblingEpoch,
+  siblingEpochs,
   unit,
   metricNotation,
   wallDimensionFaces,
@@ -2210,7 +2198,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
     unitFocus,
     selected,
     selectedSubId,
-    siblingEpoch,
+    siblingEpoch: siblingEpochs?.get(nodeId) ?? 0,
     unit,
     metricNotation,
     wallDimensionFaces,

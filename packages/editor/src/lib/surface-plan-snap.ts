@@ -164,7 +164,7 @@ export function clearSurfacePlanSnapFeedback() {
   useWallSnapIndicator.getState().clear()
 }
 
-export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): SurfacePlanSnapResult {
+export function queryPlanWallSnap(input: SurfacePlanSnapInput): SurfacePlanSnapResult {
   const nodes = input.nodes ?? useScene.getState().nodes
   const walls = getLevelWalls(nodes, input.levelId, input.walls)
   const fallbackPoint = input.fallbackPoint
@@ -185,27 +185,35 @@ export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): Surfac
       input.highlightWalls === false
         ? []
         : findSnapSourceWallIds(wallSnap.point, wallSnap.snap, walls)
-    useWallSnapIndicator.getState().set({
-      x: wallSnap.point[0],
-      z: wallSnap.point[1],
-      kind: wallSnap.snap,
-      ...(wallIds.length > 0 ? { wallIds } : {}),
-    })
-    useAlignmentGuides.getState().clear()
     return { point: wallSnap.point, wallSnap: wallSnap.snap, guides: [], wallIds }
   }
+  return { point: fallbackPoint ?? wallSnap.point, wallSnap: null, guides: [], wallIds: [] }
+}
 
-  useWallSnapIndicator.getState().clear()
+export function showPlanWallSnap({ point, wallSnap, wallIds }: SurfacePlanSnapResult) {
+  useWallSnapIndicator.getState().set(
+    wallSnap
+      ? {
+          x: point[0],
+          z: point[1],
+          kind: wallSnap,
+          ...(wallIds.length > 0 ? { wallIds } : {}),
+        }
+      : null,
+  )
+  useAlignmentGuides.getState().clear()
+}
 
-  // Alignment "lines" are DISPLAYED in every mode (grid / lines / angles /
-  // off); the magnetic pull onto an axis is applied only when magnetic
-  // ('lines'). `align: false` fully bypasses (no guides).
-  const basePoint = fallbackPoint ?? wallSnap.point
-  if (input.align === false) {
-    useAlignmentGuides.getState().clear()
-    return { point: basePoint, wallSnap: null, guides: [], wallIds: [] }
+export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): SurfacePlanSnapResult {
+  const result = queryPlanWallSnap(input)
+  if (result.wallSnap || input.align === false) {
+    showPlanWallSnap(result)
+    return result
   }
-
+  useWallSnapIndicator.getState().clear()
+  const basePoint = result.point
+  const nodes = input.nodes ?? useScene.getState().nodes
+  const magnetic = input.magnetic ?? isMagneticSnapActive()
   const movingId = input.movingId ?? SURFACE_SNAP_MOVING_ID
   const allCandidates =
     input.candidates ??

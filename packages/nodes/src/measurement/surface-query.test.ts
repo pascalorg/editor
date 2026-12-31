@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { SlabNode, useScene } from '@pascal-app/core'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { nodeRegistry, registerNode, SlabNode, useScene } from '@pascal-app/core'
+import {
+  castVisibleMeasurementSurface,
+  selectClosestVerifiedAxisProjection,
+  selectMeasurementSurfaceHit,
+} from '@pascal-app/editor'
 import {
   DoubleSide,
   Group,
@@ -9,11 +14,17 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import {
-  castVisibleMeasurementSurface,
-  selectClosestVerifiedAxisProjection,
-  selectMeasurementSurfaceHit,
-} from './surface-query'
+import { slabDefinition } from '../slab/definition'
+import { zoneDefinition } from '../zone/definition'
+
+let restore: () => void
+beforeAll(() => {
+  restore = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  registerNode(slabDefinition)
+  registerNode(zoneDefinition)
+})
+afterAll(() => restore())
 
 afterEach(() => {
   useScene.setState({ nodes: {} } as never)

@@ -17,7 +17,10 @@ import { computeAffectedSiblingIds, FloorplanSiblingIndex } from './floorplan-in
 type Nodes = Record<string, AnyNode>
 const listeners = new Map<AnyNodeId, Set<() => void>>()
 const topologyListeners = new Set<() => void>()
-const entrySnapshots = new Map<AnyNodeId, Nodes>()
+const entrySnapshots = new Map<AnyNodeId, object>()
+// Until an entry subscribes, a live edit can reach it only through the snapshot read.
+let latestSnapshot: object | undefined
+const currentSnapshot = () => latestSnapshot ?? useScene.document.retainedView().nodes
 const levelDataEntries = new Map<AnyNodeId, Map<string | undefined, number>>()
 let siblingIndex: FloorplanSiblingIndex | undefined
 const NOTHING: Nodes = {}
@@ -61,10 +64,17 @@ function followAdded() {
     for (const listener of topologyListeners) listener()
   }
   if (added === before.added) return
-  for (const id of Object.keys(edited.added) as AnyNodeId[]) {
-    if (!listeners.has(id)) continue
-    entrySnapshots.set(id, planScene())
-    for (const listener of listeners.get(id)!) listener()
+  notifyFloorplanEntries(Object.keys(edited.added) as AnyNodeId[], planScene())
+}
+
+// A live sibling edit can change the drawing without changing the stored scene.
+export function notifyFloorplanEntries(ids: Iterable<AnyNodeId>, snapshot: object = {}) {
+  latestSnapshot = snapshot
+  for (const id of ids) {
+    const interested = listeners.get(id)
+    if (!interested) continue
+    entrySnapshots.set(id, snapshot)
+    for (const listener of interested) listener()
   }
 }
 
@@ -186,11 +196,7 @@ function attach() {
       for (const listener of topologyListeners) listener()
     }
     previous = nodes
-    for (const id of affected) {
-      if (!listeners.has(id)) continue
-      entrySnapshots.set(id, nodes)
-      for (const listener of listeners.get(id)!) listener()
-    }
+    notifyFloorplanEntries(affected, nodes)
   })
   unsubscribe = () => {
     unfollow()
@@ -206,6 +212,7 @@ function detach() {
   edited = NOTHING_ADDED
   planned = undefined
   previous = topology = NOTHING
+  latestSnapshot = undefined
   entrySnapshots.clear()
 }
 
@@ -242,6 +249,7 @@ export function useFloorplanEntryNodes(
       if (!set) {
         set = new Set()
         listeners.set(id, set)
+        entrySnapshots.set(id, currentSnapshot())
       }
       set.add(notify)
       if (levelData) {
@@ -249,8 +257,6 @@ export function useFloorplanEntryNodes(
         levels.set(planLevelId, (levels.get(planLevelId) ?? 0) + 1)
         levelDataEntries.set(id, levels)
       }
-      // Catch a commit between render and subscription.
-      entrySnapshots.set(id, useScene.document.retainedView().nodes)
       return () => {
         if (levelData) {
           const levels = levelDataEntries.get(id)!
@@ -269,10 +275,7 @@ export function useFloorplanEntryNodes(
     },
     [id, levelData, planLevelId],
   )
-  const read = useCallback(
-    () => entrySnapshots.get(id) ?? useScene.document.retainedView().nodes,
-    [id],
-  )
+  const read = useCallback(() => entrySnapshots.get(id) ?? currentSnapshot(), [id])
   useSyncExternalStore(subscribe, read, read)
   useSceneNodeSelector(
     useCallback(

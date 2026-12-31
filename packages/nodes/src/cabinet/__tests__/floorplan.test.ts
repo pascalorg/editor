@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import type { AnyNode, FloorplanGeometry, GeometryContext } from '@pascal-app/core'
+import {
+  type AnyNode,
+  createFloorplanContextExtensions,
+  editRecord,
+  type FloorplanGeometry,
+  type FloorplanPalette,
+  type GeometryContext,
+  registerNode,
+} from '@pascal-app/core'
 import { cabinetDefinition } from '../definition'
 import { buildCabinetFloorplan, buildCabinetModuleFloorplan } from '../floorplan'
 import { cabinetFloorplanSiblingOverrides } from '../floorplan-overrides'
@@ -47,6 +55,37 @@ function composeWorldPose(
 }
 
 describe('buildCabinetFloorplan', () => {
+  for (const change of ['selection', 'drafting'])
+    test(`the same preview follows a change in ${change}`, () => {
+      registerNode(cabinetDefinition)
+      const run = CabinetNode.parse({})
+      const base = {}
+      const draw = (selected: boolean, drafting: boolean) => {
+        const sceneNodes = editRecord<AnyNode>(base)
+        sceneNodes[run.id] = run
+        const ctx = makeContext({
+          sceneNodes,
+          extensions: {
+            'pascal:editor/drawing-outline': { valid: true },
+            ...createFloorplanContextExtensions({ drafting }),
+          },
+          viewState: {
+            selected,
+            unit: 'metric',
+            highlighted: false,
+            hovered: false,
+            moving: false,
+            palette: { selectedStroke: '#2563eb' } as FloorplanPalette,
+          },
+        })
+        return primitives(buildCabinetFloorplan(run, ctx), 'rect')[0]
+      }
+      expect(draw(false, false)).toMatchObject({ stroke: '#7c7468' })
+      expect(draw(change === 'selection', change === 'drafting')).toMatchObject({
+        stroke: change === 'selection' ? '#2563eb' : '#1f2937',
+      })
+    })
+
   // A childless run still draws its node-level footprint — the 2D placement
   // ghost publishes a moduleless preview run and needs a visible outline.
   test('empty cabinet runs fall back to the run node footprint', () => {

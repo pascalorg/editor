@@ -1,5 +1,5 @@
-// Ephemeral store for the in-progress curved-fence draft. Written by the 3D
-// spline tool and read by the contextual helper plus out-of-tree consumers.
+// Ephemeral store for the in-progress fence draft. Written by the shared stroke
+// tool and read by the contextual helper plus out-of-tree consumers.
 // Reset on commit, cancel, and unmount — never persisted or recorded in undo
 // history.
 

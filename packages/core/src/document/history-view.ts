@@ -281,17 +281,21 @@ export class HistoryView {
     this.base.entries.set(prefix, result)
     return result
   }
-  private entries(prefix: string): RecordTree[] {
+  // A finite limit lets query abandon this index for the ordered rows at that size.
+  private entries(prefix: string, limit = Infinity): RecordTree[] {
     const result: RecordTree[] = []
     const visit = (tree?: RecordTree) => {
-      if (!tree) return
+      if (!tree || result.length >= limit) return
       if (tree.key >= prefix) visit(tree.left)
       if (tree.key.startsWith(prefix)) result.push(tree)
       if (tree.key < `${prefix}\uffff`) visit(tree.right)
     }
     visit(this.root)
+    if (result.length >= limit) return result
     if (this.base) {
-      const merged = new Map(this.baseEntries(prefix).map((entry) => [entry.key, entry]))
+      const baseline = this.baseEntries(prefix)
+      if (baseline.length >= limit) return baseline
+      const merged = new Map(baseline.map((entry) => [entry.key, entry]))
       for (const entry of result) {
         if (entry.value === undefined) merged.delete(entry.key)
         else
@@ -356,8 +360,13 @@ export class HistoryView {
         ? [`parent:${indexKey(parentId)}:`]
         : ['nodes:']
     if (!type && parentId === undefined) this.onEnumerate?.()
-    return prefixes
-      .flatMap((prefix) => this.entries(prefix))
+    // Once a bucket spans a quarter of the flat rows, filter them in scene order instead.
+    const rows = this.shared.root === this.root ? this.shared.rows : undefined
+    const limit = rows ? rows.length / 4 : Infinity
+    const entries = prefixes.flatMap((prefix) => this.entries(prefix, limit))
+    if (rows && entries.length >= limit)
+      return rows.map(([, node]) => node).filter((node) => matchesNodePredicate(node, where, kinds))
+    return entries
       .sort((a, b) => a.order - b.order)
       .map((entry) => this.get(`nodes:${(entry.value as AnyNode).id}`) as AnyNode)
       .filter((node) => matchesNodePredicate(node, where, kinds))

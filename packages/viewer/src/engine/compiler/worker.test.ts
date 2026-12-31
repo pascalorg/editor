@@ -102,9 +102,8 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
       (object) => object instanceof Mesh && object.material === paint,
     )!
     painted.updateWorldMatrix(true, false)
-    ;(painted as BatchedMesh).getMatrixAt(0, matrix)
-    matrix.premultiply(painted.matrixWorld)
-    expect(matrix.elements[12]).toBeCloseTo(1000.00001, 5)
+    expect(painted.matrix.elements[12]).toBeCloseTo(1000.00001 - origin, 5)
+    expect(painted.matrixWorld.elements[12]).toBeCloseTo(1000.00001, 5)
     const roots = compiledSceneGeometry(compiler.root)
     expect(roots).toHaveLength(1)
     const exportedBounds = new Box3().setFromObject(roots[0]!)

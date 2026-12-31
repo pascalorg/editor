@@ -7,10 +7,14 @@ import type {
   WallNode,
 } from '@pascal-app/core'
 import {
+  getCachedLevelMiters,
   getWallBodyCenterOffset,
   getWallBodyLine,
   getWallFaceOffsets,
+  getWallPlanFootprint,
+  nodeRecordVersion,
   queryWalls,
+  recordBase,
   resolveLevelId,
 } from '@pascal-app/core'
 
@@ -78,20 +82,41 @@ export function moduleMaxX(module: Pick<CabinetModuleNode, 'position' | 'width'>
   return module.position[0] + module.width / 2
 }
 
-function levelIdForRun(
-  run: Pick<CabinetNode, 'parentId'>,
-  nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
-): AnyNodeId | null {
-  let parentId = run.parentId as AnyNodeId | null
-  const visited = new Set<AnyNodeId>()
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = nodes[parentId]
-    if (!parent) return null
-    if (parent.type === 'level') return parent.id as AnyNodeId
-    parentId = parent.parentId as AnyNodeId | null
+type Nodes = Readonly<Partial<Record<AnyNodeId, AnyNode>>>
+const wallCache = new WeakMap<object, ReturnType<typeof readWalls>>()
+
+function readWalls(nodes: Nodes, level: string) {
+  const walls = queryWalls(nodes).filter(
+    (wall) => resolveLevelId(wall, nodes as Record<string, AnyNode>) === level,
+  )
+  const outlines = () => {
+    const miters = getCachedLevelMiters(level, walls)
+    return walls.map((wall) => ({ wall, footprint: getWallPlanFootprint(wall, miters) }))
   }
-  return null
+  let plans: ReturnType<typeof outlines> | undefined
+  return {
+    level,
+    walls,
+    direct: walls.filter((wall) => wall.parentId === level),
+    get plans() {
+      plans ??= outlines()
+      return plans
+    },
+  }
+}
+
+export function runWalls(nodes: Nodes, level: string, leg?: object) {
+  const cached = wallCache.get(nodes)
+  const result = cached?.level === level ? cached : readWalls(nodes, level)
+  if (nodeRecordVersion(nodes) === 0 && !recordBase(nodes)) wallCache.set(nodes, result)
+  // Only a staged cabinet leg is known to leave every wall and its ancestry alone.
+  if (leg) wallCache.set(leg, result)
+  return result
+}
+
+export function snapWalls(nodes: Nodes, level: string) {
+  const cached = wallCache.get(nodes)
+  return cached?.level === level ? cached.direct : queryWalls(nodes, level)
 }
 
 function runInLevelFrame(
@@ -185,12 +210,10 @@ export function runWallConstraints(
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
   options: RunWallConstraintOptions = {},
 ): RunWallConstraints {
-  const levelId = levelIdForRun(run, nodes)
-  if (!levelId) return { left: OPEN_RUN_END, right: OPEN_RUN_END }
-  const walls = queryWalls(nodes).filter(
-    (wall) => resolveLevelId(wall, nodes as Record<AnyNodeId, AnyNode>) === levelId,
-  )
-  if (walls.length === 0) return { left: OPEN_RUN_END, right: OPEN_RUN_END }
+  const parent = run.parentId && nodes[run.parentId]
+  const level = parent && resolveLevelId(parent, nodes as Record<string, AnyNode>)
+  const walls = level && nodes[level as AnyNodeId] ? runWalls(nodes, level).walls : undefined
+  if (!walls?.length) return { left: OPEN_RUN_END, right: OPEN_RUN_END }
   const minX = modules.length > 0 ? runMinX(modules) : -run.width / 2
   const maxX = modules.length > 0 ? runMaxX(modules) : run.width / 2
   const levelRun = runInLevelFrame(run, nodes)

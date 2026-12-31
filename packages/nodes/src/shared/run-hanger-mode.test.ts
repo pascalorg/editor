@@ -1,15 +1,14 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { useEditor } from '@pascal-app/editor'
 import { ductSegmentDefinition } from '../duct-segment/definition'
 import { pipeSegmentDefinition } from '../pipe-segment/definition'
-import { createRunHangerToolHint, useRunHangerMode } from './run-hanger-mode'
+import { createRunHangerToolHint } from './run-hanger-mode'
 
+let saved: ReturnType<typeof useEditor.getState>['toolDefaults']
+afterEach(() => useEditor.setState({ toolDefaults: saved }))
 beforeEach(() => {
-  useRunHangerMode.setState({
-    enabled: {
-      'duct-segment': false,
-      'pipe-segment': false,
-    },
-  })
+  saved = useEditor.getState().toolDefaults
+  useEditor.setState({ toolDefaults: {} })
 })
 
 describe('run hanger mode', () => {
@@ -43,8 +42,8 @@ describe('run hanger mode', () => {
       changes += 1
     })
 
-    useRunHangerMode.getState().toggle('duct-segment')
-    useRunHangerMode.getState().toggle('pipe-segment')
+    createRunHangerToolHint('duct-segment').chip?.cycle()
+    createRunHangerToolHint('pipe-segment').chip?.cycle()
     unsubscribe?.()
 
     expect(changes).toBe(1)

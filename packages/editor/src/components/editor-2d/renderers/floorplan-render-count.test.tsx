@@ -11,6 +11,7 @@ import {
   nodeRegistry,
   registerNode,
   StructuralGridNode,
+  useLiveNodeOverrides,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -19,6 +20,7 @@ import { Window } from 'happy-dom'
 import { act, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import useEditor from '../../../store/use-editor'
+import { sceneLayout } from '../../../store/view-layout'
 import { buildFloorplanEntryGeometry, FloorplanRegistryLayer } from './floorplan-registry-layer'
 import * as entryReads from './floorplan-scene'
 import { useFloorplanEntryNodes } from './floorplan-scene'
@@ -79,7 +81,8 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
     useScene.setState({ nodes, rootNodeIds: [level.id], installedPlugins: [] })
     useScene.temporal.getState().clear()
     useViewer.setState({ selection: { ...viewer.selection, levelId: level.id, selectedIds: [] } })
-    useEditor.setState({ viewMode: '2d', mode: 'select', room: null })
+    useEditor.setState({ mode: 'select', room: null })
+    useEditor.getState().setViewLayout(sceneLayout('2d'))
     await act(async () => {
       root.render(
         <svg>
@@ -89,6 +92,31 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
     })
     expect(built.size).toBe(walls.length)
     expect(rendered.size).toBe(walls.length)
+    // A live change and its withdrawal both repaint the junction, without walking the level.
+    const topology = spyOn(entryReads, 'useFloorplanTopology')
+    const live = useLiveNodeOverrides.getState()
+    try {
+      for (const end of [7, 10]) {
+        built.clear()
+        rendered.clear()
+        await act(async () => {
+          if (end === 7) live.set(walls[1]!.id, { end: [end, 0] })
+          else live.clear(walls[1]!.id)
+        })
+        const junction = walls
+          .slice(0, 3)
+          .map((wall) => wall.id)
+          .sort()
+        expect([...built].sort()).toEqual(junction)
+        expect([...rendered].sort()).toEqual(junction)
+        const line = container.querySelector(`[data-node-id="${walls[1]!.id}"] line`)
+        expect(line?.getAttribute('x2')).toBe(String(end))
+        expect(topology).not.toHaveBeenCalled()
+      }
+    } finally {
+      topology.mockRestore()
+      await act(async () => live.clear(walls[1]!.id))
+    }
     // The moved wall's old junction (walls 0 and 2) and new one (walls 9 and 10) rebuild, then undo.
     const neighbours = [0, 1, 2, 9, 10].map((i) => walls[i]!.id).sort()
     for (const [edit, x2] of [

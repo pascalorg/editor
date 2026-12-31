@@ -258,7 +258,7 @@ const HOLDERS: Record<string, string[] | { test: string } | { untested: string }
   'editor/src/components/editor/room-controls.tsx': {
     test: 'editor/src/lib/room-structure.test.ts',
   },
-  'editor/src/lib/measurement-point-drag.ts': {
+  'editor/src/components/tools/families/pick-tool.tsx': {
     test: 'nodes/src/__tests__/held-gestures-input.test.tsx',
   },
   'editor/src/lib/floorplan/site-plan/site-plan-layer.tsx': {
@@ -695,17 +695,12 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/lib/swallow-click.ts': [1, 0, 'the click after a release'],
   'editor/src/components/tools/families/drawing-family-tool.tsx': [1, 0, 'a corner a click'],
   'editor/src/components/tools/families/drawing-family-move-tool.tsx': [2, 0, 'click by click'],
+  'editor/src/components/tools/families/pick-tool.tsx': [1, 0, 'a point a click'],
   'editor/src/components/tools/families/placement-family-tool.tsx': [4, 0, 'click by click'],
   'editor/src/components/editor-2d/floorplan-registry-move-overlay.tsx': [5, 0, 'click by click'],
   'editor/src/components/editor-2d/renderers/floorplan-registry-layer.tsx': [2, 0, 'a click'],
-  'editor/src/components/editor-2d/floorplan-measurement-tool-layer.tsx': [1, 0, 'a point a click'],
-  'editor/src/components/editor-2d/floorplan-quick-measure-layer.tsx': [1, 0, 'what it is over'],
   'nodes/src/wall/split-pointer.ts': [3, 0, 'a cut a click'],
   'nodes/src/block/selection.tsx': [1, 0, 'where a cut would go'],
-  'nodes/src/lean-to-extension/floorplan-tool.tsx': [1, 0, 'a corner a click'],
-  'nodes/src/measurement/smart-tool.tsx': [1, 0, 'what it is over'],
-  'nodes/src/measurement/tool.tsx': [1, 0, 'a point a click'],
-  'nodes/src/construction-dimension/floorplan-tool.tsx': [1, 0, 'a point a click'],
   // Marquees and brushes: they mark and paint, and carry nothing.
   'editor/src/components/tools/select/box-select-tool.tsx': [3, 1, 'a marquee'],
   'editor/src/components/tools/select/box-select-state.ts': [2, 0, 'a marquee'],
@@ -720,7 +715,7 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/components/editor/handles/handle-arrow.tsx': [0, 1, 'a controller'],
   // The panels, and the camera.
   'editor/src/components/editor/custom-camera-controls.tsx': [2, 0, 'the camera'],
-  'editor/src/components/editor/floorplan-panel.tsx': [3, 5, 'a marquee'],
+  'editor/src/components/editor/floorplan-panel.tsx': [3, 4, 'a marquee'],
   'editor/src/components/editor/index.tsx': [6, 0, 'panels resized'],
   'editor/src/components/editor/editor-layout-v2.tsx': [2, 0, 'panels resized'],
   'editor/src/components/editor/bottom-sheet.tsx': [0, 1, 'a panel'],

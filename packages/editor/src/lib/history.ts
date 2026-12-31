@@ -167,7 +167,7 @@ export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
     discardViewportInput(input)
     return { kind: 'empty' }
   }
-  if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel')
+  if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel', { history: true })
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.undo()
     // Mark only real jumps: a no-op undo must not open a receipt (or
@@ -203,7 +203,7 @@ export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
     discardViewportInput(input)
     return { kind: 'empty' }
   }
-  if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel')
+  if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel', { history: true })
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.redo()
     if (result.kind !== 'empty') markPerfAction('redo')

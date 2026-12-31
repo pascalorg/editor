@@ -22,6 +22,7 @@ export const leanToExtensionRenderDefinition: NodeRenderDefinition<typeof LeanTo
   },
   capabilities: {
     ...coreDefinitions['lean-to-extension'],
+    movable: { axes: ['x', 'z'], gridSnap: true, byBody: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
     deletable: true,

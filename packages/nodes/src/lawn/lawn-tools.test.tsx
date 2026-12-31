@@ -12,7 +12,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  DRAWING_STROKE_EXTENSION_KEY,
   DrawingFamilyMoveTool,
+  type DrawingStrokeExtension,
   sceneLayout,
   useDrawingFamilyPreview,
   useEditor,
@@ -41,6 +43,9 @@ const square: Point[] = [
   [4, 4],
   [0, 4],
 ]
+const lawnPainting = lawnDefinition.extensions![
+  DRAWING_STROKE_EXTENSION_KEY
+] as DrawingStrokeExtension
 let planBrushMounts = 0
 let restore: () => void
 let globals: PropertyDescriptorMap
@@ -48,12 +53,6 @@ let previous: {
   editor: ReturnType<typeof useEditor.getState>
   viewer: ReturnType<typeof useViewer.getState>
   scene: ReturnType<typeof useScene.getState>
-}
-
-/** Stands in for the plan brush (an SVG layer), so the test sees which plan tool owns input. */
-function PlanBrush() {
-  planBrushMounts++
-  return null
 }
 
 beforeEach(() => {
@@ -81,7 +80,17 @@ beforeEach(() => {
     ...lawnDefinition,
     extensions: {
       ...lawnDefinition.extensions,
-      'pascal:editor/floorplan': { tool: async () => ({ default: PlanBrush }) },
+      // Only a mounted stroke reads the brush, so the test sees which plan tool owns input.
+      [DRAWING_STROKE_EXTENSION_KEY]: {
+        ...lawnPainting,
+        brush: {
+          ...lawnPainting.brush!,
+          radius: () => {
+            planBrushMounts++
+            return 0.5
+          },
+        },
+      } satisfies DrawingStrokeExtension,
     },
   } as typeof lawnDefinition)
   planBrushMounts = 0

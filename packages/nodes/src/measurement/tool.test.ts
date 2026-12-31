@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
-import { measurementVertexSnapAnchors } from '@pascal-app/editor'
+import { parseLinearMeasurementInput, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  castVisibleMeasurementSurface,
+  collectMeasurementSurfaceRoots,
+  createMeasurementSurfaceQuerySession,
+  isMeasurementSurfaceMaterialVisible,
+  localNormalToPreviewFrame,
+  measurementIntersectionWorldNormal,
+  measurementVertexSnapAnchors,
+  projectMeasurementPointToAxes,
+  projectMeasurementPointToPlanarAxes,
+  selectAxisCandidateForSurfaceVerification,
+  selectClosestMeasurementVertexIndex,
+  selectClosestVerifiedAxisProjection,
+} from '@pascal-app/editor'
 import {
   BoxGeometry,
   DoubleSide,
@@ -15,25 +28,9 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import {
-  castVisibleMeasurementSurface,
-  collectMeasurementSurfaceRoots,
-  createMeasurementSurfaceQuerySession,
-  isMeasurementSurfaceMaterialVisible,
-  localNormalToPreviewFrame,
-  measurementIntersectionWorldNormal,
-  projectMeasurementPointToAxes,
-  projectMeasurementPointToPlanarAxes,
-  selectAxisCandidateForSurfaceVerification,
-  selectClosestMeasurementVertexIndex,
-  selectClosestVerifiedAxisProjection,
-} from './surface-query'
-import {
-  buildMeasurementDraftLinePositions,
-  closestMeasurementExtrusionHeight,
-  measurementPolygonSurfacePreference,
-  parseMeasurementExtrusionHeight,
-} from './tool'
+import { formatMeasurementInputValue } from './height'
+import { buildMeasurementDraftLinePositions } from './preview'
+import { measurementPolygonSurfacePreference } from './recipe'
 
 afterEach(() => {
   sceneRegistry.clear()
@@ -303,29 +300,19 @@ describe('measurement surface visibility', () => {
   })
 })
 
-describe('closestMeasurementExtrusionHeight', () => {
-  test('returns the signed point on the extrusion axis nearest the pointer ray', () => {
-    expect(
-      closestMeasurementExtrusionHeight([5, 3, 0], [-1, 0, 0], [0, 0, 0], [0, 1, 0]),
-    ).toBeCloseTo(3)
-    expect(
-      closestMeasurementExtrusionHeight([5, -2, 0], [-1, 0, 0], [0, 0, 0], [0, 1, 0]),
-    ).toBeCloseTo(-2)
-  })
-
-  test('returns null when the pointer ray is parallel to the extrusion axis', () => {
-    expect(closestMeasurementExtrusionHeight([0, 0, 0], [0, 1, 0], [1, 0, 0], [0, 1, 0])).toBeNull()
-  })
+test('extrusion inputs write values back with the scoped decimal separator', () => {
+  expect(formatMeasurementInputValue(2.75, 'fr')).toBe('2,75')
+  expect(formatMeasurementInputValue(2.75, 'en')).toBe('2.75')
 })
 
-describe('parseMeasurementExtrusionHeight', () => {
+describe('parseLinearMeasurementInput', () => {
   test('converts numeric metric and imperial input to meters', () => {
-    expect(parseMeasurementExtrusionHeight('2.5', 'metric')).toBeCloseTo(2.5)
-    expect(parseMeasurementExtrusionHeight('10', 'imperial')).toBeCloseTo(3.048)
-    expect(parseMeasurementExtrusionHeight('2,5', 'metric', 'fr')).toBe(2.5)
-    expect(parseMeasurementExtrusionHeight('2,5', 'metric', 'en')).toBeNull()
-    expect(parseMeasurementExtrusionHeight('', 'metric')).toBeNull()
-    expect(parseMeasurementExtrusionHeight('not-a-number', 'imperial')).toBeNull()
+    expect(parseLinearMeasurementInput('2.5', 'metric', 'en')).toBeCloseTo(2.5)
+    expect(parseLinearMeasurementInput('10', 'imperial', 'en')).toBeCloseTo(3.048)
+    expect(parseLinearMeasurementInput('2,5', 'metric', 'fr')).toBe(2.5)
+    expect(parseLinearMeasurementInput('2,5', 'metric', 'en')).toBeNull()
+    expect(parseLinearMeasurementInput('', 'metric', 'en')).toBeNull()
+    expect(parseLinearMeasurementInput('not-a-number', 'imperial', 'en')).toBeNull()
   })
 })
 

@@ -77,7 +77,7 @@ Grep `goesOn:` and `family: '` under `packages/nodes/src` for the kinds on each.
 
 ### Kinds that keep their own tools
 
-Kinds that need more glue than a data move keep a bespoke `def.tool` (and often a floor-plan tool and mover) until they migrate: wall, cabinet, fence, lean-to extension, dormer, measurement, construction dimension, pipe and duct segments and fittings, lawn and downspout. Their tools follow the rules on this page. The cabinet tool keeps only what the families lack (a run stretched in legs, typed places and sizes, cabinet or island): one cabinet put down, or let into a run, is a placed definition it hands to `createPlacementFamilyGesture` (`nodes/src/cabinet/placement.ts`), so its preview, checks and one-step commit are the family's. It is not registered as `def.placement`, which would send the whole kind to the shared tool. Editor-owned tools that are not a kind's placement stay in `components/tools/`: box select, paint region, site boundary editor, terrain sculpt and the zone tool.
+Cabinet, measurement and construction dimension still provide their own placement tools. The cabinet tool keeps only what the families lack (a run stretched in legs, typed places and sizes, cabinet or island): one cabinet put down, or let into a run, is a placed definition it hands to `createPlacementFamilyGesture` (`nodes/src/cabinet/placement.ts`), so its preview, checks and one-step commit are the family's. It is not registered as `def.placement`, which would send the whole kind to the shared tool. Editor-owned tools that are not a kind's placement stay in `components/tools/`: box select, paint region, site boundary editor, terrain sculpt and the zone tool.
 
 ### Family behaviour every kind gets
 
@@ -126,9 +126,10 @@ whatever was armed before.
     `item` lines/grid/off · `polygon` grid/lines/off — one persisted mode per context).
   - **Alt (hold)** is force / free: commit the raw cursor past snap *and* past an ordinary invalid /
     colliding drop (not past a missing host or structural validation, see "Family behaviour every
-    kind gets"). It is the only momentary "bypass" key. The retained pipe and duct run tool keeps
-    held Alt for a vertical riser (`distribution-run-tool.tsx`); the family-drawn linesets and liquid
-    lines toggle vertical runs with **V** instead.
+    kind gets"). It is the only momentary "bypass" key. With a pipe or duct started,
+    **V** sets up one vertical leg. Linesets and liquid lines also use **V**.
+    Type a run length on the measurement, then press **Enter** to place.
+    **Tab** and **Shift+Tab** cycle through the direction arrows.
   - **Ctrl (tap)** cycles the grid step.
   - Read snapping through the single path — `isGridSnapActive()` / `isMagneticSnapActive()` /
     `isAngleSnapActive()` (`store/use-editor`), which resolve the active mode from the interaction

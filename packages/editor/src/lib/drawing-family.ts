@@ -5,6 +5,7 @@ import {
   type DrawnOutline,
   type DrawnRunBase,
   type EditGesture,
+  type GridEvent,
   generateId,
   defaultI18n as i18n,
   linkPorts,
@@ -16,17 +17,35 @@ import {
   placementEditPreview,
   placementEditSelection,
   pointInPolygon2D,
+  remoteSceneChanges,
+  surfacesOf,
   TUNING,
   useScene,
   withPortPlacementLinks,
 } from '@pascal-app/core'
+import type { RootState } from '@react-three/fiber'
+import { commitOrSay } from './commit-or-say'
 import { portReach } from './dragged-port'
 import { type OutlineSource, pickDrawingOutline, rectangleRing } from './drawing-outline'
+import {
+  clearDrawingContinuation,
+  type DrawingEdit,
+  type LegInput,
+  type LegNext,
+  type LegRecipe,
+  type LegSample,
+} from './drawing-recipe'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
+import { worldRayOf } from './family-surface-point'
+import { same, samePointer } from './gesture-changes'
 import { nodeWith } from './node-with'
-import type { PlacePointer } from './placement-scene'
-import { type RunningGesture, runGesture } from './run-gesture'
+import { type PlacePointer, poseOf } from './placement-scene'
+import { quantize } from './placement-snap'
+import { pickLeg, type RunGuide, stepDirection, verticalRoute } from './run/run-pick'
+import { type PreviewGesture, type RunningGesture, runGesture } from './run-gesture'
+import { sayChanged } from './say-changed'
 import { triggerSFX } from './sfx-bus'
+import { editKey } from './shown-edit'
 import { clearSurfacePlanSnapFeedback } from './surface-plan-snap'
 
 export type DrawingDefinition = Extract<
@@ -36,6 +55,11 @@ export type DrawingDefinition = Extract<
 export type DrawingPoint = [number, number, number]
 export type DrawingInput = {
   point: DrawingPoint
+  event?: GridEvent
+  canvas?: Pick<RootState, 'camera' | 'gl'>
+  sample?: LegSample
+  modifiers?: LegInput<unknown>['modifiers']
+  screen?: [number, number]
   screenY?: number
   gridStep: number
   angleSnap: boolean
@@ -54,6 +78,8 @@ export type DrawingInput = {
   cap?: number | null
 }
 export type DrawingPreview = {
+  guide?: RunGuide
+  sample?: LegSample
   points: DrawingPoint[]
   cursor: DrawingPoint | null
   /** Whether what is drawn closes on itself. */
@@ -92,31 +118,63 @@ const area = (ring: DrawingPoint[]) =>
     }, 0),
   ) / 2
 
+function legDraft() {
+  const ids = new Map<string, string>()
+  return {
+    id(kind: string, role: string) {
+      const key = JSON.stringify([kind, role])
+      if (!ids.has(key)) {
+        const minted = nodeRegistry.get(kind)?.schema.shape.id.safeParse(undefined)
+        ids.set(key, minted?.success ? minted.data : generateId(kind))
+      }
+      return ids.get(key)!
+    },
+    next: null as LegNext<unknown> | null,
+    ids,
+  }
+}
+
+type DrawingSeed =
+  | { node: AnyNode; definition: DrawingDefinition; leg?: never }
+  | {
+      node?: never
+      definition?: never
+      leg: {
+        recipe: LegRecipe<unknown>
+        kind: string
+        defaults: (patch: Record<string, unknown>) => void
+        parentId: string
+        options: () => LegInput<unknown>['options']
+        placed: (selection: readonly string[] | undefined, leave: boolean) => void
+      }
+    }
+
 /** A single transient draft, shared by plan and canvas input. */
-export function createDrawingFamilyController(args: {
-  node: AnyNode
-  definition: DrawingDefinition
-  hole?: boolean
-  /** A draw-area outline other than the polygon; `turned` is read live. */
-  outline?: {
-    source: Exclude<OutlineSource, 'polygon' | 'line' | 'curve'>
-    below: boolean
-    turned: () => boolean
-    /** What to say at a point where a rectangle can start and another outline would fit. */
-    advice?: (point: [number, number]) => string | undefined
-  }
-  /** Draws one node through all the points instead of one for each leg. */
-  curve?: boolean
-  /** Whether one leg is a whole drawing; read live. */
-  single?: () => boolean
-  /** A line of the storey: where its points land, and what one started there stands on. */
-  line?: {
-    snap: (raw: [number, number], start: [number, number] | undefined, alt: boolean) => number[]
-    baseAt: (point: [number, number]) => DrawnRunBase
-  }
-  onPreview: (preview: DrawingPreview | null) => void
-}) {
-  const { definition, outline, curve, line } = args
+export function createDrawingFamilyController(
+  args: DrawingSeed & {
+    hole?: boolean
+    /** A draw-area outline other than the polygon; `turned` is read live. */
+    outline?: {
+      source: Exclude<OutlineSource, 'polygon' | 'line' | 'curve'>
+      below: boolean
+      turned: () => boolean
+      /** What to say at a point where a rectangle can start and another outline would fit. */
+      advice?: (point: [number, number]) => string | undefined
+    }
+    /** Draws one node through all the points instead of one for each leg. */
+    curve?: boolean
+    /** Whether one leg is a whole drawing; read live. */
+    single?: () => boolean
+    /** A line of the storey: where its points land, and what one started there stands on. */
+    line?: {
+      snap: (raw: [number, number], start: [number, number] | undefined, alt: boolean) => number[]
+      baseAt: (point: [number, number]) => DrawnRunBase
+    }
+    onPreview: (preview: DrawingPreview | null) => void
+  },
+) {
+  const { outline, curve, line, leg } = args
+  const definition = args.definition
   const least = line ? SAME : REACH
   const close = (a: DrawingPoint, b: DrawingPoint) => distance(a, b) < least
   const typed = (next: DrawingInput | null) => next?.length != null || next?.heading != null
@@ -126,25 +184,38 @@ export function createDrawingFamilyController(args: {
    */
   const meets = (point: DrawingPoint, corner: DrawingPoint, next = input) =>
     distance(point, corner) < (typed(next) || points.includes(point) ? SAME : least)
+  const draft = legDraft()
+  let forced: DrawingPoint | undefined
+  let snapshot = useScene.getState().nodes
+  let locked: { surface?: LegSample['surface']; nodes: typeof snapshot } = { nodes: snapshot }
+  // Only the initial handle may supply a synthetic collar. Escape and a successful
+  // leg both retire it, even while the same tool stays mounted.
+  let armed = leg?.recipe.section && leg.options().continuation
+  const disarm = () => {
+    // Retire our socket before notifying the tool. The inspector may already have chosen another.
+    const seed = armed
+    armed = undefined
+    if (leg && seed && leg.options().continuation === seed) clearDrawingContinuation(leg.kind)
+  }
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
   let ray: number | null = null
-  let vertical = false
-  let verticalOrigin: number | undefined
+  // Undefined is level. Null is vertical without a pointer height yet.
+  let verticalOrigin: number | null | undefined
   let supportElevation: number | null = null
   let storeyElevation: number | null = null
   let base: DrawnRunBase | null = null
-  let running: RunningGesture<DrawingInput> | null = null
+  let running: RunningGesture<DrawingInput | null> | null = null
   let preview: DrawingPreview | null = null
   let pending: PlacementEditPlan[] = []
-  const identities: string[] = [args.node.id]
+  const identities: string[] = args.node ? [args.node.id] : []
   let committed: string[] = []
   let chainStart: DrawingPoint | null = null
-  const isArea = definition.family === 'draw-area'
+  const isArea = definition?.family === 'draw-area'
   let seed = args.node as AnyNode & Record<string, unknown>
   const perLeg =
-    definition.family === 'draw-along-path' &&
+    definition?.family === 'draw-along-path' &&
     !curve &&
     ('start' in seed || definition.options.ends === 'ports')
   const heard = isArea || !!line
@@ -152,7 +223,6 @@ export function createDrawingFamilyController(args: {
   const most = curve ? Number.POSITIVE_INFINITY : 64
   const picks = !!outline && outline.source !== 'rectangle'
   let closed = false
-  let away = false
   let drawn: DrawnOutline | null = null
   /** The outline the cursor would commit: the rectangle to it, or the boundary under it. */
   const readOutline = (): { ring: DrawingPoint[]; targetIds?: string[]; reason?: string } => {
@@ -180,7 +250,15 @@ export function createDrawingFamilyController(args: {
     drawn = { ...pick, turned: outline.turned() }
     return { ring: lift(pick.polygon), targetIds }
   }
+  let writing: DrawingEdit | undefined
   const reset = () => {
+    if (leg) {
+      draft.next = null
+      forced = undefined
+      draft.ids.clear()
+      input = null
+      pointer = shown = resting = undefined
+    }
     closed = false
     drawn = null
     clearSurfacePlanSnapFeedback()
@@ -189,19 +267,20 @@ export function createDrawingFamilyController(args: {
     chainStart = null
     cursor = null
     ray = null
-    vertical = false
+    verticalOrigin = undefined
     supportElevation = null
     storeyElevation = null
     base = null
     preview = null
     args.onPreview(null)
+    disarm()
   }
   const nodesFor = (vertices: DrawingPoint[]): AnyNode[] => {
     const context = { nodes: useScene.getState().nodes, supportElevation, storeyElevation }
     const make = (patch: Record<string, unknown>, index = 0) => {
       identities[index] ??= generateId(seed.type)
       const node = nodeWith(seed, patch, { id: identities[index] })
-      return nodeWith(node, definition.placedFields?.(node, context))
+      return nodeWith(node, definition?.placedFields?.(node, context))
     }
     if (isArea) {
       const polygon = vertices.map(plan)
@@ -209,7 +288,7 @@ export function createDrawingFamilyController(args: {
       return [
         make({
           polygon,
-          ...(supportElevation !== null && !definition.placedFields
+          ...(supportElevation !== null && !definition?.placedFields
             ? { elevation: supportElevation }
             : {}),
         }),
@@ -220,8 +299,8 @@ export function createDrawingFamilyController(args: {
       const dimensions = curve ? 2 : ((seed.path as number[][])[0]?.length ?? 3)
       const loop =
         closed ||
-        (definition.family === 'draw-along-path' &&
-          definition.options.closable &&
+        (definition?.family === 'draw-along-path' &&
+          definition?.options.closable &&
           vertices.length > 3 &&
           meets(vertices.at(-1)!, vertices[0]!))
       const path = loop && meets(vertices.at(-1)!, vertices[0]!) ? vertices.slice(0, -1) : vertices
@@ -273,9 +352,9 @@ export function createDrawingFamilyController(args: {
     // A rectangle's second corner sets no direction from the first.
     const start = outline ? undefined : points.at(-1)
     const step = next.alt ? 0 : next.gridStep
-    const q = (v: number) => (step > 0 ? Math.round(v / step) * step : v)
+    const q = (v: number) => quantize(v, step)
     const y = (start ?? points[0])?.[1] ?? next.supportElevation ?? raw[1]
-    if (start && vertical && !next.alt) {
+    if (start && verticalOrigin !== undefined && !next.alt) {
       const rise =
         next.screenY != null && verticalOrigin != null
           ? (verticalOrigin - next.screenY) / 100
@@ -289,7 +368,7 @@ export function createDrawingFamilyController(args: {
       !next.alt &&
       next.length == null &&
       next.heading == null &&
-      definition.family === 'draw-along-path' &&
+      definition?.family === 'draw-along-path' &&
       definition.options.ends === 'ports'
     ) {
       const { nodes } = useScene.getState()
@@ -369,7 +448,7 @@ export function createDrawingFamilyController(args: {
         nodes = plans.map((entry) => entry.node)
         reason =
           nodes
-            .map((node) => definition.validate?.(node, useScene.getState().nodes))
+            .map((node) => definition?.validate?.(node, useScene.getState().nodes))
             .find(Boolean) ?? undefined
       } catch (error) {
         reason = error instanceof Error ? error.message : String(error)
@@ -413,10 +492,10 @@ export function createDrawingFamilyController(args: {
         }
       : undefined
   const planFor = (node: AnyNode, vertices: DrawingPoint[]): DrawingPlan =>
-    definition.create?.(node, useScene.getState().nodes, drawn ?? drawnLine(vertices)) ?? { node }
+    definition?.create?.(node, useScene.getState().nodes, drawn ?? drawnLine(vertices)) ?? { node }
   const commitNode = (node: AnyNode, tx: Parameters<EditGesture<DrawingInput>['commit']>[0]) => {
     if (args.hole) {
-      const current = tx.get(args.node.id) as typeof seed | undefined
+      const current = tx.get(seed.id) as typeof seed | undefined
       if (!current || !Array.isArray(current.holes)) return
       tx.updateNode(current.id, {
         holes: [...current.holes, drawn?.polygon ?? points.map(plan)],
@@ -429,16 +508,187 @@ export function createDrawingFamilyController(args: {
       } as Partial<AnyNode>)
     } else tx.createNode(node)
   }
-  const edit: EditGesture<DrawingInput> = {
+  const arm = () => ask(null, 'arm').reply
+  // The outgoing end is live. A promoted port exists only in the recipe's proposed fitting.
+  const follow = () => {
+    const { nodes } = useScene.getState()
+    if (!nodes[leg!.parentId]) return false
+    const start = draft.next?.start
+    if (!start || snapshot === nodes) return true
+    const { port, body } = start.connection ?? {}
+    const id = (port ?? body)?.nodeId ?? start.surface?.hostId ?? committed.at(-1)
+    const before = id && snapshot[id],
+      now = id && nodes[id]
+    // Measured from where the surface was taken up, so small steps add up.
+    if (start.surface !== locked.surface) locked = { surface: start.surface, nodes: snapshot }
+    if (start.surface?.hostId && hostMoved(start.surface.hostId, locked.nodes))
+      draft.next = { ...draft.next!, start: { ...start, surface: null } }
+    snapshot = nodes
+    if (!id || (!armed && before === now)) return true
+    if (!before || !now || before.parentId !== now.parentId) return false
+    if (body) return 'path' in before && 'path' in now && same(before.path, now.path)
+    if (armed) {
+      const reply = arm()
+      if (!reply.accepted || !reply.next) return false
+      draft.next = reply.next
+      points = [...reply.next.points]
+    } else if (port) {
+      const live = linkPorts(now)?.find((p) => p.id === port.id)
+      if (!live) return false
+      const point: DrawingPoint = [...live.position]
+      const connection = { port: { ...live, nodeId: id }, body: null }
+      draft.next = {
+        ...draft.next!,
+        points: [point],
+        start: { ...draft.next!.start, point, connection },
+      }
+      points = [point]
+    } else if (!start.surface) return same({ ...before, name: now.name }, now)
+    return true
+  }
+  const selectDirection = (direction: DrawingPoint) => {
+    forced = direction
+    if (input) move(input)
+  }
+  const ask = (next: DrawingInput | null, action: LegInput<unknown>['action']) => {
+    const { parentId, recipe, options } = leg!
+    const { nodes } = useScene.getState()
+    const settings = options()
+    const start = draft.next?.start ?? null
+    let sample = next?.sample ?? null
+    let guide: RunGuide | undefined
+    if (next && recipe.section) {
+      const vertical = verticalRoute(settings, verticalOrigin, next.alt)
+      const screen = sample?.view === '2d' && next.screen
+      const source = start?.connection?.port?.direction ?? null
+      guide = {
+        direction: forced,
+        select: vertical ? undefined : selectDirection,
+        mode: vertical ? 'vertical' : forced || next.angleSnap ? 'angle' : 'free',
+        source: vertical || settings.routingMode === 'horizontal' ? null : source,
+        screen: screen ? { x: screen[0], y: screen[1], depth: 0 } : undefined,
+      }
+      // After placing, wait for a new aim. A vertical target can already be above the start.
+      const atTarget =
+        verticalOrigin === undefined && start?.point[1] === Number(settings.targetElevation ?? 3)
+      if (resting && start && !typed(next) && !forced && (!vertical || atTarget))
+        return {
+          sample: { ...sample!, point: start.point, surface: null },
+          guide,
+          reply: { accepted: true as const, next: draft.next },
+        }
+      sample = pickLeg(
+        next,
+        recipe.section,
+        leg!,
+        nodes,
+        settings,
+        start,
+        guide,
+        preview,
+        verticalOrigin,
+      )
+    }
+    const reply: ReturnType<LegRecipe<unknown>['plan']> =
+      !nodes[parentId] || (sample?.host && !nodes[sample.host.id])
+        ? { accepted: false }
+        : recipe.plan({
+            length: next?.length,
+            action,
+            parentId,
+            nodes,
+            sample,
+            points: next ? points : [],
+            start: next ? start : null,
+            state: draft.next?.state ?? null,
+            options: settings,
+            modifiers: next?.modifiers ?? { altKey: !!next?.alt },
+            id: draft.id,
+          })
+    return { reply, sample, guide }
+  }
+  const proposal = ({ reply, sample }: ReturnType<typeof ask>) =>
+    reply.accepted && [sample?.connection, reply.next, reply.preview?.() ?? reply.edit]
+  let shown: ReturnType<typeof ask> | undefined
+  const pointed = ({ screen, event }: DrawingInput) => ({
+    screen,
+    ray: event && worldRayOf(event, useScene.getState().nodes),
+  })
+  type Aim = ReturnType<typeof pointed>
+  let pointer:
+    | (Aim & { nodes: typeof snapshot; changes: number; shown: ReturnType<typeof ask> })
+    | undefined
+  const hostMoved = (id?: string | null, from = pointer?.nodes) => {
+    const nodes = useScene.getState().nodes
+    if (!id || !from || from === nodes) return false
+    const [a, b] = [poseOf(id, from), poseOf(id, nodes)]
+    if (distance(a.position, b.position) > SAME + 1e-9 || !same(a.axes, b.axes)) return true
+    const shape = (s: typeof nodes) =>
+      s[id] && surfacesOf(s[id], (key) => s[key]).map((face) => [face.frame(0, 0), face.boundary()])
+    return !same(shape(from), shape(nodes))
+  }
+  const standsElsewhere = ({ sample, reply }: ReturnType<typeof ask>, at: DrawingInput) =>
+    [
+      sample?.surface?.hostId,
+      sample?.host?.id ?? at.sample?.host?.id,
+      reply.preview?.().node?.parentId,
+    ].some((id) => hostMoved(id))
+  let resting: Aim | undefined
+  const showLeg = (next: DrawingInput) => {
+    if (resting && !samePointer(resting, pointed(next))) resting = undefined
+    const asked = ask(next, 'hover')
+    shown = asked
+    const { reply, sample, guide } = asked
+    cursor = (reply.accepted && reply.next?.start.point) || sample?.point || next.point
+    const checked: DrawingPreview = {
+      points: [...points],
+      cursor,
+      parentId: leg!.parentId,
+      area: false,
+      nodes: [],
+      drafts: [],
+      overrides: {},
+      sample: sample ?? undefined,
+      guide,
+      valid: reply.accepted,
+      reason: (reply.accepted ? reply.notice : reply.refusal)?.(i18n),
+    }
+    preview = checked
+    const draw = (plan?: DrawingEdit) => {
+      const painted = plan ? placementEditPreview(plan) : { draftNodes: [], overrides: {} }
+      checked.nodes = painted.draftNodes.slice(0, 1)
+      checked.drafts = painted.draftNodes.slice(1)
+      checked.overrides = painted.overrides
+      args.onPreview(checked)
+      // The run draws its own fittings. Trims of stored neighbours belong to the commit.
+      return guide
+        ? { draftNodes: painted.draftNodes, inputIds: Object.keys(painted.overrides) }
+        : painted
+    }
+    const picture = reply.preview
+    return picture ? () => draw(picture()) : draw(reply.accepted ? reply.edit : undefined)
+  }
+  const edit: PreviewGesture<DrawingInput | null> = {
     begin() {},
     preview(next) {
-      if (away) return {}
+      if (!next) return {}
       input = next
+      if (leg) return showLeg(next)
       cursor = snap(next)
       return publish()
     },
     commit(tx) {
-      if (definition.family === 'draw-along-path' && definition.options.ends === 'ports') {
+      if (writing) {
+        const changes = placementEditChanges(writing)
+        // A recipe with its own connection references detaches those ends itself.
+        const kind = nodeRegistry.get(leg!.kind)
+        const ownsConnections =
+          !kind?.schema.shape.links &&
+          kind?.capabilities.refs?.some((ref) => ref.role === 'connection')
+        tx.applyNodeChanges(
+          ownsConnections ? changes : withPortPlacementLinks(useScene.getState().nodes, changes),
+        )
+      } else if (definition?.family === 'draw-along-path' && definition.options.ends === 'ports') {
         for (const plan of pending) {
           tx.applyNodeChanges(
             withPortPlacementLinks(useScene.getState().nodes, placementEditChanges(plan)),
@@ -455,15 +705,28 @@ export function createDrawingFamilyController(args: {
     },
     cancel: reset,
   }
-  const move = (next: DrawingInput) => {
+  const begin = () => {
     if (!running?.active)
       running = runGesture(edit, {
         kind: 'family-draw',
         keepSelection: true,
-        hovering: () => points.length === 0 && committed.length === 0,
+        hovering: () => !!leg || (points.length === 0 && committed.length === 0),
+        refresh: leg && refresh,
+        stale: leg ? () => !follow() : undefined,
       })
+    return running
+  }
+  const move = (next: DrawingInput) => {
+    const gesture = begin()
     const previous = cursor
-    running.preview(next)
+    gesture.preview(next)
+    if (leg && shown)
+      pointer = {
+        ...pointed(next),
+        nodes: useScene.getState().nodes,
+        changes: remoteSceneChanges(),
+        shown,
+      }
     if (
       heard &&
       !picks &&
@@ -475,7 +738,111 @@ export function createDrawingFamilyController(args: {
     )
       triggerSFX('sfx:grid-snap')
   }
+  const aimFromStart = () => {
+    const point = points[0]
+    if (point) move({ point, sample: { point, raw: point }, gridStep: 0, angleSnap: false })
+  }
+  const leave = () => {
+    if (!cursor && !input) return
+    // The clicked points stay; what the pointer was showing goes, on other nodes too.
+    running?.preview(null)
+    cursor = null
+    input = null
+    if (preview)
+      preview = {
+        ...preview,
+        cursor: null,
+        valid: true,
+        reason: undefined,
+        guide: undefined,
+        sample: undefined,
+        nodes: [],
+        drafts: [],
+        overrides: {},
+        outline: undefined,
+        targetIds: [],
+      }
+    args.onPreview(preview)
+  }
+  const refresh = () => {
+    if (leg && !input?.event)
+      return draft.next && verticalRoute(leg.options(), verticalOrigin) ? aimFromStart() : leave()
+    if (!input) return
+    if (!shown || !standsElsewhere(shown, input)) return running?.preview(input)
+    preview = null
+    args.onPreview(null)
+  }
+  const accept = (next: DrawingInput, action: 'click' | 'finish') => {
+    if (writing || useScene.getState().readOnly) return []
+    const { placed, recipe } = leg!
+    // After a leg nothing is drawn until the pointer aims again.
+    const drawn = shown?.reply
+    if (action === 'finish' && drawn?.accepted && drawn.next === draft.next) return []
+    resting = undefined
+    const { nodes } = useScene.getState()
+    const asked = ask(next, action)
+    const { reply, guide } = asked
+    const proposed = reply.accepted ? reply.edit : undefined
+    // A tap elsewhere can arrive without a preceding move. Check the drawing and anything the
+    // live edit would remove against what stood there when the pointer last moved.
+    if (pointer && pointer.nodes !== nodes && samePointer(pointer, pointed(next))) {
+      const live = recipe.section ? asked : ask(next, 'replan')
+      const removed =
+        proposed?.removals?.length && placementEditChanges({ removals: proposed.removals })
+      const gone = (from: typeof nodes) => removed && editKey({ changes: removed }, from)
+      const { sample } = pointer.shown
+      const moved = standsElsewhere(pointer.shown, next)
+      const tolerance =
+        !draft.next && sample?.surface?.hostId && !sample.connection ? SAME + 1e-9 : undefined
+      // What went from view is shown again before it is placed.
+      const matches = preview && !moved && same(proposal(pointer.shown), proposal(live), tolerance)
+      if (!matches || gone(pointer.nodes) !== gone(nodes)) {
+        if (pointer.changes !== remoteSceneChanges()) sayChanged()
+        if (moved) preview = null
+        // Enter brings no new hit: what stood on the old place waits for the pointer.
+        if (moved && action === 'finish') leave()
+        else move(next)
+        return []
+      }
+    }
+    if (!reply.accepted) {
+      const still = pointer && samePointer(pointer, pointed(next))
+      const theirs = still && pointer!.changes !== remoteSceneChanges()
+      if (theirs && preview?.valid && !reply.refusal && action === 'click') sayChanged()
+      if (action === 'click' || reply.refusal) move(next)
+      return []
+    }
+    if (proposed) {
+      const gesture = begin()
+      writing = proposed
+      try {
+        if (!commitOrSay(() => gesture.commit())) {
+          move(next)
+          return []
+        }
+      } finally {
+        writing = undefined
+      }
+      draft.ids.clear()
+      triggerSFX(guide ? 'sfx:item-place' : 'sfx:structure-build')
+    } else if (!draft.next && reply.next)
+      triggerSFX(guide ? 'sfx:grid-snap' : 'sfx:structure-build-start')
+    snapshot = useScene.getState().nodes
+    disarm()
+    forced = undefined
+    verticalOrigin = undefined
+    committed = proposed?.node && reply.next ? [proposed.node.id] : []
+    draft.next = reply.next
+    points = [...(reply.next?.points ?? [])]
+    pointer = undefined
+    resting = guide && reply.next ? pointed(next) : undefined
+    if (reply.defaults) leg!.defaults(reply.defaults)
+    if (!reply.leave) move({ ...next, length: null, heading: null })
+    if (proposed || reply.leave) placed(proposed?.selection, !!reply.leave)
+    return []
+  }
   const finish = () => {
+    if (leg) return input && draft.next ? accept(input, 'finish') : []
     if (perLeg) {
       const ids = [...committed]
       running?.cancel()
@@ -499,7 +866,7 @@ export function createDrawingFamilyController(args: {
         }
         pending.push(plan)
       }
-      if (pending.some(({ node }) => definition.validate?.(node, useScene.getState().nodes)))
+      if (pending.some(({ node }) => definition?.validate?.(node, useScene.getState().nodes)))
         return []
     } catch {
       return []
@@ -512,35 +879,28 @@ export function createDrawingFamilyController(args: {
     reset()
     return ids
   }
+  if (armed) {
+    const reply = arm()
+    if (reply.accepted && reply.next) {
+      draft.next = reply.next
+      points = [...reply.next.points]
+      if (reply.defaults) leg!.defaults(reply.defaults)
+      aimFromStart()
+    } else disarm()
+  }
   return {
-    move,
-    leave() {
-      if (!cursor && !input) return
-      // The clicked points stay; what the pointer was showing goes, on other nodes too.
-      if (input && running?.active) {
-        away = true
-        try {
-          running.preview(input)
-        } finally {
-          away = false
-        }
-      }
-      cursor = null
-      input = null
-      preview = preview
-        ? {
-            ...preview,
-            cursor: null,
-            nodes: [],
-            drafts: [],
-            overrides: {},
-            outline: undefined,
-            targetIds: [],
-          }
-        : null
-      args.onPreview(preview)
+    get continuation() {
+      return armed
     },
+    hostMoved,
+    move,
+    leave,
     click(next: DrawingInput, double = false) {
+      if (double && preview?.guide) {
+        running?.cancel()
+        return []
+      }
+      if (leg) return accept(next, 'click')
       if (double) return finish()
       move(next)
       const point = cursor!
@@ -553,7 +913,7 @@ export function createDrawingFamilyController(args: {
         first &&
         points.length >= 3 &&
         meets(point, first, next) &&
-        (isArea || (!perLeg && definition.options.closable))
+        (isArea || (!perLeg && definition?.options.closable))
       ) {
         closed = !isArea
         return finish()
@@ -565,8 +925,8 @@ export function createDrawingFamilyController(args: {
           if (heard) triggerSFX('sfx:structure-build-start')
         }
         points.push(point)
-        if (last && !perLeg) vertical = false
-        verticalOrigin = next.screenY
+        if (last && !perLeg) verticalOrigin = undefined
+        else if (verticalOrigin !== undefined) verticalOrigin = next.screenY ?? null
         ray = null
         input = { ...next, length: null, heading: null }
       }
@@ -579,7 +939,7 @@ export function createDrawingFamilyController(args: {
         }
         pending = preview.nodes.map(
           (node) =>
-            definition.create?.(node, useScene.getState().nodes, drawnLine(points)) ?? { node },
+            definition?.create?.(node, useScene.getState().nodes, drawnLine(points)) ?? { node },
         )
         running?.commit()
         if (heard) triggerSFX('sfx:structure-build')
@@ -588,12 +948,12 @@ export function createDrawingFamilyController(args: {
         chainStart ??= points[0]!
         const end = points[1]!
         points = [end]
-        vertical = false
+        verticalOrigin = undefined
         identities[0] = generateId(seed.type)
         if (
-          definition.options.single ||
+          definition?.options.single ||
           args.single?.() ||
-          (definition.options.closable && close(end, chainStart))
+          (definition?.options.closable && close(end, chainStart))
         )
           return finish()
         move({ ...next, length: null, heading: null })
@@ -603,16 +963,15 @@ export function createDrawingFamilyController(args: {
     },
     finish,
     /** Plans the same point again after something besides the pointer changed. */
-    refresh() {
-      if (input) move(input)
-    },
+    refresh,
     /** Draws with other values from here on; the corners placed so far stay. */
     reseed(node: AnyNode) {
       seed = node as typeof seed
       if (input) move(input)
     },
     backspace() {
-      if (committed.length) return
+      if (leg && points.length) running?.cancel()
+      if (leg || committed.length) return
       points.pop()
       ray = null
       if (input) move(input)
@@ -622,9 +981,15 @@ export function createDrawingFamilyController(args: {
         args.onPreview(preview)
       }
     },
-    cycleRay() {
+    cycleRay(back = false) {
+      const guide = preview?.guide
+      if (guide?.select && points.length) {
+        const dir = stepDirection(guide, back)
+        if (dir) selectDirection(dir)
+        return
+      }
       const start = points.at(-1)
-      if (outline || !start || !input) return
+      if (leg || outline || !start || !input) return
       ray =
         ((ray ??
           Math.round(
@@ -637,18 +1002,18 @@ export function createDrawingFamilyController(args: {
     /** What the drawing stands on, once begun; null before, and for a kind that is told. */
     base: () => (points.length ? base : null),
     /** Whether the next leg goes straight up or down. */
-    rising: () => vertical,
+    rising: () => verticalOrigin !== undefined,
     toggleVertical() {
-      if (definition.family !== 'draw-along-path' || !definition.options.vertical) return
-      vertical = !vertical
-      verticalOrigin = input?.screenY
-      if (input) move(input)
+      if (!leg && (definition?.family !== 'draw-along-path' || !definition.options.vertical)) return
+      verticalOrigin = verticalOrigin === undefined ? (input?.screenY ?? null) : undefined
+      if (leg && !input?.event) refresh()
+      else if (input) move(input)
     },
     cancel() {
       const hadDraft = points.length > 0
-      running?.cancel()
+      if (running?.active) running.cancel()
+      else reset()
       running = null
-      reset()
       return hadDraft
     },
     preview: () => preview,

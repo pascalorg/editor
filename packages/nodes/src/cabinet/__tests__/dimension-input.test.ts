@@ -1,19 +1,25 @@
 import { expect, test } from 'bun:test'
-import { parseCabinetDimensionInput } from '../dimension-input'
+import { parseMeasurement, placementTypingLengthOptions } from '@pascal-app/editor'
 
 test('cabinet dimension input follows the scoped locale', () => {
   expect(
-    parseCabinetDimensionInput('1,000', {
-      locale: 'fr',
-      metricNotation: 'meters',
-      unit: 'metric',
-    }),
+    parseMeasurement(
+      '1,000',
+      { kind: 'length', unitId: 'm' },
+      {
+        locale: 'fr',
+        ...placementTypingLengthOptions('metric', 'meters'),
+      },
+    ),
   ).toBe(1)
   expect(
-    parseCabinetDimensionInput('1,000', {
-      locale: 'en',
-      metricNotation: 'meters',
-      unit: 'metric',
-    }),
+    parseMeasurement(
+      '1,000',
+      { kind: 'length', unitId: 'm' },
+      {
+        locale: 'en',
+        ...placementTypingLengthOptions('metric', 'meters'),
+      },
+    ),
   ).toBe(1000)
 })

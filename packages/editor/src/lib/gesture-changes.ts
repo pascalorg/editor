@@ -1,4 +1,11 @@
-import type { AnyNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  authoredProjection,
+  type GridEvent,
+  remoteSceneChanges,
+  useScene,
+} from '@pascal-app/core'
 import { nodeWith } from './node-with'
 
 // Someone else can edit what a gesture holds. A gesture writes the fields it changed onto the node
@@ -8,6 +15,31 @@ type Fields = Record<string, unknown>
 
 /** Taking a point through a host's frame and back moves it by less than this. */
 const NOISE = 1e-9
+
+type Pointer = { screen?: readonly number[]; ray?: GridEvent['localRay'] | null }
+
+export const samePointer = (a: Pointer, b: Pointer) =>
+  (a.screen != null && same(a.screen, b.screen)) || (a.ray != null && same(a.ray, b.ray))
+
+/**
+ * Only a click after a scene change needs to compare what was shown with the live proposal. Says
+ * whether the change that holds it back can be someone else's or is the person's own.
+ */
+export function checkedProposal() {
+  type Place = [number, number, number]
+  let last: { nodes: object; changes: number; key: () => unknown; place?: Place } | undefined
+  return (key: () => unknown, click = false, place?: Place): false | 'theirs' | 'own' => {
+    const { nodes } = useScene.getState()
+    const changes = remoteSceneChanges()
+    const before = last
+    last = { nodes, changes, key, place }
+    if (!click || !before || before.nodes === nodes) return false
+    const was = before.place
+    const moved = was && place && Math.hypot(place[0] - was[0], place[2] - was[2]) > 0.01 + NOISE
+    if (!moved && same(before.key(), key())) return false
+    return before.changes === changes ? 'own' : 'theirs'
+  }
+}
 
 /** Whether two values say the same, but for what arithmetic leaves behind. */
 export function same(a: unknown, b: unknown, noise = NOISE): boolean {
@@ -35,6 +67,23 @@ export function changedFields(previous: AnyNode, next: AnyNode): Partial<AnyNode
   )
 }
 
+/**
+ * Whether `patch`, made from `start`, is over a field someone else changed as well. A value that
+ * only follows from another node, as a bound height does, is no edit of theirs.
+ */
+export function isTheirs(start: AnyNode, patch: Partial<AnyNode>, current: AnyNode): boolean {
+  if (start === current) return false
+  const get = (id: string) => useScene.document.get(id as AnyNodeId)
+  const authored = (key: string, node: AnyNode) =>
+    authoredProjection(key, (node as Fields)[key], node, get)
+  return Object.entries(patch).some(([key, ours]) => {
+    const [was, now] = [authored(key, start), authored(key, current)]
+    if (same((start as Fields)[key], ours) || same(was, now)) return false
+    // Edits that do not meet come to the same whichever is made last.
+    return !same(merge(was, ours, now), merge(was, now, ours))
+  })
+}
+
 /** The fields of `patch` that say something else than `node` does. */
 export function newFields(node: AnyNode, patch: Partial<AnyNode>): Partial<AnyNode> {
   return Object.fromEntries(
@@ -42,12 +91,14 @@ export function newFields(node: AnyNode, patch: Partial<AnyNode>): Partial<AnyNo
   )
 }
 
-/** A record edited twice from `start`: `ours` for the keys we changed, `theirs` for the rest. */
-function mergeRecord(start: Fields, ours: Fields, theirs: Fields): Fields {
+/** A value edited twice from `start`: of untagged records, `ours` for the keys we changed. */
+function merge(start: unknown, ours: unknown, theirs: unknown): unknown {
+  if (!isRecord(start) || !isRecord(ours) || !isRecord(theirs)) return ours
+  if ([start, ours, theirs].some((side) => 'kind' in side)) return ours
   const merged = { ...theirs }
   for (const key of new Set([...Object.keys(start), ...Object.keys(ours)])) {
     if (same(start[key], ours[key])) continue
-    if (key in ours) merged[key] = ours[key]
+    if (key in ours) merged[key] = merge(start[key], ours[key], theirs[key])
     else delete merged[key]
   }
   return merged
@@ -68,11 +119,7 @@ export function rebasePatch(
   const rebased: Fields = {}
   for (const [key, value] of Object.entries(patch)) {
     if (same(from[key], value)) continue
-    const parts = [from[key], value, now[key]]
-    rebased[key] =
-      parts.every(isRecord) && !parts.some((part) => 'kind' in (part as Fields))
-        ? mergeRecord(from[key] as Fields, value as Fields, now[key] as Fields)
-        : value
+    rebased[key] = merge(from[key], value, now[key])
   }
   return rebased as Partial<AnyNode>
 }

@@ -166,7 +166,7 @@ export type PlacementTypingKeyOptions = {
 }
 
 /**
- * The one keyboard convention for typed entry. Tab or comma switches field,
+ * The one keyboard convention for typed entry. Tab or comma switches field; a lone field takes the comma as a decimal one.
  * Enter asks the tool to commit, Escape clears the session (the tool's next
  * Escape cancels its draft), Backspace edits and Delete empties the active
  * field. An open session has the whole keyboard: every key it takes stops
@@ -205,7 +205,8 @@ function takeKey(
     typing.clear()
     return 'clear'
   }
-  if (key === 'Tab' || key === ',') typing.toggleField()
+  if (key === ',' && typing.labels.length === 1) typing.append(key)
+  else if (key === 'Tab' || key === ',') typing.toggleField()
   else if (key === 'Backspace') typing.backspace()
   else if (key === 'Delete') typing.setField(typing.activeField, '')
   else if (isPlacementTypingKey(key)) typing.append(key)
@@ -237,7 +238,7 @@ export function typedPlacementValues() {
       labels[field] === ANGLE_LABEL
         ? parseMeasurement(text, { kind: 'angle', unitId: 'rad' }, { bareUnit: 'deg' })
         : parseMeasurement(
-            text,
+            text.includes('.') ? text : text.replace(',', '.'),
             { kind: 'length', unitId: 'm' },
             placementTypingLengthOptions(units.unit, units.metricNotation),
           )
@@ -259,7 +260,7 @@ export function placementTypingReading(
   )
   return {
     typed,
-    suffix: !/^[-+0-9.\s/]*$/.test(typed) ? '' : angle ? '°' : bareUnit === 'in' ? '"' : bareUnit,
+    suffix: !/^[-+0-9.,\s/]*$/.test(typed) ? '' : angle ? '°' : bareUnit === 'in' ? '"' : bareUnit,
     shown:
       value == null
         ? ''

@@ -2,7 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
-  type EditGesture,
   editRecord,
   freedPortLinks,
   type GesturePreview,
@@ -20,12 +19,13 @@ import {
   resolveConnectivityUpdates,
   settleStructuralRelations,
   supportsPortLinks,
+  surfaceHostOf,
   useScene,
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import useInteractionScope from '../store/use-interaction-scope'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
-import { changedFields, same } from './gesture-changes'
+import { changedFields, checkedProposal, same } from './gesture-changes'
 import { publishIntentPlanSnap } from './intent-plan-move'
 import { nodePatchesPreview } from './node-patch-preview'
 import { nodeWith, patchWith } from './node-with'
@@ -37,10 +37,10 @@ import {
 } from './placement-land'
 import { stripPlacementMetadataFlags } from './placement-metadata'
 import { groundRelativePlacementPosition } from './placement-presentation'
-import { isOccupied } from './placement-room'
+import { footprintSize, isOccupied } from './placement-room'
 import { hostFields, hungFrom } from './placement-scene'
 import { jointsCannotFollow } from './refusal'
-import { runGesture } from './run-gesture'
+import { type PreviewGesture, runGesture } from './run-gesture'
 import { surfaceAttachmentUpdates } from './surface-attachment'
 
 type PlanPreview = ReturnType<typeof placementEditPreview>
@@ -184,6 +184,7 @@ export function createPlacementFamilyGesture(args: {
   onPreview?: (proposal: PlacementProposal | null, drafts?: PlanPreview) => void
 }) {
   let proposal: PlacementProposal | null = null
+  const changed = checkedProposal()
   const stored = args.moving ? useScene.document.get(args.node.id) : undefined
   const chosen = stored ? changedFields(stored, args.node) : {}
   const current = (): AnyNode | undefined => {
@@ -226,9 +227,41 @@ export function createPlacementFamilyGesture(args: {
     args.onPreview?.(proposal)
     return {}
   }
-  const edit: EditGesture<PlacementInput> = {
+  const land = (
+    origin: AnyNode,
+    input: PlacementInput,
+    nodes: Readonly<Record<string, AnyNode>>,
+    own: readonly AnyNode[],
+  ) => {
+    let node = origin
+    let scene: Readonly<Record<string, AnyNode>> = nodes
+    if (own.length) {
+      const overlay = editRecord(nodes)
+      for (const part of own) overlay[part.id] = part
+      node = nodeWith(node, { children: own.map(({ id }) => id) })
+      scene = overlay
+    }
+    const next = placeNode(
+      node,
+      args.definition,
+      { ...input, moving: as === 'moved' && !!stored, faces: args.moving },
+      scene,
+    )
+    // What someone else changed since the pickup, and this move does not, stays theirs.
+    const now = stored && useScene.document.get(origin.id)
+    if (now && now.parentId === stored.parentId && next.node.parentId === stored.parentId) {
+      const { position: _, ...theirs } = changedFields(stored, now) as Record<string, unknown>
+      for (const key of Object.keys(changedFields(stored, next.node))) delete theirs[key]
+      next.node = nodeWith(next.node, theirs)
+    }
+    // Alt lets an opening overlap another, never run past its wall.
+    return next.valid && !openingFitsWall(next.node, scene)
+      ? { ...next, valid: false, reason: placementMessages.fit() }
+      : next
+  }
+  const edit: PreviewGesture<PlacementInput> = {
     begin() {},
-    preview(input): GesturePreview {
+    preview(input) {
       lastInput = input
       const nodes = useScene.getState().nodes
       const from = current()
@@ -261,27 +294,8 @@ export function createPlacementFamilyGesture(args: {
         return stays(from)
       }
       unmoved = false
-      const proposeWith = (own: readonly AnyNode[]) => {
-        let node = origin
-        let scene: Readonly<Record<string, AnyNode>> = nodes
-        if (own.length) {
-          const overlay = editRecord(nodes)
-          for (const part of own) overlay[part.id] = part
-          node = nodeWith(node, { children: own.map(({ id }) => id) })
-          scene = overlay
-        }
-        const next = placeNode(
-          node,
-          args.definition,
-          { ...input, moving: as === 'moved' && !!stored, faces: args.moving },
-          scene,
-        )
-        // Alt lets an opening overlap another, never run past its wall.
-        return next.valid && !openingFitsWall(next.node, scene)
-          ? { ...next, valid: false, reason: placementMessages.fit() }
-          : next
-      }
-      proposal = proposeWith(parts)
+      proposal = land(origin, input, nodes, parts)
+      selection = proposal.selection ?? null
       plan = null
       const stood = as === 'moved' && useScene.document.get(from.id)
       if (
@@ -299,7 +313,7 @@ export function createPlacementFamilyGesture(args: {
         parts = plan ? ownParts(plan) : []
         // The first proposal had no parts to go by yet.
         if (!had && parts.length) {
-          proposal = proposeWith(parts)
+          proposal = land(origin, input, nodes, parts)
           if (proposal.valid) ({ plan, refused } = planned())
         }
       }
@@ -310,7 +324,7 @@ export function createPlacementFamilyGesture(args: {
       if (proposal.valid && refused && !(refused.alt && input.alt)) refuse(refused.reason)
       const { node: put } = proposal
       const movable = nodeRegistry.forNode(put)?.capabilities?.movable
-      if (!input.alt && 'position' in put && movable && movable.isValidPosition) {
+      if (!input.alt && 'position' in put && movable?.isValidPosition) {
         const rotation = 'rotation' in put ? put.rotation : 0
         proposal.valid &&= movable.isValidPosition({
           node: put,
@@ -329,7 +343,16 @@ export function createPlacementFamilyGesture(args: {
         else refuse(jointsCannotFollow())
       }
       if (as === 'moved' && changes) connected = [...connected, ...(changes as typeof connected)]
-      if (!proposal.valid && !proposal.reason) refuse(placementMessages.generic())
+      if (!proposal.valid && proposal.reason === undefined) refuse(placementMessages.generic())
+      const picture = proposal.preview
+      if (picture) {
+        const checked = proposal
+        return () => {
+          const drawn = picture()
+          args.onPreview?.(checked, drawn)
+          return drawn
+        }
+      }
       publishIntentPlanSnap(proposal.bindingSnap ?? null)
       const drafts =
         plan && proposal.valid ? placementEditPreview({ ...plan, node: proposal.node }) : undefined
@@ -499,7 +522,7 @@ export function createPlacementFamilyGesture(args: {
         ],
         delete: planned.delete.filter((id) => tx.get(id)),
       })
-      selection = placementEditSelection(whole)
+      selection = proposal.selection ?? placementEditSelection(whole)
     },
     cancel() {
       proposal = null
@@ -515,6 +538,8 @@ export function createPlacementFamilyGesture(args: {
         kind: args.moving ? 'family-move' : 'family-place',
         gesture: args.node.id,
         keepSelection: true,
+        // Its tool shows it anew, where it still can be.
+        refresh: () => {},
         stale: stored ? () => !useScene.document.get(args.node.id) : undefined,
       })
       return {
@@ -547,6 +572,24 @@ export function createPlacementFamilyGesture(args: {
             useInteractionScope.getState().finishSubtree(args.node.id)
         },
       }
+    },
+    changed(click = false) {
+      if (!proposal) return false
+      const { node } = proposal
+      const from = origin
+      const under = lastInput?.host
+      // Open ground is no host, whichever of the two a pick calls it.
+      const host = under && !surfaceHostOf(under)?.ground ? under.id : undefined
+      const nodes = useScene.getState().nodes
+      // A free placement follows its requested point when a distant alignment guide goes away.
+      const aligned = !stored && !host && proposal.guides?.length
+      const place = !aligned && 'position' in node ? node.position : lastInput?.point
+      const key = () => {
+        const [x, , z] = footprintSize(from, nodes)
+        const { width, depth, span, projection } = from as Record<string, unknown>
+        return [host, node.parentId, x, z, width, depth, span, projection]
+      }
+      return changed(key, click, place)
     },
     proposal: () => proposal,
     committedId: () => committedId,

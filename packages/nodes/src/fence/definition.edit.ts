@@ -13,7 +13,9 @@ import {
   carriedEdit,
   clearStructuralElevationGuide,
   DRAWING_OUTLINE_EXTENSION_KEY,
+  DRAWING_STROKE_EXTENSION_KEY,
   type DrawingOutlineExtension,
+  type DrawingStrokeExtension,
   getSegmentGridStep,
   lineFollowing,
   linesMeeting,
@@ -32,6 +34,7 @@ import { bendHandle, type LineBody, thicknessHandles } from '../shared/line-hand
 import { carryFenceFeatures } from './carry'
 import { fenceBaseElevation } from './definition.render'
 import { draftFence, planDrawnFence } from './drafting'
+import { freehandFence } from './freehand'
 import { fenceMoveHandle } from './move'
 import { fencePaint } from './paint'
 import { fencePanelModel } from './panel-model'
@@ -297,6 +300,7 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     [DRAWING_OUTLINE_EXTENSION_KEY]: {
       outlines: [{ source: 'polygon' }, { source: 'line' }, { source: 'curve' }],
     } satisfies DrawingOutlineExtension,
+    [DRAWING_STROKE_EXTENSION_KEY]: { recipe: freehandFence } satisfies DrawingStrokeExtension,
   },
   capabilities: {
     paint: fencePaint,
@@ -311,8 +315,7 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     create: planDrawnFence,
   },
   preview: () => import('./preview'),
-  // The one drawn by dragging has a tool of its own.
-  tool: () => import('./tool'),
+  // The one drawn by dragging is a stroke of its recipe, not an outline.
   toolReady: () => !isFreehand(),
   floorplanDependencies: (node) => (node.children ?? []) as AnyNodeId[],
   // Its gates and openings are drawn along it.

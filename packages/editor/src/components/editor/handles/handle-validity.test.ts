@@ -1,16 +1,22 @@
 import { expect, test } from 'bun:test'
 import {
+  type AnyNode,
+  ColumnNode,
   clearSceneHistory,
+  createSceneApi,
+  type ExtentHandle,
   nodeRegistry,
   planRock,
   RockNode,
   registerNode,
+  type SceneApi,
   SiteNode,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import useFloorplanMode from '../../../store/use-floorplan-mode'
 import usePlacementPreview from '../../../store/use-placement-preview'
-import type { ShownPlan } from './descriptor-drag'
+import { createExtentDrag, type ShownPlan } from './descriptor-drag'
 import { runHandleGesture } from './handle-gesture'
 
 test('an invalid point-list drag publishes its outline and reason without committing or writing previews', () => {
@@ -135,3 +141,56 @@ for (const [name, plan] of [
       useScene.setState(previous)
     }
   })
+
+for (const own of [false, true])
+  test.each(['another key', 'the same key'])(
+    `a handle${own ? ' with its own commit' : ''}: %s of one record set by someone else meanwhile`,
+    (which) => {
+      const box = (width: number, depth: number) =>
+        ({ metadata: { box: { width, depth } } }) as Partial<AnyNode>
+      const previous = useScene.getState()
+      const column = ColumnNode.parse({ id: 'column_box', ...box(1, 1) })
+      useScene.getState().setScene({ [column.id]: column }, [column.id])
+      clearSceneHistory()
+      const modifiers = { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false }
+      const sceneApi = createSceneApi(useScene)
+      const descriptor = {
+        kind: 'linear-resize',
+        axis: 'x',
+        anchor: 'min',
+        currentValue: () => 1,
+        apply: (_: AnyNode, width: number) => box(width, 1),
+        placement: { position: () => [0, 0, 0] },
+        ...(own && {
+          commit: (node: AnyNode, patch: Partial<AnyNode>, scene: SceneApi) =>
+            scene.update(node.id, patch),
+        }),
+      } as unknown as ExtentHandle<AnyNode>
+      const drag = createExtentDrag({
+        descriptor,
+        initialNode: column,
+        nodeId: column.id,
+        sceneApi,
+        modifiers,
+      })
+      const gesture = runHandleGesture(
+        {
+          overrideId: drag.overrideId,
+          move: () => drag.patch(2, modifiers),
+          commit: drag.commit,
+        },
+        { nodeId: column.id, onEnd: () => {} },
+      )
+      gesture.preview(null)
+      useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+        tx.updateNode(column.id, which === 'another key' ? box(1, 4) : box(3, 1)),
+      )
+      gesture.commit()
+      expect(useScene.document.get(column.id)).toMatchObject(
+        which === 'another key' ? box(2, 4) : box(3, 1),
+      )
+      expect(useScene.temporal.getState().pastStates).toHaveLength(which === 'another key' ? 1 : 0)
+      useScene.setState(previous)
+      useFloorplanMode.getState().dismissNotice()
+    },
+  )

@@ -38,3 +38,12 @@ test('a room gone, a wall linked, or a new reason is another edit', () => {
   expect(key(edit([wall('p', [0, 0], { links: [link] })], [room('x', 'p')]))).not.toBe(one)
   expect(key(edit([wall('p', [0, 0])], [room('x', 'p')], { notice: 'Joins' }))).not.toBe(one)
 })
+
+test('a save that gives the fields back in another order leaves the edit the same', () => {
+  const cap = wall('p', [0, 0], { metadata: { owner: 'a', at: 'end' } })
+  const saved = Object.fromEntries(
+    Object.entries({ ...cap, metadata: { at: 'end', owner: 'a' } }).reverse(),
+  )
+  const gone = { changes: { create: [], update: [], delete: [cap.id] } } as never
+  expect(editKey(gone, { [cap.id]: saved } as never)).toBe(editKey(gone, { [cap.id]: cap }))
+})
