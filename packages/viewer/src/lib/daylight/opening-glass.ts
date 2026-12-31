@@ -17,6 +17,7 @@ import type { RoomOpeningRoot } from './rooms'
 type OpeningGlassEntry = {
   original: Material | Material[]
   installed: Material | Material[]
+  envelope: boolean
 }
 const openingGlassMeshes = new Map<Mesh, OpeningGlassEntry>()
 const openingGlassClones = new Map<Material, Material>()
@@ -90,26 +91,36 @@ export function syncOpeningGlassMaterials(openings: readonly RoomOpeningRoot[]):
   const activeClones = new Set<Material>()
   const install = (mesh: Mesh, slots: unknown, envelope: boolean) => {
     if (!mesh.material || activeMeshes.has(mesh)) return
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const prev = openingGlassMeshes.get(mesh)
+    const currentMatchesInstalled = Boolean(prev && materialsMatch(mesh.material, prev.installed))
+    if (prev && currentMatchesInstalled && prev.envelope === envelope) {
+      activeMeshes.add(mesh)
+      const current = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const mat of current) activeClones.add(mat)
+      return
+    }
+
+    const sourceMaterial = currentMatchesInstalled && prev ? prev.original : mesh.material
+    const materials = Array.isArray(sourceMaterial) ? sourceMaterial : [sourceMaterial]
     const slot = (i: number) => (Array.isArray(slots) ? slots[i] : slots)
     const pane = (material: Material, i: number) =>
       qualifiesAsOpeningGlass(material, slot(i), envelope)
     if (!materials.some(pane)) return
 
     activeMeshes.add(mesh)
-    const prev = openingGlassMeshes.get(mesh)
-    if (prev && materialsMatch(mesh.material, prev.installed)) {
-      for (const mat of materials) activeClones.add(mat)
-      return
-    }
-
     const next = materials.map((material, i) =>
       pane(material, i) ? getOpeningGlassClone(material, isFrit(material, slot(i))) : material,
     )
     for (const mat of next) activeClones.add(mat)
-    if (next.every((material, i) => material === materials[i])) return
-    const installed = Array.isArray(mesh.material) ? next : next[0]!
-    openingGlassMeshes.set(mesh, { original: mesh.material, installed })
+    if (next.every((material, i) => material === materials[i])) {
+      if (currentMatchesInstalled && prev) {
+        mesh.material = prev.original
+        openingGlassMeshes.delete(mesh)
+      }
+      return
+    }
+    const installed = Array.isArray(sourceMaterial) ? next : next[0]!
+    openingGlassMeshes.set(mesh, { original: sourceMaterial, installed, envelope })
     mesh.material = installed
   }
   const visit = (root: Object3D, envelope: boolean) => {

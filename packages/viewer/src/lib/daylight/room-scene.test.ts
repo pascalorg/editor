@@ -539,6 +539,71 @@ test('plugin envelopes and glazed facades participate in opening-glass treatment
     expect((transversalEnvelopeMesh.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(
       true,
     )
+
+    // Switching a plugin's declared glazing role (facade <-> envelope) re-evaluates all slots
+    // against the original materials without retaining stale overrides.
+    const multiMaterials = [facadeGlass, tint]
+    const roleMesh = new Mesh(new BoxGeometry(), multiMaterials)
+    roleMesh.userData.nodeId = 'plugin_role_switch'
+    const tintOnlyMesh = new Mesh(new BoxGeometry(), tint)
+    tintOnlyMesh.userData.nodeId = 'plugin_role_tint_only'
+    sceneRegistry.nodes.set('plugin_role_switch', roleMesh)
+    sceneRegistry.nodes.set('plugin_role_tint_only', tintOnlyMesh)
+    try {
+      nodeRegistry._register({
+        kind: 'custom:role-switch',
+        schemaVersion: 1,
+        capabilities: { exteriorGlazing: 'facade' },
+      } as never)
+      useScene.setState({
+        nodes: {
+          ...useScene.getState().nodes,
+          plugin_role_switch: {
+            id: 'plugin_role_switch',
+            type: 'custom:role-switch',
+            visible: true,
+          },
+          plugin_role_tint_only: {
+            id: 'plugin_role_tint_only',
+            type: 'custom:role-switch',
+            visible: true,
+          },
+        },
+      } as never)
+
+      const flags = () =>
+        (roleMesh.material as MeshStandardMaterial[]).map((m) => m.userData.isOpeningGlass === true)
+
+      syncOpeningGlassMaterials([])
+      expect(flags()).toEqual([true, false])
+      expect(tintOnlyMesh.material).toBe(tint)
+
+      // facade -> envelope
+      nodeRegistry._register({
+        kind: 'custom:role-switch',
+        schemaVersion: 1,
+        capabilities: { exteriorGlazing: 'envelope' },
+      } as never)
+      syncOpeningGlassMaterials([])
+      expect(flags()).toEqual([true, true])
+      expect((tintOnlyMesh.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(true)
+
+      // envelope -> facade
+      nodeRegistry._register({
+        kind: 'custom:role-switch',
+        schemaVersion: 1,
+        capabilities: { exteriorGlazing: 'facade' },
+      } as never)
+      syncOpeningGlassMaterials([])
+      expect(flags()).toEqual([true, false])
+      expect((roleMesh.material as MeshStandardMaterial[])[1]).toBe(tint)
+      expect(tintOnlyMesh.material).toBe(tint)
+    } finally {
+      sceneRegistry.nodes.delete('plugin_role_switch')
+      sceneRegistry.nodes.delete('plugin_role_tint_only')
+      roleMesh.geometry.dispose()
+      tintOnlyMesh.geometry.dispose()
+    }
   } finally {
     restoreOpeningGlassMaterials()
     restoreRegistry()
