@@ -1113,8 +1113,18 @@ export function areMaterialTexturesResident(
   return true
 }
 
-export function hasPendingTexturePrewarm(): boolean {
-  return pendingTexturePrewarmQueue.length > 0
+export function hasPendingTexturePrewarm(renderer?: unknown): boolean {
+  if (!renderer) return pendingTexturePrewarmQueue.length > 0
+  const r = renderer as {
+    initTexture?: (texture: THREE.Texture) => void
+    _initialized?: boolean
+  } | null
+  if (!r || typeof r.initTexture !== 'function' || r._initialized === false) {
+    return false
+  }
+  const current = uploadOwner(r)
+  if (!current) return false
+  return pendingTexturePrewarmQueue.some((job) => !job.owner || job.owner === current)
 }
 
 /**

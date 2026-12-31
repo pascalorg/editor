@@ -892,8 +892,11 @@ export class ViewerEngine implements ViewerEngineContract {
     )
   }
 
-  private hasQueuedTextures() {
-    return this.textureUploads.size || this.renderResources?.hasPendingTexturePrewarm()
+  private hasQueuedTextures(renderer = this.managedRenderer?.renderer ?? null) {
+    if (!renderer?.initTexture) return false
+    return Boolean(
+      this.textureUploads.size || this.renderResources?.hasPendingTexturePrewarm(renderer),
+    )
   }
 
   private drainPrewarm(renderer: WebGPURenderer, budget: PrewarmBudget, maxCount: number): void {
@@ -915,7 +918,7 @@ export class ViewerEngine implements ViewerEngineContract {
       budget.count < maxCount &&
       this.workBudget.remainingBytes > 0 &&
       this.now() - start < timeLeft &&
-      this.hasQueuedTextures() &&
+      this.hasQueuedTextures(renderer) &&
       this.workBudget.tryStart('textures')
     ) {
       const first = this.textureUploads.entries().next().value
@@ -1331,7 +1334,7 @@ export class ViewerEngine implements ViewerEngineContract {
         !this.heldByCapture
       const cold = this.canBeCold && this.workBudget.coldFrame
       if (canUpload) this.drainPrewarm(activeRenderer, prewarm, cold ? 48 : 2)
-      if (cold && prewarm.count && this.hasQueuedTextures())
+      if (cold && prewarm.count && this.hasQueuedTextures(activeRenderer))
         this.workBudget.deferInitialPresentation()
       if (
         backpressured ||
@@ -1350,7 +1353,7 @@ export class ViewerEngine implements ViewerEngineContract {
       if (canUpload && !this.disposed) {
         for (const check of this.pendingMapChecks) check()
         this.drainPrewarm(activeRenderer, prewarm, cold ? 64 : 4)
-        if (this.pendingMapChecks.size || this.hasQueuedTextures()) {
+        if (this.pendingMapChecks.size || this.hasQueuedTextures(activeRenderer)) {
           // The last structural turn may have left no room for even one upload.
           if (cold && (this.workBudget.spentBytes || !this.workBudget.remainingMs))
             this.workBudget.allowColdBuild(false)
