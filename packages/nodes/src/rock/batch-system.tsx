@@ -13,6 +13,7 @@ import {
 } from '@pascal-app/core'
 import {
   hideFromScene,
+  isSupportedThreeRevision,
   lod0Locked,
   registerVisualOwner,
   SCENE_LAYER,
@@ -36,7 +37,6 @@ import {
   Mesh,
   MeshBasicMaterial,
   type Object3D,
-  REVISION,
   Sphere,
   Vector3,
 } from 'three'
@@ -382,7 +382,12 @@ type RockRenderer = {
 
 function rockRenderer(renderer: unknown) {
   const r = renderer as RockRenderer | undefined
-  if (REVISION !== '187' || !r?._attributes?.update || !r.backend?.get) return
+  if (
+    !isSupportedThreeRevision('rock-batch-gpu-uploads') ||
+    !r?._attributes?.update ||
+    !r.backend?.get
+  )
+    return
   const b = r.backend
   if ((b.isWebGPUBackend && b.device) || (b.isWebGLBackend && b.gl)) return r
 }
