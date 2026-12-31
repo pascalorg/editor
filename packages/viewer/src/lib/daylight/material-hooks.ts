@@ -63,6 +63,7 @@ import {
   type MeshStandardNodeMaterial,
   type Node,
   type NodeBuilder,
+  NodeMaterial,
   PhysicalLightingModel,
   Renderer,
   MeshStandardNodeMaterial as StandardNodeMaterial,
@@ -765,8 +766,6 @@ export function installDaylightMaterialHooks(): void {
     customProgramCacheKey(this: HookedMaterial): string
     setup(this: HookedMaterial, builder: NodeBuilder): unknown
     setupEnvironment(this: HookedMaterial, builder: NodeBuilder): unknown
-    setupAmbientOcclusion?(this: HookedMaterial, builder: NodeBuilder): void
-    setupMaterialLightings?(this: HookedMaterial, builder: NodeBuilder): unknown[]
     setupDiffuseColor(this: HookedMaterial, builder: NodeBuilder): void
     setupNormal(this: HookedMaterial, builder: NodeBuilder): Node<'vec3'>
     setupVariants(this: HookedMaterial, builder: NodeBuilder): void
@@ -965,10 +964,11 @@ export function installDaylightMaterialHooks(): void {
     return new PhysicalLightingModel(false, false, false, false, false, false, false, true)
   }
 
-  // Three r188 removed `builder.context.getAO` and `builder.context.getGI` from
-  // `NodeMaterial` in favor of `context.ao` / `context.indirectDiffuse`. Bridge them
-  // automatically when running on a Three build whose methods omit those hooks.
-  installDaylightContextCompat(proto)
+  // Install r188 getAO / getGI / setupObserver bridge on the common NodeMaterial prototype
+  // so Lambert, Basic, Standard and Physical materials all inherit it consistently.
+  installDaylightContextCompat(
+    NodeMaterial.prototype as unknown as Parameters<typeof installDaylightContextCompat>[0],
+  )
 
   const baseLighting = proto.setupLighting
   function setupLighting(this: HookedMaterial, builder: NodeBuilder) {

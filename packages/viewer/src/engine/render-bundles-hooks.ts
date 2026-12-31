@@ -91,7 +91,7 @@ export function installBundleHooks(
     } else if (
       hook === cache.drawGuard &&
       target?.texture.name === 'output' &&
-      target.depthTexture?.name === 'depth'
+      (target.depthTexture?.name === 'depth' || target.depthTexture?.name === 'Pass / Depth')
     ) {
       projector.project(renderer, list, resources)
     }

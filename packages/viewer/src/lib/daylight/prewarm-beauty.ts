@@ -82,16 +82,28 @@ export async function buildInStages(
   }
   try {
     const builder = createBuilder()
-    await builder.buildAsync(() => {
-      pause()
-      return new Promise<void>((resume, abort) => {
-        void stop().then((alive) => {
-          if (!alive) return abort(ABORTED)
-          leave = enter()
-          resume()
+    if (typeof builder.buildAsync === 'function') {
+      await builder.buildAsync(() => {
+        pause()
+        return new Promise<void>((resume, abort) => {
+          void stop().then((alive) => {
+            if (!alive) return abort(ABORTED)
+            leave = enter()
+            resume()
+          })
         })
       })
-    })
+    } else if (typeof builder.build === 'function') {
+      // Three r188 removed `buildAsync`; still cooperate with scheduling and cancellation
+      // before running the synchronous build.
+      pause()
+      const alive = await stop()
+      if (!alive) throw ABORTED
+      leave = enter()
+      builder.build()
+    } else {
+      throw new Error('Three.js NodeBuilder exposes neither buildAsync() nor build()')
+    }
     return builder
   } finally {
     pause()

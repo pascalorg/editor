@@ -45,6 +45,7 @@ import { withRoomCapture } from '../../systems/level/interior-cull/suspension'
 import { setGpuCaptureActive } from '../gpu-pipeline-diagnostics'
 import { scenePassLayers } from '../layers'
 import { withFrozenSceneMatrices } from '../scene-matrices'
+import { disableTextureMatrix } from '../three-internals'
 import { calibrateCaptureLight } from './capture-light'
 import { daylightTable } from './daylight-lut'
 import { resolvePmremCap } from './exp-ab-flags'
@@ -144,7 +145,7 @@ class ProbeBindings {
     generateMipmaps: true,
     mipmapsAutoUpdate: false,
   })
-  readonly samples = (texture(this.atlas.texture) as N).setUpdateMatrix(false)
+  readonly samples = disableTextureMatrix(texture(this.atlas.texture) as N)
   readonly metadata
   private readonly lut
 
@@ -191,7 +192,9 @@ class ProbeBindings {
     const ray = positionViewDirection.negate().reflect(normal).transformDirection(cameraWorldMatrix)
     const dir = boxProjectedDirection(positionWorld, ray, lo.xyz, hi.xyz, origin.xyz)
     const lod = rough.mul(float(2).sub(rough)).mul(this.maxLod)
-    return this.samples.sample(equirectUV(dir)).setUpdateMatrix(false).depth(layer).level(lod).rgb
+    return disableTextureMatrix(this.samples.sample(equirectUV(dir)))
+      .depth(layer)
+      .level(lod).rgb
   }
 
   /**
