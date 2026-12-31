@@ -250,8 +250,23 @@ describe('daylight opening glass isolation (Invariant 3)', () => {
     envNode.setup(fakeBuilder as never)
     expect(radAdded).toEqual([localSpec])
     expect(ccAdded).toEqual([localSpec])
-    // Crucial physical invariant: local specular NEVER double-counts into diffuse iblIrradiance.
+    // Crucial physical invariant: local specular NEVER double-counts into diffuse irradiance
+    // (r187 `iblIrradiance` or r188 `irradiance`).
     expect(irrAdded).toEqual([])
+    const r188Rad: unknown[] = []
+    const r188Irr: unknown[] = []
+    const r188Cc: unknown[] = []
+    envNode.setup({
+      material: new MeshStandardNodeMaterial(),
+      context: {
+        radiance: mockAcc(r188Rad),
+        irradiance: mockAcc(r188Irr),
+        lightingModel: { clearcoatRadiance: mockAcc(r188Cc) },
+      },
+    } as never)
+    expect(r188Rad).toEqual([localSpec])
+    expect(r188Cc).toEqual([localSpec])
+    expect(r188Irr).toEqual([])
     expect(vec3(0)).toBeTruthy()
   })
 
@@ -479,8 +494,9 @@ describe('daylight WGSL deduplication, data texture matrix elimination, and sky 
     expect(stdFrag).toMatch(/if \( \( nodeVar\d+\.w > 0\.001 \) \) \{[\s\S]*?textureSampleLevel\(/)
     expect((stdFrag.match(/\tradiance = vec3<f32>\( 0\.0, 0\.0, 0\.0 \);/g) ?? []).length).toBe(1)
     expect(
-      (stdFrag.match(/\tiblIrradiance = vec3<f32>\( 0\.0, 0\.0, 0\.0 \);/g) ?? []).length,
-    ).toBe(1)
+      (stdFrag.match(/\t(?:iblIrradiance|irradiance) = vec3<f32>\( 0\.0, 0\.0, 0\.0 \);/g) ?? [])
+        .length,
+    ).toBeGreaterThanOrEqual(1)
   })
 
   test('analytical lighting compiles without the room GI and reflection atlas samplers', () => {

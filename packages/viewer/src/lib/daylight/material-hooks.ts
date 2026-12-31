@@ -510,23 +510,25 @@ export class DaylightRoomEnvironmentNode extends EnvironmentNode {
   override setup(builder: NodeBuilder) {
     const ctx = builder.context as any
     const prevRad = ctx.radiance
-    const prevIrr = ctx.iblIrradiance
+    // Three r187 exposes `iblIrradiance`; r188 (#35570) merges it into `irradiance`.
+    const irrKey = ctx.iblIrradiance ? 'iblIrradiance' : 'irradiance'
+    const prevIrr = ctx[irrKey]
     const lightingModel = ctx.lightingModel
     const prevClearcoat = lightingModel?.clearcoatRadiance
 
     if (this.envNode) {
       const skyRad = vec3(0).toVar()
-      const skyIrr = vec3(0).toVar()
+      const skyIrr = prevIrr ? vec3(0).toVar() : null
       const skyClearcoat = prevClearcoat ? vec3(0).toVar() : null
       const sampleSky = () => {
         ctx.radiance = skyRad
-        ctx.iblIrradiance = skyIrr
+        if (skyIrr) ctx[irrKey] = skyIrr
         if (skyClearcoat) lightingModel.clearcoatRadiance = skyClearcoat
         try {
           super.setup(builder)
         } finally {
           ctx.radiance = prevRad
-          ctx.iblIrradiance = prevIrr
+          if (skyIrr) ctx[irrKey] = prevIrr
           if (skyClearcoat) lightingModel.clearcoatRadiance = prevClearcoat
         }
       }
@@ -537,11 +539,11 @@ export class DaylightRoomEnvironmentNode extends EnvironmentNode {
       }
       if (this.skyEnclosure) {
         prevRad.addAssign(skyRad.mul(this.skyEnclosure))
-        prevIrr.addAssign(skyIrr.mul(this.skyEnclosure))
+        if (skyIrr) prevIrr.addAssign(skyIrr.mul(this.skyEnclosure))
         if (skyClearcoat) prevClearcoat.addAssign(skyClearcoat.mul(this.skyEnclosure))
       } else {
         prevRad.addAssign(skyRad)
-        prevIrr.addAssign(skyIrr)
+        if (skyIrr) prevIrr.addAssign(skyIrr)
         if (skyClearcoat) prevClearcoat.addAssign(skyClearcoat)
       }
     }

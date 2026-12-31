@@ -1,16 +1,16 @@
-import {
-  type BufferAttribute,
-  type BufferGeometry,
-  type InterleavedBufferAttribute,
-  type Material,
-  type Mesh,
-  type Object3D,
-  REVISION,
-  type Scene,
+import type {
+  BufferAttribute,
+  BufferGeometry,
+  InterleavedBufferAttribute,
+  Material,
+  Mesh,
+  Object3D,
+  Scene,
 } from 'three'
 import { AttributeType } from 'three/src/renderers/common/Constants.js'
 import { requestViewerFrame } from '../lib/frame-demand'
 import { frameWorkBudget } from '../lib/frame-work'
+import { isSupportedThreeRevision } from '../lib/three-internals'
 import { FrameWorkBudget } from './frame-work-budget'
 
 const MIB = 1024 ** 2
@@ -35,7 +35,7 @@ type Internals = {
 function internals(renderer: unknown): Internals | undefined {
   const r = renderer as Partial<Internals> | null | undefined
   if (
-    REVISION === '187' &&
+    isSupportedThreeRevision('geometry-uploads') &&
     typeof r?._attributes?.has === 'function' &&
     typeof r._attributes.update === 'function' &&
     typeof r._geometries?.has === 'function' &&

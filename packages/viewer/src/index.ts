@@ -494,6 +494,10 @@ export {
   stampPascalTextureRef,
   textureMapForSlot,
 } from './lib/texture-reference'
+export {
+  isSupportedThreeRevision,
+  SUPPORTED_THREE_REVISIONS,
+} from './lib/three-internals'
 export { packNormalToRGB, unpackRGBToNormal } from './lib/tsl-compat'
 export { isTypingTarget } from './lib/typing-target'
 export {
