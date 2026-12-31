@@ -11,6 +11,7 @@ import { watchScriptedDoors } from './mechanism-targets'
 
 const PENDING_BUILD_STALL_MS = 1000
 const PENDING_BUILD_MAX_WAIT_MS = 3000
+const noop = () => {}
 /** The builds of an edit may be asked for a frame after it. */
 const EDIT_QUIET_FRAMES = 2
 
@@ -23,7 +24,7 @@ export function useColliderWorld(
   worldRef: RefObject<FirstPersonColliderWorld | null>,
   active: boolean,
   onRebuild: () => void,
-  onTimeout: () => void = () => {},
+  onTimeout: () => void = noop,
 ) {
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   // Scene builds since the world was last read: whether any were pending then, whether only the
