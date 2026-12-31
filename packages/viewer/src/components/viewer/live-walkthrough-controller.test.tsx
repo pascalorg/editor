@@ -683,6 +683,42 @@ test('live: a stair merged frames after its dirty mark cleared blocks the player
   }
 })
 
+test('a moving walker keeps pace away from a changing opening but cannot reach the unbuilt wall', async () => {
+  const wall = WallNode.parse({
+    id: 'wall_walking',
+    start: [-3, -3],
+    end: [3, -3],
+    children: ['door_walking'],
+  })
+  const door = DoorNode.parse({
+    id: 'door_walking',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [3, 1.05, 0],
+  })
+  const camera = await mountWalk('live', true, {}, () => {
+    ground()
+    useScene.setState({ nodes: { ...useScene.getState().nodes, [wall.id]: wall, [door.id]: door } })
+  })
+  const input = createWalkthroughInput()
+  input.setMove(0, 1)
+  await frames(12)
+  const approach = camera.position.z
+  useScene.getState().updateNode(door.id, { position: [3.1, 1.05, 0] })
+  await frames(8)
+  expect(camera.position.z).toBeLessThan(approach - 0.18)
+  expect(walkerStatus.paused).toBe(false)
+  useScene.document.history.undo()
+  useScene.document.history.redo()
+  await frames(100)
+  expect(camera.position.z).toBeGreaterThan(-2)
+  expect(camera.position.z).toBeLessThan(approach - 0.5)
+  const stopped = camera.position.z
+  await frames(10)
+  expect(camera.position.z).toBeCloseTo(stopped, 5)
+  input.clear()
+})
+
 test('live touch Interact operates the reticle target exactly once', async () => {
   await mountWalk('live')
   const door = DoorNode.parse({ id: 'door_touch' })

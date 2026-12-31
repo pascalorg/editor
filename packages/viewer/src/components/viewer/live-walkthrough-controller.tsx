@@ -114,6 +114,7 @@ import {
   nativeOpeningIds,
   watchScriptedDoors,
 } from './first-person/mechanism-targets'
+import { walkClearance } from './first-person/walk-clearance'
 import {
   CROUCH_CAPSULE,
   CROUCH_EYE_OFFSET,
@@ -886,6 +887,7 @@ function LiveWalkthroughSession({
     previousCarY: number
   } | null>(null)
   const rideLockedRef = useRef(false)
+  const [clearance] = useState(walkClearance)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
   // Scene builds since the world was last built: whether any were pending then, the pending count
   // and whether the scene root had mounted, whether either has changed since, and when first and
@@ -967,9 +969,10 @@ function LiveWalkthroughSession({
       movedAt: now,
       changedAt: now,
     }
+    clearance.clear()
     replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
     replaceElevatorColliderMeshes(buildElevatorColliderMeshes())
-  }, [replaceColliderWorld, replaceElevatorColliderMeshes])
+  }, [clearance, replaceColliderWorld, replaceElevatorColliderMeshes])
 
   const setElevatorRideLocked = useCallback((locked: boolean) => {
     if (rideLockedRef.current === locked) return
@@ -1459,7 +1462,12 @@ function LiveWalkthroughSession({
     // cost there. Switching modes disposes it and rebuilds on the way back.
     if (isDroneMode) return
     rebuildColliderWorld()
-    const stop = watchColliderEdits(pendingBuildsAfterEdit, rebuildColliderWorld, exit)
+    const stop = watchColliderEdits(
+      pendingBuildsAfterEdit,
+      rebuildColliderWorld,
+      exit,
+      clearance.edit,
+    )
     return () => {
       stop()
       worldRef.current?.dispose()
@@ -1469,7 +1477,7 @@ function LiveWalkthroughSession({
       setElevatorColliderMeshes([])
       setWorld(null)
     }
-  }, [isDroneMode, rebuildColliderWorld, exit])
+  }, [isDroneMode, rebuildColliderWorld, exit, clearance])
 
   useEffect(() => {
     if (isDroneMode) return
@@ -1874,6 +1882,24 @@ function LiveWalkthroughSession({
     if (consumeWalkthroughClose()) closeInteractableTarget()
   }, -1)
 
+  // Interactions still need the new registry, even when walking on an
+  // unchanged portion of the floor. Never use a retired set of meshes.
+  const canStep = (reach = STAND_CAPSULE[0]) => {
+    if (
+      !world ||
+      worldRef.current !== world ||
+      elevatorColliderMeshesRef.current !== elevatorColliderMeshes
+    )
+      return false
+    if (world.revision === useScene.document.revision()) return true
+    const group = controllerRef.current?.group
+    return (
+      !!group &&
+      !elevatorColliderMeshes.length &&
+      clearance.permits(world.revision, group.position, reach)
+    )
+  }
+
   // Publishes what the walker does for hosts that follow it (footsteps): the same pause the
   // controller obeys, and the ground contact it measured this frame.
   const gaitRunsRef = useRef(false)
@@ -1890,7 +1916,7 @@ function LiveWalkthroughSession({
     }
     walkerStatus.active = !isDroneMode && controllerRef.current !== null
     walkerStatus.paused =
-      (!isDroneMode && world?.revision !== useScene.document.revision()) ||
+      (!isDroneMode && !canStep()) ||
       hostRef.current.paused ||
       hostRef.current.externalOverlayActive ||
       useViewer.getState().walkthroughSuspended
@@ -2298,7 +2324,7 @@ function LiveWalkthroughSession({
             airDragFactor={0.3}
             colliderCapsuleArgs={crouched ? CROUCH_CAPSULE : STAND_CAPSULE}
             colliderMeshes={firstPersonColliderMeshes}
-            collidersCurrent={() => world.revision === useScene.document.revision()}
+            collidersCurrent={canStep}
             collisionCheckIteration={3}
             collisionPushBackDamping={0.1}
             collisionPushBackThreshold={0.001}

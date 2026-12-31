@@ -49,7 +49,7 @@ export interface EcctrlProps extends Omit<ThreeElements['group'], 'ref'> {
     radialSegments: number,
   ]
   paused?: boolean
-  collidersCurrent?: () => boolean
+  collidersCurrent?: (reach: number) => boolean
   delay?: number
   gravity?: number
   fallGravityFactor?: number
@@ -762,9 +762,11 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       moveDirRef.current?.setLength(currentLinVel.current.length() / maxWalkSpeed)
     }, [maxWalkSpeed])
 
+    const previousMeshes = useRef(colliderMeshes)
     useFrame((_, delta) => {
       elapsedRef.current += delta
-      if (paused || elapsedRef.current < delay || collidersCurrent?.() === false) return
+      if (paused || elapsedRef.current < delay || collidersCurrent?.(capsuleRadius) === false)
+        return
 
       const deltaTime = Math.min(1 / 45, delta) * slowMotionFactor
       const keys = getKeys() ?? presetKeys
@@ -787,6 +789,11 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       movingDir.current.copy(currentLinVel.current).normalize()
       currentLinVelOnPlane.current.copy(currentLinVel.current).projectOnPlane(upAxis.current)
 
+      if (previousMeshes.current !== colliderMeshes) {
+        previousMeshes.current = colliderMeshes
+        isSleeping.current = false
+        idleTime.current = 0
+      }
       checkCharacterSleep(jump, deltaTime)
       if (!isSleeping.current) {
         if (!isOnGround.current) applyGravity(deltaTime)
@@ -797,6 +804,11 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         updateCharacterWithPlatform()
 
         if (characterGroupRef.current) {
+          // Include the complete post-contact displacement, not just the requested speed.
+          const travel = Math.hypot(currentLinVel.current.x, currentLinVel.current.z) * deltaTime
+          if (collidersCurrent?.(capsuleRadius + travel) === false) {
+            currentLinVel.current.x = currentLinVel.current.z = 0
+          }
           characterGroupRef.current.position.addScaledVector(currentLinVel.current, deltaTime)
         }
 
