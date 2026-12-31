@@ -1,6 +1,6 @@
 import { isDeckSlab } from '../lib/deck-framing'
 import { isOperationDoorType } from '../lib/door-operation'
-import { isOutdoorRoom } from '../lib/outdoor-room'
+import { isOutdoorRoom } from '../lib/outdoor-room-types'
 import type { EnclosesCapability } from '../registry/enclosure'
 import type { CeilingNode, DoorNode, SlabNode, WallNode, ZoneNode } from '../schema'
 
