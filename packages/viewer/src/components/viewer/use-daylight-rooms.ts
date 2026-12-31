@@ -4,11 +4,14 @@ import {
   type AnyNode,
   type AnyNodeId,
   changedNodeKeys,
+  enclosureOf,
   findLevelAncestorId,
+  furnishingKinds,
   isNativeDoor,
   isNativeWall,
   isNativeWindow,
   ROOM_TYPES,
+  roomProbeParticipationOf,
   sceneRegistry,
   subscribeLibraryMaterials,
   useDrawnOverrides,
@@ -73,7 +76,6 @@ import { getPendingWallCount } from '../../systems/wall/wall-inputs'
 import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 import {
   areDaylightProbesPending,
-  EXTERIOR_NON_ROOM_TYPES,
   presented,
   resetRoomProbeStatus,
   selectedFocusLevel,
@@ -82,20 +84,6 @@ import {
 import { useViewerEngine } from './viewer-island'
 
 export { roomInputsChanged } from '../../lib/daylight/scene-changes'
-
-/**
- * Furniture: what the rooms are built from (walls, slabs, ceilings, roofs, doors, windows,
- * zones) never includes it, so moving or placing it doesn't rebuild them (a rebuild casts
- * thousands of rays). A lamp among it is followed by its light's position instead.
- */
-const FURNITURE_TYPES = new Set([
-  'item',
-  'procedural-item',
-  'imported-mesh',
-  'cabinet',
-  'cabinet-module',
-  'shelf',
-])
 
 export type SceneNodeChangeKind = 'none' | 'furniture' | 'structural'
 
@@ -113,16 +101,22 @@ export function classifySceneNodeChanges(
 ): { kind: SceneNodeChangeKind; changedIds: string[] } {
   const changedIds: string[] = []
   let kind: SceneNodeChangeKind = 'none'
+  const furnishings = furnishingKinds()
   for (const id of ids) {
     if (deferred?.has(id)) continue
     const node = next[id]
     const before = previous[id]
     if (node === before || (node && before && onlyChildrenDiffer(node, before))) continue
     const type = (node ?? before)?.type ?? ''
-    if (EXTERIOR_NON_ROOM_TYPES.has(type)) continue
+    if (roomProbeParticipationOf(type)) continue
     changedIds.push(id)
-    if (!FURNITURE_TYPES.has(type) && !(deferred && (type === 'door' || type === 'window')))
-      kind = 'structural'
+    const isDeferredOpening =
+      Boolean(deferred) &&
+      ((node !== undefined &&
+        enclosureOf(node as AnyNode, next as Record<string, AnyNode>)?.part === 'opening') ||
+        (before !== undefined &&
+          enclosureOf(before as AnyNode, previous as Record<string, AnyNode>)?.part === 'opening'))
+    if (!furnishings.has(type) && !isDeferredOpening) kind = 'structural'
     else if (kind === 'none') kind = 'furniture'
   }
   return { kind, changedIds }
@@ -183,7 +177,7 @@ function affectedRoomsForNodes(
     const object = sceneRegistry.nodes.get(id)
     if (object) {
       const type = (next[id] ?? previous[id])?.type
-      if (!FURNITURE_TYPES.has(type ?? '')) {
+      if (!furnishingKinds().has(type ?? '')) {
         const bounds = worldBounds(object)
         if (!bounds.isEmpty()) {
           bounds.expandByScalar(0.35)

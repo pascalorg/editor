@@ -130,7 +130,7 @@ const contributions: Record<string, Capabilities> = {
   'element-type': { levelCopy: structure },
   'fence-gate': { bimClass: 'railing', levelCopy: structure },
   'fence-opening': { bimClass: 'railing', levelCopy: structure },
-  'imported-mesh': { levelCopy: structure },
+  'imported-mesh': { levelCopy: structure, furnishes: () => ({}) },
   beam: { levelCopy: structure, slots: (node) => beamSlots(node as BeamNode) },
   'structural-grid': { levelCopy: structure },
   'roof-vent': {
@@ -294,7 +294,7 @@ const contributions: Record<string, Capabilities> = {
     slots: (node) => fenceSlots(node as FenceNode),
   },
   'floor-opening': { levelCopy: structure, duplicable: false },
-  guide: { levelCopy: false, duplicable: false },
+  guide: { levelCopy: false, duplicable: false, roomProbes: 'ignore' },
   gutter: {
     surfaceHost: gutterSurfaceHost,
     levelCopy: structure,
@@ -302,6 +302,7 @@ const contributions: Record<string, Capabilities> = {
   },
   hedge: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as HedgeNode
       return extent(n.path, y, n.height, n.width / 2)
@@ -316,6 +317,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   item: {
+    furnishes: () => ({}),
     bimClass: 'furnishing-element',
     surfaceHost: itemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -345,10 +347,16 @@ const contributions: Record<string, Capabilities> = {
         unclippedRole: item.transversal,
       }
     },
-    exteriorGlazing: (raw) => ((raw as ItemNode).transversal === 'envelope' ? 'envelope' : null),
+    exteriorGlazing(raw) {
+      const item = raw as ItemNode
+      const flag = (item.metadata as { exteriorGlazing?: unknown } | undefined)?.exteriorGlazing
+      if (flag != null && flag !== true) return null
+      return item.transversal === 'envelope' ? 'envelope' : null
+    },
   },
   lawn: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds: (raw, y) => extent((raw as LawnNode).outline, y, 0.3),
   },
   'lean-to-extension': {
@@ -378,6 +386,7 @@ const contributions: Record<string, Capabilities> = {
   },
   planting: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as PlantingNode
       const tallest = Math.max(...n.plants.map((plant) => plant.height))
@@ -387,6 +396,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'procedural-item': {
+    furnishes: () => ({}),
     bimClass: 'furnishing-element',
     surfaceHost: proceduralItemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -400,6 +410,7 @@ const contributions: Record<string, Capabilities> = {
   },
   rock: {
     duplicable: false,
+    roomProbes: 'exterior-build',
     sceneBounds: (raw, y) => extent((raw as RockNode).polygon, y, (raw as RockNode).height),
   },
   roof: {
@@ -419,7 +430,7 @@ const contributions: Record<string, Capabilities> = {
     duplicateWith: 'create_roof',
     moveWith: 'create_roof',
   },
-  scan: { levelCopy: false, duplicable: false },
+  scan: { levelCopy: false, duplicable: false, roomProbes: 'ignore' },
   separator: {
     levelCopy: structure,
     boundsRooms: 'line',
@@ -444,6 +455,7 @@ const contributions: Record<string, Capabilities> = {
   site: {
     surfaceHost: siteSurfaceHost,
     duplicable: false,
+    roomProbes: 'ignore',
   },
   slab: {
     encloses: slabEncloses,
@@ -491,6 +503,7 @@ const contributions: Record<string, Capabilities> = {
   'stair-segment': { levelCopy: finish, slots: stairSegmentSlots, duplicable: false },
   tree: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as TreeNode
       const spread = n.spreadM ?? defaultTreeSpread(n.form, n.heightM)

@@ -1354,6 +1354,8 @@ export {
   type Furnishing,
   furnishingKinds,
   furnishingOf,
+  type RoomProbeParticipation,
+  roomProbeParticipationOf,
 } from './registry/enclosure'
 export { capabilityOf, declaredClass, perRegistry } from './registry/registry'
 export {

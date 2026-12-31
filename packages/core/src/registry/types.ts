@@ -18,7 +18,7 @@ import type { SurfaceProvider } from '../services/surface-hosting'
 import type { InteractiveState } from '../store/use-interactive'
 import type { AssetTiers } from './asset-tiers'
 import type { EditRule } from './edit-rules'
-import type { EnclosesCapability, FurnishesCapability } from './enclosure'
+import type { EnclosesCapability, FurnishesCapability, RoomProbeParticipation } from './enclosure'
 import type { HandleEditPlan, HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition, ToolChoice } from './placement'
@@ -2211,6 +2211,12 @@ export type Capabilities = {
    * `Furnishing`.
    */
   furnishes?: FurnishesCapability
+  /**
+   * How edits and dirty state on this kind interact with enclosed indoor daylight room probes
+   * (`'ignore'` for exterior/landscape/reference kinds, `'exterior-build'` for async exterior
+   * builders that pause probe capture without resetting rooms). Omitted participates normally.
+   */
+  roomProbes?: RoomProbeParticipation
   /**
    * Non-shadow-casting architectural detail meshes of this kind (trims, hardware, glazing bars,
    * capitals) may be pooled for distance culling on linked storeys. Undeclared kinds are always
