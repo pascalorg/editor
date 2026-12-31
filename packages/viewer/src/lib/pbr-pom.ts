@@ -293,7 +293,13 @@ type SamplerBinding = {
   isSampler?: boolean
   isSampledTexture?: boolean
   name: string
-  textureNode: { value: Texture; getBase?(): object }
+  textureNode: {
+    value: Texture
+    getBase?(): object
+    gatherNode?: unknown
+    isStorageTextureNode?: boolean
+    isSampleCompare?(): boolean
+  }
 }
 type TextureReference = { isMaterialReferenceNode?: boolean; property: string; node: object | null }
 type MaterialBuilder = NodeBuilder & {
@@ -347,10 +353,25 @@ export function shareMaterialSamplers(builder: NodeBuilder) {
       if (!binding.isSampler || binding.isSampledTexture) continue
       const { textureNode } = binding
       const { value } = textureNode
-      const current = slots.get(textureNode.getBase?.() ?? textureNode) ?? value
+      const base = textureNode.getBase?.() ?? textureNode
+      const fromSlot = slots.has(base)
+      const current = (fromSlot ? slots.get(base) : value) ?? null
       const map =
-        pomSources.get(binding.textureNode)?.(material) ?? (sources.has(current) ? current : null)
-      if (!map || 'isDepthTexture' in map || 'isCubeTexture' in map || 'wrapR' in map) continue
+        pomSources.get(binding.textureNode)?.(material) ??
+        (fromSlot ? (sources.has(current) ? current : null) : current)
+      if (
+        !map?.isTexture ||
+        'isDepthTexture' in map ||
+        'isCubeTexture' in map ||
+        'isVideoTexture' in map ||
+        'isExternalTexture' in map ||
+        'wrapR' in map ||
+        ('compareFunction' in map && map.compareFunction != null) ||
+        textureNode.gatherNode != null ||
+        textureNode.isStorageTextureNode === true ||
+        textureNode.isSampleCompare?.() === true
+      )
+        continue
       const key = [map.minFilter, map.magFilter, map.wrapS, map.wrapT, map.anisotropy].join('/')
       const first = canonical.get(key)
       if (!first) {
