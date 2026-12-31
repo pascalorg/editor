@@ -735,6 +735,10 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     if (!obj || mountedDisplays.has(obj)) continue
     const clipGroup = transversalClipGroup(obj)
     if (!clipGroup) {
+      if (levelPresentation.levelMode === 'exploded') {
+        obj.visible = item.visible !== false && span.exploded === 'whole'
+        continue
+      }
       if (!span.unclippedRole) continue
       const hidden = isUnclippedTransversalHidden(
         span.unclippedRole,

@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, ItemNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  ItemNode,
+  LevelNode,
+  nodeRegistry,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import {
   BoxGeometry,
   Group,
@@ -452,6 +459,96 @@ test('envelope panes share a reversible clone, excluding mixed trim, lift tubes 
     restoreOpeningGlassMaterials()
     for (const [id] of entries) sceneRegistry.nodes.delete(id)
     useScene.setState(previous, true)
+  }
+})
+
+test('plugin envelopes and glazed facades participate in opening-glass treatment via registry', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const previous = useScene.getState()
+  const tint = new MeshStandardMaterial({
+    name: 'curtain_tint',
+    color: 0x2b5d7a,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.08,
+  })
+  const facadeGlass = new MeshStandardMaterial({
+    name: 'facade_glass',
+    transparent: true,
+    opacity: 0.3,
+    roughness: 0.1,
+  })
+  const pluginEnvelopeMesh = new Mesh(new BoxGeometry(), tint)
+  const transversalEnvelopeMesh = new Mesh(new BoxGeometry(), tint)
+  const pluginFacadeMesh = new Mesh(new BoxGeometry(), facadeGlass)
+  const entries = [
+    ['plugin_env_1', 'custom:curtain-envelope', pluginEnvelopeMesh],
+    ['plugin_trans_env_1', 'custom:transversal-envelope', transversalEnvelopeMesh],
+    ['plugin_facade_1', 'custom:glazed-facade', pluginFacadeMesh],
+  ] as const
+
+  try {
+    nodeRegistry._register({
+      kind: 'custom:curtain-envelope',
+      schemaVersion: 1,
+      capabilities: { exteriorGlazing: 'envelope' },
+    } as never)
+    nodeRegistry._register({
+      kind: 'custom:transversal-envelope',
+      schemaVersion: 1,
+      capabilities: {
+        transversal: () => ({
+          bottomY: 0,
+          topY: 12,
+          exploded: 'hidden',
+          sliceable: true,
+          unclippedRole: 'envelope',
+        }),
+      },
+    } as never)
+    nodeRegistry._register({
+      kind: 'custom:glazed-facade',
+      schemaVersion: 1,
+      capabilities: { exteriorGlazing: 'facade' },
+    } as never)
+
+    const nodes = Object.fromEntries(
+      entries.map(([id, type, object]) => {
+        object.userData.nodeId = id
+        sceneRegistry.nodes.set(id, object)
+        return [id, { id, type, visible: true }]
+      }),
+    )
+    useScene.setState({ nodes } as never)
+
+    syncOpeningGlassMaterials([])
+    expect(pluginEnvelopeMesh.material).not.toBe(tint)
+    expect((pluginEnvelopeMesh.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(true)
+    expect(transversalEnvelopeMesh.material).toBe(pluginEnvelopeMesh.material)
+    expect(pluginFacadeMesh.material).not.toBe(facadeGlass)
+    expect((pluginFacadeMesh.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(true)
+
+    // Removing the capability restores the original material on the next sync.
+    nodeRegistry._register({
+      kind: 'custom:curtain-envelope',
+      schemaVersion: 1,
+      capabilities: {},
+    } as never)
+    syncOpeningGlassMaterials([])
+    expect(pluginEnvelopeMesh.material).toBe(tint)
+    expect((transversalEnvelopeMesh.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(
+      true,
+    )
+  } finally {
+    restoreOpeningGlassMaterials()
+    restoreRegistry()
+    for (const [id] of entries) sceneRegistry.nodes.delete(id)
+    useScene.setState(previous, true)
+    tint.dispose()
+    facadeGlass.dispose()
+    pluginEnvelopeMesh.geometry.dispose()
+    transversalEnvelopeMesh.geometry.dispose()
+    pluginFacadeMesh.geometry.dispose()
   }
 })
 

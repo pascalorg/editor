@@ -1154,6 +1154,73 @@ describe('transversal item presentation visibility', () => {
       expect(root.visible).toBe(true)
       restoreSnap()
       restoreSolo()
+
+      // Unclipped Exploded captures honor `span.exploded` ahead of `unclippedRole`.
+      const hiddenKind = 'custom:unclipped-hidden'
+      const wholeKind = 'custom:unclipped-whole'
+      nodeRegistry._register({
+        kind: hiddenKind,
+        schemaVersion: 1,
+        capabilities: {
+          transversal: () => ({
+            bottomY: 0,
+            topY: 8,
+            exploded: 'hidden',
+            sliceable: false,
+          }),
+        },
+      } as never)
+      nodeRegistry._register({
+        kind: wholeKind,
+        schemaVersion: 1,
+        capabilities: {
+          transversal: () => ({
+            bottomY: 0,
+            topY: 8,
+            exploded: 'whole',
+            sliceable: false,
+            unclippedRole: 'structure',
+          }),
+        },
+      } as never)
+      const hiddenNode = {
+        object: 'node',
+        id: 'custom_hidden_1',
+        type: hiddenKind,
+        parentId: buildingId,
+        visible: true,
+        metadata: {},
+        children: [],
+      } as unknown as AnyNode
+      const wholeNode = {
+        object: 'node',
+        id: 'custom_whole_1',
+        type: wholeKind,
+        parentId: buildingId,
+        visible: true,
+        metadata: {},
+        children: [],
+      } as unknown as AnyNode
+      const hiddenObj = new Object3D()
+      const wholeObj = new Object3D()
+      useScene.setState({
+        nodes: {
+          ...updatedNodes,
+          [hiddenNode.id]: hiddenNode,
+          [wholeNode.id]: wholeNode,
+        } as Record<AnyNodeId, AnyNode>,
+      })
+      sceneRegistry.nodes.set(hiddenNode.id, hiddenObj)
+      sceneRegistry.byType[hiddenKind]!.add(hiddenNode.id)
+      sceneRegistry.nodes.set(wholeNode.id, wholeObj)
+      sceneRegistry.byType[wholeKind]!.add(wholeNode.id)
+
+      const restoreExploded = presentSourceLevelsForCapture({ mode: 'exploded' })
+      expect(hiddenObj.visible).toBe(false)
+      expect(wholeObj.visible).toBe(true)
+      restoreExploded()
+      expect(hiddenObj.visible).toBe(true)
+      expect(wholeObj.visible).toBe(true)
     } finally {
       restoreRegistry()
       mesh.geometry.dispose()

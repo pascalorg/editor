@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { useScene } from '@pascal-app/core'
+import { nodeRegistry, useScene } from '@pascal-app/core'
 import {
   BatchedMesh,
   Box3,
@@ -378,6 +378,7 @@ test('LOD HUD counts only submitted meshes, includes instances and resets on the
 })
 
 test('compiler and mounted item tiers resolve the scene manifest and the loaded geometry', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
   const mesh = new Mesh(new BoxGeometry())
   const id = 'item_tiers'
   const lods = {
@@ -394,6 +395,26 @@ test('compiler and mounted item tiers resolve the scene manifest and the loaded 
   })
   const holder = new Group().add(mesh)
   try {
+    nodeRegistry._register({
+      kind: 'item',
+      schemaVersion: 1,
+      compiledAsset: {
+        eligible: () => true,
+        load: async () => null,
+        tiers: (node: unknown) => {
+          const manifestLods = (node as { source?: { manifest?: { lods?: typeof lods } } }).source
+            ?.manifest?.lods
+          return manifestLods
+            ? {
+                bounds: () => ({ min: [0, 0, 0], max: [1, 1, 1] }),
+                lods: manifestLods,
+                standIns: () => ({ direct: false, mid: false, far: 'clear' }),
+                mesh: () => null,
+              }
+            : null
+        },
+      },
+    } as never)
     mesh.userData = { compilerPage: true, pageId: 3 }
     const entry = { nodeId: id, visualLevel: 0 }
     const entries = new Map<string, { nodeId: string; visualLevel?: number }>([['a', entry]])
@@ -422,7 +443,50 @@ test('compiler and mounted item tiers resolve the scene manifest and the loaded 
     mesh.userData = { compilerPage: true, pageId: 3 }
     expect(lodTint(mesh, compiler)).toBe('noLod')
   } finally {
+    restoreRegistry()
     linkedVisualSources.delete(holder)
+    read.mockRestore()
+  }
+})
+
+test('plugin compiledAsset tiers resolve reuse chains in LOD diagnostics', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const mesh = new Mesh(new BoxGeometry())
+  const id = 'plugin_statue_1'
+  const lods = {
+    lod0: { drawnTriangles: 1000 },
+    lod1: { kind: 'mesh' as const, artifact: 'mid', cost: { drawnTriangles: 200 } },
+    lod2: { kind: 'reuse' as const, level: 1 as const },
+  }
+  const state = useScene.getState()
+  const read = spyOn(useScene, 'getState').mockReturnValue({
+    ...state,
+    nodes: {
+      [id]: { type: 'custom:statue', lods },
+    } as unknown as typeof state.nodes,
+  })
+  try {
+    nodeRegistry._register({
+      kind: 'custom:statue',
+      schemaVersion: 1,
+      compiledAsset: {
+        eligible: () => true,
+        load: async () => null,
+        tiers: (node: unknown) => ({
+          bounds: () => ({ min: [0, 0, 0], max: [1, 1, 1] }),
+          lods: (node as { lods?: typeof lods }).lods,
+          standIns: () => ({ direct: false, mid: true, far: null }),
+          mesh: () => null,
+        }),
+      },
+    } as never)
+    mesh.userData = { compilerPage: true, pageId: 7 }
+    const entries = new Map([['a', { nodeId: id, visualLevel: 2 }]])
+    const compiler = { pages: new Map([[7, { mesh, entries }]]) } as unknown as RenderCompiler
+    // Level 2 reuses level 1's mesh, so diagnostics report lod1 rather than lod2.
+    expect(lodTint(mesh, compiler)).toBe('lod1')
+  } finally {
+    restoreRegistry()
     read.mockRestore()
   }
 })

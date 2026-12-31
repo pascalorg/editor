@@ -1,4 +1,4 @@
-import { type AnyNodeId, useScene } from '@pascal-app/core'
+import { type AnyNodeId, nodeRegistry, useScene } from '@pascal-app/core'
 import type { ManifestLodsV1 } from '@pascal-app/core/schema'
 import {
   BatchedMesh,
@@ -74,9 +74,9 @@ export function bundleTint(mesh: Mesh, bundled: boolean): Tint {
   return 'single'
 }
 
-function itemLods(id: string) {
+function nodeLods(id: string) {
   const node = useScene.getState().nodes[id as AnyNodeId]
-  return node?.type === 'item' ? node.source?.manifest.lods : undefined
+  return node ? nodeRegistry.forNode(node)?.compiledAsset?.tiers?.(node)?.lods : undefined
 }
 
 // The compiler publishes the requested level. A reuse chain can still draw the
@@ -104,7 +104,7 @@ function compilerTint(mesh: Mesh, multi: boolean, compiler?: RenderCompiler): Lo
   let result: LodTier | undefined
   for (const entry of page.entries.values()) {
     if (entry.visualLevel === undefined) return 'noLod'
-    const lods = itemLods(entry.nodeId)
+    const lods = nodeLods(entry.nodeId)
     const tint = lods ? manifestTint(lods, entry.visualLevel) : levelTint(entry.visualLevel, multi)
     if (tint === 'noLod' || (result && result !== tint)) return 'noLod'
     result = tint
@@ -121,7 +121,7 @@ function mountedTint(holder: Object3D): LodTier | undefined {
   const mid = source.hash(1)
   const far = source.hash(2)
   if ((!mid || mid === base) && (!far || far === base)) return 'noLod'
-  const lods = source.templateNodeId && itemLods(source.templateNodeId)
+  const lods = source.templateNodeId && nodeLods(source.templateNodeId)
   if (!lods) return 'lod0'
   let count = 0
   holder.traverse((child) => {

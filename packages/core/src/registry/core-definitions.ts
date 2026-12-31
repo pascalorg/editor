@@ -90,6 +90,7 @@ import type {
   TreeNode,
   WallNode,
 } from '../schema'
+import { nativeRecord } from '../schema/element-base-kinds'
 import { isGeneralElement } from '../schema/element-class-names'
 import { bimClassOf } from '../schema/element-classes'
 import { getScaledDimensions } from '../schema/nodes/item'
@@ -344,6 +345,7 @@ const contributions: Record<string, Capabilities> = {
         unclippedRole: item.transversal,
       }
     },
+    exteriorGlazing: (raw) => ((raw as ItemNode).transversal === 'envelope' ? 'envelope' : null),
   },
   lawn: {
     duplicable: false,
@@ -520,6 +522,18 @@ const contributions: Record<string, Capabilities> = {
       follows: ['floor', 'covering', 'level'],
     },
     slots: (node) => wallSlots(node as WallNode),
+    exteriorGlazing(raw) {
+      if (!nativeRecord(raw)) return null
+      const wall = raw as WallNode
+      const glass = (ref?: string) => /^library:preset-glass(?:-tinted|-frosted)?$/.test(ref ?? '')
+      return wall.visible !== false &&
+        (!wall.wallType || wall.wallType === 'standard') &&
+        (wall.frontSide === 'exterior' || wall.backSide === 'exterior') &&
+        glass(wall.slots?.a) &&
+        glass(wall.slots?.b)
+        ? 'facade'
+        : null
+    },
   },
   window: {
     encloses: windowEncloses,
