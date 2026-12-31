@@ -45,6 +45,7 @@ import {
   type NodeBuilder,
 } from 'three/webgpu'
 import { packedTexture, sharesPomUvs } from './material-sampler-pack'
+import { disableTextureMatrix } from './three-internals'
 
 /** Tracks node-graph bindings created by POM so clearing never disturbs unrelated custom shaders. */
 const pomOwnedNodes = new WeakSet<object>()
@@ -433,7 +434,7 @@ export function shareMaterialSamplers(builder: NodeBuilder) {
 function createSharedPomStage(channel: number, heightChannel: 'r' | 'a'): PomStage {
   const heightFallback = makeFallbackTexture(NoColorSpace)
   const heightBase = texture(heightFallback, vec2())
-  heightBase.updateMatrix = false
+  disableTextureMatrix(heightBase)
   ;(heightBase as unknown as { mergeable: boolean }).mergeable = false
 
   const readPomHeight = ({ material }: { material?: object | null }) =>
@@ -467,7 +468,7 @@ function createSharedPomStage(channel: number, heightChannel: 'r' | 'a'): PomSta
   const sampleHeight = (coord: Node<'vec2'>) => {
     // Each cloned TextureNode must own its update hook & matrix flag so all 4 samples merge cleanly into 1 WGSL binding.
     const node = heightBase.sample(coord).level(float(0))
-    node.updateMatrix = false
+    disableTextureMatrix(node)
     node.onObjectUpdate(readPomHeight)
     return node[heightChannel]
   }
@@ -553,7 +554,7 @@ function createSharedPomStage(channel: number, heightChannel: 'r' | 'a'): PomSta
   const marchedUv = hit.xy
   const orm = heightChannel === 'a' ? heightBase.sample(marchedUv).grad(gradX, gradY) : undefined
   if (orm) {
-    orm.updateMatrix = false
+    disableTextureMatrix(orm)
     orm.onObjectUpdate(readPomHeight)
   }
   return {
@@ -572,10 +573,10 @@ function sampleSharedGradTexture(
 ) {
   const fallback = makeFallbackTexture(colorSpace)
   const base = texture(fallback, vec2())
-  base.updateMatrix = false
+  disableTextureMatrix(base)
   ;(base as unknown as { mergeable: boolean }).mergeable = false
   const node = base.sample(stage.marchedUv).grad(stage.gradX, stage.gradY)
-  node.updateMatrix = false
+  disableTextureMatrix(node)
   pomSources.set(base, readTexture)
   node.onObjectUpdate(({ material }: { material?: unknown }) => {
     const tex = readTexture(material as MaterialPartial)
