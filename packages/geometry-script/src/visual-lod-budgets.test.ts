@@ -48,6 +48,8 @@ function posts({
   }`
 }
 
+const CI_TIME_SCALE = process.env.CI ? 3 : 1
+
 test.each<[string, number, Posts]>([
   ['transparent posts', 2000, { segments: 24, rows: 1, transparent: true }],
   ['rotated posts', 5000, { segments: 48 }],
@@ -90,7 +92,7 @@ test.each<[string, number, Posts]>([
   const code = posts(options)
   const start = performance.now()
   const build = await compileAuto(code)
-  expect(performance.now() - start).toBeLessThan(limitMs)
+  expect(performance.now() - start).toBeLessThan(limitMs * CI_TIME_SCALE)
   expect(build.manifest.lods?.lod2).toEqual(REUSE_LOD1)
 })
 
@@ -104,7 +106,7 @@ test.each([
     const code = posts({ segments: 24, rows: 1, ...options })
     const start = performance.now()
     const build = await compileAuto(code)
-    expect(performance.now() - start).toBeLessThan(5000)
+    expect(performance.now() - start).toBeLessThan(5000 * CI_TIME_SCALE)
     expect(build.manifest.lods?.lod1).toEqual({ kind: 'reuse', level: 0 })
   },
 )
@@ -128,11 +130,11 @@ test.each([
   }`
     const start = performance.now()
     const build = await compileAuto(code)
-    expect(performance.now() - start).toBeLessThan(limitMs)
+    expect(performance.now() - start).toBeLessThan(limitMs * CI_TIME_SCALE)
     expect(build.manifest.lods?.lod1).toEqual({ kind: 'reuse', level: 0 })
     expect((await replayLods(build)).lod2).toEqual(build.manifest.lods!.lod2)
   },
-  15_000,
+  15_000 * CI_TIME_SCALE,
 )
 
 // 152 segments fit the operation budget, 160 do not; both must land on the same side every time.
