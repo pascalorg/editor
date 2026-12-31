@@ -1,6 +1,11 @@
 'use client'
 
-import { getSceneHistoryPauseDepth, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  getSceneHistoryPauseDepth,
+  roomProbeParticipationOf,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useEffect, useMemo, useRef } from 'react'
 import { type Matrix4, type Object3D, Vector3 } from 'three'
@@ -19,19 +24,6 @@ import useViewer from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallCount } from '../../systems/wall/wall-inputs'
 import { useViewerEngine } from './viewer-island'
-
-/** Exterior / landscape / reference node kinds that never affect enclosed indoor room probes. */
-export const EXTERIOR_NON_ROOM_TYPES = new Set([
-  'site',
-  'tree',
-  'hedge',
-  'lawn',
-  'rock',
-  'planting',
-  'guide',
-  'scan',
-  'camera',
-])
 
 let daylightProbesPending = false
 let daylightProbesPaused = false
@@ -218,8 +210,10 @@ export function useRoomProbes(
     let buildingExterior = scenePendingWork.size > 0
     for (const id of dirtyNodes) {
       const node = nodes[id]
-      if (node?.type === 'rock') buildingExterior = true
-      if (node && !EXTERIOR_NON_ROOM_TYPES.has(node.type)) {
+      if (!node) continue
+      const participation = roomProbeParticipationOf(node.type)
+      if (participation === 'exterior-build') buildingExterior = true
+      if (!participation) {
         dirty = true
         break
       }

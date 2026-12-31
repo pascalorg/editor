@@ -159,3 +159,23 @@ export function furnishingOf(node: AnyNode): Furnishing | undefined {
 export const furnishingKinds: () => ReadonlySet<string> = perRegistry(
   () => new Set(kindsWith('furnishes', Boolean)),
 )
+
+/**
+ * How edits and dirty state on a kind interact with enclosed indoor daylight room probes:
+ * - `'ignore'`: exterior, landscape, or reference kind that never invalidates indoor room probes.
+ * - `'exterior-build'`: exterior kind whose async geometry builds pause probe capture while dirty
+ *   without resetting indoor rooms.
+ */
+export type RoomProbeParticipation = 'ignore' | 'exterior-build'
+
+const roomProbeRoles = perRegistry(
+  () =>
+    new Map(
+      kindsWith('roomProbes', Boolean).map((type) => [type, capabilityOf({ type }, 'roomProbes')!]),
+    ),
+)
+
+/** How `kind` participates in indoor room probes, or `undefined` for ordinary indoor kinds. */
+export function roomProbeParticipationOf(kind: string): RoomProbeParticipation | undefined {
+  return roomProbeRoles().get(kind)
+}

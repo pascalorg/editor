@@ -5,6 +5,7 @@ import {
   BuildingNode,
   initializeWallLayout,
   LevelNode,
+  nodeRegistry,
   sceneRegistry,
   useInteractive,
   useLiveNodeOverrides,
@@ -179,6 +180,41 @@ describe('daylight room rebuild trigger', () => {
     expect(classifySceneNodeChanges({ ...base, wall_a: { ...wall, end: [5, 0] } }, base).kind).toBe(
       'structural',
     )
+
+    const restore = nodeRegistry._snapshot()
+    try {
+      nodeRegistry._register({
+        kind: 'custom:lounge-chair',
+        schemaVersion: 1,
+        capabilities: { furnishes: true },
+      } as never)
+      nodeRegistry._register({
+        kind: 'custom:garden-statue',
+        schemaVersion: 1,
+        capabilities: { roomProbes: 'ignore' },
+      } as never)
+      nodeRegistry._register({
+        kind: 'custom:pivot-portal',
+        schemaVersion: 1,
+        capabilities: { encloses: () => ({ part: 'opening', open: true }) },
+      } as never)
+      expect(
+        classifySceneNodeChanges({ ...base, chair_1: { type: 'custom:lounge-chair' } }, base),
+      ).toEqual({ kind: 'furniture', changedIds: ['chair_1'] })
+      expect(
+        classifySceneNodeChanges({ ...base, statue_1: { type: 'custom:garden-statue' } }, base)
+          .kind,
+      ).toBe('none')
+      expect(
+        classifySceneNodeChanges(
+          { ...base, portal_1: { type: 'custom:pivot-portal' } },
+          base,
+          new Set(),
+        ),
+      ).toEqual({ kind: 'furniture', changedIds: ['portal_1'] })
+    } finally {
+      restore()
+    }
   })
 
   test('an open landing gives camera priority to its nearest enclosed doorway', () => {

@@ -540,6 +540,29 @@ test('plugin envelopes and glazed facades participate in opening-glass treatment
       true,
     )
 
+    // Explicit metadata.exteriorGlazing: false opts an envelope item out of opening glass.
+    const optedOutMesh = new Mesh(new BoxGeometry(), tint)
+    optedOutMesh.userData.nodeId = 'item_env_optout'
+    sceneRegistry.nodes.set('item_env_optout', optedOutMesh)
+    try {
+      useScene.setState({
+        nodes: {
+          ...useScene.getState().nodes,
+          item_env_optout: {
+            id: 'item_env_optout',
+            type: 'item',
+            transversal: 'envelope',
+            metadata: { exteriorGlazing: false },
+          },
+        },
+      } as never)
+      syncOpeningGlassMaterials([])
+      expect(optedOutMesh.material).toBe(tint)
+    } finally {
+      sceneRegistry.nodes.delete('item_env_optout')
+      optedOutMesh.geometry.dispose()
+    }
+
     // Switching a plugin's declared glazing role (facade <-> envelope) re-evaluates all slots
     // against the original materials without retaining stale overrides.
     const multiMaterials = [facadeGlass, tint]

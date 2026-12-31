@@ -77,6 +77,8 @@ export function exteriorGlazingOf(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): ExteriorGlazingRole | null {
+  const flag = (node.metadata as { exteriorGlazing?: unknown } | undefined)?.exteriorGlazing
+  if (flag != null && flag !== true) return null
   const glazer = exteriorGlazers().get(node.type)
   if (glazer) return typeof glazer === 'function' ? glazer(node, nodes) : glazer
   return transversalSpanOf(node, nodes)?.unclippedRole === 'envelope' ? 'envelope' : null
