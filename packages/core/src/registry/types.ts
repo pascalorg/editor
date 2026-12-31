@@ -24,7 +24,7 @@ import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition, ToolChoice } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
 import type { SurfaceHost } from './surface-host'
-import type { TransversalCapability } from './transversal'
+import type { ExteriorGlazingCapability, TransversalCapability } from './transversal'
 import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
@@ -2214,6 +2214,12 @@ export type Capabilities = {
    * of switching on built-in kinds so plugins participate in clipping, storey slicing and captures.
    */
   transversal?: TransversalCapability
+  /**
+   * Architectural exterior glazing role (`'facade'` or `'envelope'`) for daylight opening-glass
+   * treatment. Kinds declaring `transversal` with `unclippedRole: 'envelope'` automatically qualify
+   * as `'envelope'` unless they declare `exteriorGlazing` directly.
+   */
+  exteriorGlazing?: ExteriorGlazingCapability
   /**
    * Kind cuts a hole in the ceiling surface it is attached to (e.g. recessed
    * downlights). The viewer's `CeilingSystem` calls this for each child of a

@@ -1,8 +1,16 @@
-import { isNativeDoor, isNativeWindow, queryNodes, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  exteriorGlazingKinds,
+  exteriorGlazingOf,
+  isNativeDoor,
+  isNativeWindow,
+  queryNodes,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import type { Material, Mesh, Object3D } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { CompilerStandIn } from '../../engine/compiler/stand-in'
-import { glazedFacade } from './document-walls'
 import { materialsMatch } from './lamp-emitters'
 import type { RoomOpeningRoot } from './rooms'
 
@@ -135,11 +143,14 @@ export function syncOpeningGlassMaterials(openings: readonly RoomOpeningRoot[]):
     if (root) visit(root, false)
   }
   const { nodes } = useScene.document.retainedView()
-  for (const node of queryNodes(nodes, { type: ['item', 'wall'] })) {
-    const envelope = node.type === 'item' && node.transversal === 'envelope'
-    if (!envelope && !glazedFacade(node)) continue
-    const root = sceneRegistry.nodes.get(node.id)
-    if (root) visit(root, envelope)
+  const glazingKinds = exteriorGlazingKinds()
+  if (glazingKinds.length > 0) {
+    for (const node of queryNodes(nodes, { type: glazingKinds as AnyNode['type'][] })) {
+      const role = exteriorGlazingOf(node, nodes)
+      if (!role) continue
+      const root = sceneRegistry.nodes.get(node.id)
+      if (root) visit(root, role === 'envelope')
+    }
   }
 
   for (const [mesh, entry] of openingGlassMeshes) {

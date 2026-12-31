@@ -1351,6 +1351,10 @@ export {
 } from './registry/enclosure'
 export { capabilityOf, declaredClass, perRegistry } from './registry/registry'
 export {
+  type ExteriorGlazingCapability,
+  type ExteriorGlazingRole,
+  exteriorGlazingKinds,
+  exteriorGlazingOf,
   type TransversalCapability,
   type TransversalSpan,
   transversalKinds,

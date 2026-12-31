@@ -49,3 +49,40 @@ export function transversalSpanOf(
 export const transversalKinds: () => readonly string[] = perRegistry(() =>
   kindsWith('transversal', Boolean),
 )
+
+/**
+ * Architectural exterior glazing role for daylight opening-glass treatment:
+ * - `'facade'`: standard glazed wall/facade rules (named glass/frit slots).
+ * - `'envelope'`: scripted/curtain-wall envelope rules (also matches smooth transparent glazing tints).
+ */
+export type ExteriorGlazingRole = 'facade' | 'envelope'
+
+/** See `Capabilities.exteriorGlazing`. Returns `null` when this node carries no exterior glazing. */
+export type ExteriorGlazingCapability =
+  | ExteriorGlazingRole
+  | ((node: AnyNode, nodes: Readonly<Record<string, AnyNode>>) => ExteriorGlazingRole | null)
+
+const exteriorGlazers = perRegistry(
+  () =>
+    new Map(
+      kindsWith('exteriorGlazing', Boolean).map((type) => [
+        type,
+        capabilityOf({ type }, 'exteriorGlazing')!,
+      ]),
+    ),
+)
+
+/** Exterior glazing role of a node, or `null` when it carries no exterior glazing. */
+export function exteriorGlazingOf(
+  node: AnyNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): ExteriorGlazingRole | null {
+  const glazer = exteriorGlazers().get(node.type)
+  if (glazer) return typeof glazer === 'function' ? glazer(node, nodes) : glazer
+  return transversalSpanOf(node, nodes)?.unclippedRole === 'envelope' ? 'envelope' : null
+}
+
+/** The kinds that may contribute exterior glazing (explicitly or via an envelope transversal span). */
+export const exteriorGlazingKinds: () => readonly string[] = perRegistry(() => [
+  ...new Set([...kindsWith('exteriorGlazing', Boolean), ...transversalKinds()]),
+])
