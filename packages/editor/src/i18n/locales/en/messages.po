@@ -13559,7 +13559,7 @@ msgstr "Barrel"
 msgid "node.roofSegment.panel.clippedVersion"
 msgstr "Clipped version"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #: packages/nodes/src/roof-segment/inspector.ts
 msgid "node.roofSegment.panel.conical"
 msgstr "Conical"

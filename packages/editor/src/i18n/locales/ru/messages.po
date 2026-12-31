@@ -26905,7 +26905,7 @@ msgstr "Усечённый вариант"
 # Source-Hash: 3241ecabee8221a1
 # Review: human
 # English: "Conical"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #: packages/nodes/src/roof-segment/inspector.ts
 msgid "node.roofSegment.panel.conical"
 msgstr "Коническая"

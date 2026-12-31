@@ -33778,7 +33778,7 @@ msgstr "Version tronquée"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Conical"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #: packages/nodes/src/roof-segment/inspector.ts
 #, fuzzy
 msgid "node.roofSegment.panel.conical"
