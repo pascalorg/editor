@@ -54,6 +54,8 @@ export type PluginDirectoryContext = {
   projectName?: string
   credits?: { remaining: number } | { unlimited: true } | null
   notes?: readonly string[]
+  /** Directory-only modules such as shared dependencies. They do not add a sidebar tab. */
+  entries?: readonly (Omit<EditorHostPanel, 'component'> & { pluginId: string })[]
   /** Optional host controls mounted only for the selected plugin. */
   Details?: ComponentType<{ pluginId: string }>
   /** Pure preflight. Include required plugins in the same project edit, or explain why it is blocked. */

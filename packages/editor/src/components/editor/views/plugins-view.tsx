@@ -51,7 +51,7 @@ const ACCESS_ICON: Record<PluginAccess['kind'], LucideIcon> = {
 
 type PluginEntry = {
   id: string
-  panel: EditorHostPanel
+  panel: Omit<EditorHostPanel, 'component'>
   category: string
   installed: boolean
 }
@@ -80,7 +80,7 @@ function useWidth<T extends HTMLElement>() {
   return [ref, width] as const
 }
 
-function usesCredits(panel: EditorHostPanel) {
+function usesCredits(panel: Omit<EditorHostPanel, 'component'>) {
   return panel.access?.some((access) => access.usesCredits) ?? false
 }
 
@@ -91,7 +91,13 @@ function creditsLabel(credits: PluginDirectoryContext['credits']) {
     : `${Math.ceil(credits.remaining).toLocaleString('en-US')} left`
 }
 
-function PluginIcon({ panel, size }: { panel: EditorHostPanel; size: 'md' | 'lg' }) {
+function PluginIcon({
+  panel,
+  size,
+}: {
+  panel: Omit<EditorHostPanel, 'component'>
+  size: 'md' | 'lg'
+}) {
   return (
     <span
       className={cn(
@@ -120,7 +126,7 @@ function StatusLine({ entry, projectName }: { entry: PluginEntry; projectName?: 
   )
 }
 
-function AccessChips({ panel }: { panel: EditorHostPanel }) {
+function AccessChips({ panel }: { panel: Omit<EditorHostPanel, 'component'> }) {
   const chips = new Map<string, LucideIcon>()
   for (const access of panel.access ?? []) {
     if (access.usesCredits) chips.set('Uses credits', Coins)
@@ -437,7 +443,9 @@ export function PluginsView() {
   // One entry per plugin: a plugin can register several panels, the first carries its card.
   const entries: PluginEntry[] = Array.from(
     new Map(
-      panels.filter((panel) => panel.pluginId).map((panel) => [panel.pluginId as string, panel]),
+      [...(context.entries ?? []), ...panels]
+        .filter((panel) => panel.pluginId)
+        .map((panel) => [panel.pluginId as string, panel]),
     ),
   )
     .map(([id, panel]) => ({
@@ -456,7 +464,7 @@ export function PluginsView() {
   const shown = inCategory.filter(
     (entry) =>
       !needle ||
-      `${entry.panel.label} ${entry.panel.summary ?? ''} ${entry.panel.description ?? ''} ${entry.category}`
+      `${entry.panel.label} ${entry.id} ${entry.panel.summary ?? ''} ${entry.panel.description ?? ''} ${entry.category}`
         .toLowerCase()
         .includes(needle),
   )
