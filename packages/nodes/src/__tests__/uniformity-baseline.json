@@ -756,7 +756,6 @@
     "editor/src/components/ui/command-palette/index.tsx": 1,
     "editor/src/components/ui/controls/terrain-sculpt-panel.tsx": 1,
     "editor/src/components/ui/floating-level-selector.tsx": 11,
-    "editor/src/components/ui/helpers/contextual-helper-panel.tsx": 2,
     "editor/src/components/ui/helpers/helper-manager.tsx": 6,
     "editor/src/components/ui/level-wall-copy-prompt.tsx": 5,
     "editor/src/components/ui/opening-data/actions.tsx": 3,

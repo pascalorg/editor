@@ -17,10 +17,10 @@ import {
   moduleMinX,
   nodeRecordVersion,
   queryWalls,
-  recordBase,
   RUN_ADJACENCY_EPSILON,
   type RunLike,
   type RunSpan,
+  recordBase,
   resolveLevelId,
   runLocalToPlan,
   runMaxX,
@@ -87,8 +87,6 @@ const OPEN_RUN_END: RunWallEndConstraint = { constrained: false, slack: 0 }
 export function sortRunModules<T extends ModuleLike>(modules: readonly T[]): T[] {
   return [...modules].sort((a, b) => a.position[0] - b.position[0])
 }
-
-export { moduleMaxX, moduleMinX }
 
 function levelIdForRun(
   run: Pick<CabinetNode, 'parentId'>,

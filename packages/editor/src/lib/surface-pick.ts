@@ -12,7 +12,6 @@ import {
   TUNING,
   useScene,
 } from '@pascal-app/core'
-import { isWithinDrawnDepth } from './projected-depth'
 import { setSurfaceRaycastLayers, ZONE_LAYER } from '@pascal-app/viewer'
 import {
   type Camera,
@@ -34,6 +33,7 @@ import type {
   MeasurementPoint,
   MeasurementSurfacePoint,
 } from './measurement-draft'
+import { isWithinDrawnDepth } from './projected-depth'
 
 const SURFACE_VERIFY_HALF_SPAN = 0.08
 export const SURFACE_VERIFY_TOLERANCE = 0.012
@@ -798,7 +798,7 @@ export function createMeasurementSurfaceQuerySession(
 export function associateSurfaceHit(
   hit: LocalSurfaceHit,
   maxDistance = TUNING.measure.feature,
-  nodes = useScene.getState().nodes,
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
   need: 'binding' | 'label' | 'resolved' = 'resolved',
 ): MeasurementSurfacePoint {
   if (!hit.targetNodeId) return hit
