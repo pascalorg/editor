@@ -13,11 +13,7 @@ import { Binding, ShowOnLevels } from '../intent'
 import { MaterialSchema } from '../material'
 import { PortLinks } from '../port-link'
 import { CurtainWallConfig } from './curtain-wall'
-import { DoorNode } from './door'
-import { ItemNode } from './item'
-import { LeanToExtensionNode } from './lean-to-extension'
 import { RailingWallConfig } from './railing-wall'
-import { WindowNode } from './window'
 
 // Geometric faces: `a` is left of start → end, `b` is right (wall-frame convention).
 // `interior` / `exterior` are legacy semantic values the M1 load migration maps
@@ -288,17 +284,10 @@ export const LegacyWallNode = BaseNode.extend({
   curtainWall: CurtainWallConfig.optional(),
   // How a railing wall's guard is built — see RailingWallConfig.
   railing: RailingWallConfig.optional(),
-  children: z
-    .array(
-      z.union([
-        ItemNode.shape.id,
-        objectId('procedural-item'),
-        DoorNode.shape.id,
-        WindowNode.shape.id,
-        LeanToExtensionNode.shape.id,
-      ]),
-    )
-    .default([]),
+  // Built-in and plugin nodes can host fixtures on a wall. Plugin-kind IDs
+  // use opaque prefixes that cannot be enumerated in this schema, so retain
+  // the child's actual id string instead of restricting it to built-in kinds.
+  children: z.array(z.string()).default([]),
   // Legacy single-material wall finish. Read for backward compatibility only.
   material: MaterialSchema.optional(),
   // Legacy single-material wall finish preset. Read for backward compatibility only.
