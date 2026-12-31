@@ -108,7 +108,10 @@ function unmoved<T>(make: (nodes: Nodes) => T, more?: Added) {
 }
 /** The shipped plugins, once the app's own start has registered them: it does so after finding them. */
 async function plugins() {
-  const shipped = await discoverPlugins()
+  // Another test file can reload the app's start in this process, which lists every plugin again.
+  const shipped = [
+    ...new Map((await discoverPlugins()).map((plugin) => [plugin.id, plugin])).values(),
+  ]
   const kinds = shipped.flatMap((plugin) => (plugin.nodes ?? []) as { kind: string }[])
   await new Promise<void>((resolve) => {
     const check = () => {
