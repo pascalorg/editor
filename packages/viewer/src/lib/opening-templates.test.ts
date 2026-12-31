@@ -24,12 +24,12 @@ test('eviction keeps the recently used entries', () => {
   const templates = new OpeningTemplates()
   const first = templates.get(build, 0, build)
   const second = templates.get(build, 1, build)
-  for (let i = 2; i < 32; i++) templates.get(build, i, build)
+  for (let i = 2; i < 64; i++) templates.get(build, i, build)
   expect(templates.get(build, 0, build)).toBe(first)
-  templates.get(build, 32, build)
+  templates.get(build, 64, build)
   expect(templates.get(build, 0, build)).toBe(first)
   expect(templates.get(build, 1, build)).not.toBe(second)
-  expect(templates.census().entries).toBe(32)
+  expect(templates.census().entries).toBe(64)
 })
 test('a shared job can fail, retry or finish after a document reset', async () => {
   const templates = new OpeningTemplates()
@@ -66,4 +66,32 @@ test('a one-off oversized mesh is served without evicting normal shapes', () => 
   expect(templates.get(build, { large: true }, () => big)).toBe(big)
   expect(templates.get(build, {}, build)).toBe(initial)
   expect(templates.get(build, { large: true }, build)).not.toBe(big)
+})
+
+test('distinct recipes share identical attributes only, even if a hash collides', async () => {
+  const templates = new OpeningTemplates()
+  const make = (id: number, x: number, mutable = false) => {
+    const shape = build()
+    const part = {
+      partId: String(id),
+      materialSlot: 'frame',
+      bufferHash: 'same',
+      mutable,
+      positions: new Float32Array([x, 1, 2]),
+      normals: new Float32Array([0, 0, 1]),
+      bounds: shape.bounds,
+      localMatrix: new Float64Array([id]),
+    }
+    return templates.get(build, id, () => ({ ...shape, parts: [part] }))
+  }
+  const first = (await make(0, 0)).parts[0]!
+  const next = (await make(1, 0)).parts[0]!
+  expect(next.positions).toBe(first.positions)
+  expect(next.normals).toBe(first.normals)
+  expect(next.partId).toBe('1')
+  expect(next.localMatrix![0]).toBe(1)
+  expect(templates.census().bytes).toBe(40)
+  expect((await make(2, -0)).parts[0]!.positions).not.toBe(first.positions)
+  expect((await make(3, 0, true)).parts[0]!.positions).not.toBe(first.positions)
+  expect(templates.census().entries).toBe(3)
 })
