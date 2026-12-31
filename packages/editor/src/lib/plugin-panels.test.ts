@@ -142,6 +142,13 @@ describe('plugin directory changes', () => {
     setPluginDirectoryContext({})
     setPluginInstallLocks({})
   })
+  test('refuses swaps and cascades before they could bypass review or break undo', () => {
+    setPluginDirectoryContext({ planChange: () => ({ next: ['base', 'tools'] }) })
+    expect(directoryChange('tools', true, ['other'])).toHaveProperty('error')
+    expect(directoryChange('old', false, ['old', 'base'])).toHaveProperty('error')
+    setPluginDirectoryContext({ planChange: () => ({ next: [] }) })
+    expect(directoryChange('old', false, ['old', 'base'])).toHaveProperty('error')
+  })
   test('undo works when the host lists a nested requirement first', () => {
     setPluginDirectoryContext({
       planChange: (id, _, current) =>

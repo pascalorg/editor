@@ -58,7 +58,7 @@ export type PluginDirectoryContext = {
   entries?: readonly (Omit<EditorHostPanel, 'component'> & { pluginId: string })[]
   /** Optional host controls mounted only for the selected plugin. */
   Details?: ComponentType<{ pluginId: string }>
-  /** Pure preflight. Include required plugins in the same project edit, or explain why it is blocked. */
+  /** Pure preflight. An install may add requirements. A removal may only remove its target. */
   planChange?: (
     id: string,
     install: boolean,
@@ -254,6 +254,14 @@ export function directoryChange(id: string, install: boolean, current: readonly 
   const plan = pluginDirectoryContext.getSnapshot().planChange?.(id, install, current)
   if (plan && 'error' in plan) return plan
   const next = plan?.next ?? (install ? [...current, id] : current.filter((item) => item !== id))
+  // An install may never displace another plugin, even if the list grows.
+  const invalid =
+    next.includes(id) !== install ||
+    new Set(next).size !== next.length ||
+    current.some((item) => item !== id && !next.includes(item)) ||
+    (!install && next.some((item) => !current.includes(item)))
+  if (invalid)
+    return { error: 'This change would affect other plugins. Check the requested change.' }
   for (const added of next) {
     if (!current.includes(added) && locks[added]) return { error: locks[added].reason }
   }

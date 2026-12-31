@@ -605,7 +605,7 @@ export function PluginsView() {
 
       <main className={cn('min-w-0 flex-1 overflow-y-auto pt-7 pb-12', wide ? 'px-8' : 'px-5')}>
         <div className="mb-6 flex flex-wrap items-end gap-4">
-          <div className={cn('min-w-0', wide ? 'flex-1' : 'basis-full')}>
+          <div className={cn('min-w-0', wide ? 'flex-[1_1_14rem]' : 'basis-full')}>
             <h1 className="font-semibold text-2xl text-foreground tracking-tight">Plugins</h1>
             <p className="mt-1 text-muted-foreground text-sm">
               Add focused tools and content to {context.projectName ?? 'this project'}.
