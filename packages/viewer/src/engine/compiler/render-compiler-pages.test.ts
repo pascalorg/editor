@@ -473,18 +473,22 @@ test('negative-determinant instances preserve outward CCW winding in BatchedMesh
     assertOutwardWinding(batch.geometry, posRange.start, posRange.count, posMat, true)
     assertOutwardWinding(batch.geometry, mirRange.start, mirRange.count, mirMat, false)
 
-    // Override preview on mirrored slot uses mirrored geometry too
+    // Override preview on a mirrored slot uses a plain Mesh whose own matrix carries the
+    // negative determinant, so its geometry stays unmirrored (Three flips winding once).
     c.setOverride(mirrored.address, paint)
     const previewMesh = c.pages
       .get(slotMir.pageId)!
-      .cell.group.children.find((child) => child !== batch) as BatchedMesh | undefined
+      .cell.group.children.find((child) => child !== batch)
     expect(previewMesh).toBeDefined()
+    expect(previewMesh).not.toBeInstanceOf(InstancedMesh)
+    expect(previewMesh!.matrix.determinant()).toBeLessThan(0)
+    expect(previewMesh!.matrixWorld.determinant()).toBeLessThan(0)
     assertOutwardWinding(
-      previewMesh!.geometry,
+      (previewMesh as BatchedMesh).geometry,
       0,
-      previewMesh!.geometry.getIndex()!.count,
-      mirMat,
-      false,
+      (previewMesh as BatchedMesh).geometry.getIndex()!.count,
+      new Matrix4(),
+      true,
     )
     c.setOverride(mirrored.address, null)
 

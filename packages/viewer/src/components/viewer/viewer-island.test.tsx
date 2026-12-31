@@ -18,6 +18,7 @@ const queued = new Map<number, FrameRequestCallback>()
 const globals = globalThis as Record<string, unknown>
 const saved: Record<string, unknown> = {}
 let cleanup: (() => Promise<void>) | null = null
+let nowSpy: ReturnType<typeof spyOn> | null = null
 
 function stub(name: string, value: unknown) {
   saved[name] = globals[name]
@@ -41,7 +42,7 @@ beforeEach(() => {
     })
   // camera-controls sizes its (absent) element with one.
   if (!globals.DOMRect) stub('DOMRect', class {})
-  spyOn(performance, 'now').mockImplementation(() => now)
+  nowSpy = spyOn(performance, 'now').mockImplementation(() => now)
 })
 
 afterEach(async () => {
@@ -53,7 +54,8 @@ afterEach(async () => {
     else globals[name] = value
     delete saved[name]
   }
-  ;(performance.now as unknown as { mockRestore: () => void }).mockRestore()
+  nowSpy?.mockRestore()
+  nowSpy = null
 })
 
 /** Fires animation frames every 20 ms up to `until`. */
@@ -92,6 +94,7 @@ async function mount(renderMode: EngineRenderMode, children: React.ReactNode = n
   const { engine, renderer } = await createTestEngine({
     renderMode,
     maxFps: 50,
+    now: () => now,
     wakeSources: VIEWER_WAKE_SOURCES,
   })
   const tree = await create(
