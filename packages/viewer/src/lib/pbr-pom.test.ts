@@ -49,6 +49,11 @@ function buildFragment(
   renderer.hasFeature = () => false
   // Emit the production `textureSampleCompare` path instead of the step() fallback.
   renderer.hasCompatibility = (name: string) => name === Compatibility.TEXTURE_COMPARE
+  // Declare an unconstrained WebGPU backend so earlier tests that install daylight hooks do not
+  // trigger 16-sampler tier4 packing inside this headless mock.
+  Object.assign(renderer.backend, {
+    device: { limits: { maxSampledTexturesPerShaderStage: 32 } },
+  })
   Object.assign(renderer, { _bindings: { getSharedBindGroup: (group: unknown) => group } })
   renderer.shadowMap.enabled = shadows
   const scene = new Scene()

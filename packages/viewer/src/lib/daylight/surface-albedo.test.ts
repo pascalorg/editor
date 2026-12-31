@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   LevelNode,
+  resolveWallExteriorSide,
   sceneRegistry,
   useScene,
   WallNode,
@@ -17,6 +18,7 @@ import {
   SRGBColorSpace,
   Texture,
 } from 'three'
+import { onlyKinds } from '../__tests__/viewer-kinds'
 import * as materials from '../materials'
 import { meanAlbedo, meshAlbedo } from './surface-albedo'
 import { extractBoxes } from './ultra-sdf-scene'
@@ -93,6 +95,14 @@ test('a wall gives the voxels its tiled room face, not its core or its facade', 
     })
     return extractBoxes({ [building.id]: building, [level.id]: level, [id]: wall })[0]!.color
   }
+  const restoreKinds = onlyKinds({
+    wall: {
+      albedoSide: (node) => {
+        const side = resolveWallExteriorSide(node as WallNode)
+        return side ? -side : 0
+      },
+    },
+  })
   sceneRegistry.nodes.set(id, mesh)
   try {
     const inside = box({ frontSide: 'interior', backSide: 'exterior' })
@@ -105,6 +115,7 @@ test('a wall gives the voxels its tiled room face, not its core or its facade', 
     expect(shared.g).toBeLessThan(outside.g)
   } finally {
     sceneRegistry.nodes.delete(id)
+    restoreKinds()
   }
 })
 
