@@ -813,20 +813,25 @@ test('moving cameras drain four new or invalidated groups per frame without star
 })
 
 test('a second beauty list in one moving submission shares the recording limit', () => {
-  const { floor, geometry, material, frame, camera, bundles } = fixture()
-  for (let i = 0; i < 20; i++) {
-    const mesh = new Mesh(geometry, material)
-    mesh.position.x = 64 * (1 + Math.floor(i / 4))
-    floor.add(mesh)
+  const now = spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    const { floor, geometry, material, frame, camera, bundles } = fixture()
+    for (let i = 0; i < 20; i++) {
+      const mesh = new Mesh(geometry, material)
+      mesh.position.x = 64 * (1 + Math.floor(i / 4))
+      floor.add(mesh)
+    }
+    frame()
+    frame()
+    camera.position.x++
+    camera.updateMatrixWorld()
+    expect(frame(false, camera, 1, 2).native).toHaveLength(8)
+    expect(bundles.stats).toMatchObject({ groups: 8, replayedGroups: 4 })
+    expect(frame().native).toHaveLength(0)
+    expect(bundles.stats).toMatchObject({ groups: 6, replayedGroups: 4 })
+  } finally {
+    now.mockRestore()
   }
-  frame()
-  frame()
-  camera.position.x++
-  camera.updateMatrixWorld()
-  expect(frame(false, camera, 1, 2).native).toHaveLength(8)
-  expect(bundles.stats).toMatchObject({ groups: 8, replayedGroups: 4 })
-  expect(frame().native).toHaveLength(0)
-  expect(bundles.stats).toMatchObject({ groups: 6, replayedGroups: 4 })
 })
 
 test('partially visible groups wait out continuous frustum changes before being recorded again', () => {

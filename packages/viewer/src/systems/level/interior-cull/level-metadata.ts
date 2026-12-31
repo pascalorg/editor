@@ -163,7 +163,12 @@ function pushRoofSource(
 export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): LevelCullMetadata {
   const cached = levelMetadataCache().get(nodes)
   if (cached) return cached
+  const built = buildLevelCullData(nodes)
+  levelMetadataCache().set(nodes, built)
+  return built
+}
 
+function buildLevelCullData(nodes: Readonly<Record<string, AnyNode>>): LevelCullMetadata {
   const rooms = new Map<string, LevelRoom[]>()
   const heights = new Map<string, number>()
   for (const [id, elevation] of getLevelElevations(nodes as Record<AnyNodeId, AnyNode>))
@@ -382,7 +387,7 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
     list.sort((a, b) => a.level - b.level)
   }
 
-  const meta: LevelCullMetadata = {
+  return {
     envelopes: new Map(),
     decorRooms: new WeakMap(),
     indoor: new WeakMap(),
@@ -408,6 +413,4 @@ export function getLevelCullMetadata(nodes: Readonly<Record<string, AnyNode>>): 
     exteriorOpeningIdsByLevel,
     exteriorWallIdsByLevel,
   }
-  levelMetadataCache().set(nodes, meta)
-  return meta
 }
