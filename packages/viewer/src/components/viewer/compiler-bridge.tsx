@@ -770,8 +770,9 @@ export function CompilerBridge({
                 ? Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1])
                 : node.width
               const height = node.height ?? 3
-              const y0 = band?.[0] ?? 0,
-                y1 = band?.[1] ?? height
+              // The lowest and highest bands are open-ended: the body still ends with the node.
+              const y0 = Math.max(band?.[0] ?? 0, 0),
+                y1 = Math.min(band?.[1] ?? height, height)
               const body = new BoxGeometry(
                 width,
                 Math.max(y1 - y0, 0.001),

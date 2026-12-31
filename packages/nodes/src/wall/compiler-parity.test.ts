@@ -350,3 +350,27 @@ test('adjacent face regions sharing one material retain independent pick and pai
     ).toBeCloseTo(1.2, 4)
   }
 })
+
+test('a short wall whose mitred outline crosses itself is still cut and capped', () => {
+  // The outline of an 18 cm wall mitred between two much thicker ones.
+  const outline = [
+    [0.02581, -0.04773],
+    [0.03082, -0.057],
+    [0.23822, -0.057],
+    [0.28944, 0],
+    [-0.0697, 0.04773],
+    [-0.13945, 0.057],
+    [-0.03082, 0.057],
+    [0, 0],
+  ] as const
+  const shape = new Shape()
+  shape.moveTo(outline[0][0], outline[0][1])
+  for (const [x, z] of outline.slice(1)) shape.lineTo(x, z)
+  const source = new ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false }).rotateX(-Math.PI / 2)
+  const clipped = wallBand(source, [0, 1.5])
+  const positions = clipped.getAttribute('position').array as Float32Array
+  expect(positions.every(Number.isFinite)).toBe(true)
+  expect(planeArea({ positions }, 1.5, 1)).toBeGreaterThan(0)
+  clipped.dispose()
+  source.dispose()
+})

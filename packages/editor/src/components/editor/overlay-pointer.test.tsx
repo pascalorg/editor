@@ -16,6 +16,7 @@ import { Window } from 'happy-dom'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as three from 'three'
+import { useCameraHintFocus } from '../../store/use-camera-hint-focus'
 import useEditor from '../../store/use-editor'
 import { FloatingLevelSelector } from '../ui/floating-level-selector'
 import { ViewerCanvasControlsHint } from './camera-controls-hint'
@@ -80,6 +81,9 @@ beforeEach(() => {
     [building.id],
   )
   useViewer.getState().setSelection({ buildingId: building.id, levelId: upper.id, selectedIds: [] })
+  // Another test file in this process may have left a room open or the hint narrowed to nothing.
+  useEditor.setState({ room: null })
+  useCameraHintFocus.getState().focus(null)
 })
 afterEach(() => {
   for (const step of undo) step()
