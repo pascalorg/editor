@@ -1,18 +1,12 @@
 import {
   type DocumentCommit,
-  getWallThickness,
-  isNativeDoor,
-  isNativeWall,
+  nodeRegistry,
   type Revision,
+  useLiveTransforms,
   useScene,
-  worldPose,
 } from '@pascal-app/core'
 import type { Vector3 } from 'three'
-import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
 
-// A native door translated along a straight wall cannot change contacts
-// outside this strip. Cover the entire wall (including both cuts) and the
-// full sweep of the leaf on either side, even while its mechanism moves.
 function changedStrip(commit: DocumentCommit) {
   const { patch, inverse, changedIds } = commit
   const update = patch.nodeUpdates[0]
@@ -28,33 +22,26 @@ function changedStrip(commit: DocumentCommit) {
     patch.materialChanges?.length ||
     patch.pluginChanges?.length ||
     patch.orderChanges?.length ||
+    patch.pluginInstallState ||
+    patch.collectionChanges?.length ||
+    patch.childOrders?.length ||
+    patch.rootNodeIds ||
+    before.removeFields?.length ||
     update.removeFields?.length ||
     Object.keys(update.data).some((key) => key !== 'position')
   )
     return
   const doc = useScene.document
-  const door = doc.get(update.id)
-  const previous = 'position' in before.data ? before.data.position : null
-  if (
-    !isNativeDoor(door) ||
-    door.source ||
-    !door.parentId ||
-    door.parentId !== door.wallId ||
-    door.roofSegmentId ||
-    !Array.isArray(previous) ||
-    previous.length !== 3 ||
-    previous[1] !== door.position[1] ||
-    previous[2] !== door.position[2] ||
-    door.position[2] !== 0
-  )
+  const node = doc.get(update.id)
+  if (!node || useLiveTransforms.getState().transforms.size || !('position' in before.data)) return
+  const resolve = nodeRegistry.forNode(node)?.walkCollisionStrip
+  if (!resolve) return
+  try {
+    return resolve(node, before.data.position, doc.snapshot().nodes)
+  } catch {
+    // A plugin must never prevent the full collider rebuild.
     return
-  const wall = doc.get(door.parentId as Parameters<typeof doc.get>[0])
-  if (!isNativeWall(wall) || wall.curveOffset) return
-  const pose = worldPose(wall.id, doc.snapshot().nodes)
-  if (!pose || Math.abs(pose.axes[2][1]) > 1e-6) return
-  const [x, , z] = pose.position
-  const [nx, , nz] = pose.axes[2]
-  return { wall: wall.id, x, z, nx, nz, depth: getWallThickness(wall) + door.width }
+  }
 }
 
 export function walkClearance() {
@@ -73,8 +60,11 @@ export function walkClearance() {
         blocked = true
         return
       }
-      const prior = strips.get(strip.wall)
-      if (!prior || strip.depth > prior.depth) strips.set(strip.wall, strip)
+      const prior = strips.get(strip.host)
+      if (!prior || strip.depth > prior.depth) strips.set(strip.host, strip)
+    },
+    invalidate() {
+      blocked = true
     },
     clear() {
       strips.clear()
@@ -86,13 +76,38 @@ export function walkClearance() {
         blocked ||
         source !== base ||
         latest !== useScene.document.revision() ||
-        isLiveFrameHeld()
+        useLiveTransforms.getState().transforms.size
       )
         return false
       for (const { x, z, nx, nz, depth } of strips.values()) {
         if (!(Math.abs((position.x - x) * nx + (position.z - z) * nz) > depth + reach)) return false
       }
       return true
+    },
+    // Project only the unsafe component of the actual post-contact velocity.
+    // The swept capsule stays on the same side even if one step spans a wall.
+    constrain(position: Vector3, velocity: Vector3, radius: number, dt: number) {
+      if (!strips.size) return
+      const crosses = (strip: NonNullable<ReturnType<typeof changedStrip>>) => {
+        const { x, z, nx, nz, depth } = strip
+        const distance = (position.x - x) * nx + (position.z - z) * nz
+        const speed = velocity.x * nx + velocity.z * nz
+        return Math.sign(distance) * (distance + speed * dt) <= depth + radius
+      }
+      for (const strip of strips.values()) {
+        if (!crosses(strip)) continue
+        const { nx, nz } = strip
+        const speed = velocity.x * nx + velocity.z * nz
+        velocity.x -= speed * nx
+        velocity.z -= speed * nz
+      }
+      // Sliding along a second wall could point back through the first one.
+      if (strips.size > 1)
+        for (const strip of strips.values())
+          if (crosses(strip)) {
+            velocity.x = velocity.z = 0
+            break
+          }
     },
   }
 }

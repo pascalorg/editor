@@ -1,4 +1,5 @@
 'use client'
+
 import {
   type AnyNode,
   type AnyNodeId,
@@ -83,6 +84,7 @@ import {
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
+import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
   consumeWalkthroughClose,
@@ -902,7 +904,8 @@ function LiveWalkthroughSession({
   })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
-  const [elevatorColliderMeshes, setElevatorColliderMeshes] = useState<ElevatorColliderMesh[]>([])
+  const meshesRef = useRef<Mesh[]>([])
+  const deferredRebuild = useRef(false)
   const [controllerStart, setControllerStart] = useState<{
     position: [number, number, number]
     yaw: number
@@ -946,19 +949,12 @@ function LiveWalkthroughSession({
     return () => useFirstPersonHud.getState().reset()
   }, [])
 
-  const replaceColliderWorld = useCallback((nextWorld: FirstPersonColliderWorld | null) => {
-    worldRef.current?.dispose()
-    worldRef.current = nextWorld
-    setWorld(nextWorld)
-  }, [])
-
-  const replaceElevatorColliderMeshes = useCallback((nextMeshes: ElevatorColliderMesh[]) => {
-    disposeElevatorColliderMeshes(elevatorColliderMeshesRef.current)
-    elevatorColliderMeshesRef.current = nextMeshes
-    setElevatorColliderMeshes(nextMeshes)
-  }, [])
-
   const rebuildColliderWorld = useCallback(() => {
+    if (isLiveFrameHeld()) {
+      deferredRebuild.current = true
+      return
+    }
+    deferredRebuild.current = false
     const pending = pendingSceneBuildCount()
     const now = performance.now()
     pendingBuildsRef.current = {
@@ -969,10 +965,19 @@ function LiveWalkthroughSession({
       movedAt: now,
       changedAt: now,
     }
+    const next = buildFirstPersonColliderWorldFromRegistry()
+    const elevators = buildElevatorColliderMeshes()
+    const previous = worldRef.current
+    const previousElevators = elevatorColliderMeshesRef.current
+    // Publish the BVH and its revision together. Physics can run before React commits.
+    worldRef.current = next
+    elevatorColliderMeshesRef.current = elevators
+    meshesRef.current = next ? [next.mesh, ...elevators] : elevators
     clearance.clear()
-    replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
-    replaceElevatorColliderMeshes(buildElevatorColliderMeshes())
-  }, [clearance, replaceColliderWorld, replaceElevatorColliderMeshes])
+    setWorld(next)
+    previous?.dispose()
+    disposeElevatorColliderMeshes(previousElevators)
+  }, [clearance])
 
   const setElevatorRideLocked = useCallback((locked: boolean) => {
     if (rideLockedRef.current === locked) return
@@ -1474,7 +1479,8 @@ function LiveWalkthroughSession({
       worldRef.current = null
       disposeElevatorColliderMeshes(elevatorColliderMeshesRef.current)
       elevatorColliderMeshesRef.current = []
-      setElevatorColliderMeshes([])
+      meshesRef.current = []
+      deferredRebuild.current = false
       setWorld(null)
     }
   }, [isDroneMode, rebuildColliderWorld, exit, clearance])
@@ -1484,6 +1490,7 @@ function LiveWalkthroughSession({
     // Settling a leaf must not publish an unrelated, still-building edit.
     const settled = () => {
       if (worldRef.current?.revision === useScene.document.revision()) rebuildColliderWorld()
+      else clearance.invalidate()
     }
     emitter.on('door:animation-completed', settled)
     emitter.on('window:animation-completed', settled)
@@ -1497,7 +1504,7 @@ function LiveWalkthroughSession({
       emitter.off('mechanism:settled', settled)
       stopWatching()
     }
-  }, [isDroneMode, rebuildColliderWorld])
+  }, [isDroneMode, rebuildColliderWorld, clearance])
 
   // A world built while walls, roofs, stairs or item models were still on their mount-time
   // placeholders (a walk started right after the viewer mounted) lets the player through them.
@@ -1507,9 +1514,16 @@ function LiveWalkthroughSession({
   // move. While the count keeps moving (models loading one after another), rebuild a few seconds
   // after it started to, so what has built already blocks the player.
   useFrame(() => {
+    if (isDroneMode || isLiveFrameHeld()) return
+    if (
+      deferredRebuild.current &&
+      (!worldRef.current || worldRef.current.revision === useScene.document.revision())
+    ) {
+      rebuildColliderWorld()
+      return
+    }
     const builds = pendingBuildsRef.current
     if (
-      isDroneMode ||
       !builds.waiting ||
       (worldRef.current && worldRef.current.revision !== useScene.document.revision())
     )
@@ -1885,18 +1899,15 @@ function LiveWalkthroughSession({
   // Interactions still need the new registry, even when walking on an
   // unchanged portion of the floor. Never use a retired set of meshes.
   const canStep = (reach = STAND_CAPSULE[0]) => {
-    if (
-      !world ||
-      worldRef.current !== world ||
-      elevatorColliderMeshesRef.current !== elevatorColliderMeshes
-    )
-      return false
-    if (world.revision === useScene.document.revision()) return true
+    const current = worldRef.current
+    if (!current || isLiveFrameHeld() || deferredRebuild.current) return false
+    if (current.revision === useScene.document.revision()) return true
     const group = controllerRef.current?.group
     return (
       !!group &&
-      !elevatorColliderMeshes.length &&
-      clearance.permits(world.revision, group.position, reach)
+      !pendingBuildsRef.current.waiting &&
+      !elevatorColliderMeshesRef.current.length &&
+      clearance.permits(current.revision, group.position, reach)
     )
   }
 
@@ -2184,7 +2195,7 @@ function LiveWalkthroughSession({
     if (!controllerRef.current?.group) return
     // Pause static collision queries while the registry catches up. The
     // camera and riders still follow the live cab independently of the BVH.
-    const stale = world?.revision !== useScene.document.revision()
+    const stale = isLiveFrameHeld() || worldRef.current?.revision !== useScene.document.revision()
     const group = controllerRef.current.group
 
     // Crouch follows the held key; standing back up waits for headroom.
@@ -2306,11 +2317,6 @@ function LiveWalkthroughSession({
     }
   }, [])
 
-  const firstPersonColliderMeshes = useMemo(
-    () => (world ? [world.mesh, ...elevatorColliderMeshes] : elevatorColliderMeshes),
-    [world, elevatorColliderMeshes],
-  )
-
   if (isDroneMode || !world) {
     return null
   }
@@ -2323,7 +2329,8 @@ function LiveWalkthroughSession({
             acceleration={26}
             airDragFactor={0.3}
             colliderCapsuleArgs={crouched ? CROUCH_CAPSULE : STAND_CAPSULE}
-            colliderMeshes={firstPersonColliderMeshes}
+            colliderMeshes={() => meshesRef.current}
+            constrainStep={clearance.constrain}
             collidersCurrent={canStep}
             collisionCheckIteration={3}
             collisionPushBackDamping={0.1}
