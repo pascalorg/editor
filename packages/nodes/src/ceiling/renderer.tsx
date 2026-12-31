@@ -3,8 +3,10 @@
 import {
   type AnyNodeId,
   CEILING_DRAW_OFFSET,
+  CEILING_RIBS_ROLE,
   CEILING_SLOT_DEFAULT_COLOR,
   type CeilingNode,
+  ceilingOrnaments,
   ceilingPaintRegions,
   resolveCeilingHeight,
   resolveMaterial,
@@ -25,12 +27,14 @@ import {
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
+import { CEILING_FRAME_MESH, CEILING_MEDALLION_MESH } from '@pascal-app/viewer/geometry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import type { BufferGeometry, Mesh } from 'three'
+import type { BufferGeometry, Mesh, Object3D } from 'three'
 import { BackSide, FrontSide } from 'three/webgpu'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 import {
   ceilingColorFromRef,
+  ceilingOrnamentMaterial,
   getCeilingCapMaterial,
   getCeilingMaterials,
   resolveCeilingFinish,
@@ -42,6 +46,11 @@ function createEmptyGeometry() {
 
 // The cap is only seen: a click from above still reaches what it reached without it.
 const noopRaycast = () => {}
+
+const isOrnament = ({ name, userData }: Object3D) =>
+  name === CEILING_MEDALLION_MESH ||
+  name === CEILING_FRAME_MESH ||
+  userData.paintRole === CEILING_RIBS_ROLE
 
 export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
   const ref = useRef<Mesh>(null!)
@@ -86,7 +95,7 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
         }
         delete mesh.userData.__ceilingFullGeometry
         for (const child of [...mesh.children]) {
-          if (child.name === CEILING_REGION_MESH) {
+          if (child.name === CEILING_REGION_MESH || isOrnament(child)) {
             const region = child as Mesh
             if (!region.geometry?.userData?.shared) region.geometry?.dispose()
             mesh.remove(region)
@@ -159,10 +168,29 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
     },
     [textures, sceneMaterials, shading, materials],
   )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: dynamic library registration changes finish resolution
+  const ornamentMaterial = useCallback(
+    (finish: string | undefined) =>
+      textures
+        ? ceilingOrnamentMaterial(finish, node, sceneMaterials, shading)
+        : createSurfaceRoleMaterial('ceiling', colorPreset, FrontSide, sceneTheme),
+    [
+      textures,
+      libraryMaterialsVersion,
+      node.slots,
+      node.materialPreset,
+      node.material,
+      sceneMaterials,
+      shading,
+      colorPreset,
+      sceneTheme,
+    ],
+  )
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
     mesh.userData.ceilingRegionMaterial = regionMaterial
+    mesh.userData.ceilingOrnamentMaterial = ornamentMaterial
     mesh.userData.ceilingTopMaterial = materials.topMaterial
     const activeGrid = mesh.getObjectByName('ceiling-grid') as Mesh | undefined
     if (activeGrid && !activeGrid.userData.__pascalCeilingGridBaseMaterial) {
@@ -173,14 +201,17 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
       if (child.name === CEILING_REGION_MESH) {
         ;(child as Mesh).material = regionMaterial(child.userData.finish)
         repainted = true
+      } else if (isOrnament(child)) {
+        ;(child as Mesh).material = ornamentMaterial(child.userData.ornamentFinish)
+        repainted = true
       }
     // A batched copy keeps the old material until the ceiling is rebuilt.
     if (repainted) useScene.getState().markDirty(node.id as AnyNodeId)
-  }, [node.id, regionMaterial, materials.topMaterial])
+  }, [node.id, regionMaterial, ornamentMaterial, materials.topMaterial])
 
-  // An automatic ceiling's regions live on its room: a repaint there rebuilds it.
+  // An automatic ceiling's regions and ornaments live on its room: an edit there rebuilds it.
   const regionsKey = useSceneNodeSelector((nodes) =>
-    JSON.stringify(ceilingPaintRegions(node, nodes)),
+    JSON.stringify([ceilingPaintRegions(node, nodes), ceilingOrnaments(node, nodes)]),
   )
   const builtRegionsKey = useRef(regionsKey)
   useEffect(() => {

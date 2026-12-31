@@ -1,15 +1,18 @@
 import { z } from 'zod'
+import type { Guard } from '../agent-tools/acknowledge'
 import { INDEPENDENT_BATCH_TOOLS } from '../agent-tools/batch'
 import { AgentRefusal, isAgentRefusal, type RefusalKeep, refuse } from '../agent-tools/refusal'
 import type { SceneMaterialId } from '../schema/scene-material'
 import { applySceneChanges, mergeSceneChanges } from './apply-changes'
 import { requireFurnishing } from './design-brief'
+import { guardSceneLoss } from './scene-loss'
 import { referencedSceneMaterialIds } from './scene-materials'
 import type { AgentOperation, AgentOperationSteps, SceneChanges } from './types'
 
 type BatchInput = {
   calls: { tool: string; input?: Record<string, unknown> }[]
   onRefusal?: 'stop' | 'skip'
+  acknowledge?: Guard[]
 }
 type Contract = { name: string; input: Record<string, z.ZodType> }
 
@@ -54,17 +57,20 @@ export function createBatchSteps(
   contracts: readonly Contract[],
   stepped: Readonly<Record<string, AgentOperationSteps<never>>> = {},
 ): AgentOperationSteps<BatchInput> {
-  return function* (nodes, { calls, onRefusal = 'stop' }, context) {
+  return function* (nodes, { calls, onRefusal = 'stop', acknowledge = [] }, context) {
     let working = nodes
     let workingContext = context
     let kept: RefusalKeep['readings'] | undefined
     const sets: SceneChanges[] = []
     const reports: CallReport[] = []
+    const acknowledged = [...acknowledge]
     for (const [index, call] of calls.entries()) {
       try {
         requireFurnishing(call.tool, call.input, context.designBrief, {
           session: workingContext.session,
           catalog: workingContext.catalog,
+          allowedTransversals: workingContext.allowedTransversals,
+          allowOpenCatalogFurniture: workingContext.allowOpenCatalogFurniture,
         })
         const { operation, input } = prepareCall(call, index, operations, contracts)
         const callContext = { ...workingContext, batchCall: index }
@@ -83,6 +89,7 @@ export function createBatchSteps(
               },
             }
         }
+        acknowledged.push(...((input as { acknowledge?: Guard[] }).acknowledge ?? []))
         reports.push({ index, tool: call.tool, status: 'ok', result })
       } catch (error) {
         if (!isAgentRefusal(error)) throw error
@@ -114,6 +121,9 @@ export function createBatchSteps(
       }
       yield
     }
+    // Calls that each lose little can together lose most: the batch is held to what it leaves. Only
+    // a call that ran speaks for it; a refused one changed nothing, so it acknowledges nothing.
+    guardSceneLoss(nodes, () => working, acknowledged)
     const applied = reports.filter((report) => report.status === 'ok').length
     const merged = mergeSceneChanges(sets)
     // A later erase/delete may cancel a new material's only use in this batch.

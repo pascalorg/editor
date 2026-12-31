@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
   getRegistryVersion,
   type PascalI18n,
@@ -44,8 +45,12 @@ function canSelect() {
   )
 }
 
+interface SceneNodes {
+  readonly [id: string]: AnyNode
+}
+
 export function useOpeningScope() {
-  const nodes = useScene((s) => s.nodes)
+  const nodes: SceneNodes = useScene((s) => s.nodes)
   const levelId = useViewer((s) => s.selection.levelId)
   const groups = useSessionGroups((s) => s.groups)
   const editing = useEditor(editingLevel)

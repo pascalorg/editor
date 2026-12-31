@@ -3,7 +3,7 @@ import {
   isOutdoorRoom,
   isWetRoomUse,
   type RoomUse,
-  roomUseOfName,
+  roomUseOfZone,
 } from '../building/room-use'
 import { getLevelDisplayName } from '../lib/level-name'
 import { area, intersection, type Polygon, union } from '../lib/polygon-boolean'
@@ -14,7 +14,6 @@ import { levelById } from '../runtime/node-queries'
 import {
   type AnyNode,
   getScaledDimensions,
-  getWallTrimFaces,
   type ItemNode,
   type SceneMaterial,
   type WallFace,
@@ -26,6 +25,7 @@ import { itemLevelPose } from '../services/item-space'
 import { planDatum } from '../services/level-height'
 import { pointInPolygon } from '../services/plan-geometry'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
+import { wallTrimRanges } from '../systems/wall/wall-trim'
 import { roomWallFaces } from './room-faces'
 import { describeFinish, type FinishFact, isDefaultFinish, roomFinishes } from './room-finishes'
 import { finishTiled, type Tiled } from './room-tile'
@@ -176,12 +176,19 @@ function readWalls(
   let faces = 0
   let withSkirting = 0
   const seen = new Set<string>()
-  for (const { wallId, face, u0, u1 } of roomWallFaces(nodes, zone)) {
+  const stretches = roomWallFaces(nodes, zone)
+  for (const { wallId, face, u0, u1 } of stretches) {
     if (seen.has(`${wallId}/${face}`)) continue
     seen.add(`${wallId}/${face}`)
     const wall = nodes[wallId] as WallNode
     faces += 1
-    if (wall.skirting?.enabled && getWallTrimFaces(wall.skirting.sides).includes(face))
+    const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
+    const ranges = wallTrimRanges(wall.skirting, face, length)
+    if (
+      stretches
+        .filter((span) => span.wallId === wallId && span.face === face)
+        .every((span) => ranges.some(([a, b]) => a <= span.u0 + 1e-6 && b >= span.u1 - 1e-6))
+    )
       withSkirting += 1
     for (const region of wall.faceRegions ?? []) {
       if (region.face !== face) continue
@@ -488,7 +495,7 @@ export function readRooms(
     const content = nodesOnLevel(nodes, zone.parentId ?? '')
     const shown = roomFinishes(nodes, zone, content, materials)
     const { walls, skirting } = readWalls(nodes, zone, shown, materials)
-    const use = roomUseOfName(zone.name)
+    const use = roomUseOfZone(zone)
     const roomPieces = (pieces.get(zone.id) ?? []).map(({ category, ...piece }) => ({
       ...piece,
       kind: pieceKind(category, piece.name, zone.name),

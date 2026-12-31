@@ -397,7 +397,16 @@ export function* measureUsageSteps(
   for (const group of allGroups) {
     const floor = floors.find((f) => f.id === group.levelId)
     if (!floor) continue
-    const size = makeGrid(group.domain, cell)
+    const domainArea = (group.domain[2] - group.domain[0]) * (group.domain[3] - group.domain[1])
+    const groupCell =
+      options.cell ??
+      (domainArea <= 200
+        ? 0.02
+        : Math.min(
+            0.08,
+            Math.max(0.02, Math.ceil(Math.sqrt(domainArea / 500_000) / 0.005) * 0.005),
+          ))
+    const size = makeGrid(group.domain, groupCell)
     const building = nodes[group.levelId]?.parentId ?? ''
     const left = cellsLeft.get(building) ?? options.maxCells ?? MAX_CELLS
     if (size.W * size.H > left) {
@@ -407,7 +416,7 @@ export function* measureUsageSteps(
         source: { kind: 'none', doorId: null },
         rooms: [],
         tooLarge: {
-          size: [round(size.W * cell), round(size.H * cell)],
+          size: [round(size.W * groupCell), round(size.H * groupCell)],
           at: [
             round((group.domain[0] + group.domain[2]) / 2),
             round((group.domain[1] + group.domain[3]) / 2),
@@ -416,9 +425,28 @@ export function* measureUsageSteps(
       })
       continue
     }
+    const cachedFeet = stairFeet(nodes, group)
+    const indoorZones: { zone: (typeof floor.zones)[number]; probe: [number, number] }[] = []
+    for (const zone of floor.zones) {
+      if (zone.outdoor) continue
+      const probe = polygonInteriorPoint({ polygon: zone.polygon, holes: zone.holes }, true)
+      if (group.regions.some((region) => inRegion(probe[0], probe[1], region))) {
+        indoorZones.push({ zone, probe })
+      }
+    }
+    if (!indoorZones.length && !cachedFeet.length) {
+      groups.push({
+        levelId: group.levelId,
+        y: group.y,
+        source: { kind: 'none', doorId: null },
+        rooms: [],
+      })
+      yield
+      continue
+    }
     cellsLeft.set(building, left - size.W * size.H)
     const { arrival, body, feet, grid, arrivalCells, plate, stairMask, doorsHere } =
-      yield* prepareGroupSteps(nodes, shapes, group, cell, underlay)
+      yield* prepareGroupSteps(nodes, shapes, group, groupCell, underlay)
 
     // sources: the entrance's doorway on the ground floor, the arriving stair above
     const exteriorHere = exterior.filter((id) => doorsHere.some((d) => d.id === id))
@@ -446,10 +474,7 @@ export function* measureUsageSteps(
       cells: number[]
       at: [number, number]
     }[] = []
-    for (const zone of floor.zones) {
-      if (zone.outdoor) continue
-      const probe = polygonInteriorPoint({ polygon: zone.polygon, holes: zone.holes }, true)
-      if (!group.regions.some((region) => inRegion(probe[0], probe[1], region))) continue
+    for (const { zone, probe } of indoorZones) {
       const mask = maskOf(grid, [{ outer: zone.polygon, holes: zone.holes }])
       const cells: number[] = []
       let all = 0
@@ -469,7 +494,7 @@ export function* measureUsageSteps(
       })
       yield
     }
-    for (const foot of stairFeet(nodes, group)) {
+    for (const foot of cachedFeet) {
       const mask = maskOf(grid, [{ outer: foot.ring, holes: [] }])
       const cells: number[] = []
       for (let c = 0; c < mask.length; c++) if (mask[c] && body.F[c]! > 0) cells.push(c)

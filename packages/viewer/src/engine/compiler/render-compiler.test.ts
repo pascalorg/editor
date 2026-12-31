@@ -124,7 +124,7 @@ test('opaque buffers merge independently of glass and active parts', () => {
   transparent.dispose()
 })
 
-test('edits replace only affected pages atomically, reject stale results and restore exact undo poses', () => {
+test('edits update only affected pages atomically, reject stale results and restore exact undo poses', () => {
   const c = compiler()
   c.apply({ revision, upsert: [entry(0), entry(1, 40 * S)] })
   const sibling = c.pages.get(c.identity.slots.get(entry(1).key)!.pageId)!.mesh
@@ -134,7 +134,7 @@ test('edits replace only affected pages atomically, reject stale results and res
   expect(c.apply({ revision: { ...next, sequence: 3 }, upsert: [entry(0, 90)] })).toBe(false)
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements[12]).toBe(0)
   c.apply({ revision: next, upsert: [entry(0, 2)] })
-  expect(c.stats.rebuiltPages).toBe(1)
+  expect(c.stats.rebuiltPages).toBe(0)
   expect(c.pages.get(c.identity.slots.get(entry(1).key)!.pageId)!.mesh).toBe(sibling)
   c.apply({ revision: next, upsert: [entry(0)] })
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements).toEqual(
@@ -1374,7 +1374,7 @@ test('camera, idle and edit walks exclude semantic frames and reuse unchanged st
     })
     frame()
     expect(c.stats.boundsPages).toBe(9)
-    expect(c.stats.rebuiltPages).toBe(1)
+    expect(c.stats.rebuiltPages).toBe(0)
     expect(walk).not.toHaveBeenCalled()
     expect(c.root.children.length).toBe(8)
     expect(
@@ -1803,5 +1803,104 @@ test('what is split from a merged page to be dragged needs no shader program of 
   } finally {
     c.clear()
     material.dispose()
+  }
+})
+
+test('committed moves retain batch buffers, instance IDs and the new pick location', () => {
+  const c = compiler()
+  try {
+    const one = entry(0, 1),
+      peer = entry(1, 4)
+    c.apply({ revision, upsert: [one, peer] })
+    const slot = c.identity.slots.get(one.key)!
+    const mesh = c.pages.get(slot.pageId)!.mesh as BatchedMesh
+    const proxy = c.outline(one.address)[0]!
+    const geometry = mesh.geometry
+    const moved = entry(0, 7)
+    c.apply({ revision, remove: [one.key], upsert: [moved] })
+    expect(c.stats.rebuiltPages).toBe(0)
+    expect(c.pages.get(slot.pageId)!.mesh.geometry).toBe(geometry)
+    expect(
+      c.identity.fromGpu(slot.pageId, slot.instanceId)?.primitive.matrix.equals(moved.matrix),
+    ).toBe(true)
+    const matrix = new Matrix4()
+    mesh.getMatrixAt(slot.instanceId, matrix)
+    expect(matrix.equals(moved.matrix)).toBe(true)
+    const hit = (x: number) => c.pick(new Raycaster(new Vector3(x, 0, 5), new Vector3(0, 0, -1)))[0]
+    expect(hit(1)).toBeUndefined()
+    expect(hit(7)?.object).toBe(proxy)
+    expect(hit(4)).toBeDefined()
+    c.apply({ revision, upsert: [{ ...moved, geometryHash: 'new' }] })
+    expect(c.pages.get(c.identity.slots.get(one.key)!.pageId)!.mesh.geometry).not.toBe(geometry)
+  } finally {
+    c.clear()
+  }
+})
+
+test('a rejected mixed upload leaves retained instance transforms untouched', async () => {
+  const c = compiler()
+  try {
+    const one = entry(0, 1)
+    c.apply({ revision, upsert: [one, entry(1, 4)] })
+    const slot = c.identity.slots.get(one.key)!
+    const mesh = c.pages.get(slot.pageId)!.mesh as BatchedMesh
+    let active = true
+    c.workers = {
+      run: async () => {
+        active = false
+        return {}
+      },
+    }
+    const patch = { revision, upsert: [entry(0, 7), { ...entry(2, 10), geometryHash: 'another' }] }
+    expect(
+      await c.applyAsync(
+        patch,
+        async () => {},
+        () => active,
+      ),
+    ).toBe(false)
+    const matrix = new Matrix4()
+    mesh.getMatrixAt(slot.instanceId, matrix)
+    expect(matrix.equals(one.matrix)).toBe(true)
+    expect(slot.primitive.matrix.equals(one.matrix)).toBe(true)
+    expect(c.pages.size).toBe(1)
+    expect(c.apply(patch)).toBe(true)
+    mesh.getMatrixAt(slot.instanceId, matrix)
+    expect(matrix.elements[12]).toBe(7)
+    expect(c.pages.size).toBe(2)
+  } finally {
+    c.clear()
+  }
+})
+
+test('a recut leaves static wall peers in place and releases each retired render object', () => {
+  const c = compiler()
+  const film = new MeshStandardMaterial()
+  const face = (i: number, hash: string) => ({
+    ...entry(i),
+    geometryHash: hash,
+    alternateMaterial: film,
+  })
+  const pageOf = (i: number) => c.pages.get(c.identity.slots.get(entry(i).key)!.pageId)!
+  try {
+    c.apply({ revision, upsert: [face(0, 'home'), face(1, 'peer')] })
+    const original = pageOf(1)
+    expect(original.ranges?.size).toBe(2)
+    const mesh = spyOn(original.mesh, 'dispose')
+    const geometry = spyOn(original.mesh.geometry, 'dispose')
+    c.apply({ revision, upsert: [face(0, 'moved')] })
+    expect(mesh).toHaveBeenCalledTimes(1)
+    expect(geometry).toHaveBeenCalledTimes(1)
+    const fixed = pageOf(1)
+    expect(pageOf(0)).not.toBe(fixed)
+    const release = spyOn(fixed.mesh, 'dispose')
+    c.apply({ revision, upsert: [face(0, 'home')] })
+    expect(pageOf(1)).toBe(fixed)
+    expect(release).not.toHaveBeenCalled()
+    c.clear()
+    expect(release).toHaveBeenCalledTimes(1)
+  } finally {
+    c.clear()
+    film.dispose()
   }
 })

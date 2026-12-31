@@ -1,10 +1,25 @@
-import type { Camera, Scene } from 'three'
+import type { Camera, Object3D, Scene } from 'three'
+import { hasRenderCallbacks, onlyCullingHooks } from './layer-pass'
 import { OVERLAY_LAYER } from './layers'
 
 type DirectRenderer = {
+  xr?: { isPresenting?: boolean }
   autoClear: boolean
   render(scene: Scene, camera: Camera): unknown
   clearDepth(): unknown
+}
+
+// Direct rendering runs without the pipeline's layer index. Check after the main
+// draw because a callback can attach a new overlay. Layers never inherit.
+function hasOverlay(object: Object3D): boolean {
+  if (!object.visible) return false
+  if (
+    object.layers.isEnabled(OVERLAY_LAYER) &&
+    ('material' in object || 'isLOD' in object || ('isLight' in object && object.castShadow))
+  )
+    return true
+  for (const child of object.children) if (hasOverlay(child)) return true
+  return false
 }
 
 /**
@@ -26,6 +41,13 @@ export function renderDirect(renderer: DirectRenderer, scene: Scene, camera: Cam
   try {
     camera.layers.disable(OVERLAY_LAYER)
     renderer.render(scene, camera)
+    if (
+      !renderer.xr?.isPresenting &&
+      !('isArrayCamera' in camera) &&
+      (!hasRenderCallbacks(scene) || onlyCullingHooks(scene)) &&
+      !hasOverlay(scene)
+    )
+      return
     camera.layers.set(OVERLAY_LAYER)
     renderer.autoClear = false
     renderer.clearDepth()

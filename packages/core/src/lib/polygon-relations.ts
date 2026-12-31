@@ -18,28 +18,52 @@ export function pointInPolygon(
 ) {
   if (polygon.length < 3) return false
   const includeBoundary = options?.includeBoundary ?? true
-  if (
-    polygon.some((start, index) =>
-      pointOnSegment(point, start, polygon[(index + 1) % polygon.length]!),
-    )
-  ) {
-    return includeBoundary
+  const [px, pz] = point
+  const pad = 1e-2
+  for (let index = 0; index < polygon.length; index++) {
+    const start = polygon[index]!
+    const end = polygon[(index + 1) % polygon.length]!
+    const minX = start[0] < end[0] ? start[0] : end[0]
+    const maxX = start[0] > end[0] ? start[0] : end[0]
+    const minZ = start[1] < end[1] ? start[1] : end[1]
+    const maxZ = start[1] > end[1] ? start[1] : end[1]
+    if (
+      px >= minX - pad &&
+      px <= maxX + pad &&
+      pz >= minZ - pad &&
+      pz <= maxZ + pad &&
+      pointOnSegment(point, start, end)
+    ) {
+      return includeBoundary
+    }
   }
 
   let inside = false
-  const [x, z] = point
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const current = polygon[i]!
     const previous = polygon[j]!
     const intersects =
-      current[1] > z !== previous[1] > z &&
-      x < ((previous[0] - current[0]) * (z - current[1])) / (previous[1] - current[1]) + current[0]
+      current[1] > pz !== previous[1] > pz &&
+      px <
+        ((previous[0] - current[0]) * (pz - current[1])) / (previous[1] - current[1]) + current[0]
     if (intersects) inside = !inside
   }
   return inside
 }
 
 export function segmentsIntersect(a: Point2D, b: Point2D, c: Point2D, d: Point2D) {
+  const pad = 1e-2
+  const minABx = a[0] < b[0] ? a[0] : b[0]
+  const maxABx = a[0] > b[0] ? a[0] : b[0]
+  const minCDx = c[0] < d[0] ? c[0] : d[0]
+  const maxCDx = c[0] > d[0] ? c[0] : d[0]
+  if (maxABx < minCDx - pad || maxCDx < minABx - pad) return false
+  const minABz = a[1] < b[1] ? a[1] : b[1]
+  const maxABz = a[1] > b[1] ? a[1] : b[1]
+  const minCDz = c[1] < d[1] ? c[1] : d[1]
+  const maxCDz = c[1] > d[1] ? c[1] : d[1]
+  if (maxABz < minCDz - pad || maxCDz < minABz - pad) return false
+
   const cross = (ux: number, uz: number, vx: number, vz: number) => ux * vz - uz * vx
   const abx = b[0] - a[0]
   const abz = b[1] - a[1]

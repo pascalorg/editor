@@ -618,7 +618,10 @@ export function createDrawingFamilyController(
   let pointer:
     | (Aim & { nodes: typeof snapshot; changes: number; shown: ReturnType<typeof ask> })
     | undefined
-  const hostMoved = (id?: string | null, from = pointer?.nodes) => {
+  const hostMoved = (
+    id?: string | null,
+    from: Record<string, AnyNode> | undefined = pointer?.nodes,
+  ) => {
     const nodes = useScene.getState().nodes
     if (!id || !from || from === nodes) return false
     const [a, b] = [poseOf(id, from), poseOf(id, nodes)]

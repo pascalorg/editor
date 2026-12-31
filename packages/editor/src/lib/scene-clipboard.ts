@@ -6,6 +6,7 @@ import {
   collectionIdsOf,
   collectSubtree,
   type ElementTypeNode,
+  type GeometryScriptSource,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
@@ -51,6 +52,7 @@ import { type CarriedCopies, carryCopies, writeCopies } from './carried-copies'
 import { putAway } from './in-hand'
 import { nodeWith } from './node-with'
 import { floorIn } from './placement-scene'
+import { roofRefusalWords } from './roof-refusal'
 import { referencedSceneMaterialIds, remapSceneMaterialRefs } from './scene-material-refs'
 import { isBuildingWide } from './selection-routing'
 
@@ -65,7 +67,7 @@ type ClipboardPayload = SceneVersionFields & {
 
 export type PasteResult = {
   /** A geometric refusal cancels the whole paste before materials or nodes are added. */
-  blockedBy?: 'opening-span' | 'floor'
+  blockedBy?: 'opening-span' | 'floor' | 'roof'
   createdMaterialIds: SceneMaterialId[]
   /** The copies in hand, when they were asked for to be carried. */
   carried?: CarriedCopies
@@ -480,21 +482,28 @@ export async function pasteSystemEditorClipboardToLevel(
 }
 
 /**
- * The script and GLB a scripted node, a room's floor script, a slab's surface script or a wall's
- * face scripts reference.
+ * The scripts a node is built by: its own, a room's floor and ceiling, a slab's or a ceiling's
+ * surface, a wall's faces.
  */
-function artifactHashes(node: AnyNode): string[] {
-  const { floor, surfaceScript, finishScripts, source } = node as {
+function scriptSources(node: AnyNode): GeometryScriptSource[] {
+  const { floor, ceiling, surfaceScript, finishScripts, source } = node as {
     floor?: { script?: unknown }
+    ceiling?: { script?: unknown }
     surfaceScript?: unknown
     finishScripts?: { a?: unknown; b?: unknown }
     source?: unknown
   }
-  const sources = [floor?.script, surfaceScript, finishScripts?.a, finishScripts?.b, source]
-  return sources.flatMap((entry) => {
-    const script = entry as { kind?: unknown; script: string; artifact: string } | null | undefined
-    return script?.kind === 'script' ? [script.script, script.artifact] : []
-  })
+  const { a, b } = finishScripts ?? {}
+  const sources = [floor?.script, ceiling?.script, surfaceScript, a, b, source]
+  return (sources as (GeometryScriptSource | null | undefined)[]).filter(
+    (entry): entry is GeometryScriptSource => entry?.kind === 'script',
+  )
+}
+
+/** The GLB and the visual tiers a script's build is drawn with. */
+function geometryHashes({ artifact, manifest }: GeometryScriptSource): string[] {
+  const tiers = [manifest?.lods?.lod1, manifest?.lods?.lod2]
+  return [artifact, ...tiers.flatMap((tier) => (tier?.kind === 'mesh' ? [tier.artifact] : []))]
 }
 
 /**
@@ -506,7 +515,8 @@ async function copyArtifactsHere(
   payload: Pick<ClipboardPayload, 'nodes' | 'projectId'>,
 ): Promise<Refused> {
   const store = getArtifactStore()
-  const hashes = [...new Set(payload.nodes.flatMap(artifactHashes))]
+  const sources = payload.nodes.flatMap(scriptSources)
+  const hashes = [...new Set(sources.flatMap((s) => [s.script, ...geometryHashes(s)]))]
   if (hashes.length === 0) return NONE_REFUSED
 
   let failed = false
@@ -523,10 +533,12 @@ async function copyArtifactsHere(
   const ids = new Set<AnyNodeId>()
   let geometryMissing = false
   for (const node of payload.nodes) {
-    const [script, artifact] = artifactHashes(node)
-    if (!script || !artifact || !(missing.has(script) || missing.has(artifact))) continue
+    // Any one of them left behind would be a reference nothing answers.
+    const sources = scriptSources(node)
+    const noGeometry = sources.some((s) => geometryHashes(s).some((hash) => missing.has(hash)))
+    if (!noGeometry && !sources.some((s) => missing.has(s.script))) continue
     ids.add(node.id as AnyNodeId)
-    geometryMissing ||= missing.has(artifact)
+    geometryMissing ||= noGeometry
   }
   if (ids.size === 0) return NONE_REFUSED
   return { ids, reason: failed ? 'failed' : geometryMissing ? 'no-access' : 'no-copies' }
@@ -740,18 +752,6 @@ function applyClipboardPayloadToLevel(
       if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
   }
 
-  // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
-  const { changes } = seatRoofs(scene.nodes, {
-    create: [...roots, ...pastedNodes].map((node) => ({
-      node,
-      parentId: (node.parentId as AnyNodeId | null) ?? undefined,
-      // A copy is in its source's collections; an item brings them in its own `collectionIds`.
-      ...(!('collectionIds' in node) &&
-        !sceneRoles.elementType.node(node) && {
-          collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
-        }),
-    })),
-  })
   const blocked = (
     blockedBy: NonNullable<PasteResult['blockedBy']>,
     message: string,
@@ -766,6 +766,20 @@ function applyClipboardPayloadToLevel(
       skippedIds,
     }
   }
+  // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
+  const seated = seatRoofs(scene.nodes, {
+    create: [...roots, ...pastedNodes].map((node) => ({
+      node,
+      parentId: (node.parentId as AnyNodeId | null) ?? undefined,
+      // A copy is in its source's collections; an item brings them in its own `collectionIds`.
+      ...(!('collectionIds' in node) &&
+        !sceneRoles.elementType.node(node) && {
+          collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
+        }),
+    })),
+  })
+  if ('kind' in seated) return blocked('roof', roofRefusalWords(seated))
+  const { changes } = seated
   // Check the destination, including the copied hosts, before writing even
   // the first material. The hosted patch writer checks the same floor intent.
   const proposed = new Map(pastedNodes.map((node) => [node.id, node]))

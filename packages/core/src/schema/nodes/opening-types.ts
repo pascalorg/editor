@@ -62,5 +62,7 @@ export const WindowType = z.enum([
   'bay',
   'bow',
   'louvered',
+  // Fixed slats and no glass; `louvered` above is a glass jalousie that opens.
+  'louver',
 ])
 export type WindowType = z.infer<typeof WindowType>

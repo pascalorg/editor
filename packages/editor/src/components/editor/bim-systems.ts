@@ -15,7 +15,10 @@ import { buildBuildingSystems, type SystemGroup } from './building-systems'
 
 export type { SystemGroup } from './building-systems'
 
-type Graph = Record<string, AnyNode>
+/** An interface, so that a signature inferred from it names it instead of spelling out every node. */
+export interface Graph {
+  [id: string]: AnyNode
+}
 type Collections = Parameters<typeof buildBuildingSystems>[1]
 let last:
   | { nodes: Graph; collections: Collections; result: ReturnType<typeof buildBuildingSystems> }

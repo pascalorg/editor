@@ -15,6 +15,7 @@ import {
   type PlacementEditPlan,
   queryNodes,
   type RoofFootprintTarget,
+  type RoofHostRefusal,
   RoofNode,
   RoofSegmentNode,
   type RoofType,
@@ -23,7 +24,7 @@ import {
   resolveRoofWallTopElevation,
   type WallNode,
 } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
+import { roofRefusalWords, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { pickConicalRoof } from './conical-roof'
 import { MIN_ROOF_FOOTPRINT } from './definition.render'
@@ -147,7 +148,7 @@ export function planRoofPlacement(
   selectedIds: readonly string[],
   turned: boolean,
   ids: RoofDraftIds = newRoofDraftIds(),
-): PlacementEditPlan {
+): PlacementEditPlan | RoofHostRefusal {
   // A placed roof preset seeds `toolDefaults.roof` with the flattened
   // subtree params (roofType, pitch, wallHeight, overhang, materials, …)
   // before the tool activates. The footprint (width/depth) and placement
@@ -249,6 +250,7 @@ export function planRoofPlacement(
     segment.wallHeight + getActiveRoofHeight(segment),
     { center: [centerX, centerZ], width: footprintWidth, depth: footprintDepth, roofType },
   )
+  if ('kind' in target) return target
   const support = drawnRoofSupport(target, levelId)
   // Create the roof container. Segment-shaped params (roofType, pitch, …) are
   // dropped by the RoofNode schema; surface materials in `defaults` carry over.
@@ -281,7 +283,7 @@ export function planRoofFootprint(
   target: RoofFootprintTarget,
   turned: boolean,
   ids: RoofDraftIds = newRoofDraftIds(),
-): PlacementEditPlan {
+): PlacementEditPlan | RoofHostRefusal {
   const quarterTurn = ridgeQuarterTurn(target.width, target.depth, turned)
   const defaults = useEditor.getState().toolDefaults.roof ?? {}
   const walls = target.wallIds
@@ -316,6 +318,7 @@ export function planRoofFootprint(
     ...settleSegmentOnEdges(pickedRoof, picked, roofCatchWalls(nodes, wallsLevelId)),
   })
   const level = roofLevelTarget(nodes, wallsLevelId, getActiveRoofHeight(segment))
+  if ('kind' in level) return level
   const roof = RoofNode.parse({
     ...defaults,
     id: ids.roof,
@@ -348,7 +351,7 @@ export function planDrawnRoof(
   const levelId = seed.parentId as LevelNode['id']
   const ids = draftIds(seed.id)
   if (!outline) return { node: seed }
-  let plan: DrawingPlan | null
+  let plan: DrawingPlan | RoofHostRefusal | null
   if (outline.source === 'arc') {
     const wall = nodes[outline.wallId as AnyNodeId]
     plan = isNativeWall(wall) ? pickConicalRoof(wall, nodes, levelId, ids) : null
@@ -387,5 +390,6 @@ export function planDrawnRoof(
       ids,
     )
   }
+  if ('kind' in plan) throw Error(roofRefusalWords(plan))
   return plan as DrawingPlan<RoofNode>
 }

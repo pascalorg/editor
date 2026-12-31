@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdtemp, open, readdir, readFile, rm, stat } from 'node:fs/promises'
@@ -46,6 +46,7 @@ try {
   await run('npm', ['install', '--ignore-scripts', '--prefix', installDirectory, tarballPath])
   const executable = path.join(installDirectory, 'node_modules/@pascal-app/cli/dist/bin/pascal.js')
 
+  checkGeometryWorker(executable)
   mcpOnlyExecutable = executable
   await checkMcpWithoutWebRuntime(executable)
   mcpOnlyExecutable = null
@@ -77,6 +78,28 @@ try {
   }
   if (tarballPath) await rm(tarballPath, { force: true })
   await rm(smokeRoot, { recursive: true, force: true })
+}
+
+/** Exercise the installed worker's lazy imports after it drops access to Node internals. */
+function checkGeometryWorker(executable: string) {
+  const worker = path.resolve(path.dirname(executable), '../services/geometry-script-worker.js')
+  const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim()
+  const code = `export default function build({ THREE }) {
+    return new THREE.Mesh(new THREE.TorusKnotGeometry(1, 0.2, 64, 12), new THREE.MeshStandardMaterial())
+  }`
+  const answer = JSON.parse(
+    execFileSync(node, [worker], {
+      cwd: smokeRoot,
+      env: {},
+      input: JSON.stringify({ code }),
+      encoding: 'utf8',
+      timeout: 20_000,
+    }),
+  )
+  if (!answer.ok || Buffer.from(answer.glb, 'base64').toString('ascii', 0, 4) !== 'glTF') {
+    throw new Error(`The installed geometry worker failed: ${answer.error ?? 'invalid GLB'}`)
+  }
+  console.log('The installed Node geometry worker compiled a torus knot into a GLB.')
 }
 
 /**

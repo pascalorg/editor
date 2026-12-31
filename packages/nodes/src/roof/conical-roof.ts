@@ -9,6 +9,7 @@ import {
   type LevelNode,
   type PlacementEditPlan,
   queryNodes,
+  type RoofHostRefusal,
   RoofNode,
   RoofSegmentNode,
   resolveLevelId,
@@ -36,14 +37,14 @@ export function planConicalRoof(
 
 /**
  * Pick a curved wall on the armed level or the one below. An existing cone selects its plane.
- * A new cone goes on the level directly above the wall's storey.
+ * A new cone goes on the level directly above the wall's storey, or is refused where none takes it.
  */
 export function pickConicalRoof(
   wall: WallNode,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   armedLevelId: LevelNode['id'],
   ids?: { roof: RoofNode['id']; segment: RoofSegmentNode['id'] },
-): DrawingPlan | null {
+): DrawingPlan | RoofHostRefusal | null {
   const arc = getWallArcData(wall)
   if (!(arc && nodes[armedLevelId]?.type === 'level')) return null
   const completeNodes = nodes as Record<string, AnyNode>
@@ -73,6 +74,7 @@ export function pickConicalRoof(
     conicalFullCircle: true,
   })
   const target = roofLevelTarget(nodes, sourceLevelId, getActiveRoofHeight(segment))
+  if ('kind' in target) return target
   const roof = RoofNode.parse({
     ...(ids && { id: ids.roof }),
     name: `Roof ${roofs.length + 1}`,

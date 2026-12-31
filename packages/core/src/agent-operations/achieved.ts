@@ -1,4 +1,6 @@
+import { untracked } from '../runtime/reader'
 import { applySceneChanges } from './apply-changes'
+import { type SceneLoss, sceneLoss } from './scene-loss'
 import type { SceneChanges, SceneNodes } from './types'
 
 export type Achieved = {
@@ -7,6 +9,13 @@ export type Achieved = {
   deleted: Record<string, number>
   /** The call left the scene as it was: what it reports was not built. */
   unchanged?: true
+  /** Lights the scene had and no longer has, which counts by type do not show. */
+  lost?: SceneLoss
+}
+
+const lostBetween = (before: SceneNodes, after: SceneNodes) => {
+  const lost = sceneLoss(before, after)
+  return lost ? { lost } : {}
 }
 
 const countByType = (ids: Iterable<string>, nodes: SceneNodes) => {
@@ -24,7 +33,9 @@ const countByType = (ids: Iterable<string>, nodes: SceneNodes) => {
  * walls that placed no window). Cheap: one pass over the ids; a scene check per call is not (2.7 s
  * on a scene of 4,362 nodes).
  */
-export function achievedChanges(before: SceneNodes, changes: SceneChanges): Achieved {
+export function achievedChanges(nodes: SceneNodes, changes: SceneChanges): Achieved {
+  // Only measured: what the call did, not something it was decided from.
+  const before = untracked(nodes)
   const after = applySceneChanges(before as never, changes) as SceneNodes
   const created = Object.keys(after).filter((id) => !(id in before))
   const deleted = Object.keys(before).filter((id) => !(id in after))
@@ -42,6 +53,7 @@ export function achievedChanges(before: SceneNodes, changes: SceneChanges): Achi
     updated,
     deleted: countByType(deleted, before),
     ...(created.length || deleted.length || updated ? {} : { unchanged: true as const }),
+    ...lostBetween(before, after),
   }
 }
 
@@ -58,5 +70,6 @@ export function achievedBetween(before: SceneNodes, after: SceneNodes): Achieved
     updated,
     deleted: countByType(deleted, before),
     ...(created.length || deleted.length || updated ? {} : { unchanged: true as const }),
+    ...lostBetween(before, after),
   }
 }

@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { graph } from '../coherence/__fixtures__/enclosure-scenes'
+import {
+  type MaterialCatalogItem,
+  registerLibraryMaterials,
+  unregisterLibraryMaterials,
+} from '../material-library'
 import { type AnyNode, WallNode } from '../schema'
 import {
   house,
@@ -156,6 +161,62 @@ describe('a wet room owes tile on its walls', () => {
       ['an inline material', { ref: null, name: 'an inline material' }, undefined, 'unknown'],
     ] as const)('%s', (_, fact, materials, expected) => {
       expect(finishTiled(fact, materials as never)).toBe(expected)
+    })
+  })
+
+  describe('a community material is read by its name, then its kind', () => {
+    const REF = 'library:mtl_Wall01'
+    const registered = (label: string, category: MaterialCatalogItem['category']) => {
+      const item = { id: 'mtl_Wall01', label, category, preset: { maps: {}, mapProperties: {} } }
+      registerLibraryMaterials([item as unknown as MaterialCatalogItem])
+      try {
+        return issuesOf([bath(TILE, REF)]).filter((issue) => issue.type === 'room_wet_untiled')
+      } finally {
+        unregisterLibraryMaterials([item.id])
+      }
+    }
+    test.each([
+      // The host files plaster under concrete and terracotta under tile.
+      ['Warm lime plaster', 'concrete', 'no'],
+      ['Terracotta limewash', 'tile', 'no'],
+      ['Washed linen', 'other', 'no'],
+      ['Riverbed', 'wood', 'no'],
+      ['Wood-look tile', 'wood', 'yes'],
+      ['Honed limestone', 'stone', 'yes'],
+      ['Polished concrete', 'concrete', 'yes'],
+      ['Terrazzo verde', 'other', 'yes'],
+      ['Riverbed', 'stone', 'yes'],
+      ['Riverbed', 'concrete', 'unknown'],
+      ['Textile weave', 'other', 'no'],
+    ] as const)('%s, filed under %s: %s', (label, category, expected) => {
+      const [issue] = registered(label, category)
+      if (expected === 'yes') expect(issue).toBeUndefined()
+      else
+        expect(issue?.message).toContain(
+          expected === 'no' ? 'shows no tile on its walls' : `${label} (${REF}) is made of`,
+        )
+    })
+
+    test('one no host registered is said to be unread, not passed as tiled nor called bare', () => {
+      const [issue, ...rest] = issuesOf([bath(TILE, REF)]).filter(
+        (entry) => entry.type === 'room_wet_untiled',
+      )
+      expect(rest).toEqual([])
+      expect(issue?.severity).toBe('info')
+      expect(issue?.message).toContain(`cannot be read, as nothing here says what ${REF}`)
+      expect(issue?.message).not.toContain('shows no tile')
+      expect(typesOf([{ ...bath(TILE, REF), name: 'Chambre 2' }])).not.toContain('room_wet_untiled')
+    })
+
+    test('a textured scene material is what its class or its name says', () => {
+      const read = (name: string, extra: object = {}) =>
+        finishTiled({ ref: 'scene:mat_x', name }, {
+          mat_x: { id: 'mat_x', name, material: { texture: { url: '/t.png' } }, ...extra },
+        } as never)
+      expect(read('Lime plaster')).toBe('no')
+      expect(read('Brushed slate')).toBe('yes')
+      expect(read('Fond', { class: 'ceramic' })).toBe('yes')
+      expect(read('Fond', { class: 'masonry' })).toBe('unknown')
     })
   })
 

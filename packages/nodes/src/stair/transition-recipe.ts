@@ -3,6 +3,7 @@ import {
   type StairSegmentNode,
   stairStructureConstructionOf,
 } from '@pascal-app/core'
+import { setGroupsSortedByMaterial } from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 import { stairBufferGeometry } from './buffer-geometry'
 import { surfaceTransitionProfile } from './surface-transition'
@@ -90,19 +91,14 @@ export function buildStairTransitionGeometry(
   const position = result.getAttribute('position')
   const normals = result.getAttribute('normal')
   const uvs: number[] = []
-  let currentMaterial = -1
-  let groupStart = 0
+  const triangleMaterials: number[] = []
   for (let i = 0; i < position.count; i += 3) {
     const nx = Math.abs(normals.getX(i))
     const ny = Math.abs(normals.getY(i))
     const nz = Math.abs(normals.getZ(i))
-    const materialIndex =
-      normals.getY(i) > 0.75 ? STAIR_TREAD_MATERIAL_INDEX : STAIR_SIDE_MATERIAL_INDEX
-    if (materialIndex !== currentMaterial) {
-      if (i > groupStart) result.addGroup(groupStart, i - groupStart, currentMaterial)
-      groupStart = i
-      currentMaterial = materialIndex
-    }
+    triangleMaterials.push(
+      normals.getY(i) > 0.75 ? STAIR_TREAD_MATERIAL_INDEX : STAIR_SIDE_MATERIAL_INDEX,
+    )
     for (let vertex = i; vertex < i + 3; vertex++) {
       const x = position.getX(vertex),
         y = position.getY(vertex),
@@ -112,8 +108,7 @@ export function buildStairTransitionGeometry(
       else uvs.push(x, y)
     }
   }
-  if (position.count > groupStart)
-    result.addGroup(groupStart, position.count - groupStart, currentMaterial)
+  setGroupsSortedByMaterial(result, triangleMaterials)
   result.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   result.setAttribute('uv2', new THREE.Float32BufferAttribute(uvs.slice(), 2))
   return stairBufferGeometry(result)

@@ -12,6 +12,7 @@ import {
   getSlidingLeaves,
   getWallBodyCenterOffset,
   getWallThickness,
+  isCircularOpening,
   isNativeWall,
   isOutboardSlidingStyle,
   openingHostFacing,
@@ -230,7 +231,14 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
 
   if (node.openingShape !== 'rectangle') {
     const overheadRise =
-      Math.min(width, node.openingShape === 'arch' ? node.archHeight : node.cornerRadius) * 0.2
+      Math.min(
+        width,
+        node.openingShape === 'arch'
+          ? node.archHeight
+          : isCircularOpening(node)
+            ? node.height / 2
+            : node.cornerRadius,
+      ) * 0.2
     const overheadSide = swingDirection === 'inward' ? 1 : -1
     const startX = cx - dirX * halfWidth
     const startZ = cz - dirZ * halfWidth

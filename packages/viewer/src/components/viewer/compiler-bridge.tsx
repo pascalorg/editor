@@ -12,6 +12,7 @@ import {
   isElementNode,
   isGeneralElement,
   isNativeDoor,
+  isNativeSlab,
   isNativeWall,
   isNativeWindow,
   nodeRegistry,
@@ -53,6 +54,7 @@ import {
   sliceCompiledPrimitives,
 } from '../../lib/compiled-level-slices'
 import { provideCompilerCensus } from '../../lib/compiler-census'
+import { GeometryTemplates } from '../../lib/geometry-templates'
 import {
   connectGeometryWorkers,
   connectPlainWorkerReader,
@@ -86,7 +88,11 @@ import {
   wallAssetCutters,
   wallGeometryChildren,
 } from '../../systems/wall/wall-inputs'
-import { resolveWallPalette, WallPresentation } from '../../systems/wall/wall-presentation'
+import {
+  resolveWallPalette,
+  WallPresentation,
+  wallHiddenFromFacing,
+} from '../../systems/wall/wall-presentation'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { SectionGroup } from './section-group'
 
@@ -145,6 +151,13 @@ export function CompilerBridge({
     const support = provided ?? new DocumentSupport()
     const jointChanges = new Set<string>()
     const assets = new AssetTemplates(support)
+    const openings = new GeometryTemplates()
+    // Independent of opening reuse. A sweep through new cuts cannot evict the moving leaf.
+    const cuts = new GeometryTemplates(8, 1024 * 1024)
+    const plates = new GeometryTemplates(4, 512 * 1024)
+    // A floor plate reads the whole scene. During a sequence of edits to a single
+    // door, only that door can differ. Never keep a snapshot of the whole scene.
+    let plateEdit: { revision: DocumentCommit['revision']; door: AnyNode } | undefined
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
       const item = standing(id)
@@ -222,6 +235,9 @@ export function CompilerBridge({
     const stopCensus = provideCompilerCensus(() => ({
       ...engine.documentCompiler?.census(),
       pages: engine.compiler.pages.size,
+      openings: openings.census(),
+      cuts: cuts.census(),
+      plates: plates.census(),
       assetStarts: assets.starts,
       assetFailures: assets.failures,
       fallbackObjects: sceneRegistry.mounted.size,
@@ -463,6 +479,10 @@ export function CompilerBridge({
         roofLevels.clear()
         cutterModels.clear()
         assets.clear()
+        openings.clear()
+        cuts.clear()
+        plates.clear()
+        plateEdit = undefined
         support.reset()
         builtFrom.clear()
       },
@@ -556,6 +576,10 @@ export function CompilerBridge({
           acrossAppends: true,
           spent: took,
         }
+        const openingTemplate =
+          opening && !opening.source && definition.pure && !nativeBands
+            ? wallCompilerHooks(opening.type)?.openingTemplate?.(node)
+            : undefined
         const finish = (
           result: ReturnType<typeof build>,
           nativeSlice?: (typeof slices)[number],
@@ -570,7 +594,9 @@ export function CompilerBridge({
             visibleParent = parent.parentId
           }
           const state = useViewer.getState()
-          const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
+          const slots =
+            openingTemplate?.slots ??
+            new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
           const baseStoreyId = findLevelAncestorId(node.id, liveFrameNodes()) ?? ''
           const centre = new Vector3(
             (result.bounds[0] + result.bounds[3]) / 2,
@@ -592,6 +618,12 @@ export function CompilerBridge({
                 result.parts[0]?.metadata?.wallFinish as WallFinishGeometryData | undefined,
               )
             : undefined
+          // Walls that can switch to the cutaway film as the camera turns keep
+          // their alternate batch. Other opaque faces can share a static draw.
+          const cutaway =
+            isNativeWall(node) &&
+            (wallHiddenFromFacing(node, 'cutaway', true) ||
+              wallHiddenFromFacing(node, 'cutaway', false))
           const primitives: CompilerPrimitive[] = []
           const swung = opening ? openGroups(result.groups) : undefined
           const volume = opening
@@ -643,7 +675,7 @@ export function CompilerBridge({
                 geometryHash: hash,
                 groups: result.groups,
                 swingOpen: part.parentId ? swung?.has(part.parentId) : false,
-                repeated: paletteIndex !== undefined || !!part.parentId,
+                repeated: !!part.parentId || (paletteIndex !== undefined && cutaway),
                 alternateMaterial:
                   paletteIndex !== undefined ? palette?.invisible[paletteIndex] : undefined,
                 material,
@@ -663,7 +695,7 @@ export function CompilerBridge({
           )
           for (const id of (deps as { dependencyIds?: string[] }).dependencyIds ?? [])
             dependencies.add(id)
-          for (const slot of result.materialSlots) {
+          for (const slot of slots.values()) {
             for (const ref of [slot.materialRef, slot.fallbackRef])
               if (ref?.startsWith('scene:')) dependencies.add(`material:${ref.slice(6)}`)
           }
@@ -708,10 +740,30 @@ export function CompilerBridge({
           } catch (error) {
             scriptsReady = Promise.reject(error)
           }
+          // Only retain a host once it is edited. Cold loads of large projects should
+          // not fill this cache with one-off walls or retain scripted asset inputs.
+          const reuseCut =
+            definition.pure &&
+            !scriptsReady &&
+            !places &&
+            isNativeWall(node) &&
+            engine.compiler.identity.nodes.has(node.id) &&
+            wallCompilerHooks(node.type)?.reuseCut?.(node, workerInputs)
+          const template = (
+            band: readonly [number, number] | undefined,
+            make: () => ReturnType<typeof build> | Promise<ReturnType<typeof build>>,
+          ) => {
+            if (reuseCut) return cuts.get(definition, { node, workerInputs, band }, make)
+            if (openingTemplate && !scriptsReady)
+              return openings.get(definition, { shape: openingTemplate.shape, workerInputs }, make)
+            return make()
+          }
           // A step of a drag that asks for little is built at once: the wall stays with the hand.
           if (atOnce && !nativeBands && !scriptsReady && !heavy())
             try {
-              return finish(build())
+              const shape = template(undefined, () => build())
+              if (!(shape instanceof Promise)) return finish(shape)
+              // Already in flight. Join it below with the usual worker error handling.
             } catch {
               // Told below, where the last good shape is kept.
             }
@@ -720,7 +772,7 @@ export function CompilerBridge({
               | [number, number]
               | undefined
             try {
-              await scriptsReady
+              if (scriptsReady || !(openingTemplate || reuseCut)) await scriptsReady
             } catch {
               inputs = undefined
               // An unavailable script still leaves the native opening and host.
@@ -728,24 +780,28 @@ export function CompilerBridge({
             }
             if (pool?.available) {
               try {
-                const output = await pool.run(
-                  {
-                    ...away,
-                    // With the openings it is cut by, which may be fewer than it lists.
-                    override: node !== stored ? node : undefined,
-                    dependencies: band
-                      ? { ...(workerInputs as Record<string, JsonValue>), band }
-                      : workerInputs,
-                  },
-                  options,
+                const shape = await template(band, () =>
+                  pool
+                    .run(
+                      {
+                        ...away,
+                        // With the openings it is cut by, which may be fewer than it lists.
+                        override: node !== stored ? node : undefined,
+                        dependencies: band
+                          ? { ...(workerInputs as Record<string, JsonValue>), band }
+                          : workerInputs,
+                      },
+                      options,
+                    )
+                    .then((output) => output.result),
                 )
-                return finish(output.result, slice)
+                return finish(shape, slice)
               } catch (error) {
                 if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
               }
             }
             try {
-              return finish(build(band), slice)
+              return finish(await template(band, () => build(band)), slice)
             } catch (error) {
               inputs = undefined
               // A failed band or malformed recipe has no legacy renderer to take
@@ -824,31 +880,48 @@ export function CompilerBridge({
             inputs,
           }
         }
-        if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
-        // The pool starts on first use; until it answers, a job would only wait for start-up.
-        const pool = workerFor(definition.createWorker)
-        // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
-        // predicted to take under a millisecond stay on the main thread (within the compiler's
-        // task budget). Most element builds cost a fraction of that.
-        if (atOnce && !heavy()) return finish(build())
-        if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS))
-          return finish(build())
-        return pool
-          .run(
-            {
-              ...away,
-              rows,
-              dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
-            },
-            options,
-          )
-          .then(
-            (output) => finish(output.result),
-            (error) => {
-              if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
-              return finish(build())
-            },
-          )
+        const make = () => {
+          if (!definition.createWorker || typeof Worker === 'undefined') return build()
+          // The pool starts on first use; until it answers, a job would only wait for start-up.
+          const pool = workerFor(definition.createWorker)
+          // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
+          // predicted to take under a millisecond stay on the main thread (within the compiler's
+          // task budget). Most element builds cost a fraction of that.
+          if (atOnce && !heavy()) return build()
+          if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS))
+            return build()
+          return pool
+            .run(
+              {
+                ...away,
+                rows,
+                dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
+              },
+              options,
+            )
+            .then(
+              (output) => output.result,
+              (error) => {
+                if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
+                return build()
+              },
+            )
+        }
+        const revision = document.revision()
+        const plateInputs = deps as { replayDoorCuts?: boolean; scene?: unknown }
+        const reusePlate =
+          isNativeSlab(node) &&
+          plateEdit &&
+          plateEdit.revision.epoch === revision.epoch &&
+          plateEdit.revision.sequence === revision.sequence &&
+          plateInputs?.replayDoorCuts &&
+          plateInputs.scene === document.retainedView().nodes &&
+          engine.compiler.identity.nodes.has(node.id)
+        const result =
+          reusePlate && plateEdit
+            ? plates.get(definition, { node, door: plateEdit.door }, make)
+            : make()
+        return result instanceof Promise ? result.then((output) => finish(output)) : finish(result)
       },
       inputs: (stored, rows) => {
         const { compiledGeometry, compiledAsset } = drawnNode(stored).definition!
@@ -1025,6 +1098,10 @@ export function CompilerBridge({
       // All is read again, with the kinds there are now.
       roofLevels.clear()
       assets.clear()
+      openings.clear()
+      cuts.clear()
+      plates.clear()
+      plateEdit = undefined
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -1197,6 +1274,31 @@ export function CompilerBridge({
       engine.documentCompiler?.recheckNodes([...moved, ...cut] as AnyNodeId[])
     }
     const eligibility = document.subscribe((commit) => {
+      const { changedIds, base, revision, patch } = commit
+      const id = changedIds.size === 1 ? changedIds.values().next().value : undefined
+      const door = id && document.get(id)
+      if (
+        !door ||
+        !isNativeDoor(door) ||
+        base.epoch !== revision.epoch ||
+        patch.nodeCreates.length ||
+        patch.nodeDeletes.length ||
+        patch.materialChanges.length ||
+        patch.orderChanges?.length ||
+        patch.childOrders?.length ||
+        patch.rootNodeIds
+      ) {
+        plateEdit = undefined
+        plates.clear()
+      } else {
+        if (
+          plateEdit?.door.id !== door.id ||
+          plateEdit.revision.epoch !== base.epoch ||
+          plateEdit.revision.sequence !== base.sequence
+        )
+          plates.clear()
+        plateEdit = { revision, door }
+      }
       followStoreys(commit)
       if (commit.patch.materialChanges.length) assets.cancelPending()
       if (commit.base.epoch === commit.revision.epoch) {
@@ -1230,6 +1332,10 @@ export function CompilerBridge({
       engine.compiler.onShadowsChanged = undefined
       for (const pool of workers.values()) pool.dispose()
       assets.clear()
+      openings.clear()
+      cuts.clear()
+      plates.clear()
+      plateEdit = undefined
       sync()
       pending.set(false)
       root.raycast = raycast

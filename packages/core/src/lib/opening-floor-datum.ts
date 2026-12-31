@@ -22,6 +22,7 @@ import {
   wallOpeningBand,
 } from './floor-opening-footprints'
 import { openingHostFacing } from './opening-casing'
+import { hasFlatOpeningCutoutBottom } from './opening-cutout'
 import { area, intersection, type Ring, union } from './polygon-boolean'
 import { levelBaseElevationAt } from './terrain-support-query'
 
@@ -523,11 +524,13 @@ export function getOpeningWallCut(
     .filter((s) => s.end > from && s.start < to)
     .map((s) => Math.min(s.elevation, s.endElevation ?? s.elevation))
   // An opening may reach below its floor (a negative sill: a garage door down to the garage floor
-  // sunk beside the wall), never below the wall itself.
+  // sunk beside the wall), never below the wall itself. A round one keeps its own bottom: stretched
+  // down to the wall's base, its cut would leave the frame.
   const bottom =
     isFloorAnchoredOpening(opening) &&
     (!wall.top || opening.position[1] - opening.height / 2 <= 0.01) &&
-    covered
+    covered &&
+    hasFlatOpeningCutoutBottom(opening)
       ? Math.min(support.elevation, ...bottoms)
       : Math.max(
           datum + opening.position[1] - opening.height / 2,

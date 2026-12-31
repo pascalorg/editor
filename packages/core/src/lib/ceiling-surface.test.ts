@@ -1,14 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { setZoneIntent } from '../commands/structure/set-zone-intent'
 import { transformZone } from '../commands/structure/transform-zone'
+import { ceilingSlots } from '../node-slots/ceiling'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { CeilingNode, LevelNode, WallNode, ZoneNode } from '../schema'
 import useScene from '../store/use-scene'
 import {
   ceilingPaintRegions,
   ceilingRegionRole,
+  ceilingSurfaceHeightAt,
   computeCeilingSurfaceCells,
   parseCeilingRegionRole,
+  resolveCeilingVault,
 } from './ceiling-surface'
 import { area } from './polygon-boolean'
 import { type NodePatch, reconcileLevelStructure, type SceneNodes } from './structure-kernel'
@@ -225,6 +228,7 @@ test('a room ceiling made manual keeps its painted parts on itself', () => {
     callback(0)
     return 0
   }
+  globalThis.cancelAnimationFrame ??= () => {}
   try {
     useScene.setState({ nodes, readOnly: false } as never)
     useScene.getState().detachDerivedNode(ceiling.id as AnyNodeId, { polygon: rect(0, 0, 6, 4) })
@@ -235,4 +239,152 @@ test('a room ceiling made manual keeps its painted parts on itself', () => {
   } finally {
     useScene.setState(saved, true)
   }
+})
+
+test('a room ceiling made manual transfers surfaceScript, medallion and frame while respecting explicit overrides', () => {
+  const { nodes, zoneId } = paintedRoom()
+  const ceiling = ceilings(nodes).find((node) => node.zoneId === zoneId)!
+  const zone = nodes[zoneId] as ZoneNode
+  const withOrnaments: SceneNodes = {
+    ...nodes,
+    [zoneId]: {
+      ...zone,
+      ceiling: {
+        ...zone.ceiling,
+        medallion: { enabled: true, style: 'haussmann-acanthe', diameter: 1.0, relief: 0.04 },
+        frame: {
+          enabled: true,
+          style: 'haussmann-cadre',
+          inset: 0.4,
+          width: 0.08,
+          relief: 0.03,
+          notchedCorners: true,
+        },
+        script: {
+          kind: 'script',
+          artifact: 'a'.repeat(64),
+          script: 'b'.repeat(64),
+          language: 'three',
+          mount: 'floor',
+          params: {},
+          inputs: 'key_ceiling',
+          manifest: {
+            bounds: { min: [0, -0.05, 0], max: [6, 0, 4] },
+            slots: [{ id: 'plaster' }],
+            triangles: 12,
+          },
+        } as never,
+      },
+    },
+  }
+  const saved = useScene.getState()
+  globalThis.requestAnimationFrame ??= (callback: FrameRequestCallback) => {
+    callback(0)
+    return 0
+  }
+  globalThis.cancelAnimationFrame ??= () => {}
+  try {
+    useScene.setState({ nodes: withOrnaments, readOnly: false } as never)
+    useScene.getState().detachDerivedNode(ceiling.id as AnyNodeId, {
+      polygon: rect(0, 0, 6, 4),
+      frame: undefined,
+    })
+    const detached = useScene.getState().nodes[ceiling.id as AnyNodeId] as CeilingNode
+    expect(detached.medallion?.style).toBe('haussmann-acanthe')
+    expect(detached.surfaceScript?.artifact).toBe('a'.repeat(64))
+    expect(detached.frame).toBeUndefined()
+  } finally {
+    useScene.setState(saved, true)
+  }
+})
+
+describe('vaulted ceilings', () => {
+  const vaulted = (vault: unknown, polygon = rect(0, 0, 2, 6)) =>
+    CeilingNode.parse({ id: 'ceiling_vault', polygon, height: 2.6, vault })
+  const heights = (ceiling: CeilingNode, points: [number, number][]) =>
+    points.map(([x, z]) => Number(ceilingSurfaceHeightAt(ceiling, x, z).toFixed(4)))
+
+  test('a ceiling without a vault, or with a flat one, stays flat and gains no field', () => {
+    const plain = CeilingNode.parse({ id: 'ceiling_plain', polygon: ring, height: 2.6 })
+    expect('vault' in plain).toBe(false)
+    expect(resolveCeilingVault(plain)).toBeNull()
+    expect(resolveCeilingVault(vaulted({ drop: 0.5 }))).toBeNull()
+    expect(ceilingSurfaceHeightAt(plain, 0, 0)).toBe(2.6)
+  })
+
+  test.each([
+    ['auto', [2.6, 2, 2, 2.6]],
+    ['x', [2.6, 2, 2, 2.6]],
+    ['z', [2.6, 2.6, 2.6, 2]],
+  ])('a barrel on axis %s arches across that side, crown at the height', (axis, expected) => {
+    const ceiling = vaulted({ kind: 'barrel', drop: 0.6, axis })
+    expect(
+      heights(ceiling, [
+        [1, 3],
+        [0, 3],
+        [2, 3],
+        [1, 0],
+      ]),
+    ).toEqual(expected)
+  })
+
+  test('auto follows a room turned in plan, but keeps an L square to its walls', () => {
+    const turn = ([x, z]: [number, number]): [number, number] => [
+      x * Math.cos(0.5) - z * Math.sin(0.5),
+      x * Math.sin(0.5) + z * Math.cos(0.5),
+    ]
+    const turned = resolveCeilingVault(vaulted({ kind: 'barrel' }, rect(0, 0, 2, 6).map(turn)))
+    expect(turned).toMatchObject({ kind: 'barrel' })
+    if (turned?.kind !== 'barrel') throw new Error('no barrel')
+    expect(turned.halfSpan).toBeCloseTo(1)
+    expect(turned.halfLength).toBeCloseTo(3)
+    const corner: [number, number][] = [
+      [0, 0],
+      [8, 0],
+      [8, 1],
+      [1, 1],
+      [1, 6],
+      [0, 6],
+    ]
+    expect(resolveCeilingVault(vaulted({ kind: 'barrel' }, corner))).toMatchObject({
+      halfSpan: 3,
+      halfLength: 4,
+    })
+  })
+
+  test('a cove falls at every wall and leaves the middle at the crown', () => {
+    const ceiling = vaulted({ kind: 'coved', drop: 0.4 }, rect(0, 0, 4, 5))
+    expect(
+      heights(ceiling, [
+        [2, 2.5],
+        [0.4, 2],
+        [0, 2],
+        [2, 5],
+        [0.2, 2],
+      ]),
+    ).toEqual([2.6, 2.6, 2.2, 2.2, Number((2.2 + 0.4 * Math.sqrt(0.75)).toFixed(4))])
+  })
+
+  test('ribs are a slot of their own only on a ribbed barrel', () => {
+    const ids = (vault?: unknown) => ceilingSlots(vaulted(vault)).map((slot) => slot.slotId)
+    expect(ceilingSlots().map((slot) => slot.slotId)).toEqual(['surface'])
+    expect(ids()).toEqual(['surface'])
+    expect(ids({ kind: 'coved', ribs: {} })).toEqual(['surface'])
+    expect(ids({ kind: 'barrel', ribs: {} })).toEqual(['surface', 'ribs'])
+  })
+
+  test('ribs written with only some of their sizes take the defaults', () => {
+    const ceiling = { ...vaulted(undefined), vault: { kind: 'barrel', ribs: { width: 0.2 } } }
+    expect(resolveCeilingVault(ceiling as CeilingNode)).toMatchObject({
+      ribs: { spacing: 1.3, width: 0.2, depth: 0.1 },
+    })
+  })
+
+  test('a room keeps the vault of its automatic ceiling when it is rebuilt', () => {
+    const first = run(fixture())
+    const ceiling = Object.values(first).find((node) => node.type === 'ceiling')!
+    const vault = CeilingNode.shape.vault.parse({ kind: 'barrel', drop: 0.6 })
+    const second = run({ ...first, [ceiling.id]: { ...ceiling, vault } } as SceneNodes)
+    expect(second[ceiling.id]).toMatchObject({ vault: { kind: 'barrel', drop: 0.6 } })
+  })
 })

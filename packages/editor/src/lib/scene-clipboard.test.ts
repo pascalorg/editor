@@ -13,6 +13,7 @@ import {
   configureArtifactStore,
   DoorNode,
   ElementTypeNode,
+  type GeometryArtifactManifest,
   getArtifactStore,
   ItemNode,
   initializeWallLayout,
@@ -145,7 +146,18 @@ function pastedCabinetRun() {
   return Object.values(useScene.getState().nodes).find(isPastedCabinetRun)
 }
 
-function copyScriptedWindow(projectId: string | null = 'project_clipboard-source') {
+const tierCost = {
+  storedTriangles: 12,
+  drawnTriangles: 12,
+  drawGroups: 1,
+  storedBytes: 1024,
+  geometryBytes: 768,
+}
+
+function copyScriptedWindow(
+  projectId: string | null = 'project_clipboard-source',
+  lods?: GeometryArtifactManifest['lods'],
+) {
   let text = ''
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -163,7 +175,7 @@ function copyScriptedWindow(projectId: string | null = 'project_clipboard-source
       kind: 'script',
       script: 'a'.repeat(64),
       artifact: 'b'.repeat(64),
-      manifest: { bounds: { min: [0, 0, 0], max: [1, 1, 1] }, triangles: 12 },
+      manifest: { bounds: { min: [0, 0, 0], max: [1, 1, 1] }, triangles: 12, lods },
     },
   })
   useScene.setState((state) => ({
@@ -889,6 +901,32 @@ describe('scene clipboard', () => {
     expect(Object.keys(useScene.getState().nodes)).toHaveLength(before)
   })
 
+  test('a roof is not pasted into a built storey: the scene stays as it was and the person is told', () => {
+    const storey = LevelNode.parse({ level: 0 })
+    const above = LevelNode.parse({ level: 1 })
+    const { walls, roof } = seedHouse(storey, above)
+    const upper = roofedRoomOn(above.id).walls
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [above.id]: { ...state.nodes[above.id]!, children: upper.map((wall) => wall.id) },
+        ...Object.fromEntries(upper.map((wall) => [wall.id, wall])),
+      } as typeof state.nodes,
+    }))
+    expect(copySelectedNodesToEditorClipboard([...walls.map((wall) => wall.id), roof.id])).toBe(
+      true,
+    )
+    const before = useScene.getState().nodes
+    expect(pasteEditorClipboardToLevel(storey.id)).toMatchObject({
+      blockedBy: 'roof',
+      pastedIds: [],
+    })
+    expect(useScene.getState().nodes).toEqual(before)
+    expect(useFloorplanMode.getState().notice?.message).toBe(
+      'A storey above is in the way of this roof, so nothing was changed.',
+    )
+  })
+
   test('walls pasted on the roof level go to the storey it covers, the selection with them', () => {
     const storey = LevelNode.parse({ level: 0 })
     const roofLevel = LevelNode.parse({ level: 1, metadata: { role: 'roof' } })
@@ -1216,6 +1254,14 @@ describe('scene clipboard', () => {
         },
       })
     const readable = scripted('window_clipboard-readable', 'a', 'c')
+    const tier = 'e'.repeat(64)
+    readable.source!.manifest.lods = {
+      version: 1,
+      generatorVersion: 1,
+      lod0: tierCost,
+      lod1: { kind: 'mesh', artifact: tier, slotIds: [], cost: tierCost },
+      lod2: { kind: 'reuse', level: 1 },
+    }
     const unreadable = scripted('window_clipboard-unreadable', 'b', 'd')
     useScene.setState((state) => ({
       nodes: {
@@ -1244,6 +1290,7 @@ describe('scene clipboard', () => {
         new Set([
           readable.source!.script,
           readable.source!.artifact,
+          tier,
           unreadable.source!.script,
           unreadable.source!.artifact,
         ]),
@@ -1282,6 +1329,17 @@ describe('scene clipboard', () => {
           name: 'Hall',
           polygon: square,
           floor: { script: floorScript },
+        }),
+    ],
+    [
+      "a room copied to another project brings its ceiling script's artifacts",
+      () =>
+        ZoneNode.parse({
+          id: 'zone_clipboard-ceiling-script',
+          parentId: sourceLevelId,
+          name: 'Hall',
+          polygon: square,
+          ceiling: { script: floorScript },
         }),
     ],
     [
@@ -1383,6 +1441,49 @@ describe('scene clipboard', () => {
       useViewer.getState().setProjectId(null)
     }
   })
+
+  const [script, artifact, lod1, lod2] = ['a', 'b', 'c', 'd'].map((c) => c.repeat(64))
+  test.each([
+    ['script', script!, 'no-copies'],
+    ['base model', artifact!, 'no-access'],
+    ['first tier', lod1!, 'no-access'],
+    ['far tier', lod2!, 'no-access'],
+  ] as const)(
+    'a paste or build file whose %s cannot come leaves its object out',
+    async (_, lost, refusal) => {
+      const node = copyScriptedWindow(undefined, {
+        version: 1,
+        generatorVersion: 1,
+        lod0: tierCost,
+        lod1: { kind: 'mesh', artifact: lod1!, slotIds: [], cost: tierCost },
+        lod2: { kind: 'mesh', artifact: lod2!, slotIds: [], cost: tierCost },
+      })
+      const build = {
+        projectId: 'project_clipboard-source',
+        nodes: { [sourceLevelId]: makeLevel(sourceLevelId, [node.id]), [node.id]: node },
+        rootNodeIds: [sourceLevelId],
+      }
+      const previousStore = getArtifactStore()
+      const copyFrom = mock(async (_projectId: string, _hashes: string[]) => [lost as string])
+      configureArtifactStore({ ...previousStore, copyFrom })
+      try {
+        const pasted = await pasteSystemEditorClipboardToLevel(targetLevelId)
+        expect(pasted).toMatchObject({ pastedIds: [], refusedIds: [node.id], refusal })
+        const imported = await bringBuildArtifacts(build)
+        expect(imported).toMatchObject({ refusedIds: [node.id], refusal })
+        expect(imported.build.nodes[node.id]).toBeUndefined()
+        for (const [, asked] of copyFrom.mock.calls)
+          expect(new Set(asked)).toEqual(new Set([script!, artifact!, lod1!, lod2!]))
+
+        configureArtifactStore({ ...previousStore, copyFrom: async () => [] })
+        expect((await bringBuildArtifacts(build)).build.nodes[node.id]).toEqual(node)
+        expect((await pasteSystemEditorClipboardToLevel(targetLevelId))?.pastedIds).toHaveLength(1)
+      } finally {
+        configureArtifactStore(previousStore)
+        useViewer.getState().setProjectId(null)
+      }
+    },
+  )
 
   test('hosted paste requires artifact origin but does not copy again within the same project', async () => {
     const node = copyScriptedWindow(null)

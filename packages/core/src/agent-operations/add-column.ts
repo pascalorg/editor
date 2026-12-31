@@ -21,6 +21,7 @@ import { ColumnNode, type CompiledGeometryScript, type GeometryScriptParamValue 
 import { isNativeColumn, nativeRecord } from '../schema/element-base-kinds'
 import { editedScriptParams, refuseParamsWithoutScript } from './add-object'
 import { targetLevel } from './level-target'
+import { refuseLinkedHost } from './linked-level-guard'
 import { queryNodes } from './scene-queries'
 import type { AgentOperation } from './types'
 
@@ -68,6 +69,7 @@ export const addColumn: AgentOperation<AddColumnInput> = (nodes, input, context)
     ? nodes[previous.parentId!]
     : targetLevel(nodes, { level: input.level }, context)
   if (parent?.type !== 'level') refuse('not_a_level', 'A column belongs to a level.')
+  if (!previous) refuseLinkedHost(nodes, parent.id, 'a column')
   if (!previous && (input.x === undefined || input.z === undefined))
     refuse('position_required', 'Pass x and z for the column support point.')
   const { compiled } = input

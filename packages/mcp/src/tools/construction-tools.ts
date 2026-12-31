@@ -1,6 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { createZone, generateId, isNativeSlab, isNativeWall } from '@pascal-app/core'
-import { roofLevelRefusal, unknownMaterialPresetRefusal } from '@pascal-app/core/agent-operations'
+import {
+  linkedHostRefusal,
+  roofLevelRefusal,
+  unknownMaterialPresetRefusal,
+} from '@pascal-app/core/agent-operations'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
@@ -133,8 +137,10 @@ export function registerConstructionTools(server: McpServer, bridge: SceneOperat
       })
       if (preset) throw new Error(preset)
       assertNode(bridge, levelId, 'level')
-      const onRoofLevel = roofLevelRefusal(bridge.getNodes(), levelId, 'a story shell')
-      if (onRoofLevel) return refusalResult(onRoofLevel)
+      const refused =
+        roofLevelRefusal(bridge.getNodes(), levelId, 'a story shell') ??
+        linkedHostRefusal(bridge.getNodes(), levelId, 'a story shell')
+      if (refused) return refusalResult(refused)
       const points = footprint as [number, number][]
       const before = new Set(Object.keys(bridge.getNodes()))
       const plan = createZone(bridge.getNodes(), {

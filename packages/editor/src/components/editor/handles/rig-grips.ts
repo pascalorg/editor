@@ -9,6 +9,7 @@ import {
   ScreenPlaces,
   spaceGrips,
 } from '../../../lib/grip-spacing'
+import { isWithinDrawnDepth } from '../../../lib/projected-depth'
 
 const _at = new Vector3()
 const _edge = new Vector3()
@@ -156,7 +157,7 @@ export function spaceRigGrips(rig: Object3D, camera: Camera, size: Size) {
     // A step beside it, across the view, tells how large things are drawn there.
     _edge.setFromMatrixColumn(camera.matrixWorld, 0).normalize().add(_at)
     const [px, py] = toPixels(_at, camera, size)
-    if (_at.z > 1) return null
+    if (!isWithinDrawnDepth(_at, camera)) return null
     const [ex, ey] = toPixels(_edge, camera, size)
     return { x: px, y: py, scale: Math.hypot(ex - px, ey - py) }
   })
@@ -228,7 +229,7 @@ function placeOutlines(
   const placed = all.flatMap((grip) => {
     if (!grip) return []
     const [x, y] = toPixels(grip.root.getWorldPosition(_at), camera, size)
-    return [{ grip, x, y, ahead: _at.z <= 1 }]
+    return [{ grip, x, y, ahead: isWithinDrawnDepth(_at, camera) }]
   })
   const free = (at: { x: number; y: number; ahead: boolean }, gap: number) =>
     at.ahead && shown.near(at, gap).every(({ x, y }) => apart([at.x, at.y], [x, y]) >= gap)

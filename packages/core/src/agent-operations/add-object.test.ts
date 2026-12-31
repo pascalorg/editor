@@ -241,3 +241,108 @@ describe('planPiece', () => {
     expect(code({ piece })).toBe('reason_required')
   })
 })
+
+// add_object states what the artifact it placed costs, read off its stored manifest.
+describe('add_object cost', () => {
+  const level = LevelNode.parse({ id: 'level_0', parentId: 'building_main', level: 0 })
+  const solid = compiledSolid([0.6, 1.6, 0.6], 'floor', 2400)
+  const lod0 = {
+    storedTriangles: 2400,
+    drawnTriangles: 2400,
+    drawGroups: 5,
+    storedBytes: 90_000,
+    geometryBytes: 60_000,
+  }
+  const lods = {
+    version: 1,
+    generatorVersion: 1,
+    lod0,
+    lod1: {
+      kind: 'mesh',
+      artifact: 'c'.repeat(64),
+      slotIds: ['shade'],
+      cost: { ...lod0, storedTriangles: 600, drawnTriangles: 600, drawGroups: 2 },
+    },
+    lod2: { kind: 'cull' },
+  }
+  const manifest = (extra: Record<string, unknown>) =>
+    ({
+      ...solid.manifest,
+      lods,
+      parts: [{ id: 'base' }, { id: 'stem' }, { id: 'shade' }],
+      slots: [{ id: 'brass' }, { id: 'shade', transparent: true }],
+      lights: [{ id: 'bulb', position: [0, 1.4, 0], color: '#ffcf95', intensity: 2 }],
+      stats: {
+        meshes: 5,
+        emissiveMeshes: 1,
+        transparentMeshes: 1,
+        animatedMeshes: 0,
+        distinctMaterials: 2,
+        instancedCopies: 0,
+      },
+      ...extra,
+    }) as typeof solid.manifest
+  const place = (compiledManifest: typeof solid.manifest) =>
+    addObject(
+      { [level.id]: level } as Record<string, AnyNode>,
+      {
+        ...z
+          .object(addObjectTool.input)
+          .parse({ code: 'x', name: 'Floor lamp', reason: 'A brass reading lamp.' }),
+        compiled: { ...solid, manifest: compiledManifest },
+      },
+      { activeLevelId: level.id },
+    ).result
+
+  test('reports the stored draw groups, triangles, materials, tiers and lights as facts', () => {
+    expect(place(manifest({})).cost).toEqual({
+      drawGroups: 5,
+      instancedCopies: 0,
+      storedTriangles: 2400,
+      drawnTriangles: 2400,
+      materials: 2,
+      emissive: 1,
+      transparent: 1,
+      slotsVsParts: { slots: 2, parts: 3 },
+      lod1: 'mesh (600 triangles, 2 draw groups)',
+      lod2: 'culled',
+      lights: 1,
+    })
+  })
+
+  test('adds a factual note naming each figure above its per-object amber band', () => {
+    const heavy = manifest({
+      lods: { ...lods, lod0: { ...lod0, drawGroups: 30 } },
+      stats: {
+        meshes: 30,
+        emissiveMeshes: 13,
+        transparentMeshes: 2,
+        animatedMeshes: 0,
+        distinctMaterials: 2,
+      },
+    })
+    const { cost } = place(heavy)
+    expect(cost).toMatchObject({ drawGroups: 30, emissive: 13 })
+    expect(cost).not.toHaveProperty('instancedCopies')
+    expect((cost as { note?: string }).note).toBe(
+      'drawGroups 30 is above the amber band (24); emissive 13 is above the red band (12).',
+    )
+    expect((cost as { note?: string }).note).not.toMatch(/\b(should|must|please|consider|try)\b/i)
+  })
+
+  test('an artifact compiled before visual tiers and mesh stats reports what it has', () => {
+    const legacy = compiledSolid([0.5, 0.5, 0.5])
+    expect(place(legacy.manifest).cost).toEqual({
+      drawGroups: null,
+      storedTriangles: null,
+      drawnTriangles: 12,
+      materials: 0,
+      emissive: null,
+      transparent: null,
+      slotsVsParts: { slots: 0, parts: 0 },
+      lod1: 'none',
+      lod2: 'none',
+      lights: 0,
+    })
+  })
+})

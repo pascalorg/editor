@@ -31,6 +31,7 @@ import {
   buildPlainWallGeometry,
   resolveLevelSolution,
   resolveWallGeometryDependenciesForNodes,
+  type WallGeometryDeps,
 } from './plain-geometry'
 import { extractWallSelectionRay, wallPointerEventsSuppressed } from './pointer-transparency'
 import { wallQuickMeasurement } from './quick-measurement'
@@ -51,6 +52,14 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['wall'],
   schema: WallNode,
+  // Uncalibrated, report-only (verify_scene geometryBudget): a standard wall is its faces and its
+  // cap; a curtain wall its frame, glazing and spandrels; a railing its posts, infill and cap.
+  perfCost: (node) => ({
+    drawsEstimate: node.wallType === 'curtain' || isRailingWall(node) ? 3 : 2,
+    lights: 0,
+    shadowLights: 0,
+    waterSurfaces: 0,
+  }),
   frame: wallFrame,
   category: 'structure',
   surfaceRole: 'wall',
@@ -121,6 +130,16 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
   compiledGeometry: {
     wall: {
       readScriptAsset,
+      reuseCut: (wall, inputs) => {
+        const deps = inputs as WallGeometryDeps
+        return (
+          wall.wallType !== 'curtain' &&
+          !isRailingWall(wall) &&
+          !wall.fillToTerrain &&
+          !!deps.children?.length &&
+          deps.children.every((child) => child.type === 'door' || child.type === 'window')
+        )
+      },
       getWallMaterialsResolver,
       subscribeWallMaterialsResolver,
       resolveLevelSolution,

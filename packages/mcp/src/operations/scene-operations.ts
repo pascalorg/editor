@@ -1,4 +1,5 @@
 import type { NodeDeletionPlan, NodeDeletionScene } from '@pascal-app/core'
+import type { AgentContext } from '@pascal-app/core/agent-operations'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
 import type {
   AnyNode,
@@ -57,6 +58,8 @@ export interface SceneOperations {
   readonly supportsMaterialUpserts?: boolean
   /** The floor the host's person is viewing, when the host has a view. */
   readonly activeLevelId?: () => string | null
+  /** The transversal kinds the host permits this session to place, when it limits them. */
+  readonly allowedTransversals?: () => AgentContext['allowedTransversals']
 
   setActiveScene(meta: ActiveSceneMeta): void
   getActiveScene(): ActiveSceneMeta | null
@@ -165,6 +168,15 @@ class SceneOperationsFacade implements SceneOperations {
 
   get agentSession(): AgentSession | undefined {
     return (this.#bridge as { agentSession?: AgentSession } | undefined)?.agentSession
+  }
+
+  get allowedTransversals(): (() => AgentContext['allowedTransversals']) | undefined {
+    const bridge = this.#bridge as
+      | { allowedTransversals?: () => AgentContext['allowedTransversals'] }
+      | undefined
+    return typeof bridge?.allowedTransversals === 'function'
+      ? () => bridge.allowedTransversals!()
+      : undefined
   }
 
   get hasStore(): boolean {

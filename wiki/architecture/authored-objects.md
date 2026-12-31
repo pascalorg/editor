@@ -78,6 +78,8 @@ An `InstancedMesh` in a build is expanded first, into a group of plain meshes, o
 
 The viewer draws every material front side only, so a double-sided or back-side mesh gets its back face baked into its geometry (the triangles again, wound the other way, normals negated) before the triangle count, which counts them; the materials turn front-side only once every mesh is baked, so meshes sharing one double-sided material (a pair of curtains) all keep their back. After the merge by part and material, vertices equal in every attribute are welded back into indexed geometry: the bake and the merge leave three vertices per triangle (an 82k-triangle bed was a 6.0 MB GLB; welded, with every back face baked, it is 97k triangles and 2.0 MB).
 
+A tier returned by `buildLod` goes through the same steps as the base before its budgets are read: expanded and cut copy by copy for a host's floor or face, back faces baked in and counted. One draw has one UV stream, so when the compiler makes the UVs of an `InstancedMesh` whose copies differ in scale, it splits it into one draw per scale (told apart to 1%). At most 16 draws are made, fewer when storing the geometry again would pass the stored triangle limit; sizes more varied than that share the UVs of the closest one.
+
 ### Saved ceiling objects
 
 Previously compiled ceiling objects keep their saved GLB, manifest and placement on load,

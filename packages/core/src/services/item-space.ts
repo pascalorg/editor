@@ -76,7 +76,7 @@ function furnishingLift(node: ItemNode | ProceduralItemNode, nodes: NodesRecord)
   )
 }
 
-function transformScriptManifestPoint(
+export function transformScriptManifestPoint(
   node: ItemNode,
   assetScale: [number, number, number],
   pose: Frame,

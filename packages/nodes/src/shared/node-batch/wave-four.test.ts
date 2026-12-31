@@ -389,11 +389,13 @@ async function mountedShell() {
   const { compiler } = view.engine
   const snapshot = (id: string) => {
     const result: unknown[] = []
-    compiler.forEachSource(id, ({ material, bounds }) =>
-      result.push([material.uuid, bounds.min.toArray(), bounds.max.toArray()]),
+    compiler.forEachSource(id, ({ slotId, material, bounds }) =>
+      result.push([slotId, material.uuid, bounds.min.toArray(), bounds.max.toArray()]),
     )
     expect(result.length).toBeGreaterThan(0)
-    return result
+    // A retained page keeps its instances while rebuilt peers can move to the
+    // end of the node's set. Compare every slot, material and bound independent of packing.
+    return result.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
   }
   // A promoted part must disappear from its original draw, then return on restore.
   const promoted = (id: string) => {

@@ -140,3 +140,39 @@ export function pointInPolygon(point: Vec2, polygon: Vec2[], includeBoundary = t
 export function polygonContainsPolygon(outer: Vec2[], inner: Vec2[]): boolean {
   return inner.every((point) => pointInPolygon(point, outer, true))
 }
+
+/** The convex hull of plan points, with no point on a straight side. */
+export function convexHull(points: readonly Vec2[]): [number, number][] {
+  if (points.length <= 1) return points.map(([x, z]) => [x, z])
+  const sorted = [...points].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+  const unique = sorted.filter(
+    (pt, idx) => idx === 0 || pt[0] !== sorted[idx - 1]![0] || pt[1] !== sorted[idx - 1]![1],
+  )
+  if (unique.length <= 2) return unique.map(([x, z]) => [x, z])
+  const cross = (o: Vec2, a: Vec2, b: Vec2) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lower: Vec2[] = []
+  for (const pt of unique) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2]!, lower[lower.length - 1]!, pt) <= 0
+    ) {
+      lower.pop()
+    }
+    lower.push(pt)
+  }
+  const upper: Vec2[] = []
+  for (let i = unique.length - 1; i >= 0; i--) {
+    const pt = unique[i]!
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2]!, upper[upper.length - 1]!, pt) <= 0
+    ) {
+      upper.pop()
+    }
+    upper.push(pt)
+  }
+  lower.pop()
+  upper.pop()
+  return [...lower, ...upper].map(([x, z]) => [x, z])
+}

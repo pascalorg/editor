@@ -280,3 +280,71 @@ test('resetting a high window to its default height keeps the cut below the wall
   expect(live().position[1] + height / 2).toBeLessThanOrEqual(2.5)
   expect(live().position[0]).toBe(3)
 })
+
+test('a window goes round, fixed or with a sash, without sill or shutters', () => {
+  for (const windowType of ['fixed', 'casement', 'awning', 'tilt-turn'] as const) {
+    select({ windowType, casementStyle: 'french' })
+    at('openingShape').set('circle')
+    expect(live()).toMatchObject({ openingShape: 'circle', sill: false, casementStyle: 'single' })
+    expect(at('openingShape').value).toBe('circle')
+    for (const hidden of ['Sill', 'Shutters']) expect(has(hidden)).toBe(false)
+    for (const kept of ['Dimensions', 'Frame', 'Grid', 'Casing']) expect(has(kept)).toBe(true)
+    // Tilt-turn sashes are rectangular or round only.
+    expect(at('openingShape').field.options.includes('arch')).toBe(windowType !== 'tilt-turn')
+  }
+  for (const windowType of ['sliding', 'louvered', 'hopper'] as const) {
+    select({ windowType })
+    const shape = rows().find((entry) => entry.key === 'openingShape')
+    expect(shape?.field.options ?? []).not.toContain('circle')
+  }
+  select({ windowType: 'sliding', openingKind: 'opening' })
+  at('openingShape').set('circle')
+  expect(live().openingShape).toBe('circle')
+})
+
+test('a round casement keeps its hinge side, and offers no French pair', () => {
+  select({ windowType: 'casement', openingShape: 'circle' })
+  expect(shown('casementStyle')).toBe(false)
+  at('hingesSide').set('right')
+  expect(live().hingesSide).toBe('right')
+})
+
+test('a round window stays round on a type with a round form, and turns rectangular on the others', () => {
+  for (const [windowType, openingShape] of [
+    ['tilt-turn', 'circle'],
+    ['louver', 'circle'],
+    ['sliding', 'rectangle'],
+    ['louvered', 'rectangle'],
+  ] as const) {
+    select({ windowType: 'fixed', openingShape: 'circle' })
+    at('windowType').set(windowType)
+    expect(live()).toMatchObject({ windowType, openingShape })
+  }
+  // One saved as a circle its type cannot take shows the rectangle that is drawn.
+  select({ windowType: 'louvered', openingShape: 'circle' })
+  expect(at('openingShape').value).toBe('rectangle')
+})
+
+test('a slatted louver shows the slats it draws until its own are set', () => {
+  select({ windowType: 'fixed', height: 1.6, width: 1 })
+  expect(shown('louverAngleDeg')).toBe(false)
+  at('windowType').set('louver')
+  expect(live().windowType).toBe('louver')
+  const angle = at('louverAngleDeg')
+  expect(angle.section).toBe('Slats')
+  expect(angle.value ?? angle.field.default).toBe(42)
+  expect(angle.field).toMatchObject({ min: 0, max: 80 })
+  const pitch = at('louverPitch')
+  expect(pitch.value).toBeGreaterThanOrEqual(pitch.field.min)
+  expect(pitch.value).toBeLessThanOrEqual(pitch.field.max)
+  // Shown, not stored.
+  expect(live().louverAngleDeg).toBeUndefined()
+  expect(live().louverPitch).toBeUndefined()
+
+  angle.set(30)
+  at('louverPitch').set(0.2)
+  expect(live()).toMatchObject({ louverAngleDeg: 30, louverPitch: 0.2 })
+  expect(at('louverPitch').value).toBe(0.2)
+  for (const absent of ['operationState', 'openingDirection', 'sashGrid', 'windowHandle'])
+    expect(shown(absent)).toBe(false)
+})

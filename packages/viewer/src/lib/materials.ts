@@ -26,6 +26,14 @@ import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { resolveCdnUrl } from './asset-url'
 import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
+import {
+  applyInlineSampling,
+  assignInlineSurfaceMaps,
+  type InlineSurfaceSlot,
+  inlineSamplingKey,
+  inlineSurfaceMapsKey,
+  type MaterialTexture,
+} from './inline-surface-maps'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
 import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
@@ -259,8 +267,8 @@ const TEXTURE_SLOTS: TextureSlot[] = [
   'emissiveMap',
 ]
 
-function getTextureChannel(slot?: TextureSlot): number {
-  if (slot === 'aoMap' || slot === 'lightMap') {
+function getTextureChannel(slot?: TextureSlot, aoMapChannel?: 0 | 2): number {
+  if (slot === 'lightMap' || (slot === 'aoMap' && aoMapChannel !== 0)) {
     return 2
   }
 
@@ -288,8 +296,6 @@ export function resolveTextureRepeat(repeat: unknown, scale: unknown): [number, 
   return [fallback, fallback]
 }
 
-type MaterialTexture = NonNullable<MaterialSchema['texture']>
-
 function textureOffset(texture: MaterialTexture): [number, number] {
   return texture.offset ?? [0, 0]
 }
@@ -305,16 +311,16 @@ export function getTextureKey(material?: MaterialSchema): string {
   if (!texture) return 'none'
   const normal = texture.normalMap ? `-n:${texture.normalMap}*${texture.normalScale ?? 1}` : ''
   const bump = texture.bumpMap ? `-b:${texture.bumpMap}*${texture.bumpScale ?? 1}` : ''
-  return `${texture.url}-${getPlacementKey(texture)}${normal}${bump}`
+  return `${texture.url}-${getPlacementKey(texture)}${normal}${bump}${inlineSurfaceMapsKey(texture)}`
 }
 
 /** One map of a native material's texture; every map shares the albedo's repeat and offset. */
 function getTexture(
   textureConfig: MaterialTexture,
   url: string,
-  slot: 'map' | 'normalMap' | 'bumpMap',
+  slot: 'map' | 'normalMap' | 'bumpMap' | InlineSurfaceSlot,
 ): THREE.Texture {
-  const cacheKey = `${url}-${getPlacementKey(textureConfig)}-${slot}`
+  const cacheKey = `${url}-${getPlacementKey(textureConfig)}-${slot}${inlineSamplingKey(textureConfig, slot)}`
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
 
@@ -323,8 +329,7 @@ function getTexture(
   // Protect oblique roof and floor detail. Limit the extra sampling to the
   // project colour map and retain the loader’s mip chain and placement.
   if (slot === 'map') texture.anisotropy = 4
-  texture.wrapS = THREE.RepeatWrapping
-  texture.wrapT = THREE.RepeatWrapping
+  applyInlineSampling(texture, textureConfig, slot)
 
   const [repeatX, repeatY] = resolveTextureRepeat(textureConfig.repeat, textureConfig.scale)
   texture.repeat.set(repeatX, repeatY)
@@ -364,7 +369,7 @@ function applyTextureProperties(
   texture.rotation = props.rotation
   texture.flipY = props.flipY
   texture.updateMatrix()
-  texture.channel = getTextureChannel(slot)
+  texture.channel = getTextureChannel(slot, props.aoMapChannel)
   texture.colorSpace = SRGB_TEXTURE_SLOTS.includes(slot ?? 'map')
     ? THREE.SRGBColorSpace
     : THREE.NoColorSpace
@@ -382,7 +387,8 @@ function getPresetTextureCacheKey(
   props: MaterialMapProperties,
   slot?: TextureSlot,
 ): string {
-  return `${path}-${props.repeatX}-${props.repeatY}-${props.rotation}-${props.wrapS}-${props.wrapT}-${props.flipY}-${slot ?? 'map'}`
+  const channel = slot === 'aoMap' && props.aoMapChannel === 0 ? '@0' : ''
+  return `${path}-${props.repeatX}-${props.repeatY}-${props.rotation}-${props.wrapS}-${props.wrapT}-${props.flipY}-${slot ?? 'map'}${channel}`
 }
 
 function createAssignedTexture(
@@ -712,6 +718,8 @@ export function createMaterial(
       standard.bumpMap = getTexture(texture, texture.bumpMap, 'bumpMap')
       standard.bumpScale = texture.bumpScale ?? 1
     }
+    if (texture)
+      assignInlineSurfaceMaps(standard, texture, (url, slot) => getTexture(texture, url, slot))
     threeMaterial = standard
   }
 

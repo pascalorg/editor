@@ -1,4 +1,6 @@
 import { copyRecord, finishSteps } from '../ingress/steps'
+import { normalizeLevelLink } from '../schema/nodes/level'
+
 export function normalizeLegacyStructure(source: Record<string, unknown>): Record<string, unknown> {
   return finishSteps(normalizeLegacyStructureSteps(source))
 }
@@ -24,6 +26,15 @@ export function* normalizeLegacyStructureSteps(source: Record<string, unknown>) 
     yield
     if (!Object.hasOwn(nodes, id)) continue
     const node = nodes[id]!
+    // Reconciliation can read links before the level schema runs.
+    if (node?.type === 'level' && node.instanceOf) {
+      const instanceOf = normalizeLevelLink(node.instanceOf)
+      if (instanceOf !== node.instanceOf) {
+        nodes[id] = { ...node, instanceOf }
+        changed = true
+      }
+      continue
+    }
     // Door/window normalization parses defaults before structural migration.
     // Retain absence here so old openings cannot look like newly created ones.
     if (
@@ -34,25 +45,22 @@ export function* normalizeLegacyStructureSteps(source: Record<string, unknown>) 
       changed = true
       continue
     }
-    // Legacy documentation-only zones have no boundary. Preserve their metadata
-    // as an empty generic zone instead of feeding an absent ring to topology.
-    if (
-      node?.type === 'zone' &&
-      node.polygon === undefined &&
-      (node.spaceRole === undefined || node.spaceRole === 'generic') &&
-      node.autoFromWalls !== true
-    ) {
-      nodes[id] = {
-        ...node,
-        name: typeof node.name === 'string' ? node.name : 'Zone',
-        polygon: [],
+    if (node?.type === 'zone') {
+      // Documentation-only zones have no ring. Keep their metadata without
+      // inventing a room boundary for topology.
+      const needsRing =
+        node.polygon === undefined &&
+        (node.spaceRole === undefined || node.spaceRole === 'generic') &&
+        node.autoFromWalls !== true
+      if (needsRing || typeof node.name !== 'string') {
+        const fallback = node.spaceRole === 'room' ? 'Room' : 'Zone'
+        nodes[id] = {
+          ...node,
+          name: typeof node.name === 'string' ? node.name : fallback,
+          ...(needsRing ? { polygon: [] } : {}),
+        }
+        changed = true
       }
-      changed = true
-      continue
-    }
-    if (node?.type === 'zone' && typeof node.name !== 'string') {
-      nodes[id] = { ...node, name: node.spaceRole === 'room' ? 'Room' : 'Zone' }
-      changed = true
       continue
     }
     if (node?.type !== 'wall' || !Object.hasOwn(node, 'assemblyLayers')) continue

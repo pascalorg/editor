@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  createSceneApi,
   DoorNode,
   getDoorOpeningSize,
   useScene,
@@ -12,6 +13,7 @@ import { doorTypeFields, slidingStyleChange } from '@pascal-app/core/building'
 import { useFloorplanMode } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { inspectorRows, row, sectionsOf } from '../__tests__/inspector-rows'
+import { doorInspector } from './inspector'
 import { doorParametrics } from './parametrics'
 
 function select(door: DoorNode) {
@@ -82,6 +84,35 @@ test('the hinge side places the handle: no handle side row', () => {
   expect(shown('handleSide')).toBe(false)
   at('hingesSide').set('right')
   expect(live('door_handle_side')).toMatchObject({ hingesSide: 'right', handleSide: 'left' })
+})
+
+test('a centered handle stays centered when the hinges change side, and goes back to the free edge', () => {
+  select(DoorNode.parse({ id: 'door_center', doorType: 'hinged' }))
+  expect(at('handlePlace').value).toBe('edge')
+  at('handlePlace').set('center')
+  expect(live('door_center').handleSide).toBe('center')
+  at('hingesSide').set('right')
+  expect(live('door_center')).toMatchObject({ hingesSide: 'right', handleSide: 'center' })
+  at('handlePlace').set('edge')
+  expect(live('door_center')).toMatchObject({ hingesSide: 'right', handleSide: 'left' })
+  // Two leaves carry their handles at the meeting stiles.
+  select(DoorNode.parse({ id: 'door_center', doorType: 'double' }))
+  expect(shown('handlePlace')).toBe(false)
+})
+
+test('a round door shows no style, segments or threshold', () => {
+  select(DoorNode.parse({ id: 'door_round', doorType: 'hinged' }))
+  at('openingShape').set('circle')
+  expect(live('door_round').openingShape).toBe('circle')
+  expect(at('openingShape').value).toBe('circle')
+  const titles = sectionsOf(rows())
+  for (const hidden of ['Style', 'Segments', 'Threshold']) expect(titles).not.toContain(hidden)
+  for (const kept of ['Dimensions', 'Top shape', 'Swing', 'Frame', 'Hardware'])
+    expect(titles).toContain(kept)
+  const door = live('door_round')
+  const context = { sceneApi: createSceneApi(useScene), subId: null, select: () => {} }
+  expect(doorInspector.actions?.(door, context)).toEqual([])
+  expect(doorInspector.actions?.({ ...door, openingShape: 'arch' }, context)).toHaveLength(1)
 })
 
 test('a segment panel can be recessed as well as raised, to the 12 mm the leaf carves', () => {

@@ -1,6 +1,7 @@
 import {
   type DoorNode,
   getDoorOpeningSize,
+  isCircularOpening,
   OPENING_CASING_PROUD,
   type OpeningCasingHost,
   openingCasingBoards,
@@ -10,7 +11,9 @@ import {
   type WindowNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { applyWorldScaleBoxUVs } from '../../lib/box-uv'
+import { ellipticalRingGeometry } from '../door/elliptical-sweep'
 import { buildOpeningCutoutShape, getRoundedOpeningRadii } from './opening-cutout-geometry'
 
 /** Name of the meshes a door or window builds its casing from. */
@@ -22,7 +25,7 @@ export const OPENING_CASING_MESH_NAME = 'opening-casing'
  * face of the host, turned half round with a unit that faces the host's back. A
  * rectangular opening is cased with butted boards. An arched or rounded one is
  * cased with a band that follows the cutout's own profile over its head and down
- * its sides; a window's bottom board stays straight below it.
+ * its sides; a window's bottom board stays straight below it. A round one is cased with a full ring.
  */
 export function buildOpeningCasingMeshes(
   opening: DoorNode | WindowNode,
@@ -43,6 +46,24 @@ export function buildOpeningCasingMeshes(
     mesh.name = OPENING_CASING_MESH_NAME
     mesh.userData.slotId = `casing-${face}`
     meshes.push(mesh)
+  }
+
+  if (isCircularOpening(opening)) {
+    const width = openingCasingWidth(opening)
+    for (const { face, plane, out } of openingCasingFaces(opening, host)) {
+      const back = out > 0 ? plane : plane - OPENING_CASING_PROUD
+      add(
+        ellipticalRingGeometry(
+          opening.width / 2 + width,
+          opening.height / 2 + width,
+          width,
+          back,
+          back + OPENING_CASING_PROUD,
+        ),
+        face,
+      )
+    }
+    return meshes
   }
 
   for (const board of openingCasingBoards(opening, host)) {
@@ -67,7 +88,22 @@ export function buildOpeningCasingMeshes(
     }
   }
 
-  return meshes
+  if (shaped || opening.type !== 'door') return meshes
+  const byFace = new Map<string, THREE.Mesh[]>()
+  for (const mesh of meshes) {
+    const key = mesh.userData.slotId
+    const parts = byFace.get(key)
+    if (parts) parts.push(mesh)
+    else byFace.set(key, [mesh])
+  }
+  return [...byFace.values()].flatMap((parts) => {
+    if (parts.length === 1) return parts
+    const merged = mergeGeometries(parts.map((part) => part.geometry))
+    if (!merged) return parts
+    for (const part of parts) part.geometry.dispose()
+    parts[0]!.geometry = merged
+    return [parts[0]!]
+  })
 }
 
 /**

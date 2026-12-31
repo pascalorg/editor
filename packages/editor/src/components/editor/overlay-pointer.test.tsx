@@ -52,16 +52,24 @@ beforeEach(() => {
   }
   const before = Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)] as const)
   Object.assign(globalThis, globals)
-  const [editor, viewer, scene] = [useEditor.getState(), useViewer.getState(), useScene.getState()]
+  const [editor, viewer, scene, hintFocus] = [
+    useEditor.getState(),
+    useViewer.getState(),
+    useScene.getState(),
+    useCameraHintFocus.getState(),
+  ]
   undo = [
     nodeRegistry._snapshot(),
     () => useEditor.setState(editor, true),
     () => useViewer.setState(viewer, true),
     () => useScene.setState(scene, true),
+    () => useCameraHintFocus.setState(hintFocus, true),
     () => {
       for (const [key, value] of before) Reflect.set(globalThis, key, value)
     },
   ]
+  useEditor.setState({ room: null })
+  useCameraHintFocus.setState({ actions: null })
   registerNode({
     kind: 'column',
     elementBase: true,

@@ -7,9 +7,14 @@ import {
   type VIEW_SIDES,
 } from '../agent-tools/view-scene'
 import { levelGradeStanding } from '../lib/grade-standing'
-import { buildingGroundBox, levelGroundBox, terrainBetweenEyeAndBox } from '../lib/ground-window'
+import {
+  atGradeBuildingGroundBox,
+  levelGroundBox,
+  terrainBetweenEyeAndBox,
+} from '../lib/ground-window'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { buildingStreet } from '../lib/site-placement'
+import { levelOf } from '../runtime/dependencies'
 import { levelById, roomById } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, WallNode } from '../schema'
 import { isNativeStair, isNativeWall } from '../schema/element-base-kinds'
@@ -17,6 +22,7 @@ import { itemLevelHeightRange, itemPlanAabbInLevel } from '../services/item-spac
 import { pointInPolygon } from '../services/plan-geometry'
 import { isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
 import {
+  boxAroundBoxes,
   onSite,
   openingOf,
   type SceneViewBox,
@@ -26,6 +32,7 @@ import {
 import { getLevelElevations } from '../services/storey'
 import { stairFootprintAABB } from '../systems/stair/stair-footprint'
 import { resolveWallExteriorSide } from '../systems/wall/wall-assembly'
+import { ancestry, isolatedZoneHiddenIds } from './room-isolation'
 import { queryNodes } from './scene-queries'
 
 /**
@@ -75,10 +82,21 @@ export type SceneViewCurrentCamera = {
 export type SceneViewCrop = { source: string; region: [number, number, number, number] }
 
 /** A look inside one floor; the host cuts it from its own scene with sceneViewInterior. */
-export type SceneViewInterior = { levelId: string; roomId?: string }
+export type SceneViewInterior = {
+  levelId: string
+  roomId?: string
+  isolate?: boolean
+  /** Present only as `false`: the floor is left whole, its ceilings and roofs in the picture. */
+  cutaway?: boolean
+}
 
 /** What the agent asks for: a floor to look into, or a room (zone) to stand inside. */
-export type SceneViewInteriorInput = { levelId?: string; zoneId?: string }
+export type SceneViewInteriorInput = {
+  levelId?: string
+  zoneId?: string
+  isolate?: boolean
+  cutaway?: boolean
+}
 
 export type SceneViewPresentation =
   | { mode: 'stacked' | 'exploded' }
@@ -126,23 +144,20 @@ const INTERIOR_CUT_WORDS = `${INTERIOR_CUT}`
 /** Degrees above the horizon an interior view looks down from, by default. */
 const INTERIOR_ELEVATION = 55
 
-/** A node and every node it stands under, nearest first. */
-function ancestry(nodes: Readonly<Record<string, AnyNode>>, node: AnyNode): AnyNode[] {
-  const chain: AnyNode[] = []
-  for (let at: AnyNode | undefined = node; at && !chain.includes(at); at = nodes[at.parentId ?? ''])
-    chain.push(at)
-  return chain
-}
-
 /**
  * What an interior view of a floor shows, from the scene the host renders: the floor's box (its
  * walls' extent, its storey's height), the height its walls are cut at, and what the picture leaves
- * out, every other floor and this floor's roofs and ceilings. The live scene is never changed.
+ * out, every other floor and this floor's roofs and ceilings. When `options.isolate` and
+ * `options.roomId` are given, hides all surrounding rooms, distant walls and outside furniture too
+ * and tightens `bounds` to the isolated room. With `options.cutaway` false the floor is left whole:
+ * no cut (`cutHeight` is null), its own roofs and ceilings shown. The live scene is never changed.
  */
 export function sceneViewInterior(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
-): { bounds: SceneViewBox; cutHeight: number; hiddenIds: string[] } {
+  options?: Pick<SceneViewInterior, 'roomId' | 'isolate' | 'cutaway'>,
+): { bounds: SceneViewBox; cutHeight: number | null; hiddenIds: string[] } {
+  const whole = options?.cutaway === false
   const level = levelById(nodes, levelId)
   if (!level)
     refuse('interior_level_invalid', `An interior view needs a level id: ${levelId} is none.`, {
@@ -162,11 +177,12 @@ export function sceneViewInterior(
       })
   }
   // biome-ignore lint/plugin: a view hides every level but its own, and what covers it
-  const hiddenIds = Object.values(nodes)
+  let hiddenIds: string[] = Object.values(nodes)
     .filter((node) =>
       node?.type === 'level'
         ? node.id !== levelId
-        : (isRoofGeometry(node) || isCeilingGeometry(node)) &&
+        : !whole &&
+          (isRoofGeometry(node) || isCeilingGeometry(node)) &&
           ancestry(nodes, node).some((at) => at.id === levelId),
     )
     .map((node) => node.id)
@@ -176,13 +192,41 @@ export function sceneViewInterior(
       `${levelId} holds only roofs and ceilings, which an interior view leaves out: look inside the floor below it.`,
       { levelId },
     )
-  const box = sceneViewBounds(nodes, levelId)
-  const storey = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(levelId)
-  const baseY = (storey?.baseY ?? 0) + standingOf(nodes, levelId).y
+  const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
+  const storey = elevations.get(levelId)
+  const storeyBaseY = storey?.baseY ?? 0
+  const at = standingOf(nodes, levelId)
+  const baseY = storeyBaseY + at.y
   const height = storey?.height ?? 3
+  const cutHeight = whole ? null : baseY + height * INTERIOR_CUT
+
+  if (options?.isolate && options.roomId) {
+    const room = roomById(nodes, options.roomId)
+    if (room && room.parentId === levelId && room.polygon.length >= 3) {
+      const isolated = isolatedZoneHiddenIds(nodes, levelId, room.id, { keepCovers: whole })
+      hiddenIds = [...new Set([...hiddenIds, ...isolated])].sort()
+      const hiddenSet = new Set(hiddenIds)
+      const roomBounds = roomOnSite(nodes, room, baseY).box
+      const furnishings = queryNodes(nodes, { type: 'item' }).flatMap((item) => {
+        if (hiddenSet.has(item.id) || levelOf(nodes, item.id) !== levelId) return []
+        return sceneBounds(nodes, item) ?? []
+      })
+      const tight = boxAroundBoxes([roomBounds, ...furnishings])
+      return {
+        bounds: {
+          min: [tight.min[0], Math.min(baseY, tight.min[1]), tight.min[2]],
+          max: [tight.max[0], Math.max(baseY + height, tight.max[1]), tight.max[2]],
+        },
+        cutHeight,
+        hiddenIds,
+      }
+    }
+  }
+
+  const box = sceneViewBounds(nodes, levelId)
   return {
     bounds: { min: [box.min[0], baseY, box.min[2]], max: [box.max[0], baseY + height, box.max[2]] },
-    cutHeight: baseY + height * INTERIOR_CUT,
+    cutHeight,
     hiddenIds,
   }
 }
@@ -366,10 +410,14 @@ export function sceneViewBounds(
   presentation?: SceneViewPresentation,
 ): SceneViewBox {
   const target = targetId ? nodes[targetId] : undefined
-  if (targetId && !target)
-    refuse('target_not_found', `Nothing to look at: ${targetId} is not in the scene.`, {
+  if (targetId && !target) {
+    const coordHint = /^\s*\[/.test(targetId)
+      ? ' Pass world coordinates under camera: { position: [x, y, z], target: [x, y, z] } instead of top-level target.'
+      : ''
+    refuse('target_not_found', `Nothing to look at: ${targetId} is not in the scene.${coordHint}`, {
       target: targetId,
     })
+  }
   const box = sceneBounds(nodes, target, presentation?.mode === 'exploded')
   if (!box)
     refuse(
@@ -480,8 +528,12 @@ const PARTLY_BELOW_GRADE_NOTE =
 const GROUND_IN_THE_WAY_NOTE =
   'Ground stands between this viewpoint and the building: where it would hide it, the ground is drawn as a faint veil; the rest of the ground is solid.'
 
-const ROOM_EYE_NOTE = (name: string) =>
-  `The eye stands inside ${name} at a person's height, looking across it: the walls, openings and furniture of its floor are cut at ${INTERIOR_CUT_WORDS} of the storey's height and its ceiling is left out.`
+const ROOM_EYE_NOTE = (name: string, whole: boolean) =>
+  `The eye stands inside ${name} at a person's height, looking across it: ${
+    whole
+      ? 'its floor is whole, nothing cut, and its ceiling is in the picture.'
+      : `the walls, openings and furniture of its floor are cut at ${INTERIOR_CUT_WORDS} of the storey's height and its ceiling is left out.`
+  }`
 
 /**
  * What a view comes with, on both surfaces: a picture to compare, not a measure; a floor below grade
@@ -503,13 +555,23 @@ export function sceneViewNote(
   }
   if (nodes && pose) {
     const asNodes = nodes as Record<AnyNodeId, AnyNode>
-    const box = interior ? levelGroundBox(asNodes, interior.levelId) : buildingGroundBox(asNodes)
-    if (box && terrainBetweenEyeAndBox(asNodes, pose.position, box))
+    const box = interior
+      ? levelGroundBox(asNodes, interior.levelId)
+      : atGradeBuildingGroundBox(asNodes)
+    if (
+      box &&
+      terrainBetweenEyeAndBox(
+        asNodes,
+        pose.position,
+        box,
+        interior ? undefined : { minBuriedFraction: 0.2 },
+      )
+    )
       notes.push(GROUND_IN_THE_WAY_NOTE)
   }
   const room = roomById(nodes, interior?.roomId)
   if (nodes && pose && room) {
-    const { bounds } = sceneViewInterior(nodes, interior!.levelId)
+    const { bounds } = sceneViewInterior(nodes, interior!.levelId, interior)
     const { outline, holes } = roomOnSite(nodes, room, bounds.min[1])
     const eye: Pt = [pose.position[0], pose.position[2]]
     if (
@@ -518,7 +580,7 @@ export function sceneViewNote(
       pose.position[1] >= bounds.min[1] &&
       pose.position[1] <= bounds.max[1]
     )
-      notes.push(ROOM_EYE_NOTE(room.name || room.id))
+      notes.push(ROOM_EYE_NOTE(room.name || room.id, interior?.cutaway === false))
   }
   return notes.join(' ')
 }
@@ -571,13 +633,14 @@ function interiorRequest(
   nodes: Readonly<Record<string, AnyNode>>,
   request: SceneViewInteriorInput,
 ): { interior: SceneViewInterior; room?: Extract<AnyNode, { type: 'zone' }> } {
-  const { levelId, zoneId } = request
+  const { levelId, zoneId, isolate } = request
+  const whole = request.cutaway === false ? { cutaway: false } : {}
   if (Boolean(levelId) === Boolean(zoneId))
     refuse(
       'interior_one_of',
       'interior takes a levelId (look into a floor) or a zoneId (stand inside a room), one of them.',
     )
-  if (levelId) return { interior: { levelId } }
+  if (levelId) return { interior: { levelId, ...whole } }
   const zone = roomById(nodes, zoneId!)
   if (!zone)
     refuse(
@@ -592,7 +655,15 @@ function interiorRequest(
       `${zoneId} has no outline on a floor to stand in: give another room, or a levelId.`,
       { zoneId },
     )
-  return { interior: { levelId: level.id, roomId: zone.id }, room: zone }
+  return {
+    interior: {
+      levelId: level.id,
+      roomId: zone.id,
+      ...(isolate ? { isolate: true } : {}),
+      ...whole,
+    },
+    room: zone,
+  }
 }
 
 /** A room's outline and holes on the site, and the box of its floor's height over its outline. */
@@ -848,7 +919,7 @@ export function sceneViewPlan(
   const room = requested?.room
   // A level below grade is looked into when none is asked for: from outside, the ground covers it.
   const interior = requested?.interior ?? belowGradeInterior(nodes, target)
-  const inside = interior && sceneViewInterior(nodes, interior.levelId)
+  const inside = interior && sceneViewInterior(nodes, interior.levelId, interior)
   const lighting = input.lighting === 'current' ? undefined : input.lighting
   const extras = {
     ...(crop ? { crop } : {}),
@@ -926,9 +997,11 @@ export function sceneViewPlan(
     pose: sceneViewPose(
       input.target || !inside
         ? sceneViewBounds(nodes, input.target ?? solo?.id, presentation)
-        : placedRoom
-          ? placedRoom.box
-          : inside.bounds,
+        : interior?.isolate
+          ? inside.bounds
+          : placedRoom
+            ? placedRoom.box
+            : inside.bounds,
       {
         position,
         elevation: lookDown ? INTERIOR_ELEVATION : elevation,

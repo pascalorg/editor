@@ -410,6 +410,19 @@ describe('an interior view of a floor', () => {
     expect(wallMesh.layers.test(new Layers())).toBe(false)
   })
 
+  test('a floor asked for whole is not cut, and keeps its ceiling', () => {
+    const { objects, wallMesh } = house()
+    const restorers: (() => void)[] = []
+    interiorCutaway({ levelId: 'level_ground', cutaway: false }, (restore) =>
+      restorers.push(restore),
+    )
+    expect(objects.level_ground!.children).toEqual([wallMesh, objects.ceiling_ground!])
+    expect(objects.ceiling_ground!.visible).toBe(true)
+    expect(objects.level_upper!.visible).toBe(false)
+    for (const restore of restorers.reverse()) restore()
+    expect(objects.level_upper!.visible).toBe(true)
+  })
+
   test('refuses a floor the editor has not built', () => {
     house()
     sceneRegistry.nodes.delete('level_ground')

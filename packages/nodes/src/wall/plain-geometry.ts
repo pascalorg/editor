@@ -4,7 +4,6 @@ import {
   buildWallFinishLayout,
   calculateWallMiters,
   containsPoint,
-  cornerPair,
   DEFAULT_LEVEL_HEIGHT,
   difference,
   getCachedLevelMiters,
@@ -17,7 +16,6 @@ import {
   getWallPlaneTop,
   hasNativeTrait,
   isNativeSlab,
-  isNativeWindow,
   isRailingWall,
   type LevelNode,
   openingsForSurface,
@@ -28,7 +26,6 @@ import {
   resolveLevelId,
   resolveWallFaceChain,
   resolveWallFinish,
-  resolveWallTopLine,
   type SlabNode,
   terrainSupportLift,
   union,
@@ -69,6 +66,7 @@ import { type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three'
 import { wallBand } from './band'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
 import { buildCurtainWallShadowGeometry, CURTAIN_WALL_SHADOW_NAME } from './curtain-wall-shadow'
+import { withoutOpeningPose } from './opening-pose'
 import { buildRailingWallGeometry } from './railing-wall-geometry'
 import { type ScriptSurface, scriptGeometry } from './script-geometry'
 import {
@@ -78,6 +76,7 @@ import {
   wallJoints,
 } from './treatment-level-data'
 import { hasWallTreatments, trimSolids, wallTreatmentProudOffsets } from './treatments'
+import { resolveWallCuts } from './wall-cuts'
 
 type OpenFloor = { id: string; voids: PolygonInput[] }
 
@@ -199,21 +198,19 @@ export function resolveWallGeometryDependenciesForNodes(
   const support = wallSupportForNodes(wall, nodes)
   const planeTop = getWallPlaneTop(wall, levelId, mutableNodes)
   const children = (wall.children ?? []).flatMap((id) => (nodes[id] ? [nodes[id]!] : []))
-  const cuts: ResolvedWallCuts = {
-    top: resolveWallTopLine(wall, planeTop, support.elevation, level?.height ?? null, planeTop),
-    openings: {},
-    corners: {},
-    cutters: {},
-  }
-  for (const child of children) {
-    if (!hasNativeTrait(child, 'wallCut')) continue
-    cuts.openings[child.id] = getOpeningWallCut(wall, child, nodes, support, miters.get(0))
-    const corner = isNativeWindow(child) && cornerPair(nodes, child)
-    if (corner) cuts.corners[child.id] = corner.end
-  }
+  const cuts = resolveWallCuts(
+    wall,
+    children,
+    nodes,
+    level,
+    levelId,
+    support,
+    planeTop,
+    miters.get(0),
+  )
   const deps: WallGeometryDeps = {
     levelWalls: isRailingWall(wall) ? walls : undefined,
-    children,
+    children: children.map(withoutOpeningPose),
     level: level ? { ...level, children: [] } : undefined,
     // The support solver exposes both faces through non-enumerable getters.
     support: { ...support, faceDatum: support.faceDatum, faceBottom: support.faceBottom },

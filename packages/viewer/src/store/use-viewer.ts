@@ -1094,7 +1094,7 @@ useViewer.setState = ((partial: Parameters<typeof setViewerState>[0], replace?: 
 export function isPartOfScene(
   subId: string,
   nodes: Readonly<Record<string, AnyNode>>,
-  owner = nodes[subId.split(/[/#]/)[0]!],
+  owner: AnyNode | undefined = nodes[subId.split(/[/#]/)[0]!],
 ): boolean {
   const [placed, partId] = subId.split('/')
   const [nodeId, placementId] = placed!.split('#')

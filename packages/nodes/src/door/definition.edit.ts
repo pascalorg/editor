@@ -8,6 +8,7 @@ import {
   doorPositionForFacing,
   getDoorHeadroom,
   getDoorOpeningSize,
+  isCircularOpening,
   isNativeDoor,
   isNativeWall,
   keyLabel,
@@ -231,7 +232,7 @@ function doorRadiusHandle(index: 0 | 1): HandleDescriptor<DoorNodeType> {
     },
     createPreview: (node) =>
       createOpeningPropertyPreview<DoorNodeType>(node.id, openingPropertyPreviewHost),
-    visible: (node) => node.openingShape !== 'arch',
+    visible: (node) => node.openingShape !== 'arch' && !isCircularOpening(node),
     portal: 'grandparent',
   }
 }

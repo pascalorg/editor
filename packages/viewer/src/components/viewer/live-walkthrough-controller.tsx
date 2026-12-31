@@ -106,6 +106,7 @@ import {
   type FirstPersonColliderWorld,
   type FirstPersonSpawn,
 } from './first-person/build-collider-world'
+import { watchColliderEdits } from './first-person/collider-edits'
 import {
   hasNativeLeaf,
   mechanismHudInteract,
@@ -125,7 +126,7 @@ import {
   STAND_FLOAT_HEIGHT,
   WALKTHROUGH_FOV,
 } from './glb-walkthrough-controller'
-import { hasCommittedSceneRoot, pendingSceneBuildCount } from './index'
+import { hasCommittedSceneRoot, pendingBuildsAfterEdit, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 
@@ -1291,7 +1292,7 @@ function LiveWalkthroughSession({
   )
 
   const toggleInteractableTarget = useCallback(() => {
-    if (isDroneMode) return
+    if (isDroneMode || worldRef.current?.revision !== useScene.document.revision()) return
 
     const target = interactableTargetRef.current ?? resolveInteractableTarget()
     if (!target) return
@@ -1380,7 +1381,7 @@ function LiveWalkthroughSession({
   }, [isDroneMode, resolveInteractableTarget])
 
   const closeInteractableTarget = useCallback(() => {
-    if (isDroneMode) return
+    if (isDroneMode || worldRef.current?.revision !== useScene.document.revision()) return
 
     const target = interactableTargetRef.current ?? resolveInteractableTarget()
     if (!target) return
@@ -1456,9 +1457,11 @@ function LiveWalkthroughSession({
     // Drone has no gravity, no floor and no collision, so the BVH collider world
     // (a full-scene traversal, rebuilt on every door/window animation) is pure
     // cost there. Switching modes disposes it and rebuilds on the way back.
-    if (!isDroneMode) rebuildColliderWorld()
-
+    if (isDroneMode) return
+    rebuildColliderWorld()
+    const stop = watchColliderEdits(pendingBuildsAfterEdit, rebuildColliderWorld, exit)
     return () => {
+      stop()
       worldRef.current?.dispose()
       worldRef.current = null
       disposeElevatorColliderMeshes(elevatorColliderMeshesRef.current)
@@ -1466,20 +1469,24 @@ function LiveWalkthroughSession({
       setElevatorColliderMeshes([])
       setWorld(null)
     }
-  }, [isDroneMode, rebuildColliderWorld])
+  }, [isDroneMode, rebuildColliderWorld, exit])
 
   useEffect(() => {
     if (isDroneMode) return
-    emitter.on('door:animation-completed', rebuildColliderWorld)
-    emitter.on('window:animation-completed', rebuildColliderWorld)
+    // Settling a leaf must not publish an unrelated, still-building edit.
+    const settled = () => {
+      if (worldRef.current?.revision === useScene.document.revision()) rebuildColliderWorld()
+    }
+    emitter.on('door:animation-completed', settled)
+    emitter.on('window:animation-completed', settled)
     // A door built from a script opens by its model's clip, which reports no animation end.
-    const stopWatching = watchScriptedDoors(rebuildColliderWorld)
+    const stopWatching = watchScriptedDoors(settled)
     // Any kind whose mechanism moves solid parts through its own geometry (a fence gate's leaves).
-    emitter.on('mechanism:settled', rebuildColliderWorld)
+    emitter.on('mechanism:settled', settled)
     return () => {
-      emitter.off('door:animation-completed', rebuildColliderWorld)
-      emitter.off('window:animation-completed', rebuildColliderWorld)
-      emitter.off('mechanism:settled', rebuildColliderWorld)
+      emitter.off('door:animation-completed', settled)
+      emitter.off('window:animation-completed', settled)
+      emitter.off('mechanism:settled', settled)
       stopWatching()
     }
   }, [isDroneMode, rebuildColliderWorld])
@@ -1493,7 +1500,12 @@ function LiveWalkthroughSession({
   // after it started to, so what has built already blocks the player.
   useFrame(() => {
     const builds = pendingBuildsRef.current
-    if (isDroneMode || !builds.waiting) return
+    if (
+      isDroneMode ||
+      !builds.waiting ||
+      (worldRef.current && worldRef.current.revision !== useScene.document.revision())
+    )
+      return
     const pending = pendingSceneBuildCount()
     const rooted = hasCommittedSceneRoot()
     const now = performance.now()
@@ -1878,6 +1890,7 @@ function LiveWalkthroughSession({
     }
     walkerStatus.active = !isDroneMode && controllerRef.current !== null
     walkerStatus.paused =
+      (!isDroneMode && world?.revision !== useScene.document.revision()) ||
       hostRef.current.paused ||
       hostRef.current.externalOverlayActive ||
       useViewer.getState().walkthroughSuspended
@@ -1961,7 +1974,7 @@ function LiveWalkthroughSession({
   }, [])
 
   useFrame(() => {
-    if (isDroneMode) return
+    if (isDroneMode || worldRef.current?.revision !== useScene.document.revision()) return
     syncElevatorColliderMeshes()
   }, -1)
 
@@ -2143,13 +2156,15 @@ function LiveWalkthroughSession({
   useFrame((_, delta) => {
     if (isDroneMode) return
     if (!controllerRef.current?.group) return
-
+    // Pause static collision queries while the registry catches up. The
+    // camera and riders still follow the live cab independently of the BVH.
+    const stale = world?.revision !== useScene.document.revision()
     const group = controllerRef.current.group
 
     // Crouch follows the held key; standing back up waits for headroom.
     // Frozen while the cursor pause or an active host overlay is active.
     if (
-      !(suspendRef.current || hostRef.current.externalOverlayActive) &&
+      !(stale || suspendRef.current || hostRef.current.externalOverlayActive) &&
       crouchKeyRef.current !== crouched
     ) {
       if (crouchKeyRef.current) setCrouched(true)
@@ -2165,7 +2180,7 @@ function LiveWalkthroughSession({
     // up below every collider it can never land, so put it back at the spawn.
     // Prefer the live spawn node over the mount-time start position so a spawn
     // moved mid-walkthrough doesn't respawn the player at stale coordinates.
-    const worldBounds = worldRef.current?.bounds
+    const worldBounds = stale ? null : worldRef.current?.bounds
     if (worldBounds && group.position.y < worldBounds.min.y - VOID_FALL_RESPAWN_DEPTH) {
       const respawnPosition = placedSpawn
         ? [
@@ -2191,7 +2206,9 @@ function LiveWalkthroughSession({
     camera.position.copy(group.position).add(cameraOffset)
     camera.updateMatrixWorld(true)
 
-    if (hostRef.current.externalOverlayActive) {
+    if (stale || hostRef.current.externalOverlayActive) {
+      if (stale && useViewer.getState().hoveredId === interactableTargetRef.current?.id)
+        useViewer.getState().setHoveredId(null)
       if (interactableTargetRef.current) {
         interactableTargetRef.current = null
         useFirstPersonHud.getState().setHud({
@@ -2281,6 +2298,7 @@ function LiveWalkthroughSession({
             airDragFactor={0.3}
             colliderCapsuleArgs={crouched ? CROUCH_CAPSULE : STAND_CAPSULE}
             colliderMeshes={firstPersonColliderMeshes}
+            collidersCurrent={() => world.revision === useScene.document.revision()}
             collisionCheckIteration={3}
             collisionPushBackDamping={0.1}
             collisionPushBackThreshold={0.001}
