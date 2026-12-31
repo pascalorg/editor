@@ -1,6 +1,7 @@
 import { DataTexture, FloatType, RGBAFormat } from 'three'
 import { Fn, int, ivec2, texture, uniform } from 'three/tsl'
 import type { Node, NodeBuilder, UniformNode } from 'three/webgpu'
+import { disableTextureMatrix } from '../three-internals'
 
 /** Independently versioned CPU table. Staged room builds never touch a live GPU binding. */
 export function daylightTable(data: Float32Array, width: number) {
@@ -45,7 +46,7 @@ class DaylightBinding {
   }[]
 
   constructor(lut: DaylightLut) {
-    this.node.updateMatrix = false
+    disableTextureMatrix(this.node)
     this.width.onRenderUpdate(() => {
       this.sync()
       return this.width.value
@@ -100,7 +101,7 @@ class DaylightBinding {
   load(slice: Slice, index: Node<'int'>) {
     const k = slice === 'index' ? index : index.add(this.offsets[slice])
     const texel = this.node.load(ivec2(k.mod(this.width), k.div(this.width)))
-    texel.updateMatrix = false
+    disableTextureMatrix(texel)
     return texel
   }
 }

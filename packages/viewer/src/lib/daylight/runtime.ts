@@ -1,6 +1,7 @@
 import { Color, type DataTexture } from 'three'
 import { renderGroup, uniform } from 'three/tsl'
 import { TextureNode } from 'three/webgpu'
+import { disableTextureMatrix } from '../three-internals'
 
 /**
  * Texture node for integer-loaded lookup tables (`textureLoad`): never uses UV transforms,
@@ -10,11 +11,11 @@ import { TextureNode } from 'three/webgpu'
 class LookupTextureNode extends TextureNode {
   constructor(value: DataTexture) {
     super(value)
-    this.updateMatrix = false
+    disableTextureMatrix(this)
   }
   override clone(): this {
     const node = super.clone() as this
-    node.updateMatrix = false
+    disableTextureMatrix(node)
     return node
   }
 }
