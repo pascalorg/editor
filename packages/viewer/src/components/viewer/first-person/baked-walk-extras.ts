@@ -36,6 +36,8 @@ export type BakedSiteGround = {
 export type BakedWalkExtras = {
   /** Where the node is dug into the ground, each outline at the height of the floor in it. */
   groundOpenings?: BakedOutline[]
+  /** Owning Site id resolved for `groundOpenings`, or null when the scene has no Site. */
+  groundOpeningsSiteId?: string | null
   /** Null marks a hidden Site whose ground was intentionally omitted (distinct from legacy files). */
   siteGround?: BakedSiteGround | null
   /** The plate that stands for the floor of a level that has none. */
@@ -63,7 +65,12 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
   const add = (id: string, more: BakedWalkExtras) => extras.set(id, { ...extras.get(id), ...more })
   const at = new Vector3()
 
-  const addOpening = (site: Object3D | undefined, node: AnyNode, { ring, floor }: DugOpening) => {
+  const addOpening = (
+    site: Object3D | undefined,
+    siteId: string | null,
+    node: AnyNode,
+    { ring, floor }: DugOpening,
+  ) => {
     const root = sceneRegistry.nodes.get(node.id)
     if (!root) return
     root.updateWorldMatrix(true, false)
@@ -74,13 +81,17 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
       at.setY(typeof floor === 'number' ? floor : floor(x, z))
       return at.applyMatrix4(toNode).toArray()
     })
-    add(node.id, { groundOpenings: [...(extras.get(node.id)?.groundOpenings ?? []), outline] })
+    add(node.id, {
+      groundOpenings: [...(extras.get(node.id)?.groundOpenings ?? []), outline],
+      groundOpeningsSiteId: siteId,
+    })
   }
 
   const sites = queryNodes(nodes, { type: 'site' })
   // A scene that has no Site is read as one.
   if (sites.length === 0)
-    for (const [node, opening] of openedGround(nodes, null)) addOpening(undefined, node, opening)
+    for (const [node, opening] of openedGround(nodes, null))
+      addOpening(undefined, null, node, opening)
   for (const site of sites) {
     if (site.type !== 'site') continue
     // A hidden Site takes its ground and openings with it; record null so the reader does not
@@ -93,7 +104,7 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
     const root = sceneRegistry.nodes.get(site.id)
     root?.updateWorldMatrix(true, false)
     const field = terrainFieldOf(site, nodes)
-    for (const [node, opening] of openedGround(own, field)) addOpening(root, node, opening)
+    for (const [node, opening] of openedGround(own, field)) addOpening(root, site.id, node, opening)
     const y = field ? Math.min(0, lowestOf(field)) : 0
     const lot = site.polygon?.points
     add(site.id, {

@@ -281,7 +281,7 @@ export function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode
 
   const slabs: SlabNode[] = []
   const rooms: ZoneNode[] = []
-  for (const childId of level.children) {
+  for (const childId of level.children ?? []) {
     const child = nodes[childId as AnyNodeId]
     const space = child?.type === 'zone' ? child : undefined
     if (space?.spaceRole === 'room' && space.polygon.length >= 3) rooms.push(space)

@@ -259,3 +259,46 @@ test.each([
     }
   },
 )
+
+test.each([
+  ['detached pit alone', false, false],
+  ['plus detached raised floor without wall', true, false],
+  ['plus detached raised floor with wall', true, true],
+])(
+  'a detached pit opens its sole visible Site and detached fallback floor in both walks (%s)',
+  async (_, withRaisedFloor, withWall) => {
+    const [pitBuilding, ...pitRest] = house(
+      'p',
+      {},
+      { slabs: [{ polygon: RING, recessed: true, elevation: -1.2 }] },
+    )
+    const detachedPitBuilding = { ...pitBuilding!, parentId: null } as AnyNode
+    const raisedNodes = withRaisedFloor
+      ? (() => {
+          const [raisedBuilding, ...raisedRest] = house('r', { position: [0, 2, 0] }, { slabs: [] })
+          const wall = withWall
+            ? [
+                WallNode.parse({
+                  id: 'wall_r',
+                  parentId: 'level_r0',
+                  start: [0, 0],
+                  end: [9, 0],
+                }) as AnyNode,
+              ]
+            : []
+          return [{ ...raisedBuilding!, parentId: null } as AnyNode, ...raisedRest, ...wall]
+        })()
+      : []
+    const nodes = setScene(...lot('a', 'flat', 0), detachedPitBuilding, ...pitRest, ...raisedNodes)
+    const liveScene = mountScene(nodes)
+    const liveWorld = await live()
+    const bakedWorld = await published(liveScene)
+    try {
+      expect(floorUnder(liveWorld, [4.5, 4.5], 5)).toBeCloseTo(-1.2, 4)
+      expect(floorUnder(bakedWorld, [4.5, 4.5], 5)).toBeCloseTo(-1.2, 4)
+    } finally {
+      liveWorld.dispose()
+      bakedWorld.dispose()
+    }
+  },
+)

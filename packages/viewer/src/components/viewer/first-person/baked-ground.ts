@@ -1,6 +1,6 @@
 import type { Ring } from '@pascal-app/core'
 import { Box3, BoxGeometry, BufferGeometry, Matrix4, type Object3D, Vector3 } from 'three'
-import type { BakedOutline, BakedWalkExtras } from './baked-walk-extras'
+import type { BakedOutline, BakedSiteGround, BakedWalkExtras } from './baked-walk-extras'
 import type { GroundHole } from './ground-hole-rims'
 import { cutGroundCollider } from './ground-holes'
 
@@ -21,17 +21,57 @@ export function isEffectivelyVisible(object: Object3D) {
   return true
 }
 
-/** Where what stands under `root` is dug into the ground and has a floor there, in the metres of `frame`. */
-function openingsUnder(root: Object3D, frame: Matrix4): BakedOutline[] {
+const isSiteObject = (object: Object3D) => {
+  const data = object.userData as BakedWalkExtras & { kind?: string }
+  return data.kind === 'site' || data.siteGround !== undefined
+}
+
+const siteIdOf = (object: Object3D): string | null => {
+  const { pascalId } = object.userData as { pascalId?: unknown }
+  if (typeof pascalId === 'string' && pascalId.length > 0) return pascalId
+  return object.name || null
+}
+
+/** The Site ancestor that owns `object`, or null when exported without a Site. */
+function owningSiteOf(object: Object3D): Object3D | null {
+  let current: Object3D | null = object.parent
+  while (current) {
+    if (isSiteObject(current)) return current
+    current = current.parent
+  }
+  return null
+}
+
+type CollectedOpening = {
+  object: Object3D
+  outlines: readonly BakedOutline[]
+  ancestorSite: Object3D | null
+  ownerSiteId: string | null | undefined
+}
+
+/** Openings owned by `target` (a Site object, or `scene` when no Site exists), in the metres of `frame`. */
+function openingsForScope(
+  allOpenings: readonly CollectedOpening[],
+  target: Object3D | null,
+  scene: Object3D,
+  frame: Matrix4,
+): BakedOutline[] {
+  if (!target) return []
+  const targetIsScene = target === scene
+  const targetId = targetIsScene ? null : siteIdOf(target)
   const openings: BakedOutline[] = []
   const toFrame = frame.clone().invert()
-  root.traverse((object) => {
-    const { groundOpenings } = extrasOf(object)
-    if (!groundOpenings || !isEffectivelyVisible(object)) return
+  for (const { object, outlines, ancestorSite, ownerSiteId } of allOpenings) {
+    const matches = targetIsScene
+      ? ownerSiteId === undefined || ownerSiteId === null
+      : ownerSiteId !== undefined
+        ? ownerSiteId !== null && ownerSiteId === targetId
+        : ancestorSite === target
+    if (!matches) continue
     const matrix = toFrame.clone().multiply(object.matrixWorld)
-    for (const outline of groundOpenings)
+    for (const outline of outlines)
       openings.push(outline.map((at) => new Vector3(...at).applyMatrix4(matrix).toArray()))
-  })
+  }
   return openings
 }
 
@@ -66,30 +106,21 @@ function groundPlate(center: Vector3, y: number, holes: readonly Ring[], frame: 
   return plateGeometry(shape, holes, frame)
 }
 
-const isSiteObject = (object: Object3D) => {
-  const data = object.userData as BakedWalkExtras & { kind?: string }
-  return data.kind === 'site' || data.siteGround !== undefined
-}
-
-/** The Site ancestor that owns `object`, or null when exported without a Site. */
-function owningSiteOf(object: Object3D): Object3D | null {
-  let current: Object3D | null = object.parent
-  while (current) {
-    if (isSiteObject(current)) return current
-    current = current.parent
-  }
-  return null
-}
-
 /** The plate of a level that has no floor of its own, open only over what is dug in its own Site. */
-function levelPlate(level: Object3D, outline: BakedOutline, scope: Object3D | null) {
+function levelPlate(
+  level: Object3D,
+  outline: BakedOutline,
+  allOpenings: readonly CollectedOpening[],
+  scope: Object3D | null,
+  scene: Object3D,
+) {
   const [a, b, c, d] = outline.map((at) => new Vector3(...at))
   if (!a || !b || !c || !d) return null
   const shape = new Matrix4()
     .makeBasis(b.clone().sub(a), new Vector3(0, 1, 0), d.clone().sub(a))
     .setPosition(a.add(c).multiplyScalar(0.5))
   const frame = level.matrixWorld
-  const holes = scope ? below(openingsUnder(scope, frame), 0) : []
+  const holes = below(openingsForScope(allOpenings, scope, scene, frame), 0)
   return plateGeometry(shape, holes, frame)
 }
 
@@ -115,6 +146,8 @@ export function bakedGroundPlates(
   const center = bounds.getCenter(new Vector3())
 
   const plates: BufferGeometry[] = []
+  const allOpenings: CollectedOpening[] = []
+  const pendingSites: Array<{ object: Object3D; siteGround: BakedSiteGround }> = []
   const pendingLevels: Array<{
     object: Object3D
     outline: BakedOutline
@@ -126,7 +159,8 @@ export function bakedGroundPlates(
   let lowest = Number.POSITIVE_INFINITY
   scene.traverse((object) => {
     const { kind, pascalId } = object.userData as { kind?: string; pascalId?: string }
-    const { siteGround, floorPlate, floorPlateSiteId } = extrasOf(object)
+    const { groundOpenings, groundOpeningsSiteId, siteGround, floorPlate, floorPlateSiteId } =
+      extrasOf(object)
     if (isSiteObject(object)) {
       hasSite = true
       if (typeof pascalId === 'string') sitesById.set(pascalId, object)
@@ -136,18 +170,26 @@ export function bakedGroundPlates(
       lowest = Math.min(lowest, object.getWorldPosition(new Vector3()).y)
     if (siteGround !== undefined) told = true
     if (!isEffectivelyVisible(object)) return
-    if (siteGround) {
-      const { y, open, lot } = siteGround
-      const openings = openingsUnder(object, object.matrixWorld)
-      const add = (height: number, holes: Ring[]) =>
-        plates.push(
-          groundPlate(center, height, [...holes, ...below(openings, height)], object.matrixWorld),
-        )
-      add(y, open)
-      if (lot) add(0, [...open, lot])
-    }
+    if (groundOpenings)
+      allOpenings.push({
+        object,
+        outlines: groundOpenings,
+        ancestorSite: owningSiteOf(object),
+        ownerSiteId: groundOpeningsSiteId,
+      })
+    if (siteGround) pendingSites.push({ object, siteGround })
     if (floorPlate) pendingLevels.push({ object, outline: floorPlate, siteId: floorPlateSiteId })
   })
+  for (const { object, siteGround } of pendingSites) {
+    const { y, open, lot } = siteGround
+    const openings = openingsForScope(allOpenings, object, scene, object.matrixWorld)
+    const add = (height: number, holes: Ring[]) =>
+      plates.push(
+        groundPlate(center, height, [...holes, ...below(openings, height)], object.matrixWorld),
+      )
+    add(y, open)
+    if (lot) add(0, [...open, lot])
+  }
   const usableSite = (site: Object3D | null | undefined): Object3D | null => {
     if (!site || !isEffectivelyVisible(site)) return null
     if (told && !extrasOf(site).siteGround) return null
@@ -160,12 +202,15 @@ export function bakedGroundPlates(
         : typeof siteId === 'string'
           ? usableSite(sitesById.get(siteId))
           : (usableSite(owningSiteOf(object)) ?? (hasSite ? null : scene))
-    const plate = levelPlate(object, outline, scope)
+    const plate = levelPlate(object, outline, allOpenings, scope, scene)
     if (plate) plates.push(plate)
   }
   if (told) return plates
 
   const y = Number.isFinite(lowest) ? lowest : bounds.min.y
   const world = new Matrix4()
-  return [...plates, groundPlate(center, y, below(openingsUnder(scene, world), y), world)]
+  return [
+    ...plates,
+    groundPlate(center, y, below(openingsForScope(allOpenings, scene, scene, world), y), world),
+  ]
 }
