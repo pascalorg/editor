@@ -1,4 +1,5 @@
 import { isNativeDoor } from '../schema/element-base-kinds'
+import type { DoorNode } from '../schema/nodes/door'
 import type { AnyNodeId } from '../schema/types'
 import { type DoorInteractiveState, useInteractive } from '../store/use-interactive'
 import useScene from '../store/use-scene'
@@ -45,30 +46,21 @@ function startDoorOpenAnimation(
   })
 }
 
+/** Resolve the next press from the displayed pose, even partway through a previous run. */
+export function getDoorToggleMotion(door: DoorNode) {
+  const operation = isOperationDoorType(door.doorType)
+  const field = operation ? 'operationState' : 'swingAngle'
+  const from = getDisplayedDoorValue(door.id, field, door[field])
+  const open = operation ? 1 : DOOR_SWING_OPEN_ANGLE
+  return { field, from, to: from >= open / 2 ? 0 : open } as const
+}
+
 export function toggleDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimationOptions) {
   const node = useScene.getState().nodes[doorId]
   if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
-  if (isOperationDoorType(node.doorType)) {
-    const currentOpenAmount = getDisplayedDoorValue(doorId, 'operationState', node.operationState)
-    startDoorOpenAnimation(
-      doorId,
-      'operationState',
-      currentOpenAmount,
-      currentOpenAmount >= 0.5 ? 0 : 1,
-      options,
-    )
-    return
-  }
-
-  const currentSwingAngle = getDisplayedDoorValue(doorId, 'swingAngle', node.swingAngle)
-  startDoorOpenAnimation(
-    doorId,
-    'swingAngle',
-    currentSwingAngle,
-    currentSwingAngle >= DOOR_SWING_OPEN_ANGLE / 2 ? 0 : DOOR_SWING_OPEN_ANGLE,
-    options,
-  )
+  const { field, from, to } = getDoorToggleMotion(node)
+  startDoorOpenAnimation(doorId, field, from, to, options)
 }
 
 export function closeDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimationOptions) {
