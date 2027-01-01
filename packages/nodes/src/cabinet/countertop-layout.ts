@@ -1,5 +1,5 @@
 import type { CabinetModuleNode, CabinetNode, GeometryContext } from '@pascal-app/core'
-import { type SinkBowlSpec, sinkBowls } from './appliance-layout'
+import { type SinkBowlSpec, sinkBowls, sinkOpening } from './appliance-layout'
 import { getRunSpanEnds, getRunSpanGroups } from './run-layout'
 import { compartmentSinkLayout } from './stack'
 
@@ -9,6 +9,25 @@ export type CabinetSlab = {
 }
 
 export type RunSinkCut = { bowls: SinkBowlSpec[]; x: number; z: number }
+
+export function rectangle(x: number, z: number, width: number, depth: number): [number, number][] {
+  return [
+    [x - width / 2, z - depth / 2],
+    [x + width / 2, z - depth / 2],
+    [x + width / 2, z + depth / 2],
+    [x - width / 2, z + depth / 2],
+  ]
+}
+
+// Both the placement exclusions and the mesh use the undermount rim reveal.
+export function sinkOpenings(cuts: RunSinkCut[]) {
+  return cuts.flatMap((cut) =>
+    cut.bowls.map((bowl) => {
+      const { centerX, width, depth } = sinkOpening(bowl)
+      return { x: cut.x + centerX, z: cut.z, width, depth }
+    }),
+  )
+}
 
 export function getCabinetCountertopLayout(node: CabinetNode, ctx?: GeometryContext) {
   const modules = (ctx?.children ?? []).filter(
