@@ -1,28 +1,103 @@
 diff --git a/src/ground-cover/obstacle-adapter.ts b/src/ground-cover/obstacle-adapter.ts
 --- a/src/ground-cover/obstacle-adapter.ts
 +++ b/src/ground-cover/obstacle-adapter.ts
-@@ -8,2 +8,4 @@ import {
+@@ -1,2 +1,3 @@
+ import {
++  changedNodeKeys,
+   type AnyNode,
+@@ -8,2 +9,4 @@
    type GeometryContext,
 +  isNativeSlab,
 +  isNativeWall,
    nodeRegistry,
-@@ -164,3 +166,3 @@ function collectLevelShapes(
+@@ -164,3 +167,3 @@
    for (const child of children) {
 -    if (child.type === 'slab') {
 +    if (isNativeSlab(child)) {
        const slab = child
-@@ -183,3 +185,3 @@ function collectLevelShapes(
+@@ -183,3 +186,3 @@
      }
 -    if (child.type === 'wall') {
 +    if (isNativeWall(child)) {
        addWallShapes(child, transform, output)
-@@ -219,3 +221,3 @@ function collectFloorPlacedShapes(
+@@ -219,3 +222,3 @@
      if (node.type === 'slab' || node.type === 'zone' || node.type === 'wall') continue
 -    const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
 +    const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
      if (!floorPlaced?.collides || floorPlaced.applies?.(node) === false) continue
-@@ -305,3 +307,3 @@ function isGrassObstacleNode(node: AnyNode | undefined): boolean {
+@@ -254,2 +257,2 @@
+   const changedSiteIds = new Set<string>()
+-  const ids = new Set([...Object.keys(currentNodes), ...Object.keys(previousNodes)])
++  const ids = changedNodeKeys(previousNodes, currentNodes)
+@@ -305,3 +308,3 @@
    }
 -  return nodeRegistry.get(node.type)?.capabilities?.floorPlaced?.collides === true
 +  return nodeRegistry.forNode(node)?.capabilities?.floorPlaced?.collides === true
  }
+diff --git a/src/pond/system.tsx b/src/pond/system.tsx
+--- a/src/pond/system.tsx
++++ b/src/pond/system.tsx
+@@ -3,2 +3,4 @@
+ import {
++  queryNodes,
++  changedNodeKeys,
+   sceneRegistry,
+@@ -33,4 +35,3 @@
+   const changes: PondSiteChange[] = []
+-  for (const node of Object.values(currentNodes)) {
+-    if ((node.type as string) !== POND_KIND) continue
++  for (const node of queryNodes(currentNodes, { type: POND_KIND })) {
+     const previousNode = previousNodes[node.id]
+@@ -72,6 +73,3 @@
+       const changedPondSites = new Set<string>()
+-      const nodeIds = new Set([
+-        ...Object.keys(currentNodes),
+-        ...Object.keys(previousNodes),
+-      ])
++      const nodeIds = changedNodeKeys(previousNodes, currentNodes)
+       for (const nodeId of nodeIds) {
+diff --git a/src/river/system.tsx b/src/river/system.tsx
+--- a/src/river/system.tsx
++++ b/src/river/system.tsx
+@@ -3,2 +3,3 @@
+ import {
++  changedNodeKeys,
+   SiteNode,
+@@ -38,2 +39,2 @@
+-  const nodeIds = new Set([...Object.keys(currentNodes), ...Object.keys(previousNodes)])
++  const nodeIds = changedNodeKeys(previousNodes, currentNodes)
+   for (const id of nodeIds) {
+diff --git a/src/ground-cover/system.tsx b/src/ground-cover/system.tsx
+--- a/src/ground-cover/system.tsx
++++ b/src/ground-cover/system.tsx
+@@ -3,2 +3,3 @@
+ import {
++  queryNodes,
+   type AnyNode,
+@@ -71,2 +72,1 @@
+-  for (const node of Object.values(currentNodes)) {
+-    if ((node.type as string) !== GRASS_FIELD_KIND) continue
++  for (const node of queryNodes(currentNodes, { type: GRASS_FIELD_KIND })) {
+@@ -134,7 +134,4 @@
+       if (obstacleSiteIds.size > 0) {
+-        for (const candidate of Object.values(currentNodes)) {
+-          if (
+-            (candidate.type as string) !== GRASS_FIELD_KIND ||
+-            !obstacleSiteIds.has(candidate.parentId as string)
+-          ) {
++        for (const candidate of queryNodes(currentNodes, { type: GRASS_FIELD_KIND })) {
++          if (!obstacleSiteIds.has(candidate.parentId as string)) {
+             continue
+diff --git a/src/surface-material/system.tsx b/src/surface-material/system.tsx
+--- a/src/surface-material/system.tsx
++++ b/src/surface-material/system.tsx
+@@ -3,2 +3,3 @@
+ import {
++  queryNodes,
+   type AnyNode,
+@@ -25,4 +26,3 @@
+   const changes: SurfaceSiteChange[] = []
+-  for (const node of Object.values(currentNodes)) {
+-    if ((node.type as string) !== SURFACE_MATERIAL_KIND) continue
++  for (const node of queryNodes(currentNodes, { type: SURFACE_MATERIAL_KIND })) {
+     const previousNode = previousNodes[node.id]

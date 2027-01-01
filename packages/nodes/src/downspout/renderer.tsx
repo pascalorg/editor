@@ -1,14 +1,15 @@
 'use client'
 import {
-  type AnyNodeId,
   type DownspoutNode,
   downspoutMount,
   type GutterNode,
   gutterSegment,
   resolveGutterOutletById,
   useLiveNode,
+  useNode,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
@@ -45,12 +46,10 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
 
   const node = useLiveNode(storeNode)
   const { gutterId, outletId } = downspoutMount(node)
-  const gutter = useScene((s) =>
-    gutterId ? (s.nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined,
-  )
+  const gutter = useNode(gutterId) as GutterNode | undefined
   const effectiveGutter = useLiveNode(gutter)
   const effectiveSegment = useLiveNode(
-    useScene(({ nodes }) =>
+    useSceneNodeSelector((nodes) =>
       gutter?.roofSegmentId && !effectiveGutter?.roofSegmentId
         ? undefined
         : gutterSegment(effectiveGutter, nodes),
