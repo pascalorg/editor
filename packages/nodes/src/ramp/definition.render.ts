@@ -1,4 +1,4 @@
-import { RampNode, storedPlacementFrame } from '@pascal-app/core'
+import { RampNode, rampSlots, storedPlacementFrame } from '@pascal-app/core'
 import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRampFloorplan } from './floorplan'
@@ -33,15 +33,11 @@ export const rampRenderDefinition: NodeRenderDefinition<typeof RampNode> & { kin
     deletable: true, // Copies would share an excavated corridor. Author another centreline instead.
     duplicable: false,
     // Its ends and bends are dragged instead, which regrades the ground with them.
-    movable: undefined,
+    movable: false,
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },
-    slots: () => [
-      { slotId: 'surface', label: 'Surface', default: '#aaa69c' },
-      { slotId: 'edge', label: 'Solid edges', default: '#88857e' },
-      { slotId: 'retaining', label: 'Retaining sides', default: '#88857e' },
-    ],
+    slots: rampSlots,
   },
   geometry: buildRampGeometry,
   geometryChildTypes: [],

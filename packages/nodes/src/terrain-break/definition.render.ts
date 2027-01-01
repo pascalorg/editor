@@ -39,7 +39,7 @@ export const terrainBreakRenderDefinition: NodeRenderDefinition<typeof TerrainBr
     deletable: true,
     duplicable: false,
     // It runs across the whole lot: its line is set by its numbers.
-    movable: undefined,
+    movable: false,
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

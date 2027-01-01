@@ -250,6 +250,8 @@ a generic path would over-generalise, the kind **omits** the capability or
   `def.affordanceTools.move`. For a kind without `def.placement`, `MoveTool`
   routes to the generic `MoveRegistryNodeTool` only when `movable` is set,
   never merely because the kind is registered.
+  A kind with a `def.placement` that stores where it is gets `movable` by
+  default; `movable: false` opts it out (a ramp, whose ends are dragged instead).
 - `def.renderer` — set it for JSX-only features (GLB via `useGLTF`, `<Html>`,
   TSL materials, React-mounted hosted children) and skip `def.geometry`.
 - `def.system` — set it for per-frame imperative work beyond a geometry

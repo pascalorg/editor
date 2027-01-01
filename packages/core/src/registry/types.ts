@@ -1089,8 +1089,9 @@ export type FrameContext = {
 
 export type AnyNodeDefinition = NodeDefinition<NodeSchema>
 
-export type RegisteredNodeDefinition = Omit<AnyNodeDefinition, 'handles'> & {
+export type RegisteredNodeDefinition = Omit<AnyNodeDefinition, 'handles' | 'capabilities'> & {
   handles?: HandleList<any>
+  capabilities: Omit<Capabilities, 'movable'> & { movable?: MovableConfig }
 }
 
 export type SurfaceRole =
@@ -2055,7 +2056,11 @@ export type DeletableConfig = {
 }
 
 export type Capabilities = {
-  movable?: MovableConfig
+  /**
+   * How the kind moves. Left out, a kind with a `placement` that stores where it is moves in plan;
+   * `false` says that it does not. A registered definition has the config or nothing.
+   */
+  movable?: MovableConfig | false
   rotatable?: RotatableConfig
   scalable?: ScalableConfig
   hostable?: HostableConfig
