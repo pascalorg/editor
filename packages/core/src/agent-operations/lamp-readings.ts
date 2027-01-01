@@ -120,7 +120,7 @@ export function readLamps(nodes: SceneNodes, places: SitePlaces): Lamp[] {
     lamps.push({
       ...light,
       nodeId: node.id,
-      name: node.name ?? (node.type === 'item' ? node.asset.name : node.id),
+      name: node.name ?? asset?.name ?? node.id,
       optic,
       opticOfModel: Boolean(lampOpticOf({ asset, spot })),
       recolored: Boolean(optic) && recolors(light.color, LAMP_OPTICS[optic!].kelvin),
