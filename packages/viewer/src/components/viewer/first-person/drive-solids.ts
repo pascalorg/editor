@@ -4,9 +4,19 @@ import { guardedAcceleratedRaycast } from '../scene-bvh'
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
 export type DrawRange = { start: number; count: number }
+type GeometryGroup = { start: number; count: number; materialIndex?: number }
+
+/** Material-dependent drawn ranges and private BVH for one `Shape`. */
+export type ShapeView = {
+  ranges: readonly DrawRange[]
+  validGroups: readonly GeometryGroup[]
+  triangles: number
+  tree?: MeshBVH
+}
 
 /** What a geometry was when it was last looked at. Another one takes its place once it is edited. */
 type Shape = {
+  geometry: THREE.BufferGeometry
   position: Attribute
   positionVersion: number
   index: THREE.BufferAttribute | null
@@ -14,18 +24,17 @@ type Shape = {
   start: number
   count: number
   groups: readonly number[]
-  ranges: readonly DrawRange[]
-  triangles: number
   /** Around all of its vertices. Its own bounds may be of before an edit. */
   box: THREE.Box3
   sphere: THREE.Sphere
-  tree?: MeshBVH
+  views: Map<string, ShapeView>
 }
 
 /** One thing to stand on or run into: a mesh, or one of the many that an instanced mesh draws. */
 export type Solid = {
   mesh: THREE.Mesh
   shape: Shape
+  view: ShapeView
   /** From its vertices to the world. */
   world: THREE.Matrix4
   box: THREE.Box3
@@ -40,6 +49,7 @@ export type Source = {
   owner?: string
   onlyDrawn: boolean
   shape: Shape | null
+  materialKey: string
   matrix: THREE.Matrix4
   many: readonly unknown[] | null
   solids: Solid[]
@@ -80,36 +90,73 @@ function measure({ attributes, morphAttributes, morphTargetsRelative }: THREE.Bu
 
 function groupsOf(geometry: THREE.BufferGeometry): number[] {
   const out: number[] = []
-  for (const group of geometry.groups) out.push(group.start, group.count)
+  for (const group of geometry.groups) out.push(group.start, group.count, group.materialIndex ?? 0)
   return out
 }
 
 function sameNumbers(a: readonly number[], groups: THREE.BufferGeometry['groups']) {
-  if (a.length !== groups.length * 2) return false
+  if (a.length !== groups.length * 3) return false
   for (let i = 0; i < groups.length; i++) {
-    if (a[i * 2] !== groups[i]!.start || a[i * 2 + 1] !== groups[i]!.count) return false
+    const group = groups[i]!
+    if (
+      a[i * 3] !== group.start ||
+      a[i * 3 + 1] !== group.count ||
+      a[i * 3 + 2] !== (group.materialIndex ?? 0)
+    )
+      return false
   }
   return true
 }
 
-function effectiveRanges(geometry: THREE.BufferGeometry): DrawRange[] {
+function materialKeyOf(material: THREE.Material | THREE.Material[] | undefined): string {
+  if (!material) return '0'
+  if (!Array.isArray(material)) return '1'
+  let mask = 'a:'
+  for (let i = 0; i < material.length; i++) mask += material[i] ? '1' : '0'
+  return mask
+}
+
+function viewOf(
+  shape: Shape,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material | THREE.Material[] | undefined,
+  materialKey: string,
+): ShapeView {
+  const cached = shape.views.get(materialKey)
+  if (cached) return cached
   const total = (geometry.index ?? geometry.attributes.position)?.count ?? 0
   const lo = Math.max(0, geometry.drawRange.start)
   const hi = Math.min(total, geometry.drawRange.start + geometry.drawRange.count)
-  if (hi - lo < 3) return []
-  if (!geometry.groups.length) return [{ start: lo, count: hi - lo }]
-  const out: DrawRange[] = []
-  for (const group of geometry.groups) {
-    const gLo = Math.max(lo, group.start)
-    const gHi = Math.min(hi, group.start + group.count)
-    if (gHi - gLo >= 3) out.push({ start: gLo, count: gHi - gLo })
+  let ranges: DrawRange[] = []
+  let validGroups: GeometryGroup[] = []
+  if (hi - lo >= 3 && material) {
+    if (!Array.isArray(material)) {
+      // Single material: Three.js ignores geometry.groups and draws/raycasts the full drawRange.
+      ranges = [{ start: lo, count: hi - lo }]
+    } else if (geometry.groups.length > 0) {
+      // Material array: only groups with a defined material slot that intersect drawRange are active.
+      for (const group of geometry.groups) {
+        const materialIndex = group.materialIndex ?? 0
+        if (!material[materialIndex]) continue
+        const gLo = Math.max(lo, group.start)
+        const gHi = Math.min(hi, group.start + group.count)
+        if (gHi - gLo >= 3) {
+          ranges.push({ start: gLo, count: gHi - gLo })
+          validGroups.push({ start: group.start, count: group.count, materialIndex })
+        }
+      }
+    }
   }
-  return out
+  const triangles = ranges.reduce((sum, range) => sum + Math.floor(range.count / 3), 0)
+  const view: ShapeView = { ranges, validGroups, triangles }
+  shape.views.set(materialKey, view)
+  return view
 }
 
 const isOf = (shape: Shape, geometry: THREE.BufferGeometry) => {
   const { attributes, index, drawRange, groups } = geometry
   return (
+    shape.geometry === geometry &&
     shape.position === attributes.position &&
     shape.positionVersion === versionOf(shape.position) &&
     shape.index === index &&
@@ -129,9 +176,8 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
   const sameVertices = known?.position === position && known.positionVersion === positionVersion
   const box = sameVertices ? known.box : measure(geometry)
   const { index, drawRange } = geometry
-  const ranges = effectiveRanges(geometry)
-  const triangles = ranges.reduce((sum, range) => sum + Math.floor(range.count / 3), 0)
   const shape: Shape = {
+    geometry,
     position,
     positionVersion,
     index,
@@ -139,10 +185,9 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
     start: drawRange.start,
     count: drawRange.count,
     groups: groupsOf(geometry),
-    ranges,
-    triangles,
     box,
     sphere: sameVertices ? known.sphere : box.getBoundingSphere(new THREE.Sphere()),
+    views: new Map(),
   }
   shapes.set(geometry, shape)
   return shape
@@ -152,6 +197,7 @@ export const sourceOf = (mesh: THREE.Mesh): Source => ({
   mesh,
   onlyDrawn: false,
   shape: null,
+  materialKey: '',
   // Of no mesh: the first look reads it.
   matrix: new THREE.Matrix4().set(
     ...(Array(16).fill(Number.NaN) as Parameters<THREE.Matrix4['set']>),
@@ -193,7 +239,7 @@ export function isOnlyDrawn(mesh: THREE.Mesh, { one }: Solid) {
   return mesh.raycast.length === 0 && (!!one || mesh.userData.pascalExport === 'strip')
 }
 
-function* solidsOf({ mesh, matrix }: Source, shape: Shape): Generator<Solid> {
+function* solidsOf({ mesh, matrix }: Source, shape: Shape, view: ShapeView): Generator<Solid> {
   const place = (world: THREE.Matrix4, box: THREE.Box3): Pick<Solid, 'world' | 'box'> => ({
     world,
     // A picture on a wall is flat: a box without a thickness is easily missed by a ray.
@@ -203,13 +249,14 @@ function* solidsOf({ mesh, matrix }: Source, shape: Shape): Generator<Solid> {
   const instances = asInstances(mesh)
   const batch = asBatch(mesh)
   if (instances) {
-    if (shape.triangles === 0) return
+    if (view.triangles === 0) return
     const { box, start, count } = shape
     for (let i = 0; i < Math.min(instances.count, instances.instanceMatrix.count); i++) {
       instances.getMatrixAt(i, local)
-      yield { mesh, shape, one: { id: i, box, start, count }, ...place(at(), box) }
+      yield { mesh, shape, view, one: { id: i, box, start, count }, ...place(at(), box) }
     }
   } else if (batch) {
+    if (!mesh.material || (Array.isArray(mesh.material) && !mesh.material.some(Boolean))) return
     const parts = new Map<number, Omit<NonNullable<Solid['one']>, 'id'> | null>()
     for (const [id, { active, visible, geometryIndex }] of batch._instanceInfo.entries()) {
       if (!active || !visible) continue
@@ -229,10 +276,10 @@ function* solidsOf({ mesh, matrix }: Source, shape: Shape): Generator<Solid> {
       }
       if (!one) continue
       batch.getMatrixAt(id, local)
-      yield { mesh, shape, one: { id, ...one }, ...place(at(), one.box) }
+      yield { mesh, shape, view, one: { id, ...one }, ...place(at(), one.box) }
     }
-  } else if (shape.triangles > 0) {
-    yield { mesh, shape, ...place(matrix.clone(), shape.box) }
+  } else if (view.triangles > 0) {
+    yield { mesh, shape, view, ...place(matrix.clone(), shape.box) }
   }
 }
 
@@ -252,12 +299,19 @@ export function readSource(source: Source): boolean {
   }
   const shape =
     source.shape && isOf(source.shape, mesh.geometry) ? source.shape : shapeOf(mesh.geometry)
+  const materialKey = materialKeyOf(mesh.material)
   const many = manyOf(mesh)
-  if (shape === source.shape && matrix.equals(mesh.matrixWorld) && isSame(many, source.many))
+  if (
+    shape === source.shape &&
+    materialKey === source.materialKey &&
+    matrix.equals(mesh.matrixWorld) &&
+    isSame(many, source.many)
+  )
     return false
   matrix.copy(mesh.matrixWorld)
-  Object.assign(source, { shape, many })
-  source.solids = shape ? [...solidsOf(source, shape)] : []
+  Object.assign(source, { shape, materialKey, many })
+  const view = shape ? viewOf(shape, mesh.geometry, mesh.material, materialKey) : null
+  source.solids = shape && view ? [...solidsOf(source, shape, view)] : []
   return true
 }
 
@@ -269,16 +323,21 @@ let planted = Number.NEGATIVE_INFINITY
  * The road, the sand and the seabed have a hundred thousand triangles each, and a ray would try all
  * of them. Kept beside the geometries and not on them: others take a tree there for a sign of theirs.
  */
-export function treeOf({ mesh, shape, one }: Solid): MeshBVH | null {
-  if (shape.tree) return mesh.morphTargetInfluences ? null : shape.tree
+export function treeOf({ mesh, view, one }: Solid): MeshBVH | null {
+  if (view.tree) return mesh.morphTargetInfluences ? null : view.tree
   // The tree of a batch would be of all that it can draw.
   if (mesh.morphTargetInfluences || (one && asBatch(mesh))) return null
-  if (shape.triangles < DENSE) return null
+  if (view.triangles < DENSE) return null
   // One at a time: a frame that waits for a tree is better off with a slow ray.
   if (performance.now() - planted < PLANT_EVERY) return null
-  shape.tree = new MeshBVH(mesh.geometry, { indirect: true })
+  const bvhGeometry = new THREE.BufferGeometry()
+  bvhGeometry.index = mesh.geometry.index
+  bvhGeometry.attributes = mesh.geometry.attributes
+  bvhGeometry.setDrawRange(mesh.geometry.drawRange.start, mesh.geometry.drawRange.count)
+  bvhGeometry.groups = view.validGroups.map((group) => ({ ...group }))
+  view.tree = new MeshBVH(bvhGeometry, { indirect: true, setBoundingBox: false })
   planted = performance.now()
-  return shape.tree
+  return view.tree
 }
 
 /** Stands for one of many while a ray is cast at it. */
@@ -287,17 +346,17 @@ const emptyMaterial = stand.material
 
 /** The hits of a ray with a solid, as it is now: three goes by bounds that may be of before an edit. */
 export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Intersection[]) {
-  const { mesh, shape } = solid
+  const { mesh, shape, view } = solid
   if (solid.one) {
     const { id, box, start, count } = solid.one
     const batch = asBatch(mesh)
-    if (batch ? count < 3 : shape.triangles === 0) return
-    const { index, attributes, groups } = mesh.geometry
+    if (batch ? count < 3 : view.triangles === 0) return
+    const { index, attributes } = mesh.geometry
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     Object.assign(stand.geometry, {
       index,
       attributes,
-      groups: batch ? [] : groups,
+      groups: batch ? [] : (view.validGroups as GeometryGroup[]),
       boundingBox: box,
       boundingSphere: sphere,
     })
@@ -324,7 +383,7 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
     for (let i = from; i < hits.length; i++) Object.assign(hits[i]!, { object: mesh, [name]: id })
     return
   }
-  if (shape.triangles === 0) return
+  if (view.triangles === 0) return
   const { raycast, geometry } = mesh
   const byTree = raycast === guardedAcceleratedRaycast || raycast === acceleratedRaycast
   // External BVH provenance (drawRange, groups, attribute versions) is unknown; always use our
@@ -335,12 +394,17 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
     tree.raycastObject3D(mesh, ray, hits)
     return
   }
-  const { boundingBox, boundingSphere } = geometry
-  Object.assign(geometry, { boundingBox: shape.box, boundingSphere: shape.sphere })
+  const { boundingBox, boundingSphere, groups } = geometry
+  const filterGroups = Array.isArray(mesh.material) && view.validGroups.length !== groups.length
+  Object.assign(geometry, {
+    boundingBox: shape.box,
+    boundingSphere: shape.sphere,
+    ...(filterGroups ? { groups: view.validGroups } : {}),
+  })
   try {
     if (plain) THREE.Mesh.prototype.raycast.call(mesh, ray, hits)
     else mesh.raycast(ray, hits)
   } finally {
-    Object.assign(geometry, { boundingBox, boundingSphere })
+    Object.assign(geometry, { boundingBox, boundingSphere, groups })
   }
 }

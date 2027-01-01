@@ -1385,12 +1385,14 @@ export const METADATA_REFERENCES: readonly ExistingReference[] = [
   }),
   meta('poolGroundOpeningFor', {
     ...policy('node', 'control', 'drop', 'strip'),
+    remaps: CLONES,
     note: 'Pool plugin ground-opening slab: the pool that owns the recessed slab.',
   }),
   meta('poolGroundOpeningFor', {
     ...policy('node', 'control', 'drop', 'strip'),
     extractor: 'prefixed',
     prefix: 'pool-connection:',
+    remaps: CLONES,
     note: 'Pool plugin ground-opening slab: the `pool-connection:` joint that owns the recessed slab.',
   }),
   meta('plateHoleAuthoring', {

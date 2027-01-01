@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  cloneLevelSubtree,
   cloneSceneGraph,
   loadPlugin,
   nodeRegistry,
@@ -190,5 +191,29 @@ describe('the pool plugin, as this app registers it', () => {
     ]
     expect(poolOpenings).toHaveLength(1)
     expect(jointOpenings).toHaveLength(1)
+
+    const { clonedNodes } = cloneLevelSubtree(graph, level.id as AnyNodeId)
+    const clonedLevelMap = Object.fromEntries(
+      clonedNodes.map((n) => [n.id, n]),
+    ) as unknown as Record<AnyNodeId, AnyNode>
+    const levelPool = clonedNodes.find((n) => n.type === 'pool:pool')!
+    const levelJoint = clonedNodes.find((n) => n.type === 'pool:spillover')!
+    const levelCtx = {
+      nodes: clonedLevelMap,
+      levelY: () => 0,
+      bottomOf: () => -DEPTH,
+    } as unknown as GroundOpeningContext
+    expect([
+      ...(poolDef.extensions!['pascal:viewer'] as ViewerContribution).groundOpenings!(
+        levelPool,
+        levelCtx,
+      ),
+    ]).toHaveLength(1)
+    expect([
+      ...(jointDef.extensions!['pascal:viewer'] as ViewerContribution).groundOpenings!(
+        levelJoint,
+        levelCtx,
+      ),
+    ]).toHaveLength(1)
   })
 })
