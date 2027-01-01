@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, RampNode } from '@pascal-app/core'
+import { type AnyNode, RampNode, WallNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   drawnGround,
@@ -8,9 +8,11 @@ import {
   house,
   live,
   lot,
+  mountDrawnScene,
   mountScene,
   openGround,
   type Point,
+  published,
   rect,
   resetGround,
   setScene,
@@ -159,4 +161,37 @@ test('a level shown below grade opens the ground of no Site that has none', asyn
     selection: { ...state.selection, levelId: 'level_a0' },
   }))
   expect(await drawnGround(nodes.site_b!, PLACES)).toEqual([true, true, true])
+})
+
+test.each([
+  ['without a wall', false],
+  ['with a wall', true],
+])('a pit on Site A never cuts through Site B’s baked fallback floor (%s)', async (_, withWall) => {
+  const wall = withWall
+    ? [
+        WallNode.parse({
+          id: 'wall_b',
+          parentId: 'level_b0',
+          start: [0, 0],
+          end: [9, 0],
+        }) as AnyNode,
+      ]
+    : []
+  const nodes = setScene(
+    ...lot('a', 'tiled', 0),
+    ...house('a', {}, { slabs: [{ polygon: RING, recessed: true, elevation: -1.2 }] }),
+    ...lot('b', 'flat', 0),
+    ...house('b', { position: [0, 2, 0] }, { slabs: [] }),
+    ...wall,
+  )
+  const liveScene = await mountDrawnScene(nodes, 'site_a')
+  const liveWorld = await live()
+  const bakedWorld = await published(liveScene)
+  try {
+    expect(floorUnder(liveWorld, [4.5, 4.5], 5)).toBeCloseTo(2, 4)
+    expect(floorUnder(bakedWorld, [4.5, 4.5], 5)).toBeCloseTo(2, 4)
+  } finally {
+    liveWorld.dispose()
+    bakedWorld.dispose()
+  }
 })

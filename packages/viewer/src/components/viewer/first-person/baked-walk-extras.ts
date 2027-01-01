@@ -80,13 +80,13 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
     for (const [node, opening] of openedGround(nodes, null)) addOpening(undefined, node, opening)
   for (const site of sites) {
     if (site.type !== 'site') continue
+    // A hidden Site takes its ground and openings with it.
+    if (site.visible === false) continue
     const own = nodesOfSite(nodes, site.id) as SceneNodes
     const root = sceneRegistry.nodes.get(site.id)
     root?.updateWorldMatrix(true, false)
     const field = terrainFieldOf(site, nodes)
     for (const [node, opening] of openedGround(own, field)) addOpening(root, node, opening)
-    // A hidden Site takes its ground with it.
-    if (site.visible === false) continue
     const y = field ? Math.min(0, lowestOf(field)) : 0
     const lot = site.polygon?.points
     add(site.id, {

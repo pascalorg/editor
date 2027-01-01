@@ -33,7 +33,7 @@ const LEVEL_FALLBACK_FLOOR_MIN_SIZE = 30
 const SITE_GROUND_COLLIDER_MIN_SIZE = 2000
 
 function getVisibleLevelChildren(level: LevelNode, nodes: SceneNodes) {
-  return level.children
+  return (level.children ?? [])
     .map((childId) => nodes[childId as AnyNodeId])
     .filter((child): child is AnyNode => Boolean(child && child.visible !== false))
 }
@@ -55,7 +55,7 @@ export function levelFallbackPlate(level: LevelNode, nodes: SceneNodes) {
   const linked = level.instanceOf && resolveLinkedLevelPrototype(nodes, level)
   const footprint = linked?.prototype ?? level
   // Hiding an authored slab must not replace it with a synthetic floor.
-  if (footprint.children.some((id) => isNativeSlab(nodes[id]))) return null
+  if ((footprint.children ?? []).some((id) => isNativeSlab(nodes[id]))) return null
   const children = getVisibleLevelChildren(footprint, nodes)
 
   const levelObject = sceneRegistry.nodes.get(level.id)

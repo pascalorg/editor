@@ -66,15 +66,31 @@ function groundPlate(center: Vector3, y: number, holes: readonly Ring[], frame: 
   return plateGeometry(shape, holes, frame)
 }
 
-/** The plate of a level that has no floor of its own, open over all that is dug into the ground. */
-function levelPlate(level: Object3D, outline: BakedOutline, scene: Object3D) {
+const isSiteObject = (object: Object3D) => {
+  const data = object.userData as BakedWalkExtras & { kind?: string }
+  return data.kind === 'site' || data.siteGround !== undefined
+}
+
+/** The Site ancestor that owns `object`, or null when exported without a Site. */
+function owningSiteOf(object: Object3D): Object3D | null {
+  let current: Object3D | null = object.parent
+  while (current) {
+    if (isSiteObject(current)) return current
+    current = current.parent
+  }
+  return null
+}
+
+/** The plate of a level that has no floor of its own, open only over what is dug in its own Site. */
+function levelPlate(level: Object3D, outline: BakedOutline, scope: Object3D | null) {
   const [a, b, c, d] = outline.map((at) => new Vector3(...at))
   if (!a || !b || !c || !d) return null
   const shape = new Matrix4()
     .makeBasis(b.clone().sub(a), new Vector3(0, 1, 0), d.clone().sub(a))
     .setPosition(a.add(c).multiplyScalar(0.5))
   const frame = level.matrixWorld
-  return plateGeometry(shape, openingsUnder(scene, frame).map(inPlan), frame)
+  const holes = scope ? below(openingsUnder(scope, frame), 0) : []
+  return plateGeometry(shape, holes, frame)
 }
 
 /**
@@ -99,11 +115,14 @@ export function bakedGroundPlates(
   const center = bounds.getCenter(new Vector3())
 
   const plates: BufferGeometry[] = []
+  const pendingLevels: Array<{ object: Object3D; outline: BakedOutline }> = []
+  let hasSite = false
   let told = false
   let lowest = Number.POSITIVE_INFINITY
   scene.traverse((object) => {
     const { kind } = object.userData as { kind?: string }
     const { siteGround, floorPlate } = extrasOf(object)
+    if (isSiteObject(object)) hasSite = true
     if (kind === 'level' || kind === 'site')
       lowest = Math.min(lowest, object.getWorldPosition(new Vector3()).y)
     if (siteGround) told = true
@@ -118,10 +137,20 @@ export function bakedGroundPlates(
       add(y, open)
       if (lot) add(0, [...open, lot])
     }
-    if (!floorPlate) return
-    const plate = levelPlate(object, floorPlate, scene)
-    if (plate) plates.push(plate)
+    if (floorPlate) pendingLevels.push({ object, outline: floorPlate })
   })
+  for (const { object, outline } of pendingLevels) {
+    const site = owningSiteOf(object)
+    const scope = site
+      ? isEffectivelyVisible(site) && (!told || extrasOf(site).siteGround !== undefined)
+        ? site
+        : null
+      : hasSite
+        ? null
+        : scene
+    const plate = levelPlate(object, outline, scope)
+    if (plate) plates.push(plate)
+  }
   if (told) return plates
 
   const y = Number.isFinite(lowest) ? lowest : bounds.min.y
