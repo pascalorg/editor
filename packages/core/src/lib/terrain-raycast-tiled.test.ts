@@ -93,6 +93,33 @@ describe('first contact on tiled ground', () => {
     }
   })
 
+  test('touches a crest of no height that runs along the diagonal of a cell, from either side', () => {
+    // A centimetre under the datum everywhere, but for the two ends of one diagonal.
+    const { dense, tiled } = grounds((col, row) =>
+      (col === 31 && row === 32) || (col === 32 && row === 31) ? 0 : -1,
+    )
+    // The diagonal runs from (15.5, 16) to (16, 15.5).
+    for (const z of [15.625, 15.63, 15.7, 15.875, 15.99])
+      for (const [x, dx] of [
+        [15, 1],
+        [17, -1],
+        [15, 1e7],
+        [17, -1e7],
+        [15, 1e-7],
+      ] as const) {
+        const ray = [
+          [x, 0, z],
+          [dx, 0, 0],
+        ] as const
+        const expected = raycastTerrain(dense, ...ray)!
+        const hit = raycastTerrain(tiled, ...ray)!
+        expect(expected.x).toBeCloseTo(31.5 - z, 9)
+        expect(hit.x).toBeCloseTo(expected.x, 9)
+        expect(hit.t / expected.t).toBeCloseTo(1, 9)
+        expect(hit.y).toBeCloseTo(0, 12)
+      }
+  })
+
   test('reaches the far end of a long site', () => {
     const site = SiteNode.parse({ id: 'site_strip', terrainVersion: 2 })
     const nodes: Record<string, AnyNode> = { [site.id]: site }

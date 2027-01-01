@@ -98,6 +98,19 @@ export function tileSample(
   )
 }
 
+/** Interpolated in the steps the samples are stored in, as far as they are whole, and scaled once. */
+function diagonalHeight(step: number, h10: number, h01: number, tc: number, tr: number): number {
+  const ends = [Math.round(h10 / step), Math.round(h01 / step)] as const
+  return ends[0] * step === h10 && ends[1] * step === h01
+    ? (ends[0] * tc + ends[1] * tr) * step
+    : h10 * tc + h01 * tr
+}
+
+/** What the fractions of a place on the diagonal may sum to beside 1, a place being read in metres. */
+const diagonalRounding = ({ origin, spacing }: TerrainField, x: number, z: number) =>
+  (8 * Number.EPSILON * (Math.abs(x) + Math.abs(z) + Math.abs(origin[0]) + Math.abs(origin[1]))) /
+  spacing
+
 export function tileHeight(
   tiles: Map<string, TileField>,
   tile: TileField,
@@ -111,9 +124,14 @@ export function tileHeight(
   const row = Math.min(field.rows - 2, Math.floor(v))
   const tc = u - col
   const tr = v - row
-  const h00 = tileSample(tiles, tile, col, row)
   const h10 = tileSample(tiles, tile, col + 1, row)
   const h01 = tileSample(tiles, tile, col, row + 1)
+  // The edge the cell is split along is its two ends' alone, as in `heightAtGrid`: read through a
+  // third corner, a crest of no height is a rounding off 0, and a ray along it passes it by. At any
+  // other height the ray allows for that rounding, which is relative to the height.
+  if (tc + tr === 1) return diagonalHeight(field.step, h10, h01, tc, tr)
+  if (h10 === 0 && h01 === 0 && Math.abs(tc + tr - 1) <= diagonalRounding(field, x, z)) return 0
+  const h00 = tileSample(tiles, tile, col, row)
   const h11 = tileSample(tiles, tile, col + 1, row + 1)
   return tc + tr <= 1
     ? h00 + (h10 - h00) * tc + (h01 - h00) * tr
