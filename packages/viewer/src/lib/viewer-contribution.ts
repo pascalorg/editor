@@ -58,6 +58,21 @@ export type WalkObstacleContext = {
   ground: GroundRead
 }
 
+/** A ring that the ground stands open over, in the plan of the Site. */
+export type GroundOpening = {
+  outline: readonly Point2[]
+  /** Height in the world of the floor in it. The ground stays closed where that is no lower. */
+  floor: number
+}
+
+export type GroundOpeningContext = {
+  nodes: Readonly<Record<string, AnyNode>>
+  /** Height in the world of a level's own zero. */
+  levelY: (levelId: string | null) => number
+  /** Height in the world of the lowest point that a node is drawn with. Null before it is mounted. */
+  bottomOf: (nodeId: string) => number | null
+}
+
 /** What tells of a thing whether it is a plant: what it is called, filed under and made of. */
 export type ThingLabels = {
   names: readonly (string | undefined)[]
@@ -96,6 +111,10 @@ export type ViewerContribution = {
   albedoSide?: (node: AnyNode) => number | undefined
   /** What of it stops a walker, where its drawn meshes do not say so: a trunk under its leaves. */
   walkObstacles?: (node: AnyNode, context: WalkObstacleContext) => Iterable<WalkObstacle>
+  /** Names of its meshes that are only drawn, and neither stop a walker nor hold one up: water. */
+  excludedColliderMeshes?: (name: string) => boolean
+  /** Where it is dug into the ground: what is walked on there is the floor of it. */
+  groundOpenings?: (node: AnyNode, context: GroundOpeningContext) => Iterable<GroundOpening>
   /** A car neither stands on it nor stops at it: a lawn, a pond, the marks of a zone. */
   drivenThrough?: true
   /** A node of it may be a plant, whose box is mostly air. */

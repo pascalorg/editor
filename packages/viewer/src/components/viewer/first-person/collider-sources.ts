@@ -12,6 +12,7 @@ import {
 import * as THREE from 'three'
 import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import { isEdited } from '../../../lib/live-edits'
+import { installedContribution } from '../../../lib/viewer-contribution'
 import { applyWorldMatrixPreservingWinding } from './collider-geometry'
 import {
   hasDedicatedCollider,
@@ -40,6 +41,8 @@ export type ColliderSource = {
   compiled?: CompilerStandIn
   geometry?: THREE.BufferGeometry
   furnish?: boolean
+  /** Which meshes of a `compiled` node are only drawn. */
+  excluded?: (name: string) => boolean
   build?: () => THREE.BufferGeometry | null
   extract?: () => Generator<true, THREE.BufferGeometry | null>
   /** An open sheet the solver must not close into a solid: terrain, a bed's soil. */
@@ -57,7 +60,7 @@ export function* queryColliderSources(index: CollisionIndex<ColliderSource>, box
     }
     for (const mesh of compiledMeshes(root)) {
       yield
-      const geometry = yield* colliderGeometry(mesh)
+      const geometry = yield* colliderGeometry(mesh, hit.source.excluded)
       if (!geometry) continue
       // The hit supplies the linked-level delta, if any, in world space.
       const matrix = new THREE.Matrix4().multiplyMatrices(hit.matrix, mesh.matrixWorld)
@@ -167,10 +170,11 @@ export function* indexColliderSources(
     const visible = isColliderVisible(node, nodes)
     if (!visible && !(template && isColliderVisible(node, nodes, level))) continue
     const furnish = nodeRegistry.forNode(node)?.category === 'furnish'
+    const excluded = installedContribution(node)?.excludedColliderMeshes
     if (root instanceof CompilerStandIn) {
       const bounds = ownBounds(root)
       if (bounds.isEmpty()) continue
-      const source = { compiled: root, furnish }
+      const source = { compiled: root, furnish, excluded }
       const matrix = new THREE.Matrix4()
       if (visible) index.add(bounds, source, matrix)
       if (template) template.add(bounds, source, matrix)
@@ -178,7 +182,7 @@ export function* indexColliderSources(
     }
     for (const mesh of sourceMeshes(root, boundaries)) {
       yield
-      const geometry = yield* colliderGeometry(mesh)
+      const geometry = yield* colliderGeometry(mesh, excluded)
       if (!geometry || !mesh) continue
       const source = { geometry, furnish }
       const matrix = mesh.matrixWorld.clone()

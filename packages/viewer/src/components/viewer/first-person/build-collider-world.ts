@@ -7,6 +7,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { isOpening, openingIds } from '../../../lib/opening-nodes'
+import { installedContribution } from '../../../lib/viewer-contribution'
 import { createEmptyColliderMesh, disposeColliderMesh, fillColliderMesh } from './collider-geometry'
 import { colliderSourceRevision } from './collider-invalidation'
 import {
@@ -102,7 +103,10 @@ function collectHouseGeometries(nodes: SceneNodes) {
 
     root.updateWorldMatrix(true, true)
     const furnish = nodeRegistry.forNode(node)?.category === 'furnish'
-    geometries.push(...collectColliderGeometriesFromNode(root, furnish, visitedMeshes, boundaries))
+    const excluded = installedContribution(node)?.excludedColliderMeshes
+    geometries.push(
+      ...collectColliderGeometriesFromNode(root, furnish, visitedMeshes, boundaries, excluded),
+    )
   }
 
   for (const source of linkedLevelColliderSources(nodes, boundaries)) {

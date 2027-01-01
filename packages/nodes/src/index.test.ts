@@ -316,6 +316,8 @@ test.each([
             'albedoSide',
             'thingLabels',
             'walkObstacles',
+            'excludedColliderMeshes',
+            'groundOpenings',
             'drivenThrough',
             'framing',
           ]).toContain(key)

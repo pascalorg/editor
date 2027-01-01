@@ -111,13 +111,19 @@ describe('an island over a sea bed, on the largest field a site holds', () => {
   })
 })
 
-describe('a swimming pool', () => {
+describe('a kind that is dug into the ground and has water in it', () => {
   const HALF = 3
   const DEPTH = 1.35
 
-  function pool(options: { base?: number; sculpted?: boolean } = {}) {
+  function basin(options: { base?: number; sculpted?: boolean } = {}) {
     const { base = 0, sculpted = false } = options
-    register('pool:pool', 'furnish', undefined)
+    register('acme:basin', 'furnish', undefined, {
+      excludedColliderMeshes: (name) => name.startsWith('surface-of-'),
+      groundOpenings: (node, { bottomOf }) => {
+        const floor = bottomOf(node.id)
+        return floor === null ? [] : [{ outline: square(HALF), floor }]
+      },
+    })
     const site = SiteNode.parse({
       id: 'site_a',
       children: ['building_a'],
@@ -130,22 +136,12 @@ describe('a swimming pool', () => {
         : {}),
     })
     const level = LevelNode.parse({ id: 'level_g', level: 0, baseElevation: base })
-    const opening = SlabNode.parse({
-      id: 'slab_opening',
-      parentId: level.id,
-      polygon: square(HALF),
-      holes: [square(HALF + 0.1)],
-      elevation: base - 0.02,
-      recessed: true,
-      recessedRimElevation: base,
-      metadata: { poolGroundOpeningFor: 'pool_a' },
-    })
-    const node = { id: 'pool_a', type: 'pool:pool', visible: true, parentId: level.id } as never
-    setNodes(site, level, opening, node)
+    const node = { id: 'basin_a', type: 'acme:basin', visible: true, parentId: level.id } as never
+    setNodes(site, level, node)
     mount(site)
     const wall = (x: number, z: number, along: boolean) =>
       mesh(
-        'pool-shell-walls',
+        'walls',
         new BoxGeometry(along ? 2 * HALF + 0.4 : 0.2, DEPTH, along ? 0.2 : 2 * HALF),
         x,
         base - DEPTH / 2,
@@ -155,20 +151,18 @@ describe('a swimming pool', () => {
       mesh(name, new PlaneGeometry(2 * HALF, 2 * HALF).rotateX(-Math.PI / 2), 0, y, 0)
     mount(
       node,
-      surface('pool-shell-floor', base - DEPTH),
+      surface('floor', base - DEPTH),
       wall(0, HALF + 0.1, true),
       wall(0, -HALF - 0.1, true),
       wall(HALF + 0.1, 0, false),
       wall(-HALF - 0.1, 0, false),
-      surface('pool-water', base - 0.1),
-      surface('waterfall-receiving-water', base - 0.1),
-      surface('waterfall-bubble-cloud-mist', base - 0.1),
+      surface('surface-of-water', base - 0.1),
     )
   }
 
   for (const [name, build] of worlds) {
     test(`${name}: a walker stands on the basin floor, not on the water or the ground over it`, () => {
-      pool()
+      basin()
       const world = build()
       expect(floorUnder(world, 0, 0)).toBeCloseTo(-DEPTH, 4)
       expect(floorUnder(world, 2.5, -2.5)).toBeCloseTo(-DEPTH, 4)
@@ -176,7 +170,7 @@ describe('a swimming pool', () => {
     })
 
     test(`${name}: the same basin dug into sculpted ground is open`, () => {
-      pool({ sculpted: true })
+      basin({ sculpted: true })
       const world = build()
       expect(floorUnder(world, 0.3, 0.4)).toBeCloseTo(-DEPTH, 4)
       expect(floorUnder(world, HALF + 1, 0)).toBeCloseTo(0, 4)
@@ -184,30 +178,29 @@ describe('a swimming pool', () => {
   }
 
   test('the basin walls hold a walker in from the floor', () => {
-    pool()
+    basin()
     const end = walk(streamed(0, 0, 0), [0, 0], [6, 0], -DEPTH)
     expect(end.x).toBeCloseTo(HALF - 0.25, 1)
   })
 
-  test('an opening slab with no basin in it never drops a walker through the ground', () => {
-    const site = SiteNode.parse({ id: 'site_a' })
-    const level = LevelNode.parse({ id: 'level_g', level: 0 })
-    const slab = { parentId: level.id, polygon: square(HALF), elevation: -0.02, recessed: true }
-    const cleared = SlabNode.parse({ ...slab, id: 'slab_cleared', holes: [square(HALF + 0.1)] })
-    const unmounted = SlabNode.parse({
-      ...slab,
-      id: 'slab_unmounted',
-      metadata: { poolGroundOpeningFor: 'pool_gone' },
-    })
-    for (const opening of [cleared, unmounted]) {
-      setNodes(site, level, opening)
-      mount(site)
-      expect(floorUnder(streamed(0, 1, 0), 0.3, 0.4), opening.id).toBeCloseTo(0, 4)
-    }
+  test('an opening with no floor in it never drops a walker through the ground', () => {
+    basin()
+    sceneRegistry.nodes.delete('basin_a')
+    expect(floorUnder(streamed(0, 1, 0), 0.3, 0.4)).toBeCloseTo(0, 4)
   })
 
-  test('ground far under a pool on a podium stays closed', () => {
-    pool({ base: 6 })
+  test('only its own meshes are left out: one of the same name is solid in another kind', () => {
+    register('acme:table', 'furnish', undefined)
+    const table = { id: 'table_a', type: 'acme:table', visible: true, parentId: null } as never
+    const site = SiteNode.parse({ id: 'site_a' })
+    setNodes(site, table)
+    mount(site)
+    mount(table, mesh('surface-of-table', new BoxGeometry(2, 0.1, 2), 0, 0.75, 0))
+    for (const [, build] of worlds) expect(floorUnder(build(), 0, 0)).toBeCloseTo(0.8, 4)
+  })
+
+  test('ground far under one on a podium stays closed', () => {
+    basin({ base: 6 })
     const world = streamed(0, 5, 0)
     expect(floorUnder(world, 0, 0, 3)).toBeCloseTo(0, 4)
   })

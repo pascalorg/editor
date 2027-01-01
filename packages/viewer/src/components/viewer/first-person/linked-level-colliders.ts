@@ -9,6 +9,7 @@ import {
   sceneRegistry,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { installedContribution } from '../../../lib/viewer-contribution'
 import { applyWorldMatrixPreservingWinding } from './collider-geometry'
 import { isColliderVisible, isGenericColliderNode, type SceneNodes } from './collider-nodes'
 import { ownBounds } from './compiled-parts'
@@ -42,11 +43,12 @@ function* prototypeColliderSources(
     const bounds = ownBounds(root)
     if (bounds.isEmpty()) continue
     const furnish = nodeRegistry.forNode(child)?.category === 'furnish'
+    const excluded = installedContribution(child)?.excludedColliderMeshes
     yield {
       bounds,
       build() {
         root.updateWorldMatrix(true, true)
-        return collectColliderGeometriesFromNode(root, furnish, undefined, boundaries)
+        return collectColliderGeometriesFromNode(root, furnish, undefined, boundaries, excluded)
       },
     }
   }

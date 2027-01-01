@@ -13,6 +13,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { isOpening, openingIds } from '../../../lib/opening-nodes'
+import { installedContribution } from '../../../lib/viewer-contribution'
 import {
   createBoxColliderGeometry,
   createColliderMesh,
@@ -226,7 +227,8 @@ function openingGeometries(id: AnyNodeId): THREE.BufferGeometry[] {
   const root = sceneRegistry.nodes.get(id)
   if (!root || !isColliderVisible(node, nodes)) return []
   root.updateWorldMatrix(true, true)
-  return collectColliderGeometriesFromNode(root)
+  const excluded = installedContribution(node)?.excludedColliderMeshes
+  return collectColliderGeometriesFromNode(root, false, undefined, undefined, excluded)
 }
 
 /** What blocks the player at every opening, of whatever kind, in the pose each has now. */

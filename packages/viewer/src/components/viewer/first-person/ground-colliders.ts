@@ -17,8 +17,8 @@ import { applyWorldMatrixPreservingWinding, createBoxColliderGeometry } from './
 import { isColliderVisible, type SceneNodes } from './collider-nodes'
 import { buildFloorCutSkirtColliderGeometry } from './floor-cut-skirts'
 import { cutGroundCollider } from './ground-holes'
+import { dugGroundOpenings } from './ground-openings'
 import { linkedPlanMatrix } from './linked-level-colliders'
-import { poolGroundOpenings } from './pool-colliders'
 import { siteObstacles } from './site-obstacles'
 import { createTerrainColliderGeometry } from './terrain-collider'
 
@@ -111,7 +111,7 @@ export function collectLevelFallbackFloorGeometries(nodes: SceneNodes) {
 // whatever the view does with the ground; past it the ground is walked on as before.
 /** Every ring the ground stands open over: covered basements, and basins dug into it. */
 export function groundOpenings(nodes: SceneNodes, field: ReturnType<typeof terrainFieldOf>) {
-  return [...coveredBelowGradeFootprints(nodes), ...poolGroundOpenings(nodes, field)]
+  return [...coveredBelowGradeFootprints(nodes), ...dugGroundOpenings(nodes, field)]
 }
 
 export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNodes) {

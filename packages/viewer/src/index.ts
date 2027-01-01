@@ -548,6 +548,8 @@ export {
   type ViewerConfig,
 } from './lib/viewer-config'
 export {
+  type GroundOpening,
+  type GroundOpeningContext,
   type RainPlate,
   type ThingLabels,
   type ViewerContribution,

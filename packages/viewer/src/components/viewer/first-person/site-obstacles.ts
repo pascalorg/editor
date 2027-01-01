@@ -1,9 +1,6 @@
-import { type AnyNode, nodeRegistry, queryNodes, resolveSiteGround } from '@pascal-app/core'
-import {
-  installedContribution,
-  installedContributionOfKind,
-  type WalkObstacle,
-} from '../../../lib/viewer-contribution'
+import { type AnyNode, resolveSiteGround } from '@pascal-app/core'
+import type { WalkObstacle, WalkObstacleContext } from '../../../lib/viewer-contribution'
+import { contributingNodes } from './contributing-nodes'
 
 /**
  * What stands on the Site and stops a walker, as its kind tells it: tree trunks, hedges, beds.
@@ -20,12 +17,9 @@ export function* siteObstacles(
   siteId: string,
   nodes: Readonly<Record<string, AnyNode>>,
 ): Generator<SiteObstacle> {
-  const type: AnyNode['type'][] = []
-  for (const [kind] of nodeRegistry.entries())
-    if (installedContributionOfKind(kind)?.walkObstacles) type.push(kind as AnyNode['type'])
-  if (type.length === 0) return
-  const context = { nodes, ground: resolveSiteGround(siteId, nodes) }
-  for (const node of queryNodes(nodes, { type, parentId: siteId as AnyNode['id'] }))
-    for (const obstacle of installedContribution(node)?.walkObstacles?.(node, context) ?? [])
-      yield { ...obstacle, node }
+  let context: WalkObstacleContext | undefined
+  for (const [node, obstaclesOf] of contributingNodes(nodes, 'walkObstacles', siteId)) {
+    context ??= { nodes, ground: resolveSiteGround(siteId, nodes) }
+    for (const obstacle of obstaclesOf(node, context)) yield { ...obstacle, node }
+  }
 }

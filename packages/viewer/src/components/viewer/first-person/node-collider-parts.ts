@@ -8,10 +8,11 @@ import {
 } from './collider-geometry'
 import { compiledMeshes } from './compiled-parts'
 import { furnishColliderGeometry } from './furnish-proxy'
-import { isPoolWaterMesh } from './pool-colliders'
 
 const SKIPPED_MESH_NAMES = new Set(['cutout', 'collision-mesh'])
-const skipsMesh = (name: string) => SKIPPED_MESH_NAMES.has(name) || isPoolWaterMesh(name)
+type ExcludedMeshes = ((name: string) => boolean) | undefined
+const skipsMesh = (name: string, excluded: ExcludedMeshes) =>
+  SKIPPED_MESH_NAMES.has(name) || !!excluded?.(name)
 
 // Only the split procedural tree contains static parts without the moving leaves.
 function skipColliderPart(object: THREE.Object3D) {
@@ -27,6 +28,7 @@ export function collectColliderGeometriesFromNode(
   furnish = false,
   visitedMeshes = new WeakSet<THREE.Object3D>(),
   boundaries?: Set<THREE.Object3D>,
+  excluded?: ExcludedMeshes,
 ): THREE.BufferGeometry[] {
   const geometries: THREE.BufferGeometry[] = []
 
@@ -36,7 +38,11 @@ export function collectColliderGeometriesFromNode(
 
     if (skipColliderPart(object)) return
 
-    if (isMesh(object) && isColliderMaterialVisible(object.material) && !skipsMesh(object.name)) {
+    if (
+      isMesh(object) &&
+      isColliderMaterialVisible(object.material) &&
+      !skipsMesh(object.name, excluded)
+    ) {
       const geometry = furnish ? furnishColliderGeometry(object) : cloneWorldGeometry(object)
       if (geometry) {
         geometries.push(geometry)
@@ -67,11 +73,11 @@ export function* sourceMeshes(root: THREE.Object3D, boundaries: Set<THREE.Object
   }
 }
 
-export function* colliderGeometry(mesh: THREE.Mesh | null) {
+export function* colliderGeometry(mesh: THREE.Mesh | null, excluded?: ExcludedMeshes) {
   if (
     !mesh ||
     !isColliderMaterialVisible(mesh.material) ||
-    skipsMesh(mesh.name) ||
+    skipsMesh(mesh.name, excluded) ||
     mesh.geometry.userData.placeholder
   )
     return null
