@@ -13,10 +13,12 @@ import {
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { createRef } from 'react'
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { registerCompiledFrameSync } from '../../../lib/compiled-frame-sync'
 import { flushAfterViewerFrame } from '../../../lib/frame-demand'
 import { holdLiveFrame } from '../../../lib/live-frame-hold'
+import { notifyNodeGeometryRebuilt } from '../../../systems/geometry/geometry-rebuild-notifications'
+import { notifyWallRebuilt } from '../../../systems/wall/wall-rebuild-notifications'
 import { createNearbyMechanisms } from './nearby-mechanisms'
 import { useMechanismColliders } from './use-mechanism-colliders'
 import { useStreamedColliderWorld } from './use-streamed-collider-world'
@@ -279,6 +281,97 @@ test('a capture that holds the picture keeps the ground that is there, and nobod
     expect(ground().canStep(0.25)).toBe(true)
   } finally {
     release()
+    await unmount()
+  }
+})
+
+test('B1: an unrelated empty support request while a replacement build is pending never releases the edit gate', async () => {
+  let resolveWorker: ((value: unknown) => void) | undefined
+  const fakeEngine = {
+    compiler: {
+      workers: undefined as { run: () => Promise<unknown>; dispose: () => void } | undefined,
+    },
+    frameBudget: { tryStart: () => true, hasTime: () => true, remaining: () => 16 },
+    onFrame: undefined,
+    residency: undefined,
+  }
+  const body = createRef<null>()
+  const nearby = createNearbyMechanisms()
+  let now!: ReturnType<typeof useStreamedColliderWorld>
+  function WalkWithWorker() {
+    const { colliders } = useMechanismColliders({
+      active: true,
+      engine: null,
+      nearby,
+      body,
+      focus,
+    })
+    now = useStreamedColliderWorld({
+      active: true,
+      engine: fakeEngine as never,
+      body,
+      focus,
+      isUnplaced: () => false,
+      mechanisms: colliders,
+      onTimeout,
+    })
+    return null
+  }
+  let renderer!: Awaited<ReturnType<typeof create>>
+  await act(async () => {
+    renderer = await create(<WalkWithWorker />)
+  })
+  const pass = (count: number) => act(async () => renderer.advanceFrames(count, 0.016))
+  try {
+    // Install initial ground synchronously before enabling the stalled worker.
+    await pass(2)
+    expect(now.ground.isStale()).toBe(false)
+    // Switch to a stalled worker for the replacement ground after an edit.
+    fakeEngine.compiler.workers = {
+      run: () =>
+        new Promise((resolve) => {
+          resolveWorker = resolve
+        }),
+      dispose: () => {},
+    }
+    show(door, { ...column, position: [5, 1, 0] } as AnyNode)
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(2)
+    expect(now.ground.isInstalled()).toBe(false)
+    expect(now.ground.isStale()).toBe(true)
+    // Issue an unrelated empty support request far away so `stream.building` drops to false.
+    const farSupport = new Box3(new Vector3(500, 0, 500), new Vector3(505, 5, 505))
+    now.ground.stream()?.acquireSupport(farSupport, 1)
+    await pass(1)
+    // Replacement ground is still not installed -> gate MUST remain stale.
+    expect(now.ground.isInstalled()).toBe(false)
+    expect(now.ground.isStale()).toBe(true)
+  } finally {
+    resolveWorker?.(null)
+    await act(async () => renderer.unmount())
+  }
+})
+
+test('B3: an unrelated static rebuild invalidates active door edit clearance immediately', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const { ground, pass, unmount } = await walk()
+  const far = new Vector3(0, 1, -3)
+  try {
+    building = 1
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    await pass(2)
+    expect(ground().isClear(far, 0.25)).toBe(true)
+    // An invalidation on the edited wall keeps clearance intact.
+    notifyWallRebuilt('wall_front', true)
+    expect(ground().isClear(far, 0.25)).toBe(true)
+    // An unrelated static column rebuilding invalidates clearance immediately.
+    notifyNodeGeometryRebuilt(column.id)
+    expect(ground().isClear(far, 0.25)).toBe(false)
+  } finally {
     await unmount()
   }
 })

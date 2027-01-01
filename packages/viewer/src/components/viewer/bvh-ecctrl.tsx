@@ -7,8 +7,8 @@ import { forwardRef, Suspense, useCallback, useImperativeHandle, useMemo, useRef
 import * as THREE from 'three'
 import { clamp } from 'three/src/math/MathUtils.js'
 import type { MeshBVH } from 'three-mesh-bvh'
-import { stepCapsuleWithBvhCollisions } from './first-person/bvh-capsule-collision'
 import { createCapsuleCollisionWorkspace } from './first-person/capsule-collision-workspace'
+import { stepConstrainedCapsule } from './first-person/constrained-capsule-step'
 
 export type MovementInput = {
   forward?: boolean
@@ -696,16 +696,14 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         updateCharacterWithPlatform()
 
         if (characterGroupRef.current) {
-          const position = characterGroupRef.current.position
-          if (constrainStep) {
-            stepStart.current.copy(position)
-            constrainStep(position, currentLinVel.current, capsuleRadius, deltaTime)
-            movingDir.current.copy(currentLinVel.current).normalize()
-            currentLinVelOnPlane.current.copy(currentLinVel.current).projectOnPlane(upAxis.current)
-          }
-          stepCapsuleWithBvhCollisions({
-            position,
+          stepConstrainedCapsule({
+            position: characterGroupRef.current.position,
             velocity: currentLinVel.current,
+            movingDir: movingDir.current,
+            velocityOnPlane: currentLinVelOnPlane.current,
+            upAxis: upAxis.current,
+            stepStart: stepStart.current,
+            stepTaken: stepTaken.current,
             colliderMeshes: meshes,
             capsuleRadius,
             capsuleLength,
@@ -714,17 +712,8 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
             pushBackDamping: collisionPushBackDamping,
             pushBackThreshold: collisionPushBackThreshold,
             workspace: collisionWorkspace,
+            constrainStep,
           })
-          if (constrainStep && deltaTime > 0) {
-            // A contact can turn the rest of the step towards what it was kept from: take it back.
-            const taken = stepTaken.current.subVectors(position, stepStart.current)
-            const { x, z } = taken.divideScalar(deltaTime)
-            constrainStep(stepStart.current, taken, capsuleRadius, deltaTime)
-            if (taken.x !== x || taken.z !== z) {
-              position.copy(stepStart.current)
-              currentLinVel.current.x = currentLinVel.current.z = 0
-            }
-          }
           updateSegmentBBox()
         }
 

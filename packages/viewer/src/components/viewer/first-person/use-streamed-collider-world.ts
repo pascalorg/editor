@@ -66,10 +66,10 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     if (isLiveFrameHeld() || !editGate.isCurrent()) return true
     const installed = installedLease.current
     if (!installed) return true
-    if (installed.revision === useScene.document.revision()) return false
-    // Once the cells of the edited scene have answered, what there is stands, ground or none.
-    const next = leaseRef.current
-    return !next || next === installed || next.stream.building
+    // Require publication of the replacement ground (non-empty or authoritative empty) into
+    // `installedLease` before releasing the edit gate; an unrelated support request on `leaseRef`
+    // must never release the gate early.
+    return installed.revision !== useScene.document.revision()
   }, [editGate])
 
   /** A capture may have the scene dressed up: nothing is read for who already has their ground. */
@@ -177,7 +177,11 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
         }
         const dedicatedOnly =
           kind === 'node' && !!node && hasDedicatedCollider(node) && nodes === lastNodes.current
-        if (!dedicatedOnly) dirty.current = true
+        if (!dedicatedOnly) {
+          dirty.current = true
+          // Unrelated static geometry changes (e.g. a newly built column) invalidate active edit clearance.
+          if (!nodeId || !clearance.covers(nodeId)) clearance.invalidate()
+        }
         mechanisms.dirty = true
         mechanisms.openings.invalidate(nodeId, kind, node)
       },

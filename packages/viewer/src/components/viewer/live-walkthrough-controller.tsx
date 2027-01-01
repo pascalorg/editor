@@ -39,6 +39,7 @@ import {
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
+import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
   coastalProximity,
@@ -339,7 +340,8 @@ function LiveWalkthroughSession({
     // The cab holds its rider by the feet, and a host its view.
     free: () =>
       !(hostRef.current.paused || hostRef.current.overlayActive || destination.current) &&
-      !rideLockedRef.current,
+      !rideLockedRef.current &&
+      !isLiveFrameHeld(),
     colliders,
     shells: liveCeilings,
   })
@@ -807,7 +809,9 @@ function LiveWalkthroughSession({
 
   const enterCar = useWalkEmbodiment({
     enabled: embodied && !isDroneMode,
-    free: () => !(hostRef.current.paused || hostRef.current.overlayActive || destination.current),
+    free: () =>
+      !(hostRef.current.paused || hostRef.current.overlayActive || destination.current) &&
+      !isLiveFrameHeld(),
     body: controllerRef,
     pending: spawnPose,
     look: lookRef,

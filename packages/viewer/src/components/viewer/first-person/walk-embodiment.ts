@@ -559,9 +559,9 @@ export function useWalkEmbodiment(options: Options) {
     hud.setSnapshot({ nearCar: near })
   }, 2.55)
 
-  /** E: gets into the car if it is offered. */
+  /** E: gets into the car if it is offered and the walker is free to act. */
   return useCallback(() => {
-    if (!useDrivingHudStore.getState().nearCar) return false
+    if (!latest.current.free() || !useDrivingHudStore.getState().nearCar) return false
     useViewer.getState().enterWalkthrough('drive')
     return true
   }, [])

@@ -12,6 +12,8 @@ import { createRef } from 'react'
 import { BoxGeometry, Mesh, MeshBasicMaterial, type Vector3 } from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { createWalkthroughInput } from '../../../index'
+import { holdLiveFrame } from '../../../lib/live-frame-hold'
+import useViewer from '../../../store/use-viewer'
 import {
   box,
   mountLiveWalk,
@@ -22,10 +24,12 @@ import {
 import {
   frames,
   installWalkthroughHarness,
+  key,
   render,
   unmount,
 } from '../__tests__/walkthrough-controller.fixture'
 import BVHEcctrl, { type BVHEcctrlApi, type EcctrlProps } from '../bvh-ecctrl'
+import { useDrivingHudStore } from './driving-physics'
 
 installWalkthroughHarness()
 
@@ -126,4 +130,25 @@ test('a walker away from the edited opening walks on while its wall waits to be 
   await frames(15)
   expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)
   expect(camera.position.z).toBeLessThan(before - 0.3)
+})
+
+test('B5: capture hold blocks both car entry (with cached nearCar) and body height cycling', async () => {
+  const site = SiteNode.parse({ id: 'site_hold' })
+  await mountLiveWalk(() => {
+    setNodes([site])
+    registerObject(site)
+  })
+  await frames(2)
+  useViewer.getState().setWalkthroughScale(1)
+  useDrivingHudStore.getState().setSnapshot({ nearCar: true })
+  const release = holdLiveFrame()
+  try {
+    key('KeyE')
+    expect(useViewer.getState().walkthroughMovement).toBe('walk')
+    key('KeyH')
+    expect(useViewer.getState().walkthroughScale).toBe(1)
+  } finally {
+    release()
+    useDrivingHudStore.getState().setSnapshot({ nearCar: false })
+  }
 })
