@@ -32,12 +32,21 @@ export function carryKeys(keys: Iterable<string>) {
   stopWatching()
   held = new Set([...keys].filter((code) => code !== 'Space'))
   if (!held.size) return
-  const letGo = () => held.clear()
-  const stop = onWalkthroughEvents({ keyup: ({ code }) => held.delete(code), end: letGo })
+  const letGo = () => {
+    held.clear()
+    stopWatching()
+  }
+  const stop = onWalkthroughEvents({
+    keyup({ code }) {
+      if (held.delete(code) && !held.size) stopWatching()
+    },
+    end: letGo,
+  })
   window.addEventListener('blur', letGo)
   stopWatching = () => {
     stop()
     window.removeEventListener('blur', letGo)
+    stopWatching = () => {}
   }
 }
 
