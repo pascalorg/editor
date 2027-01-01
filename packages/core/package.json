@@ -209,6 +209,7 @@
     "check-types": "tsc -p tsconfig.contracts.json --pretty false",
     "bench:registry": "bun run src/registry/__bench__/relations-resolver.bench.ts",
     "bench:schema": "bun run src/schema/__bench__/node-parsers.bench.ts",
+    "bench:terrain-breaks": "bun run src/lib/__bench__/terrain-break-flags.bench.ts",
     "smoke:node": "node --input-type=module -e \"await import('./dist/index.js')\"",
     "prepublishOnly": "npm run build && npm run smoke:node"
   },

@@ -701,8 +701,8 @@ describe('terrain break contour sampling', () => {
   })
 })
 
-describe('terrain break fast path equivalence & scaling', () => {
-  test('isolatedTriangleFlags and terrainBreakSideAt match reference across concave polygon and 366 tiles complete < 200ms', () => {
+describe('terrain break fast path equivalence', () => {
+  test('isolatedTriangleFlags and terrainBreakSideAt match the reference across a concave polygon', () => {
     const pts: [number, number][] = []
     const sides = 128
     for (let i = 0; i < sides; i++) {
@@ -778,39 +778,22 @@ describe('terrain break fast path equivalence & scaling', () => {
       }
     }
 
-    // Scaling test: 366 tiles (2 overlapping + 364 disjoint)
+    // The ring index is cached for a frozen line and rebuilt for a mutable one: same flags.
     const frozenStarBreak: TerrainBreakNode = {
       ...starBreak,
       line: Object.freeze(pts.map(([x, z]) => Object.freeze([x, z]) as [number, number])),
     }
     const frozenAccepts = (x: number, z: number) =>
       rawTerrainBreakSideAt(frozenStarBreak, x, z) === 'right'
-    const tFrozen = performance.now()
-    for (let idx = 0; idx < 366; idx++) {
-      const ix = (idx % 20) - 10
-      const iz = Math.floor(idx / 20) - 10
-      const tile = createTerrainField({
-        origin: [ix * 32, iz * 32],
-        cols: 65,
-        rows: 65,
-        spacing: 0.5,
-      })
-      isolatedTriangleFlags(tile, frozenAccepts, [frozenStarBreak])
+    for (const origin of [
+      [-32, 0],
+      [0, 0],
+      [320, 0],
+    ] as [number, number][]) {
+      const tile = createTerrainField({ origin, cols: 65, rows: 65, spacing: 0.5 })
+      expect(isolatedTriangleFlags(tile, frozenAccepts, [frozenStarBreak])).toEqual(
+        isolatedTriangleFlags(tile, accepts, [starBreak]),
+      )
     }
-    expect(performance.now() - tFrozen).toBeLessThan(150)
-
-    const tMutable = performance.now()
-    for (let idx = 0; idx < 366; idx++) {
-      const ix = (idx % 20) - 10
-      const iz = Math.floor(idx / 20) - 10
-      const tile = createTerrainField({
-        origin: [ix * 32, iz * 32],
-        cols: 65,
-        rows: 65,
-        spacing: 0.5,
-      })
-      isolatedTriangleFlags(tile, accepts, [starBreak])
-    }
-    expect(performance.now() - tMutable).toBeLessThan(750)
   })
 })
