@@ -42812,7 +42812,7 @@ msgstr "雨戸"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Call elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.callElevator"
 msgstr "エレベーターを呼ぶ"
@@ -42832,7 +42832,7 @@ msgstr "目の高さを変更 (H)：標準、低い、高い"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.chooseFloor"
 msgstr "フロアを選ぶ"
@@ -42872,7 +42872,7 @@ msgstr "無効"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.elevator"
 msgstr "エレベーター"
@@ -42902,7 +42902,7 @@ msgstr "ここは天井が低すぎます。高さのある場所で目の高さ
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.floor"
 msgstr "フロア"
@@ -42912,7 +42912,7 @@ msgstr "フロア"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Go to {floor}"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.goToFloor"
 msgstr "{floor} へ移動"
@@ -42942,7 +42942,7 @@ msgstr "ウォークスルーの音声をミュート"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Open elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.openElevator"
 msgstr "エレベーターを開く"

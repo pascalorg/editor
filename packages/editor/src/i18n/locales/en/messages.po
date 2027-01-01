@@ -17259,7 +17259,7 @@ msgstr "Walkthrough: {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Shutters"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.callElevator"
 msgstr "Call elevator"
 
@@ -17267,7 +17267,7 @@ msgstr "Call elevator"
 msgid "viewer.walkthroughHud.changeEyeHeight"
 msgstr "Change eye height (H): person, small, tall"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.chooseFloor"
 msgstr "Choose floor"
 
@@ -17283,7 +17283,7 @@ msgstr "Current"
 msgid "viewer.walkthroughHud.disabled"
 msgstr "Disabled"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.elevator"
 msgstr "elevator"
 
@@ -17295,11 +17295,11 @@ msgstr "Walker eye height {height}"
 msgid "viewer.walkthroughHud.eyeHeightWaiting"
 msgstr "Not enough headroom here: you will grow where there is"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.floor"
 msgstr "floor"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.goToFloor"
 msgstr "Go to {floor}"
 
@@ -17311,7 +17311,7 @@ msgstr "Click to lock mouse"
 msgid "viewer.walkthroughHud.mute"
 msgstr "Mute walkthrough audio"
 
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 msgid "viewer.walkthroughHud.openElevator"
 msgstr "Open elevator"
 

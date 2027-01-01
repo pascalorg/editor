@@ -42812,7 +42812,7 @@ msgstr "Volets"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Call elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.callElevator"
 msgstr "Appeler l’ascenseur"
@@ -42832,7 +42832,7 @@ msgstr "Changer la hauteur des yeux (H) : personne, petit, grand"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.chooseFloor"
 msgstr "Choisir l’étage"
@@ -42872,7 +42872,7 @@ msgstr "Désactivé"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.elevator"
 msgstr "ascenseur"
@@ -42902,7 +42902,7 @@ msgstr "Pas assez de hauteur ici : vous grandirez là où il y en a"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.floor"
 msgstr "étage"
@@ -42912,7 +42912,7 @@ msgstr "étage"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Go to {floor}"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.goToFloor"
 msgstr "Aller à {floor}"
@@ -42942,7 +42942,7 @@ msgstr "Couper le son de la visite"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Open elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.openElevator"
 msgstr "Ouvrir l’ascenseur"

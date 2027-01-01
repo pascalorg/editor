@@ -42812,7 +42812,7 @@ msgstr "护窗板"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Call elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.callElevator"
 msgstr "呼叫电梯"
@@ -42832,7 +42832,7 @@ msgstr "更改视线高度 (H)：普通、矮、高"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.chooseFloor"
 msgstr "选择楼层"
@@ -42872,7 +42872,7 @@ msgstr "已停用"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.elevator"
 msgstr "电梯"
@@ -42902,7 +42902,7 @@ msgstr "此处净高不足：到净高足够的地方会自动升高"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "floor"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.floor"
 msgstr "楼层"
@@ -42912,7 +42912,7 @@ msgstr "楼层"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Go to {floor}"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.goToFloor"
 msgstr "前往 {floor}"
@@ -42942,7 +42942,7 @@ msgstr "将漫游音频静音"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Open elevator"
-#: packages/viewer/src/components/viewer/live-walkthrough-controller.tsx
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
 #, fuzzy
 msgid "viewer.walkthroughHud.openElevator"
 msgstr "打开电梯"
