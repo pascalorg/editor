@@ -460,14 +460,26 @@ diff --git a/src/editor/insertion-route-ghost.tsx b/src/editor/insertion-route-g
 diff --git a/src/editor/opening-system.tsx b/src/editor/opening-system.tsx
 --- a/src/editor/opening-system.tsx
 +++ b/src/editor/opening-system.tsx
-@@ -6,4 +6,6 @@ import {
+@@ -4,6 +4,9 @@
+   type AnyNode,
++  changedNodeKeys,
+   pauseSceneHistory,
    resumeSceneHistory,
 +  sceneRegistry,
    useScene,
  } from '@pascal-app/core'
 +import { useFrame } from '@react-three/fiber'
  import { useEffect } from 'react'
-@@ -222,2 +224,11 @@ export default function PoolOpeningSystem() {
+@@ -73,3 +76,3 @@
+   let full = false
+-  for (const id of new Set([...Object.keys(nextNodes), ...Object.keys(previousNodes)])) {
++  for (const id of changedNodeKeys(previousNodes, nextNodes)) {
+     const next = nextNodes[id], previous = previousNodes[id]
+@@ -94,2 +97,3 @@
+   }
++  if (!poolIds.size) return { relevant, full, poolIds, ownerIds, levelIds }
+   // Include connection-owned openings when either endpoint pool changes.
+@@ -222,2 +226,11 @@
    useEffect(() => initializePoolOpeningSync(), [])
 +  // A kind with its own system clears its own marks. The pool builds as it renders, so a
 +  // mounted pool is built. Priority 2 runs after the floor lift, which reads the mark.

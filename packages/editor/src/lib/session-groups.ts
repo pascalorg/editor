@@ -43,7 +43,14 @@ function uniquePreserveOrder(ids: readonly string[]): string[] {
   return out
 }
 
-function isLive(id: string, liveIds?: ReadonlySet<string> | null): boolean {
+type LiveIds = Pick<ReadonlySet<string>, 'has'>
+
+/** Group checks only need the ids they touch, including members restored by undo. */
+export function liveSceneIds(nodes: object): LiveIds {
+  return { has: (id) => Object.hasOwn(nodes, id) }
+}
+
+function isLive(id: string, liveIds?: LiveIds | null): boolean {
   if (!liveIds) return true
   return liveIds.has(id)
 }
@@ -59,7 +66,7 @@ function withLabel(
   }
 }
 
-function liveMembers(group: SessionSelectionGroup, liveIds?: ReadonlySet<string> | null): string[] {
+function liveMembers(group: SessionSelectionGroup, liveIds?: LiveIds | null): string[] {
   return uniquePreserveOrder(group.memberIds.filter((id) => isLive(id, liveIds)))
 }
 
@@ -70,7 +77,7 @@ function liveMembers(group: SessionSelectionGroup, liveIds?: ReadonlySet<string>
  */
 export function liveSessionGroups(
   groups: readonly SessionSelectionGroup[],
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): SessionSelectionGroup[] {
   const next: SessionSelectionGroup[] = []
   for (const group of groups) {
@@ -85,7 +92,7 @@ export function createSessionGroup(
   groups: readonly SessionSelectionGroup[],
   memberIds: readonly string[],
   options?: {
-    liveIds?: ReadonlySet<string> | null
+    liveIds?: LiveIds | null
     idFactory?: SessionGroupIdFactory
     labelFactory?: () => string
   },
@@ -123,7 +130,7 @@ export function createSessionGroup(
 export function ungroupSessionSelection(
   groups: readonly SessionSelectionGroup[],
   selectedIds: readonly string[],
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): { groups: SessionSelectionGroup[]; dissolved: SessionSelectionGroup[] } {
   const selected = new Set(selectedIds)
   if (selected.size === 0) {
@@ -148,7 +155,7 @@ export function ungroupSessionSelection(
 export function expandSessionGroupMembers(
   groups: readonly SessionSelectionGroup[],
   nodeId: string,
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): string[] | null {
   if (!nodeId) return null
   for (const group of groups) {
@@ -164,7 +171,7 @@ export function expandSessionGroupMembers(
 export function selectionMatchesSessionGroup(
   groups: readonly SessionSelectionGroup[],
   selectedIds: readonly string[],
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): SessionSelectionGroup | null {
   if (selectedIds.length < 2) return null
   const selected = uniquePreserveOrder(selectedIds.filter((id) => isLive(id, liveIds)))
@@ -180,7 +187,7 @@ export function selectionMatchesSessionGroup(
 export function selectionIntersectsSessionGroup(
   groups: readonly SessionSelectionGroup[],
   selectedIds: readonly string[],
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): boolean {
   if (selectedIds.length === 0) return false
   const selected = new Set(selectedIds)
@@ -193,7 +200,7 @@ export function selectionIntersectsSessionGroup(
 export function canCreateSessionGroup(
   groups: readonly SessionSelectionGroup[],
   selectedIds: readonly string[],
-  liveIds?: ReadonlySet<string> | null,
+  liveIds?: LiveIds | null,
 ): boolean {
   const live = uniquePreserveOrder(selectedIds.filter((id) => isLive(id, liveIds)))
   if (live.length < 2) return false
