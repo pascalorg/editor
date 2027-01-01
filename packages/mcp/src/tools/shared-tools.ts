@@ -967,7 +967,7 @@ export function agentRuntime(bridge: SceneOperations): AgentHostRuntime {
           'This host cannot atomically persist native materials; nothing was painted.',
         )
       const next = toPatches(changes)
-      if (next.length) bridge.applyPatch(next)
+      if (next.length) bridge.applyPatch(next, { planned: true })
       if (changes.collections && Object.keys(changes.collections).length)
         // Copying the others is not a read: the operation recorded what it read of them.
         bridge.setCollections(

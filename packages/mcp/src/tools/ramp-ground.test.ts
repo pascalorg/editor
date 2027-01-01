@@ -162,3 +162,139 @@ describe('editing a ramp by a plain write', () => {
     expect(tiles()).toEqual(before)
   })
 })
+
+describe("a ramp's receipt is the planner's", () => {
+  const receipt = () => (nodes()[rampId] as RampNode).terrainEffect!
+  const writes = [
+    ['update_node', (data: Record<string, unknown>) => call('update_node', { id: rampId, data })],
+    ['apply_patch', (data: Record<string, unknown>) => patch({ op: 'update', id: rampId, data })],
+  ] as const
+
+  for (const [name, write] of writes) {
+    test(`${name} cannot clear it, so a deletion still gives the ground back`, async () => {
+      await expect(write({ terrainEffect: null })).rejects.toThrow('immutable_field')
+      expect(receipt().samples.length).toBeGreaterThan(0)
+      await call('delete_node', { id: rampId })
+      expect(groundAt(15, 10)).toBe(0)
+    })
+
+    test(`${name} cannot forge it, alone or with an edit of the profile`, async () => {
+      const before = nodes()[rampId]
+      const forged = { ...receipt(), samples: [] }
+      await expect(write({ terrainEffect: forged })).rejects.toThrow('immutable_field')
+      await expect(write({ endHeight: -2, terrainEffect: forged })).rejects.toThrow(
+        'immutable_field',
+      )
+      expect(nodes()[rampId]).toEqual(before!)
+      expect(groundAt(15, 10)).toBeCloseTo(-0.65, 2)
+    })
+
+    test(`${name} regrades an edit that restates the receipt it read`, async () => {
+      const stale = structuredClone(receipt())
+      await write({ segments: [{ type: 'line', end: [20, 14] }], terrainEffect: stale })
+      expect(receipt()).not.toEqual(stale)
+      expect(groundAt(19, 10)).toBe(0)
+      expect(groundAt(15, 12)).toBeCloseTo(-0.65, 1)
+      await call('delete_node', { id: rampId })
+      expect(groundAt(15, 12)).toBe(0)
+    })
+  }
+
+  test('the bridge takes none from a patch that no planner made', () => {
+    bridge.applyPatch([
+      {
+        op: 'update',
+        id: rampId as never,
+        data: { terrainEffect: undefined, endHeight: -2 } as never,
+      },
+    ])
+    expect(groundAt(15, 10)).toBeCloseTo(-1.15, 2)
+    bridge.deleteNode(rampId as never)
+    expect(groundAt(15, 10)).toBe(0)
+  })
+})
+
+describe('creating a ramp by a plain patch', () => {
+  const RAW = 'ramp_raw'
+  const raw = (fields: Record<string, unknown> = {}) => ({
+    op: 'create',
+    parentId: SITE,
+    node: {
+      id: RAW,
+      type: 'ramp',
+      start: [10, 20],
+      segments: [{ type: 'line', end: [20, 20] }],
+      endHeight: -1,
+      ...fields,
+    },
+  })
+  const ramp = () => nodes()[RAW] as RampNode
+
+  test('grades the ground under it in one undo step, and its deletion gives it back', async () => {
+    await patch(raw())
+    expect(ramp().terrainEffect!.samples.length).toBeGreaterThan(0)
+    expect(groundAt(15, 20)).toBeCloseTo(-0.65, 2)
+    expect(bridge.getHistory().pastCount).toBe(1)
+    bridge.undo()
+    expect(ramp()).toBeUndefined()
+    expect(groundAt(15, 20)).toBe(0)
+    bridge.redo()
+    await patch({ op: 'delete', id: RAW })
+    expect(groundAt(15, 20)).toBe(0)
+  })
+
+  test('is the ramp add_ramp makes', async () => {
+    await patch(raw({ width: 3, startTransition: 0, endTransition: 0 }))
+    const { terrainEffect } = ramp()
+    const ground = tiles().map(({ heights }) => heights)
+    bridge.undo()
+    await call('add_ramp', {
+      start: [10, 20],
+      segments: [{ type: 'line', end: [20, 20] }],
+      width: 3,
+      endHeight: -1,
+      startTransition: 0,
+      endTransition: 0,
+    })
+    const added = Object.values(nodes()).find(
+      (node): node is RampNode => node.type === 'ramp' && node.id !== rampId,
+    )!
+    expect(added.terrainEffect).toEqual(terrainEffect!)
+    expect(tiles().map(({ heights }) => heights)).toEqual(ground)
+  })
+
+  test('leaves the ground alone where it is not to be graded', async () => {
+    const before = tiles()
+    await patch(raw({ terrainMode: 'none' }))
+    expect(ramp().terrainEffect).toBeUndefined()
+    expect(tiles()).toEqual(before)
+  })
+
+  test('takes no receipt with it', async () => {
+    const { terrainEffect } = nodes()[rampId] as RampNode
+    await expect(patch(raw({ terrainEffect }))).rejects.toThrow('immutable_field')
+    expect(ramp()).toBeUndefined()
+  })
+
+  test('edited and deleted again in the same patch, its ground goes with it', async () => {
+    const before = tiles()
+    await patch(raw(), { op: 'update', id: RAW, data: { endHeight: -2 } })
+    expect(groundAt(15, 20)).toBeCloseTo(-1.15, 2)
+    bridge.undo()
+    await patch(
+      raw(),
+      { op: 'update', id: RAW, data: { endHeight: -2 } },
+      { op: 'delete', id: RAW },
+    )
+    expect(ramp()).toBeUndefined()
+    expect(tiles()).toEqual(before)
+  })
+
+  test('over another ramp is refused, with nothing written', async () => {
+    const before = nodes()
+    await expect(
+      patch(raw({ start: [10, 10], segments: [{ type: 'line', end: [20, 10] }] })),
+    ).rejects.toThrow('ramp_self_intersection')
+    expect(nodes()).toEqual(before)
+  })
+})

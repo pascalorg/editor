@@ -12,6 +12,7 @@ import type {
 } from '@pascal-app/core/schema'
 import type { ZodType } from 'zod'
 import type { AgentSession } from '../bridge/agent-session'
+import type { PatchOrigin } from '../bridge/patch-fold'
 import type { ActiveSceneMeta, Patch, SceneBridge, ValidationResult } from '../bridge/scene-bridge'
 import type {
   ProjectCreateOptions,
@@ -87,7 +88,10 @@ export interface SceneOperations {
   createNode(node: AnyNode, parentId?: AnyNodeId): AnyNodeId
   updateNode(id: AnyNodeId, data: Partial<AnyNode>): void
   deleteNode(id: AnyNodeId, cascade?: boolean): string[]
-  applyPatch(patches: Patch[]): {
+  applyPatch(
+    patches: Patch[],
+    origin?: PatchOrigin,
+  ): {
     appliedOps: number
     deletedIds: AnyNodeId[]
     createdIds: AnyNodeId[]
@@ -304,14 +308,17 @@ class SceneOperationsFacade implements SceneOperations {
     return this.requireBridge().deleteNode(id, cascade)
   }
 
-  applyPatch(patches: Patch[]): {
+  applyPatch(
+    patches: Patch[],
+    origin?: PatchOrigin,
+  ): {
     appliedOps: number
     deletedIds: AnyNodeId[]
     createdIds: AnyNodeId[]
   } {
     if (patches.some((patch) => patch.op === 'upsert_material') && !this.supportsMaterialUpserts)
       throw new Error('materials_unavailable')
-    return this.requireBridge().applyPatch(patches)
+    return this.requireBridge().applyPatch(patches, origin)
   }
 
   /**

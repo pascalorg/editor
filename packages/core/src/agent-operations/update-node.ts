@@ -11,6 +11,7 @@ import { fillLevelHeights } from './level-height-fill'
 import { unknownMaterialPresetRefusal } from './material-preset'
 import { guardNodeIdentity } from './node-identity'
 import { honestNodePatch } from './node-patch'
+import { withoutRampReceipt } from './ramp-receipt'
 import { seatWrittenRoofs } from './roof-writes'
 import { guardSceneLoss } from './scene-loss'
 import { queryNodes } from './scene-queries'
@@ -42,9 +43,10 @@ function opsToChanges(ops: readonly NodeWrite[]): SceneChanges {
  * fill, lawn facts, and roof-level seating across every agent surface.
  */
 export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, context) => {
-  const { id, data } = input
+  const { id } = input
   const node = nodes[id]
   if (!node) refuse('node_not_found', `Node "${id}" not found`, { id })
+  const data = withoutRampReceipt(node, input.data, node)
 
   guardNodeIdentity(nodes, node, data)
 

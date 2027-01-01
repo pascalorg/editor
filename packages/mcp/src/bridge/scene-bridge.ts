@@ -35,7 +35,7 @@ import {
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
 import { parseRegisteredNode } from './parse-registered-node'
-import { foldPatches, patchedNodes } from './patch-fold'
+import { foldPatches, type PatchOrigin, patchedNodes } from './patch-fold'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {
@@ -466,16 +466,25 @@ export class SceneBridge {
    * Atomic multi-op patch. Validates EVERY patch first (dry run); only if all
    * pass does it apply through the store actions in one history step. Throws on
    * validation failure without mutating state.
+   *
+   * `planned`: the patches are what a core operation planned, and the ground of a ramp in them is
+   * already graded (`foldPatches`). Never passed on from a caller's own input.
    */
-  applyPatch(patches: Patch[]): {
+  applyPatch(
+    patches: Patch[],
+    origin?: PatchOrigin,
+  ): {
     appliedOps: number
     deletedIds: AnyNodeId[]
     createdIds: AnyNodeId[]
   } {
-    return this.write(() => this.applyPatchInScope(structuredClone(materialize(patches))))
+    return this.write(() => this.applyPatchInScope(structuredClone(materialize(patches)), origin))
   }
 
-  private applyPatchInScope(patches: Patch[]): {
+  private applyPatchInScope(
+    patches: Patch[],
+    origin?: PatchOrigin,
+  ): {
     appliedOps: number
     deletedIds: AnyNodeId[]
     createdIds: AnyNodeId[]
@@ -553,7 +562,7 @@ export class SceneBridge {
       }
     }
 
-    const folded = foldPatches(nodes, patches, parsedCreateNodes)
+    const folded = foldPatches(nodes, patches, parsedCreateNodes, origin)
     const { creates: createOps, updates: updateOps, deletes: deleteIds } = folded
     if (deleteIds.size > 0) {
       const deleted = new Set<string>(deleteIds)
