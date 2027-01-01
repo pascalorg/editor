@@ -281,6 +281,7 @@ function addShape(
   const mesh = new THREE.Mesh(geometry, material)
   tagDoorSlot(mesh)
   parent.add(mesh)
+  return mesh
 }
 
 function addShapeAt(
@@ -2868,6 +2869,7 @@ function classifyDoorMesh(mesh: THREE.Mesh): MergePlainPartSpec | null {
   if (mesh.material === frameMaterial || slotId === 'frame') {
     return {
       slotId: 'frame',
+      pickSubId: mesh.userData.frameMember,
       surfaceRole: 'joinery',
       ifcRole: 'frame',
       occluder: true,
@@ -2975,7 +2977,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         -width / 2 + frameThickness / 2,
         frameBottom + postHeight / 2,
         0,
-      )
+      ).userData.frameMember = 'jamb.l'
       addBox(
         root,
         frameMaterial,
@@ -2985,7 +2987,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         width / 2 - frameThickness / 2,
         frameBottom + postHeight / 2,
         0,
-      )
+      ).userData.frameMember = 'jamb.r'
       addShape(
         root,
         frameMaterial,
@@ -3000,7 +3002,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
               frameThickness,
             ),
         frameDepth,
-      )
+      ).userData.frameMember = 'head'
     } else if (openingShape === 'rounded') {
       addShape(
         root,
@@ -3023,7 +3025,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         -width / 2 + frameThickness / 2,
         0,
         0,
-      )
+      ).userData.frameMember = 'jamb.l'
       addBox(
         root,
         frameMaterial,
@@ -3033,7 +3035,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         width / 2 - frameThickness / 2,
         0,
         0,
-      )
+      ).userData.frameMember = 'jamb.r'
       addBox(
         root,
         frameMaterial,
@@ -3043,13 +3045,13 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         0,
         height / 2 - frameThickness / 2,
         0,
-      )
+      ).userData.frameMember = 'head'
     }
 
     if (openingShape === 'rectangle' && ['hinged', 'double', 'french'].includes(doorType)) {
       const stopZ = -swingDirectionSign * (leafDepth / 2 + 0.016)
       for (const side of [-1, 1]) {
-        addBox(
+        const stop = addBox(
           root,
           frameMaterial,
           0.012,
@@ -3058,9 +3060,11 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
           side * (insideWidth / 2 - 0.006),
           leafCenterY,
           stopZ,
-        ).name = 'door-jamb-stop'
+        )
+        stop.name = 'door-jamb-stop'
+        stop.userData.frameMember = side < 0 ? 'jamb.l.stop' : 'jamb.r.stop'
       }
-      addBox(
+      const headStop = addBox(
         root,
         frameMaterial,
         insideWidth - 0.024,
@@ -3069,7 +3073,9 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         0,
         height / 2 - frameThickness - 0.006,
         stopZ,
-      ).name = 'door-jamb-stop'
+      )
+      headStop.name = 'door-jamb-stop'
+      headStop.userData.frameMember = 'head.stop'
     }
 
     if (threshold) {
@@ -3083,7 +3089,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         0,
         -height / 2 + thresholdHeight / 2,
         0,
-      )
+      ).userData.frameMember = 'threshold'
     }
 
     if (doorType === 'garage-sectional') {
@@ -3308,7 +3314,7 @@ export function buildPlainDoorGeometry(input: PlainGeometryInput<DoorNode>): Pla
   const draft = buildDoorDraft(normalized, deps)
   return mergePlainTree(draft, {
     builderId: 'door',
-    builderVersion: 1,
+    builderVersion: 2,
     detail: input.detail,
     depsVersion: input.depsVersion,
     previewGeneration: input.previewGeneration,
