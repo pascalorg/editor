@@ -187,12 +187,16 @@ function ensureBoundingBox(
   position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
 ) {
   if (source.boundingBox) return source.boundingBox
+  const stdAttr = THREE.BufferAttribute.prototype
   if (
     !source.morphAttributes?.position?.length &&
     !('isInterleavedBufferAttribute' in position && position.isInterleavedBufferAttribute) &&
     position.itemSize === 3 &&
     !position.normalized &&
-    ArrayBuffer.isView(position.array) &&
+    position.getX === stdAttr.getX &&
+    position.getY === stdAttr.getY &&
+    position.getZ === stdAttr.getZ &&
+    (position.array instanceof Float32Array || position.array instanceof Float64Array) &&
     position.array.length >= position.count * 3
   ) {
     const arr = position.array
@@ -207,12 +211,23 @@ function ensureBoundingBox(
       const x = arr[i]!
       const y = arr[i + 1]!
       const z = arr[i + 2]!
-      if (x < minX) minX = x
-      if (x > maxX) maxX = x
-      if (y < minY) minY = y
-      if (y > maxY) maxY = y
-      if (z < minZ) minZ = z
-      if (z > maxZ) maxZ = z
+      minX = Math.min(minX, x)
+      maxX = Math.max(maxX, x)
+      minY = Math.min(minY, y)
+      maxY = Math.max(maxY, y)
+      minZ = Math.min(minZ, z)
+      maxZ = Math.max(maxZ, z)
+    }
+    if (
+      Number.isNaN(minX) ||
+      Number.isNaN(minY) ||
+      Number.isNaN(minZ) ||
+      Number.isNaN(maxX) ||
+      Number.isNaN(maxY) ||
+      Number.isNaN(maxZ)
+    ) {
+      source.computeBoundingBox()
+      return source.boundingBox
     }
     const box = new THREE.Box3()
     box.min.set(minX, minY, minZ)
