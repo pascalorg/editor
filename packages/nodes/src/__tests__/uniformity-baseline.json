@@ -906,7 +906,7 @@
     "editor/src/lib/room-construction-commands.ts": 13,
     "editor/src/lib/room-construction.ts": 15,
     "editor/src/lib/room-divide-session.ts": 3,
-    "editor/src/lib/room-handle-drag.ts": 18,
+    "editor/src/lib/room-handle-drag.ts": 16,
     "editor/src/lib/room-name-catalog.ts": 2,
     "editor/src/lib/room-push-dimensions.ts": 1,
     "editor/src/lib/room-selection-commands.ts": 1,

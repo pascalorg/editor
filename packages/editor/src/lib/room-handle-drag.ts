@@ -21,6 +21,7 @@ import {
   type Point,
   planWallDivision,
   planWallLines,
+  queryWalls,
   readWallLevel,
   roomFloorElevation,
   roomFloorElevationOffset,
@@ -958,9 +959,7 @@ export function runWallPushDrag({
     ? getWallBaseElevationForNodes(wall, nodes)
     : handle.height - SEPARATOR_ARROW_LIFT
   const rooms = pushDimensionRooms(nodes, levelId, handle, base)
-  const levelWalls = Object.values(nodes).filter(
-    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
-  )
+  const levelWalls = queryWalls(nodes, levelId)
   const moving = new Set([handle.wallId, ...(handle.separators ?? []).map((s) => s.separatorId)])
   let distance = 0
   let blocked = false
@@ -1120,9 +1119,7 @@ export function selectedWallDimensions(
   const levelId = wall.parentId
   if (!levelId) return []
   const base = getWallBaseElevationForNodes(wall, nodes)
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
-  )
+  const walls = queryWalls(nodes, levelId)
   return wallSelectionDimensions({
     rooms: pushDimensionRooms(nodes, levelId, { wallId: wall.id, t0: 0, t1: 1 }, base),
     wall,

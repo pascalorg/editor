@@ -811,39 +811,44 @@ test('intersecting repeated surfaces keep separate handles and exchange depth or
 })
 
 test('moving cameras drain four new or invalidated groups per frame without starving replays', () => {
-  const { floor, geometry, material, frame, bundles, camera } = fixture()
-  for (let i = 1; i < 6; i++) {
-    for (let j = 0; j < 4; j++) {
-      const mesh = new Mesh(geometry, material)
-      mesh.position.x = 64 * i
-      floor.add(mesh)
+  const now = spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    const { floor, geometry, material, frame, bundles, camera } = fixture()
+    for (let i = 1; i < 6; i++) {
+      for (let j = 0; j < 4; j++) {
+        const mesh = new Mesh(geometry, material)
+        mesh.position.x = 64 * i
+        floor.add(mesh)
+      }
     }
-  }
-  expect(frame().native).toHaveLength(31)
-  expect(frame().native).toHaveLength(31)
-  const drain = () => {
-    for (const [groups, native, replayedGroups] of [
-      [4, 15, 0],
-      [6, 0, 4],
-    ] as const) {
-      camera.position.x++
-      camera.updateMatrixWorld()
+    expect(frame().native).toHaveLength(31)
+    expect(frame().native).toHaveLength(31)
+    const drain = () => {
+      for (const [groups, native, replayedGroups] of [
+        [4, 15, 0],
+        [6, 0, 4],
+      ] as const) {
+        camera.position.x++
+        camera.updateMatrixWorld()
+        const result = frame()
+        expect(result.native).toHaveLength(native)
+        expect(new Set([...result.native, ...result.members]).size).toBe(31)
+        expect(bundles.diagnostics.warming).toBe(native)
+        expect(bundles.stats).toMatchObject({ groups, replayedGroups })
+      }
       const result = frame()
-      expect(result.native).toHaveLength(native)
-      expect(new Set([...result.native, ...result.members]).size).toBe(31)
-      expect(bundles.diagnostics.warming).toBe(native)
-      expect(bundles.stats).toMatchObject({ groups, replayedGroups })
+      expect(bundles.stats.replayedGroups).toBe(6)
+      return result.groups
     }
-    const result = frame()
-    expect(bundles.stats.replayedGroups).toBe(6)
-    return result.groups
+    for (const group of drain()) group.needsUpdate = true
+    drain()
+    material.color.g = 0.1
+    expect(frame().native).toHaveLength(31)
+    expect(frame().native).toHaveLength(31)
+    drain()
+  } finally {
+    now.mockRestore()
   }
-  for (const group of drain()) group.needsUpdate = true
-  drain()
-  material.color.g = 0.1
-  expect(frame().native).toHaveLength(31)
-  expect(frame().native).toHaveLength(31)
-  drain()
 })
 
 test('a second beauty list in one moving submission shares the recording limit', () => {

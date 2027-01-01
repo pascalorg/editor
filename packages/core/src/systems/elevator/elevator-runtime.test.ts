@@ -9,6 +9,7 @@ import {
   queueElevatorRequest,
   requestElevatorLevel,
   stepElevatorRuntimeState,
+  stepElevatorRuntimes,
 } from './elevator-runtime'
 import type { ElevatorLevelEntry } from './elevator-service'
 
@@ -138,6 +139,34 @@ test('removing the current landing reconciles the cab to a served landing', () =
   expect(next.carY).toBe(entries[1]!.baseY)
   expect(next.queue).toEqual([])
   expect(next.doorOpen).toBe(0)
+})
+
+test('an empty elevator tick stays indexed, then sees insertion and removal', () => {
+  const before = useScene.getState().nodes
+  const original = useInteractive.getState().elevators
+  try {
+    const building = BuildingNode.parse({})
+    const levels = [0, 1].map((level) => LevelNode.parse({ parentId: building.id, level }))
+    building.children = levels.map((level) => level.id)
+    useScene.setState({ nodes: Object.fromEntries([building, ...levels].map((n) => [n.id, n])) })
+    const reads = useScene.document.diagnostics.nodeEnumerations
+    stepElevatorRuntimes(0, 0)
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(reads)
+    const node = ElevatorNode.parse({
+      parentId: building.id,
+      fromLevelId: levels[0]!.id,
+      toLevelId: levels[1]!.id,
+    })
+    useScene.getState().createNode(node, building.id)
+    stepElevatorRuntimes(16, 0.016)
+    expect(useInteractive.getState().elevators[node.id]?.currentLevelId).toBe(levels[0]!.id)
+    useScene.getState().deleteNode(node.id)
+    stepElevatorRuntimes(32, 0.016)
+    expect(useInteractive.getState().elevators[node.id]).toBeUndefined()
+  } finally {
+    useScene.setState({ nodes: before })
+    useInteractive.setState({ elevators: original })
+  }
 })
 
 test('requests reject disabled and unserved stops but permit service-only cab stops', () => {

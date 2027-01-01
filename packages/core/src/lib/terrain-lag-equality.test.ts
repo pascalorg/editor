@@ -10,6 +10,8 @@ import { persistedTerrainFieldOf } from './terrain-source-persisted'
  * Failure modes this file pins (the terrain lag, 15 Oct): the authority's reads were made fast
  * without changing a result. The golden heights are what the build before the speed-up read, to
  * the last bit, on scenes shaped like the owner's (tiles, closed and open breaks, a legacy field).
+ * The legacy-only heights were recorded again when a dense grid came to interpolate in sample units
+ * (`heightAtGrid`): none moved by more than 1e-13 m.
  * - a read takes a different tile, triangle or region than it did, and a height moves;
  * - the cache that keeps one authority per site returns the field of another set of tiles or breaks;
  * - a legacy-only scene's bounds change.
