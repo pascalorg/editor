@@ -8,7 +8,7 @@ import {
   type RoofSegmentNode,
   useDrawnOverrides,
   useDrawnTransforms,
-  useScene,
+  useSceneNodeSelector,
   withHostLocalTransform,
 } from '@pascal-app/core'
 import { useMemo } from 'react'
@@ -17,8 +17,8 @@ import { useShallow } from 'zustand/react/shallow'
 // Subscribe to the actual neighbouring nodes. Pairing them in the selector
 // would return new objects on every unrelated scene edit.
 function useGutterSiblings(node?: GutterNode, segment?: RoofSegmentNode) {
-  const members = useScene(
-    useShallow(({ nodes }) => (node && segment ? gutterRunNodes(node, segment, nodes) : [])),
+  const members = useSceneNodeSelector(
+    useShallow((nodes) => (node && segment ? gutterRunNodes(node, segment, nodes) : [])),
   )
   // Select patch references before merging, so an unrelated drag never rebuilds the run.
   const overrides = useDrawnOverrides(
