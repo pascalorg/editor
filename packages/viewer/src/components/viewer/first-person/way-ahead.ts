@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import {
   type ArrivalWaypoint,
   type CarPose,
@@ -8,18 +8,22 @@ import {
   type Vec3,
 } from './driving-physics'
 
-/** Distance to the nearest surface that is level (`floor`) or upright. */
-export type Cast = (from: Vector3, direction: Vector3, far: number, floor: boolean) => number
+export type Cast = {
+  /** Distance to the nearest surface that is level (`floor`) or upright. */
+  (from: Vector3, direction: Vector3, far: number, floor: boolean): number
+  /** The same for rays that stay in a box: only what reaches into it is tried. */
+  within?: (box: Box3) => Cast
+}
 
 /** Metres from the middle of the car to where it is felt for: its bumpers are 0.38 m past it. */
 export const NOSE = 2
 /** Metres kept from there to what is in the way. The brakes keep another 0.3. */
 export const MARGIN = 0.35
-/** Metres from the axis to the flanks, and between two lanes that are felt along: a bollard's width. */
-const [HALF_WIDTH, LANE] = [0.9, 0.1]
-const LANES = Math.round((2 * HALF_WIDTH) / LANE)
-/** Across the whole car, so that nothing as wide as a lane stands between two looks. */
-const SIDES = Array.from({ length: LANES + 1 }, (_, i) => i * LANE - HALF_WIDTH)
+/** Metres from the axis to the flanks. */
+const HALF_WIDTH = 0.9
+/** Felt along from flank to flank, 7.5 cm each: a bollard of 10 cm has no place between two looks. */
+const LANES = 24
+const SIDES = Array.from({ length: LANES + 1 }, (_, i) => HALF_WIDTH * ((2 * i) / LANES - 1))
 /** Metres over the floor: a bumper, and lower than any wall but over a kerb of 15 cm. */
 const HEIGHTS = [0.6, 0.25]
 
@@ -34,6 +38,17 @@ const STRAIGHT = 0.05
 
 const DOWN = new Vector3(0, -1, 0)
 const [from, to, chord, along] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()]
+/** Metres about a box of rays, for what they run along the side of. */
+const ROUNDING = 0.01
+
+/** Rays that stay between these points, or anywhere over and under them if `tall`. */
+function between(cast: Cast, points: Vec3[], tall = false): Cast {
+  if (!cast.within) return cast
+  const box = new Box3()
+  for (const point of points) box.expandByPoint(to.set(...point))
+  if (tall) [box.min.y, box.max.y] = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
+  return cast.within(box.expandByScalar(ROUNDING))
+}
 
 /**
  * The next floor of a road, a `FLOOR_STEP` on from one of a `known` height. What is over or under it
@@ -86,9 +101,13 @@ export function freeWay(
   for (let i = 0; i < count && places[i]! < free; ) {
     let j = i + 1
     while (j < count && straight(i, j + 1)) j++
+    const ends = [i, j].flatMap((at) =>
+      [0, LANES].flatMap((lane) => HEIGHTS.map((up) => across(at, lane, up))),
+    )
+    const swept = between(cast, ends)
     for (const up of HEIGHTS)
       for (let lane = 0; lane <= LANES; lane++) {
-        const part = look(cast, across(i, lane, up), across(j, lane, up))
+        const part = look(swept, across(i, lane, up), across(j, lane, up))
         if (part < 1) free = Math.min(free, places[i]! + part * (places[j]! - places[i]!))
       }
     i = j
@@ -98,22 +117,30 @@ export function freeWay(
 
 /** Whether the car stands across something, on a floor that rises by `lift` from it to its nose. */
 export function isAcross(cast: Cast, car: CarPose, lift: number) {
+  const at = (side: number, end: number, up: number) =>
+    carPoint(car, side, end * NOSE, up + end * lift)
+  const corners = [-HALF_WIDTH, HALF_WIDTH].flatMap((side) =>
+    [-1, 1].flatMap((end) => HEIGHTS.map((up) => at(side, end, up))),
+  )
+  const swept = between(cast, corners)
   return HEIGHTS.some((up) =>
-    SIDES.some((side) => {
-      const [tail, nose] = [-1, 1].map((end) => carPoint(car, side, end * NOSE, up + end * lift))
-      return look(cast, tail!, nose!) < 1
-    }),
+    SIDES.some((side) => look(swept, at(side, -1, up), at(side, 1, up)) < 1),
   )
 }
 
 /** Free metres straight ahead of the bumper of a car that is driven, or behind it. */
-export function clearanceOf(cast: Cast, state: DrivingState, way: 1 | -1) {
+export function clearanceOf(everywhere: Cast, state: DrivingState, way: 1 | -1) {
   const far = 4 + state.speed ** 2 / 22
   const reach = Math.min(far, FOLLOWED)
   const point = (metres: number, side: number, height: number): Vec3 => {
     const [x, , z] = carPoint(state, side, way * (NOSE + metres), 0)
     return [x, height, z]
   }
+  const corners = [-HALF_WIDTH, HALF_WIDTH].flatMap((side) =>
+    [-NOSE, far + FLOOR_STEP].map((metres) => point(metres, side, 0)),
+  )
+  // The road too is looked for among these only, at whatever height it goes on.
+  const cast = between(everywhere, corners, true)
   const floorAhead = (known: number, bare: number, metres: number) => {
     const [x, , z] = point(metres, 0, 0)
     return nextFloor(cast, known, bare, x, z)
@@ -149,16 +176,20 @@ export function clearanceOf(cast: Cast, state: DrivingState, way: 1 | -1) {
   let free = freeWay(cast, reach, (metres, side, up) => point(metres, side, heightAt(metres) + up))
   if (Math.min(free, sheer) === Number.POSITIVE_INFINITY && far > reach) {
     const [last, grade] = [heightAt(reach), heightAt(reach) - heightAt(reach - 1)]
+    const height = (metres: number, up: number) => last + up + grade * (metres - reach)
+    const at = (metres: number, side: number, up: number) => point(metres, side, height(metres, up))
+    const ends = [reach, far].flatMap((metres) =>
+      [-HALF_WIDTH, HALF_WIDTH].flatMap((side) => HEIGHTS.map((up) => at(metres, side, up))),
+    )
+    const swept = between(cast, ends)
     for (const up of HEIGHTS) {
       for (const side of SIDES) {
-        const height = (metres: number) => last + up + grade * (metres - reach)
-        const [start, end] = [reach, far].map((metres) => point(metres, side, height(metres)))
-        const part = look(cast, start!, end!)
+        const part = look(swept, at(reach, side, up), at(far, side, up))
         if (part === 1) continue
         const metres = reach + part * (far - reach)
         follow(metres)
         // Inside of a ramp, or under a road that climbs, it is no wall to the car.
-        if (heightAt(metres) < height(metres)) free = Math.min(free, metres)
+        if (heightAt(metres) < height(metres, up)) free = Math.min(free, metres)
       }
     }
   }

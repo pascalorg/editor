@@ -1,6 +1,7 @@
 import { type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
 import * as THREE from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
+import { nodesInBox } from '../../../engine/compiler/nodes-in-box'
 import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { setSurfaceRaycastLayers } from '../../../lib/layers'
@@ -8,7 +9,7 @@ import { heldReasons } from '../../../lib/scene-visibility'
 import { isKindInstalled, viewerContributionOfKind } from '../../../lib/viewer-contribution'
 import { openingHitMaterial } from '../../../systems/wall/opening-pick-volume'
 import * as Drive from './driving-physics'
-import { clearanceOf } from './way-ahead'
+import { type Cast, clearanceOf } from './way-ahead'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 const isSoft = (kind = '') =>
@@ -17,14 +18,22 @@ const isSoft = (kind = '') =>
 const MAX_SIDE_STEP = 0.3
 /** Metres around the car that its rays are tested in, and that it drives before they are listed anew. */
 const [NEARBY, DRIFT] = [40, 10]
-/** Milliseconds a list of the scene's meshes is good for, and between two that a change asks for. */
-const [STALE, CHANGED] = [4000, 750]
+/** Milliseconds a list of the scene's meshes is good for while no node and no plugin comes or goes. */
+const STALE = 4000
 /** Triangles past which a mesh is worth a tree, and milliseconds between two that are planted. */
 const [DENSE, PLANT_EVERY] = [400, 40]
+
+/**
+ * The node that an object is the root of, or was. It outlives the registry: what a node that is gone
+ * left in the scene is nobody's ground, unlike a mesh that never was part of any.
+ */
+const rootOf = new WeakMap<THREE.Object3D, string>()
 
 /** A mesh with its box in the world, kept until the mesh moves or gets another geometry. */
 type Solid = {
   mesh: THREE.Mesh
+  /** The nearest node that it is a part of. */
+  owner?: string
   geometry: THREE.BufferGeometry | null
   matrix: THREE.Matrix4
   box: THREE.Box3
@@ -88,14 +97,16 @@ export function createProbe(
   const ray = new THREE.Raycaster()
   setSurfaceRaycastLayers(ray.layers)
   const [middle, end, met] = [V(), V(), V()]
-  let all: THREE.Mesh[] = []
+  let all: Solid[] = []
   let near: Solid[] = []
   let around = 0
   let [refreshed, revision] = [Number.NEGATIVE_INFINITY, -1]
+  let plugins: unknown
 
   function refresh() {
     refreshed = performance.now()
     revision = sceneRegistry.revision
+    plugins = useScene.getState().installedPlugins
     around = 0
     all = []
     const skip = new Set<THREE.Object3D | undefined>([
@@ -106,33 +117,38 @@ export function createProbe(
       if (!isSoft(kind)) continue
       for (const id of sceneRegistry.byType[kind]!) skip.add(sceneRegistry.nodes.get(id))
     }
-    const walk = (object: THREE.Object3D) => {
+    for (const [id, root] of sceneRegistry.nodes) rootOf.set(root, id)
+    const walk = (object: THREE.Object3D, above?: string, aboveIsGone = false) => {
       const { compilerPage, compilerProxy } = object.userData
       // What a batch draws in its place is hidden, and as solid as before.
       const shown = object.visible || heldReasons(object)?.has('batched')
       if (!shown || skip.has(object) || compilerPage || compilerProxy) return
       if (object instanceof CompilerStandIn) return
+      const own = rootOf.get(object)
+      const owner = own ?? above
+      const gone = own === undefined ? aboveIsGone : sceneRegistry.nodes.get(own) !== object
       const mesh = object as THREE.Mesh & { [kind: string]: unknown }
       const plain = !(mesh.isInstancedMesh || mesh.isBatchedMesh || mesh.isSkinnedMesh)
-      if (mesh.isMesh && plain && mesh.geometry.attributes.position) all.push(mesh)
-      object.children.forEach(walk)
+      if (!gone && mesh.isMesh && plain && mesh.geometry.attributes.position)
+        all.push(Object.assign(solidOf(mesh), { owner }))
+      for (const child of object.children) walk(child, owner, gone)
     }
     walk(scene)
   }
 
-  /** The solids that a ray from here can meet, however high or low they are. */
-  function nearby(from: THREE.Vector3, direction: THREE.Vector3, far: number) {
-    const age = performance.now() - refreshed
-    if (age > STALE || (age > CHANGED && revision !== sceneRegistry.revision)) refresh()
-    end.copy(from).addScaledVector(direction, far)
-    const reach = Math.max(
-      Math.hypot(from.x - middle.x, from.z - middle.z),
-      Math.hypot(end.x - middle.x, end.z - middle.z),
+  /** The solids between two corners and about them, however high or low they are. */
+  function nearby(a: THREE.Vector3, b: THREE.Vector3): readonly Solid[] {
+    const changed =
+      revision !== sceneRegistry.revision || plugins !== useScene.getState().installedPlugins
+    if (changed || performance.now() - refreshed > STALE) refresh()
+    const reach = Math.hypot(
+      Math.max(Math.abs(a.x - middle.x), Math.abs(b.x - middle.x)),
+      Math.max(Math.abs(a.z - middle.z), Math.abs(b.z - middle.z)),
     )
     if (reach <= around) return near
-    middle.copy(from)
-    around = Math.max(NEARBY, Math.hypot(end.x - from.x, end.z - from.z) + DRIFT)
-    near = all.map(solidOf).filter((solid) => {
+    middle.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
+    around = Math.max(NEARBY, Math.hypot(b.x - a.x, b.z - a.z) / 2 + DRIFT)
+    near = all.filter((solid) => {
       const { min, max } = boxOf(solid)
       const across = Math.max(min.x - middle.x, middle.x - max.x, 0)
       return Math.hypot(across, Math.max(min.z - middle.z, middle.z - max.z, 0)) <= around
@@ -140,13 +156,21 @@ export function createProbe(
     return near
   }
 
-  /** Distance to the nearest surface that is level (`floor`) or upright. */
-  function cast(from: THREE.Vector3, direction: THREE.Vector3, far: number, floor: boolean) {
+  /** Distance to the nearest surface of these, or of `compiled` nodes, that is level or upright. */
+  function castAt(
+    solids: readonly Solid[],
+    compiled: ReadonlySet<string> | undefined,
+    from: THREE.Vector3,
+    direction: THREE.Vector3,
+    far: number,
+    floor: boolean,
+  ) {
     ray.set(from, direction)
     ray.far = far
     const { nodes } = useScene.getState()
+    const kindOf = (id?: string) => nodes[id as AnyNodeId]?.type
     const hits: THREE.Intersection[] = []
-    for (const solid of nearby(from, direction, far)) {
+    for (const solid of solids) {
       const { mesh } = solid
       if (!mesh.layers.test(ray.layers)) continue
       const box = boxOf(solid)
@@ -154,22 +178,43 @@ export function createProbe(
         const entry = ray.ray.intersectBox(box, met)
         if (!entry || entry.distanceTo(from) > far) continue
       }
+      // Deleted or uninstalled, and still mounted for a frame.
+      if (solid.owner && (!kindOf(solid.owner) || isSoft(kindOf(solid.owner)))) continue
       const tree = mesh.raycast === THREE.Mesh.prototype.raycast ? treeOf(mesh) : null
       if (tree) tree.raycastObject3D(mesh, ray, hits)
       else mesh.raycast(ray, hits)
     }
-    if (engine) hits.push(...engine.compiler.pick(ray))
+    if (engine && compiled?.size !== 0) hits.push(...engine.compiler.pick(ray, undefined, compiled))
     let nearest = Number.POSITIVE_INFINITY
     for (const { face, object, distance } of hits) {
       if (!face || distance >= nearest) continue
       // The pointer finds a door by all of its opening. The car meets only its leaves.
       if ((object as THREE.Mesh).material === openingHitMaterial) continue
-      if (isSoft(nodes[object.userData.nodeId as AnyNodeId]?.type)) continue
+      if (isSoft(kindOf(object.userData.nodeId))) continue
       const up = Math.abs(V().copy(face.normal).transformDirection(object.matrixWorld).y)
       if (up > 0.55 === floor) nearest = distance
     }
     return nearest
   }
+
+  /** Rays at the solids that `listed` has between two corners. A box takes those that reach into it. */
+  function castAmong(listed: typeof nearby, compiled?: ReadonlySet<string>): Cast {
+    const cast: Cast = (from, direction, far, floor) =>
+      castAt(
+        listed(from, end.copy(from).addScaledVector(direction, far)),
+        compiled,
+        from,
+        direction,
+        far,
+        floor,
+      )
+    cast.within = (box) => {
+      const few = listed(box.min, box.max).filter((solid) => boxOf(solid).intersectsBox(box))
+      return castAmong(() => few, engine ? nodesInBox(engine.compiler, box, compiled) : undefined)
+    }
+    return cast
+  }
+  const cast = castAmong(nearby)
 
   /**
    * Under both axles and both sides. `reach` is how far above the car to look: low enough to miss a

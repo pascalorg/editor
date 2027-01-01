@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   loadPlugin,
@@ -153,4 +153,79 @@ test('a car drives through what is left of a plugin, and through what an install
   expect(kinds.map((kind) => Number.isFinite(ahead(kind)))).toEqual([true, false, false])
   install(PLUGIN)
   expect(kinds.map((kind) => Number.isFinite(ahead(kind)))).toEqual([true, true, false])
+})
+
+describe('a drive that goes on while a thing in its way goes', () => {
+  /** A probe that has just met a bench of a plugin, 4.5 m ahead: a group whose meshes name no node. */
+  function meeting() {
+    install(PLUGIN)
+    const bench = node('bench_b', 'acme:bench')
+    setNodes(bench)
+    const mesh = new Mesh(new BoxGeometry(1, 4, 1).translate(0, 0, -5), new MeshBasicMaterial())
+    const root = mount(bench, new Mesh(), mesh)
+    const scene = new Scene().add(root)
+    scene.updateMatrixWorld(true)
+    const probe = createProbe(scene, null, [], () => undefined)
+    const ahead = () => probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 20, false)
+    expect(ahead()).toBeCloseTo(4.5, 6)
+    return { ahead, root, bench, scene }
+  }
+  const unregister = () => {
+    sceneRegistry.nodes.delete('bench_b')
+    sceneRegistry.byType['acme:bench']!.delete('bench_b')
+  }
+
+  test('it is through with an uninstalled plugin at once, and meets it again at once', () => {
+    const { ahead } = meeting()
+    install()
+    expect(ahead()).toBe(Number.POSITIVE_INFINITY)
+    install(PLUGIN)
+    expect(ahead()).toBeCloseTo(4.5, 6)
+  })
+
+  test.each([true, false])(
+    'and with a removed one, its group taken from the scene: %p',
+    (taken) => {
+      const { ahead, root } = meeting()
+      install()
+      unregister()
+      useScene.setState({ nodes: {} })
+      if (taken) root.removeFromParent()
+      expect(ahead()).toBe(Number.POSITIVE_INFINITY)
+      // Nor is what stays in the scene taken for ground by a later look.
+      install(PLUGIN)
+      expect(ahead()).toBe(Number.POSITIVE_INFINITY)
+    },
+  )
+
+  test('also where only the document or only the registry has let go of it', () => {
+    const first = meeting()
+    useScene.setState({ nodes: {} })
+    expect(first.ahead()).toBe(Number.POSITIVE_INFINITY)
+    const second = meeting()
+    unregister()
+    expect(second.ahead()).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('and meets what comes into the scene at once', () => {
+    const { ahead, scene } = meeting()
+    const crate = node('crate_b', 'host:crate')
+    setNodes(...Object.values(useScene.getState().nodes), crate)
+    const mesh = new Mesh(new BoxGeometry(1, 4, 1).translate(0, 0, -3), new MeshBasicMaterial())
+    scene.add(mount(crate, mesh))
+    scene.updateMatrixWorld(true)
+    expect(ahead()).toBeCloseTo(2.5, 6)
+  })
+
+  test('a solid that stays is not taken for the group that it hung in', () => {
+    const { ahead, root } = meeting()
+    const crate = node('crate_b', 'host:crate')
+    setNodes(...Object.values(useScene.getState().nodes), crate)
+    const mesh = new Mesh(new BoxGeometry(1, 4, 1).translate(0, 0, -7), new MeshBasicMaterial())
+    root.add(mount(crate, mesh))
+    root.updateMatrixWorld(true)
+    expect(ahead()).toBeCloseTo(4.5, 6)
+    unregister()
+    expect(ahead()).toBeCloseTo(6.5, 6)
+  })
 })

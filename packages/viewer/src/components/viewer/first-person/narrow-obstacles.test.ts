@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { BoxGeometry, Mesh, MeshBasicMaterial, type Raycaster, Scene } from 'three'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Ray, type Raycaster, Scene } from 'three'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { createProbe } from './drive-probe'
 import {
   buildArrivalWaypoints,
   type CarPose,
+  carPoint,
   createDrivingState,
   stepDrivingPhysics,
 } from './driving-physics'
 import { createSelfDriving } from './self-driving'
+import { type Cast, clearanceOf, freeWay, isAcross } from './way-ahead'
 
 /** Half a car, from its middle to its bumper. */
 const TO_BUMPER = 2.38
@@ -30,6 +32,16 @@ function probeOf(solids: Mesh[], compiled = false) {
   if (!compiled) return createProbe(new Scene().add(...solids), null, [], () => undefined)
   const pick = (ray: Raycaster) => ray.intersectObjects(solids)
   return createProbe(new Scene(), { compiler: { pick } } as unknown as ViewerEngine, [], () => '')
+}
+
+/** How many boxes of meshes are tried while `look` runs, and how many meshes. */
+function tried(solids: Mesh[], look: () => void) {
+  const boxes = spyOn(Ray.prototype, 'intersectBox')
+  const faces = solids.map((mesh) => spyOn(mesh, 'raycast'))
+  look()
+  const counts = [boxes.mock.calls.length, faces.filter((spy) => spy.mock.calls.length).length]
+  for (const spy of [boxes, ...faces]) spy.mockRestore()
+  return counts
 }
 
 /** Where a car that starts at z = 0 is after some seconds on one pedal. */
@@ -61,6 +73,32 @@ describe('a post that stands in the way', () => {
       }
   })
 
+  // Between two looks that are as far apart as it is wide, its faces are a rounding inside of both.
+  for (const compiled of [false, true])
+    test(`a bollard 0.65 m off the middle stops a ${compiled ? 'compiled' : 'live'} scene's car both ways`, () => {
+      for (const x of [-0.65, 0.65]) {
+        const ahead = probeOf([road(), post(0.1, x, -6)], compiled)
+        const behind = probeOf([road(), post(0.1, x, 6)], compiled)
+        const at = createDrivingState({ position: [0, 0, 0], yaw: 0 })
+        // 2 m to the nose, and 0.35 that are kept from there.
+        expect(ahead.clearance({ ...at, speed: 8 }, 1)).toBeCloseTo(5.95 - 2.35, 5)
+        expect(behind.clearance({ ...at, speed: -8 }, -1)).toBeCloseTo(5.95 - 2.35, 5)
+        expect(pedal(ahead, 1).position[2]).toBeGreaterThan(-3.6)
+        expect(pedal(behind, -1).position[2]).toBeLessThan(3.6)
+      }
+    })
+
+  test('of 8 cm is met at each place before the car, whichever way the car stands', () => {
+    for (const yaw of [0, 0.4, Math.PI / 4, 2])
+      for (let left = -0.93; left <= 0.931; left += 0.01)
+        for (const way of [1, -1] as const) {
+          const car: CarPose = { position: [3, 0, -2], yaw }
+          const [x, , z] = carPoint(car, left, way * 6, 0)
+          const probe = probeOf([road(), post(0.08, x, z)])
+          expect(probe.clearance(createDrivingState(car), way), `${yaw} ${left}`).toBeLessThan(4)
+        }
+  })
+
   test('lets it by where the car has room beside it', () => {
     for (const x of [-1.15, 1.15])
       expect(pedal(probeOf([road(), post(0.25, x, -6)]), 1).position[2]).toBeLessThan(-12)
@@ -82,4 +120,65 @@ describe('a post that stands in the way', () => {
     expect(state).toMatchObject({ phase: 'driving', speed: 0 })
     expect(state.position[2] - TO_BUMPER).toBeGreaterThan(10)
   })
+})
+
+test('what stands beside the way, before it or over it costs a look nothing', () => {
+  const crowd = Array.from({ length: 400 }, (_, i) => {
+    const [side, along] = [i % 2 ? 1 : -1, ((i >> 1) % 100) * 0.3 - 15]
+    return post(0.25, side * (3 + Math.floor(i / 200) * 2), along)
+  })
+  const bridge = box([20, 0.3, 4], [0, 6, -5])
+  const [way, bollard] = [road(), post(0.1, 0.65, -6)]
+  const solids = [way, bollard, bridge, ...crowd]
+  const probe = probeOf(solids)
+  const state = { ...createDrivingState({ position: [0, 0, 0], yaw: 0 }), speed: 8 }
+  probe.clearance(state, 1)
+  const alone = tried([way, bollard], () => probeOf([way, bollard]).clearance(state, 1))
+  const [boxes, meshes] = tried(solids, () => probe.clearance(state, 1))
+  // The bridge is over the floor that is looked down on, from under it.
+  expect(boxes).toBeLessThanOrEqual(alone[0]! * 1.6)
+  expect(meshes).toBe(2)
+
+  const route = buildArrivalWaypoints({ ...state, position: [0, 0, -12] })
+  const itself = createSelfDriving(route, probe)
+  const { x, z, yaw } = route[0]!
+  const arriving = createDrivingState({ position: [x, 0, z], yaw }, 'auto-arriving')
+  itself.step(arriving, 1 / 60, {})
+  const [perStep] = tried(solids, () => itself.step(arriving, 1 / 60, {}))
+  expect(perStep).toBeLessThan(400)
+})
+
+test('a look that leaves out what it cannot meet sees what a look at everything does', () => {
+  let seed = 7
+  const random = (from: number, to: number) => {
+    seed = (seed * 16807) % 2147483647
+    return from + ((to - from) * seed) / 2147483647
+  }
+  let [met, free] = [0, 0]
+  for (let scene = 0; scene < 60; scene++) {
+    const things = Array.from({ length: 12 }, () => {
+      const size = [random(0.05, 2), random(0.1, 3), random(0.05, 2)] as const
+      return box([...size], [random(-9, 9), random(-0.2, 2.5), random(-14, 14)])
+    })
+    const ramp = new Mesh(new BoxGeometry(20, 0.2, 60), new MeshBasicMaterial())
+    ramp.rotation.x = random(-0.25, 0.25)
+    ramp.updateMatrixWorld(true)
+    meshes.push(ramp)
+    const probe = probeOf([ramp, ...things])
+    const everywhere: Cast = (...look) => probe.cast(...look)
+    for (const way of [1, -1] as const) {
+      const at: CarPose = { position: [random(-3, 3), 0, random(-4, 4)], yaw: random(-3, 3) }
+      const state = { ...createDrivingState(at), speed: way * random(0, 18) }
+      state.position[1] = probe.landing(at) ?? 0
+      const seen = probe.clearance(state, way)
+      expect(seen).toBe(clearanceOf(everywhere, state, way))
+      expect(isAcross(probe.cast, state, 0)).toBe(isAcross(everywhere, state, 0))
+      const bend = (metres: number, side: number, up: number) =>
+        carPoint({ ...state, yaw: state.yaw + metres * 0.08 }, side, way * (2 + metres), up)
+      expect(freeWay(probe.cast, 9, bend)).toBe(freeWay(everywhere, 9, bend))
+      if (Number.isFinite(seen)) met++
+      else free++
+    }
+  }
+  expect(Math.min(met, free)).toBeGreaterThan(10)
 })
