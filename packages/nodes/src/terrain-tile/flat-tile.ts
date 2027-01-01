@@ -377,15 +377,12 @@ export function buildFlatQuadBuffers(
   x1: number,
   z1: number,
   y: number,
-  worldSpaceUvs: boolean,
   noShadowCast: boolean,
 ): TerrainMeshBuffers {
   return {
     positions: new Float32Array([x0, y, z0, x1, y, z0, x0, y, z1, x1, y, z1]),
     normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
-    uvs: worldSpaceUvs
-      ? new Float32Array([x0, z0, x1, z0, x0, z1, x1, z1])
-      : new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
+    uvs: new Float32Array([x0, z0, x1, z0, x0, z1, x1, z1]),
     indices: new Uint32Array([0, 2, 1, 1, 2, 3]),
     simplified: true,
     flatGround: true,

@@ -94,6 +94,9 @@ export function outdoorGeometryInputs(nodes: Nodes) {
   }
   return (node: AnyNode): { deps: JsonValue; detail: GeometryDetail } | undefined => {
     const deps = resolve(node)
-    return deps === undefined ? undefined : { deps: deps as JsonValue, detail: 'low' }
+    if (deps === undefined) return undefined
+    // Plants are thinned out in a file. The ground is a survey: what was shaped goes out whole.
+    const detail = node.type === 'terrain-tile' ? 'high' : 'low'
+    return { deps: deps as JsonValue, detail }
   }
 }

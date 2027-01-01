@@ -11,7 +11,7 @@ import {
   tileFieldOf,
 } from '@pascal-app/core'
 import { type GroundCutFaceSpec, rampCutFaces } from './ramp-cut-faces'
-import { splitTerrainBreaks } from './terrain-break-split'
+import { splitTerrainBreaks, type TerrainBreakGround } from './terrain-break-split'
 import { updateSmoothTerrainBreakSurface, updateTerrainBreakSurface } from './terrain-break-surface'
 import { buildTerrainMesh, type TerrainMeshBuffers } from './terrain-geometry'
 import { cutTerrainHoles } from './terrain-holes'
@@ -276,6 +276,7 @@ export function buildTerrainGroundMesh(
   field: TerrainField,
   holes: Ring[] = [],
   cuts: readonly GroundCutFaceSpec[] = [],
+  breakGround?: TerrainBreakGround,
 ): TerrainMeshBuffers {
   const buffers = buildTerrainMesh(grid)
   const boundary = cutTerrainHoles(buffers, holes, { rim: cuts.length > 0 })
@@ -301,7 +302,7 @@ export function buildTerrainGroundMesh(
     buffers.indices = indices
     boundary.geometry.dispose()
   }
-  const split = splitTerrainBreaks(buffers, field)
+  const split = splitTerrainBreaks(buffers, field, breakGround)
   if (split === buffers) updateTerrainGroundMesh(buffers, field)
   const faces = boundary && cuts.length ? rampCutFaces(boundary, cuts, field) : null
   return faces ? withFaces(split, faces) : split

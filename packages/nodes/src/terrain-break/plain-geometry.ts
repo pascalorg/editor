@@ -35,6 +35,7 @@ export const buildPlainTerrainBreakGeometry: PlainGeometryBuilder<TerrainBreakNo
         [grid],
         [...(ground?.holes ?? []), ...holes],
         ground?.site.polygon.points,
+        deps.breakGround,
       ),
       {
         partId: `face:${key}`,

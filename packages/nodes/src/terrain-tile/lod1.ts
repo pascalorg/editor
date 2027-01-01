@@ -23,7 +23,6 @@ export const TERRAIN_TILE_LOD1_STRIDE = 4
 export function buildStitchedLod1Mesh(
   grid: TerrainField,
   field: TerrainField,
-  worldSpaceUvs: boolean,
 ): TerrainMeshBuffers | null {
   if (grid.cols !== 65 || grid.rows !== 65) return null
   const stride = TERRAIN_TILE_LOD1_STRIDE
@@ -36,7 +35,6 @@ export function buildStitchedLod1Mesh(
   const uvs = new Float32Array(totalVerts * 2)
   const x0 = grid.origin[0]
   const z0 = grid.origin[1]
-  const invSide = 1 / 64
 
   const writeSample = (vertexIndex: number, c: number, r: number) => {
     const x = x0 + c * grid.spacing
@@ -51,8 +49,8 @@ export function buildStitchedLod1Mesh(
     normals[p3 + 1] = ny
     normals[p3 + 2] = nz
     const p2 = vertexIndex * 2
-    uvs[p2] = worldSpaceUvs ? x : c * invSide
-    uvs[p2 + 1] = worldSpaceUvs ? z : r * invSide
+    uvs[p2] = x
+    uvs[p2 + 1] = z
   }
 
   const edgeIndex = (c: number, r: number): number => {
@@ -218,7 +216,7 @@ export function buildStitchedFacetedLod1Mesh(
   grid: TerrainField,
   field: TerrainField,
 ): TerrainMeshBuffers | null {
-  const indexed = buildStitchedLod1Mesh(grid, field, true)
+  const indexed = buildStitchedLod1Mesh(grid, field)
   if (!indexed) return null
   const triCount = indexed.indices.length / 3
   const vertCount = triCount * 3
@@ -316,11 +314,8 @@ export function buildTerrainTileLod1Mesh(
     if (isExactFlatTileWithFlatHalo(grid, field, x0, z0) !== null) return null
   }
 
-  const worldSpaceUvs = Boolean(field.terrainBreaks?.length)
-  const facetedBreakGround = Boolean(
-    field.terrainBreaks?.length && getTerrainBreakGround() !== 'smooth',
-  )
-  return facetedBreakGround
+  const { breakGround = getTerrainBreakGround() } = options
+  return field.terrainBreaks?.length && breakGround !== 'smooth'
     ? buildStitchedFacetedLod1Mesh(grid, field)
-    : buildStitchedLod1Mesh(grid, field, worldSpaceUvs)
+    : buildStitchedLod1Mesh(grid, field)
 }

@@ -61,7 +61,7 @@ export type TerrainMeshBuffers = {
   positions: Float32Array
   /** xyz per sample, length `cols * rows * 3`. */
   normals: Float32Array
-  /** uv per sample, length `cols * rows * 2`. */
+  /** uv per sample, length `cols * rows * 2`: its x, z in metres, so a finish runs on from tile to tile. */
   uvs: Float32Array
   /** Triangle indices, two per grid cell. */
   indices: Uint32Array
@@ -144,10 +144,8 @@ function writeVertex(
   normals[index * 3 + 1] = ny
   normals[index * 3 + 2] = nz
 
-  // UVs span the field 0..1 so a tiled ground material scales with the site
-  // rather than with sample count.
-  uvs[index * 2] = field.cols > 1 ? col / (field.cols - 1) : 0
-  uvs[index * 2 + 1] = field.rows > 1 ? row / (field.rows - 1) : 0
+  uvs[index * 2] = x
+  uvs[index * 2 + 1] = z
 }
 
 /**

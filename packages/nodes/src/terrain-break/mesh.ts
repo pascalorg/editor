@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  pointInPolygon2D,
   type Ring,
   type SiteNode,
   type TerrainBreakNode,
@@ -11,6 +10,8 @@ import {
   terrainTilesOf,
   tileFieldOf,
 } from '@pascal-app/core'
+import { spansInLot } from '../site/lot-clip'
+import { getTerrainBreakGround, type TerrainBreakGround } from '../site/terrain-break-split'
 import { terrainRegionHeight } from '../site/terrain-break-surface'
 import type { TerrainMeshBuffers } from '../site/terrain-geometry'
 import { buildTerrainGroundMesh, terrainGroundPatches } from '../site/terrain-ground'
@@ -42,30 +43,8 @@ function authoredRightNormal(edge: TerrainBreakNode, a: Point, b: Point): Point 
 
 function clipToLot(a: Point, b: Point, polygon?: Ring): [Point, Point][] {
   if (!polygon?.length) return [[a, b]]
-  const dx = b[0] - a[0]
-  const dz = b[1] - a[1]
-  const cuts = [0, 1]
-  for (let i = 0; i < polygon.length; i++) {
-    const p = polygon[i] as Point
-    const q = polygon[(i + 1) % polygon.length] as Point
-    const ex = q[0] - p[0]
-    const ez = q[1] - p[1]
-    const denominator = dx * ez - dz * ex
-    if (Math.abs(denominator) < 1e-12) continue
-    const t = ((p[0] - a[0]) * ez - (p[1] - a[1]) * ex) / denominator
-    const u = ((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / denominator
-    if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t)
-  }
-  cuts.sort((p, q) => p - q)
-  const at = (t: number): Point => [a[0] + dx * t, a[1] + dz * t]
-  const result: [Point, Point][] = []
-  for (let i = 1; i < cuts.length; i++) {
-    const lo = cuts[i - 1] ?? 0
-    const hi = cuts[i] ?? 1
-    if (hi - lo > 1e-9 && pointInPolygon2D(at((lo + hi) / 2), polygon, { includeBoundary: true }))
-      result.push([at(lo), at(hi)])
-  }
-  return result
+  const at = (t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  return spansInLot(a, b, polygon).map(([lo, hi]) => [at(lo), at(hi)])
 }
 
 type BreakBatterMeta = {
@@ -330,6 +309,7 @@ function gridMeetsLine(grid: TerrainField, line: readonly Point[], closed: boole
 }
 
 type SurfaceRun = {
+  breakGround: TerrainBreakGround
   lines: readonly (readonly Point[])[]
   holes: readonly Ring[]
   /** Per break, the mesh edges that lie on its line, keyed so a shared vertex pair counts once. */
@@ -361,11 +341,15 @@ function surfaceRunOf(
   field: TerrainField,
   holes: Ring[],
   breakLines: readonly (readonly Point[])[],
+  breakGround: TerrainBreakGround,
 ): SurfaceRun {
   const runs = surfaceRuns.get(grid) ?? []
   surfaceRuns.set(grid, runs)
   const found = runs.find(
-    (entry) => sameRefs(entry.lines, breakLines) && sameRefs(entry.holes, holes),
+    (entry) =>
+      entry.breakGround === breakGround &&
+      sameRefs(entry.lines, breakLines) &&
+      sameRefs(entry.holes, holes),
   )
   if (found) return found
   const byLine = new Map<readonly Point[], [string, [Point, Point]][]>()
@@ -391,7 +375,7 @@ function surfaceRunOf(
       return { line, closed, lines: segmentsOf(line, closed), minX, maxX, minZ, maxZ, entries }
     })
   if (candidates.length) {
-    const surface = buildTerrainGroundMesh(grid, field, holes)
+    const surface = buildTerrainGroundMesh(grid, field, holes, [], breakGround)
     for (let i = 0; i < surface.indices.length; i += 3) {
       for (let j = 0; j < 3; j++) {
         const ai = (surface.indices[i + j] ?? 0) * 3
@@ -422,7 +406,7 @@ function surfaceRunOf(
       }
     }
   }
-  const run: SurfaceRun = { lines: breakLines, holes: [...holes], byLine }
+  const run: SurfaceRun = { breakGround, lines: breakLines, holes: [...holes], byLine }
   runs.push(run)
   if (runs.length > 8) runs.shift()
   return run
@@ -433,6 +417,7 @@ function collectBreakSegments(
   field: TerrainField,
   grids: readonly TerrainField[],
   holes: Ring[],
+  breakGround: TerrainBreakGround,
 ): [Point, Point][] {
   const closed = isClosed(edge.line)
   const segments = new Map<string, [Point, Point]>()
@@ -440,7 +425,7 @@ function collectBreakSegments(
   for (const grid of grids) {
     // A grid away from the break has no edge of its mesh on it: its mesh need not be built.
     if (!gridMeetsLine(grid, edge.line, closed)) continue
-    const run = surfaceRunOf(grid, field, holes, breakLines)
+    const run = surfaceRunOf(grid, field, holes, breakLines, breakGround)
     for (const [key, segment] of run.byLine.get(edge.line) ?? []) segments.set(key, segment)
   }
   return [...segments.values()]
@@ -506,9 +491,10 @@ export function buildTerrainBreakMesh(
   grids: readonly TerrainField[] = [field],
   holes: Ring[] = [],
   polygon?: Ring,
+  breakGround: TerrainBreakGround = getTerrainBreakGround(),
 ): TerrainMeshBuffers {
   const authority = breakAuthority(edge, field)
-  const segments = collectBreakSegments(edge, authority, grids, holes)
+  const segments = collectBreakSegments(edge, authority, grids, holes, breakGround)
   const buffers = emitBreakQuads(edge, authority, segments, polygon)
   if (edge.batterDeg) {
     breakBatterMeta.set(buffers, {

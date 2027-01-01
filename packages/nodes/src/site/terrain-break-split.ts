@@ -52,10 +52,11 @@ export function setTerrainBreakGround(ground: TerrainBreakGround): void {
 export function splitTerrainBreaks(
   source: TerrainMeshBuffers,
   field: TerrainField,
+  shading: TerrainBreakGround = getTerrainBreakGround(),
 ): TerrainMeshBuffers {
   const breaks = field.terrainBreaks ?? []
   if (!breaks.length) return source
-  if (terrainBreakGround === 'smooth') return splitSmoothTerrainBreaks(source, field, breaks)
+  if (shading === 'smooth') return splitSmoothTerrainBreaks(source, field, breaks)
   const positions: number[] = []
   const uvs: number[] = []
   const indices: number[] = []

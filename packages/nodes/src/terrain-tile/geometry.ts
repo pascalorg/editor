@@ -8,7 +8,7 @@ import {
   tileFieldOf,
 } from '@pascal-app/core'
 import type { GroundCutFaceSpec } from '../site/ramp-cut-faces'
-import { getTerrainBreakGround } from '../site/terrain-break-split'
+import { getTerrainBreakGround, type TerrainBreakGround } from '../site/terrain-break-split'
 import type { TerrainMeshBuffers } from '../site/terrain-geometry'
 import { buildTerrainGroundMesh, writeTriangleFaceNormal } from '../site/terrain-ground'
 import {
@@ -42,6 +42,8 @@ export type TerrainTileRenderOptions = {
   fadeBounds?: { cx: number; cz: number; radius: number } | null
   /** Build LOD1 eagerly (defaults to `true` for direct callers; pass `false` for lazy on-demand LOD1). */
   includeLod1?: boolean
+  /** How the ground beside a break is shaded; without it, as the page is set. */
+  breakGround?: TerrainBreakGround
 }
 
 export function buildTerrainTileMesh(
@@ -55,11 +57,7 @@ export function buildTerrainTileMesh(
   return buildTerrainGroundMesh(grid, field, holes, cuts)
 }
 
-function buildDirectFieldMesh(
-  grid: TerrainField,
-  field: TerrainField,
-  worldSpaceUvs: boolean,
-): TerrainMeshBuffers {
+function buildDirectFieldMesh(grid: TerrainField, field: TerrainField): TerrainMeshBuffers {
   const { cols, rows, spacing, origin } = grid
   const x0 = origin[0]
   const z0 = origin[1]
@@ -67,12 +65,9 @@ function buildDirectFieldMesh(
   const positions = new Float32Array(count * 3)
   const normals = new Float32Array(count * 3)
   const uvs = new Float32Array(count * 2)
-  const invCols = cols > 1 ? 1 / (cols - 1) : 0
-  const invRows = rows > 1 ? 1 / (rows - 1) : 0
 
   for (let r = 0; r < rows; r++) {
     const z = z0 + r * spacing
-    const v = r * invRows
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c
       const x = x0 + c * spacing
@@ -86,8 +81,8 @@ function buildDirectFieldMesh(
       normals[p3 + 1] = ny
       normals[p3 + 2] = nz
       const p2 = i * 2
-      uvs[p2] = worldSpaceUvs ? x : c * invCols
-      uvs[p2 + 1] = worldSpaceUvs ? z : v
+      uvs[p2] = x
+      uvs[p2 + 1] = z
     }
   }
 
@@ -185,9 +180,10 @@ export function buildTerrainTileRenderMeshes(
 ): TerrainTileRenderMeshes {
   const grid = tileFieldOf(tile)
   if (!grid) throw new Error(`Invalid terrain tile: ${tile.id}`)
+  const { breakGround = getTerrainBreakGround() } = options
   if (options.forceDense) {
     return {
-      lod0: buildTerrainGroundMesh(grid, field, holes, cuts),
+      lod0: buildTerrainGroundMesh(grid, field, holes, cuts, breakGround),
       lod1: null,
       lod1Eligible: false,
     }
@@ -204,16 +200,13 @@ export function buildTerrainTileRenderMeshes(
     !breaksClearOfTile(field, x0, z0, x1, z1, reach)
   ) {
     return {
-      lod0: buildTerrainGroundMesh(grid, field, holes, cuts),
+      lod0: buildTerrainGroundMesh(grid, field, holes, cuts, breakGround),
       lod1: null,
       lod1Eligible: false,
     }
   }
 
-  const worldSpaceUvs = Boolean(field.terrainBreaks?.length)
-  const facetedBreakGround = Boolean(
-    field.terrainBreaks?.length && getTerrainBreakGround() !== 'smooth',
-  )
+  const facetedBreakGround = Boolean(field.terrainBreaks?.length && breakGround !== 'smooth')
   const flatY = isExactFlatTileWithFlatHalo(grid, field, x0, z0)
   if (flatY !== null) {
     const noShadowCast =
@@ -223,7 +216,7 @@ export function buildTerrainTileRenderMeshes(
         fadeBounds: options.fadeBounds,
       })
     return {
-      lod0: buildFlatQuadBuffers(x0, z0, x1, z1, flatY, worldSpaceUvs, noShadowCast),
+      lod0: buildFlatQuadBuffers(x0, z0, x1, z1, flatY, noShadowCast),
       lod1: null,
       lod1Eligible: false,
     }
@@ -248,8 +241,8 @@ export function buildTerrainTileRenderMeshes(
   }
 
   return {
-    lod0: buildDirectFieldMesh(grid, field, worldSpaceUvs),
-    lod1: includeLod1 ? buildStitchedLod1Mesh(grid, field, worldSpaceUvs) : null,
+    lod0: buildDirectFieldMesh(grid, field),
+    lod1: includeLod1 ? buildStitchedLod1Mesh(grid, field) : null,
     lod1Eligible,
   }
 }

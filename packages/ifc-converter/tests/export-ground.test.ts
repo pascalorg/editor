@@ -29,3 +29,22 @@ test('the ground, a wall in it and a ramp down into it', async () => {
   close([retaining!.min[1]!, retaining!.max[1]!], [0, 0.5], 3)
   close([deck!.min[1]!, deck!.max[1]!], [-1.15, 0], 3)
 })
+
+test('the ground goes out as it was shaped, as far as the property line', async () => {
+  const s = scene()
+  const points = rect(4, 4, 22, 22)
+  const site = s.root(P.SiteNode, { terrainVersion: 2, polygon: { type: 'polygon', points } })
+  const field = P.createTerrainField({ origin: [0, 0], cols: 65, rows: 65, spacing: 0.5 })
+  // One sample a metre up, between those the ground keeps when it is seen from afar.
+  const heights = new Int16Array(field.heights)
+  heights[21 * 65 + 21] = Math.round(1 / field.step)
+  const tile = s.at(site, P.TerrainTileNode, {
+    ix: 0,
+    iz: 0,
+    heights: P.encodeTerrainField({ ...field, heights }).heights,
+  })
+  const { byTag } = await exportNodes(record(s.nodes))
+  const ground = byTag.get(tile.id)!
+  close([ground.min[1]!, ground.max[1]!], [0, 1], 3)
+  close([span(ground, 0), span(ground, 2)], [18, 18], 3)
+})

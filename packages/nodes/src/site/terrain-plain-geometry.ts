@@ -24,6 +24,7 @@ import { openGroundRings } from './open-ground'
 import type { RampGroundCut } from './ramp-ground-holes'
 import { getRampGroundCuts } from './ramp-ground-holes'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
+import { getTerrainBreakGround, type TerrainBreakGround } from './terrain-break-split'
 import type { TerrainMeshBuffers } from './terrain-geometry'
 
 /** What the mesh of a piece of ground reads, as data: a worker gets it by structured clone. */
@@ -33,9 +34,17 @@ export type TerrainGeometryDeps = {
   siteId: string | null
   /** Where the house has the ground open. The ramps among `nodes` open it too. */
   openings: Ring[]
+  /** How the ground beside a break is shaded, as the page that asks is set. */
+  breakGround: TerrainBreakGround
 }
 
-const NO_SITE: TerrainGeometryDeps = { nodes: {}, siteId: null, openings: [] }
+/** Without a Site there is no break, and so no shading to choose. */
+const NO_SITE: TerrainGeometryDeps = {
+  nodes: {},
+  siteId: null,
+  openings: [],
+  breakGround: 'faceted',
+}
 
 export function resolveTerrainGeometryDependenciesForNodes(
   node: Pick<AnyNode, 'parentId'>,
@@ -57,6 +66,7 @@ export function resolveTerrainGeometryDependenciesForNodes(
       [...coveredBelowGradeFootprints(scene), ...terrainOverFloors(scene)],
       site.polygon?.points,
     ),
+    breakGround: getTerrainBreakGround(),
   }
 }
 

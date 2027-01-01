@@ -1,5 +1,6 @@
 import { type TerrainTileNode, tileFieldOf } from '@pascal-app/core'
 import type { JsonValue, PlainGeometryBuilder } from '@pascal-app/core/geometry'
+import { clipGroundToLot } from '../site/lot-clip'
 import type { TerrainMeshBuffers } from '../site/terrain-geometry'
 import {
   plainGroundOf,
@@ -31,9 +32,10 @@ function tileBuffers(
     ground?.field ?? own,
     ground?.holes,
     ground?.cuts,
-    { includeLod1: low },
+    { includeLod1: low, breakGround: deps.breakGround },
   )
-  return lod1 ?? lod0
+  const mesh = lod1 ?? lod0
+  return ground ? clipGroundToLot(mesh, ground.site.polygon.points) : mesh
 }
 
 export const buildPlainTerrainTileGeometry: PlainGeometryBuilder<TerrainTileNode> = (input) => {

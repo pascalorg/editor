@@ -79,14 +79,12 @@ describe('buildTerrainMesh', () => {
     }
   })
 
-  test('UVs span 0..1 across the field', () => {
-    const mesh = buildTerrainMesh(createTerrainField({ cols: 3, rows: 3, spacing: 1 }))
-    expect(mesh.uvs[0]).toBeCloseTo(0, 9)
-    expect(mesh.uvs[1]).toBeCloseTo(0, 9)
-    // Last sample [2,2].
-    const last = (2 * 3 + 2) * 2
-    expect(mesh.uvs[last]).toBeCloseTo(1, 9)
-    expect(mesh.uvs[last + 1]).toBeCloseTo(1, 9)
+  test('UVs are the plan position in metres', () => {
+    const mesh = buildTerrainMesh(
+      createTerrainField({ origin: [-4, 6], cols: 3, rows: 3, spacing: 0.5 }),
+    )
+    expect([...mesh.uvs.slice(0, 2)]).toEqual([-4, 6])
+    expect([...mesh.uvs.slice(-2)]).toEqual([-3, 7])
   })
 
   test('indices stay in range and wind counter-clockwise seen from +Y', () => {
