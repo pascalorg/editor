@@ -55,6 +55,7 @@ import {
   snapshotRoomInputSteps,
 } from './build-input'
 import { daylightTable } from './daylight-lut'
+import { roomFillNode } from './dim-room'
 import {
   type DocumentFootprints,
   type DocumentRoomWall,
@@ -95,7 +96,9 @@ import {
   wallShare,
 } from './lamp-near-field'
 import { carriedLevel, LampShafts, lampParts } from './lamp-shafts'
+import { addNightPane } from './night-pane'
 import { interiorPoint, polygonArea } from './polygon'
+import { bouncedDaylight, LAMP_BOUNCED, tintBounced } from './room-bounce'
 import {
   type CachedDoorEntry,
   type CachedGlassEntry,
@@ -123,7 +126,7 @@ import {
 } from './room-ray-grid'
 import { portalArea, shareSkyArea } from './room-sky-share'
 import { daylightUniforms, lookupTexture } from './runtime'
-import { windowOutlook } from './sky'
+import { skyFill, skyFillNode, windowOutlook, windowSky } from './sky'
 import { StoreyBlends } from './storey-blends'
 import { StoreyShading } from './storey-shading'
 import {
@@ -134,9 +137,6 @@ import {
   daylightLinks,
   type StoreyVoid,
 } from './vertical-daylight'
-
-/** What rooms of unknown finish bounce: white plaster over wood and textiles. */
-const PLAIN_BOUNCE = new Color(1.0, 0.93, 0.84)
 
 /**
  * "Room-aware" interior light, the game-engine way (ported from the enhanced viewer):
@@ -639,7 +639,8 @@ export class RoomLighting {
       if (old instanceof DataTexture) old.dispose()
     }
     bumpRenderImmutabilityEpoch('lut')
-    if (this.lastSky) this.updateSky(...this.lastSky, affected ?? undefined)
+    if (next.bounceHues !== this.bounceHues) this.setBounceHues(this.bounceHues)
+    else if (this.lastSky) this.updateSky(...this.lastSky, affected ?? undefined)
     else if (affected) this.resetGI(affected)
     return affected
   }
@@ -705,6 +706,7 @@ export class RoomLighting {
   *buildSteps(input: RoomSceneInput, previous?: RoomLighting): Generator<void> {
     yield* reuseRoomInputRevisions(input, previous?.builtInput)
     this.builtInput = input
+    if (previous) this.bounceHues = previous.bounceHues
     this.roomCache = new Map()
     this.openingTiles = new Map()
     this.openingPairCache = new Map()
@@ -1196,6 +1198,16 @@ export class RoomLighting {
     if (this.lastSky) this.updateSky(...this.lastSky)
   }
 
+  bounceHues: ReadonlyMap<string, Color> = new Map()
+  /** Colours what the rooms bounce (see `roomBounceHues`). A room without a hue keeps its light. */
+  setBounceHues(hues: ReadonlyMap<string, Color>) {
+    this.bounceHues = hues
+    for (const lamp of this.lampTexel.keys()) this.writeLamp(lamp)
+    this.writeLampBounce()
+    if (this.lastSky) this.updateSky(...this.lastSky)
+    else this.markData()
+  }
+
   private configureLamps(input: RoomSceneInput, tiered: boolean) {
     this.tieredLamps = tiered
     this.exteriorLamps = []
@@ -1286,12 +1298,16 @@ export class RoomLighting {
     return dirty
   }
 
-  /** What portal `index` shows its room: the live sky. */
+  /** What portal `index` shows its room: the live sky, and at night the lamplight on the window. */
   readPortalRadiance(index: number, out: Color): boolean {
     if (index < 0 || index >= this.portals.length) return false
     const offset = (this.portalBase + index * PSTRIDE + 2) * 4
     if (offset + 2 >= this.data.length) return false
     out.setRGB(this.data[offset]!, this.data[offset + 1]!, this.data[offset + 2]!)
+    const { kind, room, width, height } = this.portals[index]!
+    const gain = this.lampGain.value * this.lampView.value
+    if (kind === 0 && this.rooms[room])
+      addNightPane(out, width * height, this.rooms[room].lampE * this.lampFraction(room) * gain)
     return true
   }
 
@@ -1377,6 +1393,13 @@ export class RoomLighting {
     return room.portals.length > 0 ? 0.85 + 0.15 * room.skyVisibility : room.skyVisibility
   }
 
+  /** The gain the shader gives the daylight of `room`. */
+  private skyFill(room: number) {
+    const at = room * ROOM_HEADER_STRIDE * 4
+    const header = this.data.subarray(at, at + 16)
+    return skyFill(header, this.lampGain.value as number, this.bounceGain.value as number)
+  }
+
   /**
    * Analytic light meter: the average irradiance a camera standing in `room` would see —
    * daylight (portals + bounce, scaled like the shader's gains) + lamps + leftover sky IBL.
@@ -1386,7 +1409,7 @@ export class RoomLighting {
     if (!r) return skyE
     const portalW = this.portalGain.value as number
     return (
-      r.dayE * (0.5 * portalW + 0.5 * (this.bounceGain.value as number)) +
+      r.dayE * this.skyFill(room) * (0.5 * portalW + 0.5 * (this.bounceGain.value as number)) +
       (r.lampMeterE ?? r.lampE) * this.lampFraction(room) * (this.lampGain.value as number) +
       skyE * (this.indoorEnv.value as number) * this.skyEnclosureScale(r)
     )
@@ -1401,9 +1424,9 @@ export class RoomLighting {
     const lampLum = luminance(lampCol)
     const lampE =
       (r.lampMeterE ?? r.lampE) * this.lampFraction(room) * (this.lampGain.value as number)
-    const dayE = r.dayE * (this.portalGain.value as number)
+    const dayE = r.dayE * this.skyFill(room) * (this.portalGain.value as number)
     const skyWeight = dayE + (this.indoorEnv.value as number) * this.skyEnclosureScale(r) * skyLum
-    const entering = outdoor.clone()
+    const entering = outdoor.clone().multiply(windowSky.light.value)
     const outLum = Math.max(luminance(entering), 1e-5)
     return new Color(0, 0, 0)
       .add(skyWeight > 0 ? entering.multiplyScalar(skyWeight / outLum) : new Color(0, 0, 0))
@@ -1456,7 +1479,9 @@ export class RoomLighting {
     // item outside the wall map) still admits sky for bounce, metering and lamp control.
     // Window flux per room, then pooled across each open-plan group so both sides of an open
     // threshold share one daylight fill (no bounce/dayE seam), the same way the lamps are pooled.
-    const zenith = skyRadiance(new Vector3(0, 1, 0)).clone()
+    const zenith = skyRadiance(new Vector3(0, 1, 0))
+      .clone()
+      .multiply(windowSky.light.value)
     const roomFlux = this.rooms.map((r, i) => {
       const flux = new Color(0, 0, 0)
       const above = this.skyOpenings.get(i) ?? 0
@@ -1481,14 +1506,15 @@ export class RoomLighting {
       this.spaces.share(this.spaces.pool(roomFlux.map((flux) => flux[c]))),
     )
     this.rooms.forEach((r, i) => {
+      const key = r.zone.group ?? r.zone.id
       const space = this.spaces.of[i]!
       const flux = new Color(...(spaceFlux.map((c) => c[space]!) as [number, number, number]))
       const surfaces = this.spaces.surfaces[space]!
       // Daylight meter for the space: direct flux spread over its surfaces + the multi-bounce part.
       r.dayE = ((flux.r + flux.g + flux.b) / 3 / surfaces) * (1 + rho / (1 - rho))
       const bounced = flux.clone().multiplyScalar(rho / (surfaces * (1 - rho)))
-      bounced.multiply(PLAIN_BOUNCE)
-      this.set(i * ROOM_HEADER_STRIDE + 1, r.portals.length, bounced.r, bounced.g, bounced.b)
+      const e = bouncedDaylight(bounced, this.bounceHues.get(key))
+      this.set(i * ROOM_HEADER_STRIDE + 1, r.portals.length, e.r, e.g, e.b)
     })
     this.writeInteriorPortals()
     this.skyVersion++
@@ -1703,7 +1729,9 @@ export class RoomLighting {
     const k = l.on ? (exterior ? exteriorCandela(l) : l.intensity) : 0
     const rooms = (this.lampRooms.get(l.carried?.from ?? l) ?? []).map((i) => this.rooms[i]!)
     const w = exterior ? (l.spot?.cosInner ?? -1) : wallShare(l, rooms)
-    const { r, g, b } = l.color
+    const zone = rooms[0]?.zone
+    const hue = zone && this.bounceHues.get(zone.group ?? zone.id)
+    const { r, g, b } = tintBounced(l.color.clone(), hue, LAMP_BOUNCED)
     this.set(this.lampTexel.get(l)! + 1, r * k, g * k, b * k, w)
   }
 
@@ -1734,7 +1762,7 @@ export class RoomLighting {
         glow.b = Math.fround(glow.b + this.data[offset + 2]!)
       }
       const bounce = lampBounce(r.lamps, r.lampSurfaces ?? r.surfaces, carriedLevel)
-      groupBounce.set(key, bounce)
+      groupBounce.set(key, tintBounced(bounce, this.bounceHues.get(key)))
     }
     const paneGlow = this.u.glow.value as DataTexture
     const data = paneGlow.image.data as Float32Array
@@ -2373,7 +2401,13 @@ export class RoomLighting {
               )
             : float(0)
         const analytical = float(1).sub(weight).mul(this.gi.capturing.oneMinus())
-        const daylightBounceGain = this.bounceGain.mul(Nw.y.mul(-0.2).add(1)).mul(analytical)
+        const fill = roomFillNode(P, Nw, builder?.context?.lowRoomFill).toVar()
+        const skyFillOf = (day: N, lamps: N) =>
+          skyFillNode(lamps.mul(this.lampGain), day.mul(this.bounceGain), this.gi.capturing)
+        const windowFill = skyFillOf(h1.yzw, h3.xyz).toVar()
+        const daylightBounceGain = this.bounceGain
+          .mul(Nw.y.mul(-0.2).add(1))
+          .mul(analytical.mul(fill))
         const bounceDir = bounceFacing(Nw)
         const hall = hallGainNode(gridMin.w).toVar()
         lampIrr.addAssign(h3.xyz.mul(bounceDir).mul(analytical).mul(hall))
@@ -2395,7 +2429,9 @@ export class RoomLighting {
           const isWindow = m.w.lessThan(0.5)
           const isInterior = m.w.greaterThan(0.5).and(m.w.lessThan(1.5))
           // Openings (kind 1/2) belong to the soft room map; door state lives in m.z.
-          const gain = m.z.mul(select(isWindow, float(1), this.softRooms))
+          const gain = m.z
+            .mul(select(isWindow, float(1), this.softRooms))
+            .mul(select(isInterior, float(1), windowFill))
           const toP = P.sub(a.xyz)
           // Clamp the sample point onto the window rectangle → wide windows light wide areas.
           const right = normalize(vec3(b.z.negate(), 0, b.x))
@@ -2456,8 +2492,10 @@ export class RoomLighting {
             nbLamps.addAssign(g3.xyz.mul(bounceDir).mul(analytical).mul(nbHall))
             nbLamps.assign(softClampLight(nbLamps, this.lampMaxE))
             const lamps = this.lampGain.mul(this.lampView)
-            const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain))
-            const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
+            const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain).mul(windowFill))
+            const theirs = nbLamps
+              .mul(lamps)
+              .add(g1.yzw.mul(daylightBounceGain).mul(skyFillOf(g1.yzw, g3.xyz)))
             fade.addAssign(theirs.sub(mine).mul(w))
             const nbLevel = this.map.levelTexel1(g2.z)
             const nbSkyScale = select(
@@ -2496,18 +2534,19 @@ export class RoomLighting {
         })
         irr.addAssign(fade)
         enclosure.addAssign(fadeEnc)
+        patchIrr.mulAssign(windowFill)
         irr.addAssign(patchIrr.mul(this.skyPatch).mul(this.portalGain).mul(Math.PI))
         irr.addAssign(portalIrr.mul(this.portalGain).mul(Math.PI))
         // Internally reflected component: near-uniform fill; ceilings catch a bit more (light
         // arrives mostly from the sunlit floor), floors a bit less.
-        irr.addAssign(h1.yzw.mul(daylightBounceGain))
+        irr.addAssign(h1.yzw.mul(daylightBounceGain).mul(windowFill))
         if (useGrid && probesEnabled) {
           If(useGrid, () => {
             const bentNormal = builder?.context.getBentNormal?.(builder)
             irr.addAssign(
               this.gi
                 .irradiance(room, P, Nw, gridMin.xyz, gridSize.xyz, bentNormal ?? Nw)
-                .mul(weight.mul(hall)),
+                .mul(weight.mul(fill).mul(hall)),
             )
           })
         }

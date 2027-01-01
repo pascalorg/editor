@@ -9,6 +9,8 @@ const BUILD_BUDGET_MS = 8
 /** The same for what stands near a view that is about to be looked at closely: two builds. */
 const NEAR_BUDGET_MS = 30
 const NEAR_METRES = 30
+/** How much more of it a frame has that nobody sees: the picture that stays up does not stutter. */
+const UNSEEN_BUILDS = 2
 
 /** The time for node builds that each holder leaves a frame. */
 const held = new Set<{ readonly buildMs: number }>()
@@ -63,6 +65,40 @@ function isNear(object: Object3D & Loose, camera: Object3D): boolean {
 /** Counts the draws left out so far. An image that is kept has to be drawn again if it moved. */
 export const skippedDraws = () => skipped
 
+/** Counts a draw that was left out by other means. */
+export const countSkippedDraw = () => void skipped++
+
+/** Runs `render` and says whether it left nothing out: only then can its image be kept. */
+export function drawsWhole(render: () => void): boolean {
+  const before = skipped
+  render()
+  return skipped === before
+}
+
+/** How many frames of a renderer are under way unseen. Another may draw a visible one inside. */
+const unseen = new WeakMap<object, number>()
+const isUnseen = (renderer: object) => (unseen.get(renderer) ?? 0) > 0
+/** The draws that such frames left out although nothing was missing. */
+let passed = 0
+
+/**
+ * Runs `render`, a frame of `renderer` that nobody sees and that is drawn for its programs only: a
+ * surface of the scene that has one is left out too, or thousands of them are encoded again for each
+ * new program. Says whether every draw has its program. The image is no more whole for it
+ * (`drawsWhole`).
+ */
+export function drawsForPrograms(renderer: object, render: () => void): boolean {
+  const before = skipped - passed
+  const outer = unseen.get(renderer) ?? 0
+  unseen.set(renderer, outer + 1)
+  try {
+    render()
+  } finally {
+    unseen.set(renderer, outer)
+  }
+  return skipped - passed === before
+}
+
 /** The programs of `renderer` that are on their way. Three draws nothing that waits for one, held back or not. */
 export const compilingPrograms = (renderer: object) => compiling.get(renderer) ?? 0
 
@@ -110,6 +146,9 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   let picture = 0
   let spent = 0
   let buildMs = BUILD_BUDGET_MS
+  /** Whether a transparent surface found no time for its build in this picture, and whose turn it is. */
+  let glassWaits = false
+  let glassTurn = false
   /** The draw in progress, whose own render can start others. */
   let current: Loose | null = null
 
@@ -120,9 +159,13 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   const isBuilt = (renderObject: Loose) => {
     if (nodes.get(renderObject).nodeBuilderState) return true
     if (nodes.nodeBuilderCache.has(nodes.getForRenderCacheKey(renderObject))) return true
-    const { object, camera } = renderObject
+    const { object, camera, material } = renderObject
+    if (glassTurn && !material.transparent) return false
     const budget = hurried && isNear(object, camera) ? Math.max(NEAR_BUDGET_MS, buildMs) : buildMs
-    if (spent >= budget) return false
+    if (spent >= budget) {
+      if (material.transparent) glassWaits = true
+      return false
+    }
     const start = now()
     renderObject.getNodeBuilderState()
     spent += now() - start
@@ -132,6 +175,23 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
   const leaveOut = (object: object) => {
     skipped++
     leftOut.set(object, picture)
+  }
+
+  /** As three marks a recording that lacks a pipeline, so that it is made again. */
+  const spoilRecording = () => {
+    const bundle = r._currentRenderBundle
+    if (bundle) r.backend.get(bundle).version = -1
+  }
+
+  /** Leaves out a surface whose pipeline is made or on its way. Its nodes may draw for others. */
+  const passOver = (renderObject: Loose) => {
+    if (pipelines.isReady(renderObject)) {
+      nodes.updateBefore(renderObject)
+      nodes.updateAfter(renderObject)
+      passed++
+    } else if (hasFailed(renderObject)) return
+    leaveOut(renderObject.object)
+    spoilRecording()
   }
 
   r._renderObjectDirect = (...args: any[]) => {
@@ -146,8 +206,13 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
       hold = holds
       picture++
       spent = 0
+      // Three draws the opaque surfaces first. They would take the time of every picture until the
+      // last of them has its program, and a house stands without its glass and water meanwhile.
+      glassTurn = glassWaits && !glassTurn
+      glassWaits = false
       // One that moves cannot wait for what a loading scene would build.
       buildMs = Math.min(...[...held].map((holder) => holder.buildMs))
+      if (isUnseen(r)) buildMs *= UNSEEN_BUILDS
     }
     const renderObject = objects.get(
       object,
@@ -165,12 +230,11 @@ export function installDeferredPrograms(renderer: unknown, now = () => performan
       // keeps what it built for whatever pass was open then. The next frame makes the draw again.
       renderObject._bindings = []
       renderObject.dispose()
-      // As three marks a recording that lacks a pipeline, so that it is made again.
-      const bundle = r._currentRenderBundle
-      if (bundle) r.backend.get(bundle).version = -1
+      spoilRecording()
       requestViewerFrame('deferred-program')
       return
     }
+    if (isUnseen(r) && pipelines.get(renderObject).pipeline) return passOver(renderObject)
     const outer = current
     current = renderObject
     try {

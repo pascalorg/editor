@@ -28,6 +28,7 @@ import { DEFAULT_MAX_FPS } from '../../engine/frame-scheduler'
 import { createBuildQueueWake } from '../../lib/build-queue-wake'
 import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
 import { canCompileNode, rendersCompiled } from '../../lib/compiler-ownership'
+import { supportsUltra } from '../../lib/daylight/sampler-budget'
 import {
   classifyDevice,
   isSoftwareRenderer,
@@ -68,17 +69,20 @@ import type { ViewportTelemetryHandler } from '../../telemetry'
 import { ImmersiveXRPresentationProvider } from '../../xr/presentation-context'
 import { SceneRenderer } from '../renderers/scene-renderer'
 import { BATCH_SPIKE_ENABLED, BatchedMeshSpike } from './batched-mesh-spike'
+import { DayNightCycle } from './day-night-cycle'
 import { DaylightAtmosphere } from './daylight-atmosphere'
 import { Lights } from './lights'
 import { PerfMonitor } from './perf-monitor'
 import { PerfPanel } from './perf-panel'
 import { PointerRaycastLayers } from './pointer-raycast-layers'
 import PostProcessing, { DEFAULT_HOVER_STYLES, type HoverStyles } from './post-processing'
+import { RainWeather } from './rain-particles'
 import { RegisteredSystems } from './registered-systems'
 import { composeRenderErrorHandlers, SceneErrorBoundary } from './render-error'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import { SceneBvh } from './scene-bvh'
 import { SelectionManager } from './selection-manager'
+import { UltraPlanarMirrors } from './ultra-planar-mirrors'
 import { UnsupportedGpuViewerFallback } from './unsupported-gpu-fallback'
 import { ViewerCamera } from './viewer-camera'
 import { ViewerCanvas } from './viewer-canvas'
@@ -588,7 +592,11 @@ function onRendererReady(renderer: THREE.WebGPURenderer, backend: 'webgpu' | 'we
   configureMaterialAnisotropy(renderer.getMaxAnisotropy())
   const signals = readDeviceSignals(backend, (renderer as any).backend?.device)
   const viewer = useViewer.getState()
-  viewer.setDetectedRenderQuality(classifyDevice(signals), isSoftwareRenderer(signals))
+  viewer.setDetectedRenderQuality(
+    classifyDevice(signals),
+    isSoftwareRenderer(signals),
+    supportsUltra(renderer),
+  )
   viewer.setRendererHealth({ status: 'ready', backend })
   rememberRendererDevice(renderer, signals)
 }
@@ -599,7 +607,7 @@ export interface ViewerImmersiveSession {
   onError?: (cause: unknown) => void
 }
 
-const MAX_DPR: Record<RenderQuality, number> = { high: 1.5, medium: 1.25, low: 1 }
+const MAX_DPR: Record<RenderQuality, number> = { ultra: 1.5, high: 1.5, medium: 1.25, low: 1 }
 
 interface ViewerProps {
   children?: React.ReactNode
@@ -1130,7 +1138,10 @@ function ViewerScene({
       <BuildQueueWake />
       <SceneErrorBoundary handlers={renderErrorHandlers}>
         {daylight && colored && <DaylightAtmosphere />}
+        {daylight && colored && <RainWeather />}
+        {daylight && colored && <DayNightCycle />}
         <Lights inspectionQuality={inspectionQuality} />
+        <UltraPlanarMirrors />
         {SceneWrapper ? <SceneWrapper>{spatialScene}</SceneWrapper> : spatialScene}
         {!immersiveXR && <PostProcessing disablePostFx={disablePostFx} hoverStyles={hoverStyles} />}
         {selectionManager === 'default' && <SelectionManager />}

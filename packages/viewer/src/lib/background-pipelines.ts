@@ -50,6 +50,8 @@ type State = {
   builds: Promise<unknown>[] | null
   /** The pipelines a warm frame found not ready, so their objects left out; null outside one. */
   missing: Set<object> | null
+  /** Told of every object that a warm frame left out. */
+  onLeftOut: ((object: object) => void) | null
   /** Objects submitted only for their pipelines, and never drawn; null outside such a frame. */
   ahead: ReadonlySet<object> | null
   /** The background builds still running, by pipeline. */
@@ -96,6 +98,7 @@ export function installBackgroundPipelines(renderer: unknown): void {
   const state: State = {
     builds: null,
     missing: null,
+    onLeftOut: null,
     ahead: null,
     building: new Map(),
     held: new Map(),
@@ -129,7 +132,10 @@ export function installBackgroundPipelines(renderer: unknown): void {
   pipelines.isReady = (renderObject) => {
     if (renderObject.object && state.ahead?.has(renderObject.object)) return false
     const ready = isReady.call(pipelines, renderObject)
-    if (!ready && state.missing && renderObject.pipeline) state.missing.add(renderObject.pipeline)
+    if (!ready && state.missing && renderObject.pipeline) {
+      state.missing.add(renderObject.pipeline)
+      if (renderObject.object) state.onLeftOut?.(renderObject.object)
+    }
     return ready
   }
 
@@ -187,19 +193,34 @@ function shadowsOwedRedraw(scene: Object3D): LightShadow[] {
  * With `background` (the default) the pipelines the frame is first to ask for are built off the
  * GPU thread; without it they are built as the frame draws, as every frame builds them. Either
  * way a pipeline an earlier frame left building counts as lacking until it is ready.
+ * `onLeftOut` is told of every object the frame leaves out. With `putOffShadows` the cached shadow
+ * maps that are owed a redraw stay owed: a frame that nobody sees does not need them.
  * On a renderer {@link installBackgroundPipelines} left alone the frame is drawn as ever, complete.
  */
 export function warmRenderPipelines(
   renderer: unknown,
   scene: Object3D,
   render: () => void,
-  { background = true }: { background?: boolean } = {},
+  {
+    background = true,
+    onLeftOut,
+    putOffShadows = false,
+  }: {
+    background?: boolean
+    onLeftOut?: (object: object) => void
+    putOffShadows?: boolean
+  } = {},
 ): Promise<void> | null {
   const owed = shadowsOwedRedraw(scene)
-  const built = drawWithPipelines(renderer, render, background)
+  if (putOffShadows) for (const shadow of owed) shadow.needsUpdate = false
+  let built: Promise<void> | null = null
+  try {
+    built = drawWithPipelines(renderer, render, background, onLeftOut)
+  } finally {
+    // One drawn with casters missing is owed to the complete frame, like one that was put off.
+    if (built || putOffShadows) for (const shadow of owed) shadow.needsUpdate = true
+  }
   if (!built) return null
-  // The frame took the shadow maps' redraw with casters missing: the complete one owes it still.
-  for (const shadow of owed) shadow.needsUpdate = true
   // The viewport may have left the same objects out meanwhile.
   return built.then(() => requestViewerFrame('pipelines-built'))
 }
@@ -212,6 +233,7 @@ export function drawWithPipelines(
   renderer: unknown,
   render: () => void,
   background = true,
+  onLeftOut: ((object: object) => void) | null = null,
 ): Promise<void> | null {
   const state = states.get(renderer as object)
   if (!state || state.missing) {
@@ -220,11 +242,13 @@ export function drawWithPipelines(
   }
   const missing = new Set<object>()
   state.missing = missing
+  state.onLeftOut = onLeftOut
   state.builds = background ? [] : null
   try {
     render()
   } finally {
     state.missing = null
+    state.onLeftOut = null
     state.builds = null
   }
   if (missing.size === 0) return null

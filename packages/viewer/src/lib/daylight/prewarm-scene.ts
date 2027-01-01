@@ -13,6 +13,7 @@ import type { ClippingGroup } from 'three/webgpu'
 import { classifyMaterial, getAttrSpecs } from '../../engine/static-render-merge'
 import { nativeDrawCount } from '../../engine/static-render-mesh-classify'
 import { SCENE_LAYER, SHADOW_ONLY_LAYER } from '../layers'
+import { getFarPomMaterial, isPomMaterial } from '../pbr-pom-variant'
 import { heldReasons, modelLayerMask } from '../scene-visibility'
 import type { DrawSource } from './prewarm-proxy'
 
@@ -89,14 +90,19 @@ const POOL_MIN_VERTICES = 4096
 
 /**
  * The other forms in which a draw reaches the pass, made when its storey is first shown: merged
- * with its neighbours or instanced with its copies.
+ * with its neighbours or instanced with its copies, and each without parallax once it is far away.
  */
 export class DerivedDraws {
   private readonly uses = new Map<string, { ids: Set<number>; copies: number }>()
 
   /** `baked`: the pass draws what `StaticRenderScene` makes of the scene. */
   of(source: DrawSource, baked: boolean): DrawSource[] {
-    return baked ? this.bakedForms(source) : []
+    const forms = baked ? this.bakedForms(source) : []
+    const { material } = source
+    if (!isPomMaterial(material)) return forms
+    // The one that `FarPomCuller` asks for on every frame that shows it.
+    const far = getFarPomMaterial(material)
+    return [...forms, ...[source, ...forms].map((draw) => ({ ...draw, material: far }))]
   }
 
   private bakedForms({ object, geometry, material, mask }: DrawSource): DrawSource[] {

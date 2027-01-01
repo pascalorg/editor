@@ -105,3 +105,22 @@ export function buildDebugAovDisplayRgb(
 ): any {
   return computeSingleAovRgb(aov, inputs)
 }
+
+/**
+ * Uniform-switched beauty/AOV output node for `SnapshotPipeline`, avoiding shader recompilations
+ * when AI tools (`view_scene({ diagnostic })`) toggle AOV passes cleanly.
+ */
+export function buildDebugAovSwitchNode(
+  debugAovUniform: any,
+  beautyOutput: any,
+  inputs: DebugAovInputs,
+): any {
+  let out: any = beautyOutput
+  const modes = DEBUG_AOVS.slice(1) as Exclude<DebugAov, 'beauty'>[]
+  for (let i = 0; i < modes.length; i++) {
+    const mode = modes[i]!
+    const idx = i + 1
+    out = debugAovUniform.equal(idx).select(vec4(computeSingleAovRgb(mode, inputs), 1), out)
+  }
+  return out
+}

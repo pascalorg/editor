@@ -1,129 +1,18 @@
-import { beforeEach, expect, test } from 'bun:test'
-import {
-  BoxGeometry,
-  type BufferGeometry,
-  Mesh,
-  MeshBasicMaterial,
-  PerspectiveCamera,
-  Scene,
-} from 'three'
-import Geometries from 'three/src/renderers/common/Geometries.js'
-import NodeManager from 'three/src/renderers/common/nodes/NodeManager.js'
-import Pipelines from 'three/src/renderers/common/Pipelines.js'
-import Renderer from 'three/src/renderers/common/Renderer.js'
-import RenderObjects from 'three/src/renderers/common/RenderObjects.js'
-import { LightsNode } from 'three/webgpu'
+import { expect, test } from 'bun:test'
+import { Mesh, type MeshBasicMaterial } from 'three'
+import { deferredFixture, surfaces } from './__tests__/deferred-frame-fixture'
 import {
   deferNewPrograms,
+  drawsForPrograms,
+  drawsWhole,
   hurryNearPrograms,
-  installDeferredPrograms,
   isLeftOut,
   skippedDraws,
 } from './deferred-programs'
 import { subscribeViewerFrameRequests } from './frame-demand'
 
-type Loose = Record<string, any>
-
-let time = 0
-beforeEach(() => {
-  time = 0
-})
-
-/** Three's own draw of an object, over a backend that only notes what it is asked for. */
-function fixture() {
-  /** The outputs of the pass that each program was built in. */
-  const builds: unknown[] = []
-  const drawn: string[] = []
-  const compiling: (() => void)[] = []
-  const data = new WeakMap<object, Loose>()
-  const renderer: Loose = Object.create(Renderer.prototype)
-  const backend: Loose = {
-    isWebGPUBackend: true,
-    get: (key: object) => data.get(key) ?? data.set(key, {}).get(key),
-    // A build takes 20 ms.
-    createNodeBuilder: (object: Mesh) => ({
-      context: {},
-      objectSpecific: false,
-      vertexShader: `v ${object.name}`,
-      fragmentShader: `f ${object.name}`,
-      observer: { needsRefresh: () => 0 },
-      build() {
-        time += 20
-        builds.push(renderer.outputs)
-      },
-      getAttributesArray: () => [],
-      getBindings: () => [],
-    }),
-    createProgram() {},
-    createRenderPipeline({ pipeline }: Loose, promises: Promise<void>[] | null) {
-      const compiled = () => {
-        // As three marks one that the device refuses.
-        if (renderer.refused) backend.get(pipeline).error = true
-        else backend.get(pipeline).pipeline = {}
-      }
-      if (!promises) return compiled()
-      promises.push(new Promise<void>((done) => compiling.push(() => done(compiled()))))
-    },
-    needsRenderUpdate: () => false,
-    getRenderCacheKey: () => 'state',
-    destroyProgram() {},
-    destroyPipeline() {},
-    deleteVertexState() {},
-    draw: ({ object }: Loose) => drawn.push(object.name),
-  }
-  const info = { calls: 0, createProgram() {}, destroyProgram() {}, createPipeline() {} }
-  const nodes = new (NodeManager as any)(renderer, backend) as Loose
-  Object.assign(nodes, { getEnvironmentNode: () => null, getFogNode: () => null })
-  const pipelines = new (Pipelines as any)(backend, nodes, info) as Loose
-  const geometries = Object.assign(Object.create(Geometries.prototype), { backend })
-  const bindings = { deleteForRender: (renderObject: Loose) => renderObject.getBindings() }
-  const context: Loose = { id: 1, stateKey: 'view', mrt: {} }
-  Object.assign(renderer, {
-    backend,
-    info,
-    debug: { onNodeBuilderCreated: null },
-    lighting: { enabled: false },
-    contextNode: { id: 1, version: 0 },
-    getOutputRenderTarget: () => null,
-    _currentSourceMaterial: null,
-    _currentRenderContext: context,
-    _currentRenderBundle: null,
-    outputs: null,
-    _nodes: nodes,
-    _pipelines: pipelines,
-    _objects: new (RenderObjects as any)(renderer, nodes, geometries, pipelines, bindings, info),
-  })
-  installDeferredPrograms(renderer, () => time)
-  const [scene, camera, lights] = [new Scene(), new PerspectiveCamera(), new LightsNode()]
-  /** Draws `meshes` as one frame and says which of them made it to the picture. */
-  const frame = (...meshes: Mesh[]) => {
-    nodes.nodeFrame.frameId++
-    drawn.length = 0
-    renderer.outputs = context.mrt
-    for (const mesh of meshes)
-      renderer._renderObjectDirect(mesh, mesh.material, scene, camera, lights, null, null, 'pass')
-    renderer.outputs = null
-    return [...drawn]
-  }
-  const compile = async () => {
-    for (const done of compiling.splice(0)) done()
-    await Promise.resolve()
-  }
-  return { renderer, context, builds, compiling, compile, frame }
-}
-
-/** Surfaces of a program each. */
-const surfaces = (...names: string[]) =>
-  names.map((name) => {
-    const material = new MeshBasicMaterial()
-    material.customProgramCacheKey = () => name
-    const mesh = new Mesh<BufferGeometry, MeshBasicMaterial>(new BoxGeometry(), material)
-    mesh.name = name
-    return mesh
-  })
-
 test('a held view draws new surfaces when their pipeline is there, and asks for the frame', async () => {
-  const { frame, compile, compiling, builds } = fixture()
+  const { frame, compile, compiling, builds } = deferredFixture()
   const release = deferNewPrograms()
   const requested: string[] = []
   const stop = subscribeViewerFrameRequests((reason) => requested.push(reason))
@@ -149,7 +38,7 @@ test('a held view draws new surfaces when their pipeline is there, and asks for 
 })
 
 test('a surface with the program of another waits for no build', async () => {
-  const { frame, compile, builds } = fixture()
+  const { frame, compile, builds } = deferredFixture()
   const release = deferNewPrograms()
   const [first] = surfaces('road')
   const second = new Mesh(first!.geometry, first!.material)
@@ -162,7 +51,7 @@ test('a surface with the program of another waits for no build', async () => {
 })
 
 test('any other view, a shadow map and the quad of an effect draw everything at once', () => {
-  const { frame, context } = fixture()
+  const { frame, context } = deferredFixture()
   const [road, wall, quad] = surfaces('road', 'wall', 'quad')
   expect(frame(road!)).toEqual(['road'])
   const release = deferNewPrograms()
@@ -187,7 +76,7 @@ test('a surface that goes away unbuilt is never built, least of all outside its 
     (mesh: Mesh) => mesh.geometry.dispose(),
     (mesh: Mesh) => (mesh.material as MeshBasicMaterial).dispose(),
   ]) {
-    const { frame, builds, context } = fixture()
+    const { frame, builds, context } = deferredFixture()
     const release = deferNewPrograms()
     const [road, page] = surfaces('road', 'page')
     frame(road!, page!)
@@ -199,7 +88,7 @@ test('a surface that goes away unbuilt is never built, least of all outside its 
 })
 
 test('near a hurried view two surfaces are built per frame, and none waits for its pipeline', async () => {
-  const { frame, compile, compiling, builds } = fixture()
+  const { frame, compile, compiling, builds } = deferredFixture()
   const release = deferNewPrograms()
   const calm = hurryNearPrograms()
   const placed = (z: number, ...names: string[]) =>
@@ -231,7 +120,7 @@ test('near a hurried view two surfaces are built per frame, and none waits for i
 })
 
 test('a recording made while a surface is held back is made again', async () => {
-  const { renderer, frame, compile } = fixture()
+  const { renderer, frame, compile } = deferredFixture()
   const release = deferNewPrograms()
   const meshes = surfaces('road', 'gate')
   const bundle = {}
@@ -254,7 +143,7 @@ test('a recording made while a surface is held back is made again', async () => 
 })
 
 test('a surface whose program the device refuses is not waited for', async () => {
-  const { renderer, frame, compile } = fixture()
+  const { renderer, frame, compile } = deferredFixture()
   const release = deferNewPrograms()
   const [road] = surfaces('road')
   renderer.refused = true
@@ -267,7 +156,7 @@ test('a surface whose program the device refuses is not waited for', async () =>
 })
 
 test('a loading scene builds more per frame, but not in a view that moves on by itself', () => {
-  const { frame, builds } = fixture()
+  const { frame, builds } = deferredFixture()
   const loading = deferNewPrograms(50)
   frame(...surfaces('a', 'b', 'c', 'd'))
   expect(builds).toHaveLength(3)
@@ -276,4 +165,106 @@ test('a loading scene builds more per frame, but not in a view that moves on by 
   expect(builds).toHaveLength(4)
   walking()
   loading()
+})
+
+test('a pane is not kept waiting until every opaque surface has its program', async () => {
+  const { frame, compile, builds } = deferredFixture()
+  const release = deferNewPrograms()
+  const walls = surfaces('a', 'b', 'c', 'd', 'e', 'f')
+  const [pane] = surfaces('pane')
+  ;(pane!.material as MeshBasicMaterial).transparent = true
+  // As three draws them: the opaque ones first, and each picture has time for one build.
+  const picture = async () => {
+    const drawn = frame(...walls, pane!)
+    await compile()
+    return drawn
+  }
+  expect(await picture()).toEqual([])
+  expect(await picture()).toEqual(['a'])
+  expect(await picture()).toEqual(['a', 'pane'])
+  // Its turn cost the walls one picture, and no picture went without a build.
+  for (let more = 0; more < 4; more++) await picture()
+  expect(builds).toHaveLength(7)
+  expect(await picture()).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'pane'])
+  release()
+})
+
+test('a frame that nobody sees works on what is missing, and encodes nothing again', async () => {
+  const { renderer, frame, compile, builds } = deferredFixture()
+  const release = deferNewPrograms()
+  const [road, gate] = surfaces('road', 'gate')
+  frame(road!)
+  await compile()
+  expect(frame(road!)).toEqual(['road'])
+
+  const bundle = {}
+  renderer._currentRenderBundle = bundle
+  Object.assign(renderer.backend.get(bundle), { renderObjects: [], version: 1 })
+  let drawn: string[] = []
+  const lean = () => drawsForPrograms(renderer, () => (drawn = frame(road!, gate!)))
+  expect(lean()).toBe(false)
+  expect([drawn, builds.length]).toEqual([[], 2])
+  // No recording and no kept image may pass for whole without what was left out.
+  expect([renderer.backend.get(bundle).version, isLeftOut(road!)]).toEqual([-1, true])
+  renderer._currentRenderBundle = null
+  await compile()
+  let whole = true
+  expect(drawsForPrograms(renderer, () => (whole = drawsWhole(() => frame(road!, gate!))))).toBe(
+    true,
+  )
+  expect(whole).toBe(false)
+  expect(drawsWhole(() => (drawn = frame(road!, gate!)))).toBe(true)
+  expect(drawn).toEqual(['road', 'gate'])
+  release()
+})
+
+test('a frame that nobody sees has more time for builds', () => {
+  const { renderer, frame, builds } = deferredFixture()
+  const release = deferNewPrograms(50)
+  drawsForPrograms(renderer, () => frame(...surfaces('a', 'b', 'c', 'd', 'e', 'f', 'g')))
+  expect(builds).toHaveLength(5)
+  frame(...surfaces('h', 'i', 'j', 'k'))
+  expect(builds).toHaveLength(8)
+  release()
+})
+
+test('a visible frame drawn inside another renderer’s unseen one is whole', async () => {
+  const [hidden, visible] = [deferredFixture(), deferredFixture()]
+  const release = deferNewPrograms(50)
+  const names = ['road', 'gate', 'wall']
+  const [own, others] = [surfaces(...names), surfaces(...names)]
+  for (const { frame, compile } of [hidden, visible]) {
+    frame(...(frame === hidden.frame ? own : others))
+    await compile()
+  }
+
+  let whole = false
+  let drawn: string[] = []
+  const nested = () => {
+    whole = drawsWhole(() => (drawn = visible.frame(...others)))
+  }
+  let left: string[] = names
+  const built = drawsForPrograms(hidden.renderer, () => {
+    nested()
+    // The frame around it still encodes nothing again.
+    left = hidden.frame(...own)
+  })
+  expect([drawn, whole]).toEqual([names, true])
+  expect([left, built]).toEqual([[], true])
+
+  // Nor does it get the time for builds of a frame that nobody waits for.
+  const before = visible.builds.length
+  drawsForPrograms(hidden.renderer, () => visible.frame(...surfaces('a', 'b', 'c', 'd', 'e')))
+  expect(visible.builds.length - before).toBe(3)
+
+  // Nesting ends with the frame, also when it throws.
+  expect(() =>
+    drawsForPrograms(hidden.renderer, () => {
+      drawsForPrograms(hidden.renderer, () => {})
+      expect(hidden.frame(...own)).toEqual([])
+      throw new Error('lost')
+    }),
+  ).toThrow('lost')
+  expect(hidden.frame(...own)).toEqual(names)
+  release()
 })

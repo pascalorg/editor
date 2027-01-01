@@ -3598,6 +3598,14 @@ msgstr "Qualità: bassa"
 msgid "editor.commands.qualityMedium"
 msgstr "Qualità: media"
 
+# Source-Hash: c4dfe39df6fb5feb
+# Review: required
+# English: "Quality: Ultra"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.qualityUltra"
+msgstr "Qualità: Ultra"
+
 # Source-Hash: 34b7ca7ff46c44a9
 # Review: required
 # AI-Provider: claude-code
@@ -10622,6 +10630,16 @@ msgstr "Curvo"
 msgid "editor.inspector.option.cylinder.eol6vj"
 msgstr "Cilindro"
 
+# Source-Hash: 0b56aec680e60761
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cypress"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.cypress.1roy60g"
+msgstr "Cipresso"
+
 # Source-Hash: 53f224e2828d5ab7
 # Review: required
 # AI-Provider: claude-code
@@ -11242,6 +11260,16 @@ msgstr "Nessuno"
 msgid "editor.inspector.option.oak.30bb4i"
 msgstr "Quercia"
 
+# Source-Hash: 9ad4e02255dfd3b8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Olive"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.olive.4du25o"
+msgstr "Olivo"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -11281,6 +11309,16 @@ msgstr "Scaffale aperto"
 #, fuzzy
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Ovale"
+
+# Source-Hash: e13b23a5792ab324
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Palm"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.palm.1un0tn1"
+msgstr "Palma"
 
 # Source-Hash: 9c7957ed641f6c33
 # Review: required
@@ -12011,6 +12049,16 @@ msgstr "Superiore"
 #, fuzzy
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "Transizione"
+
+# Source-Hash: 1ed4ad7745acaa36
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Umbrella"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.umbrella.1uf4xl1"
+msgstr "Ombrello"
 
 # Source-Hash: 798f6822fbf3a89a
 # Review: required
@@ -34825,6 +34873,366 @@ msgstr "Mensola"
 msgid "node.site.description"
 msgstr "Il contenitore principale che raccoglie edifici, zone e confine della proprietà."
 
+# Source-Hash: e5e59620f757cec2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Alpine"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.alpine"
+msgstr "Alpino"
+
+# Source-Hash: 05b65242d8c48791
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.auto"
+msgstr "Auto"
+
+# Source-Hash: a1873ae574e44c7e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto (where the ground falls)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.autoDirection"
+msgstr "Auto (verso valle)"
+
+# Source-Hash: 634635a2166efa2a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.automatic"
+msgstr "auto"
+
+# Source-Hash: 095f97b48aa63723
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bank"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bank"
+msgstr "Sponda"
+
+# Source-Hash: d707b269019821e7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bay / cove / fjord"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bay"
+msgstr "Baia / cala / fiordo"
+
+# Source-Hash: ac5bbb66c76e27ad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Beach"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.beach"
+msgstr "Spiaggia"
+
+# Source-Hash: a1975d79b8155ff1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bearing {degrees}°"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bearing"
+msgstr "Azimut {degrees}°"
+
+# Source-Hash: 87ade08d112e565b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Canyon"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.canyon"
+msgstr "Canyon"
+
+# Source-Hash: 2a2d292660fb17d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cliff"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.cliff"
+msgstr "Scogliera"
+
+# Source-Hash: 7dd0526b8a643784
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Ocean coast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.coast"
+msgstr "Costa oceanica"
+
+# Source-Hash: 4ca0e0e73229540c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Default"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.default"
+msgstr "Predefinito"
+
+# Source-Hash: a5ee3b67d0c0c9f4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Desert"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.desert"
+msgstr "Deserto"
+
+# Source-Hash: 48fc8c7b641cac2a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "East"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.east"
+msgstr "Est"
+
+# Source-Hash: 9cab4d4c95f63cdd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Flat"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.flat"
+msgstr "Pianeggiante"
+
+# Source-Hash: d76749697eb2cf14
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Hills"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.hills"
+msgstr "Colline"
+
+# Source-Hash: 020e9d907cba4ba1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Island (sea all round)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.island"
+msgstr "Isola (mare tutt’intorno)"
+
+# Source-Hash: e725f02886c1b4cb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lakefront"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.lake"
+msgstr "Riva di lago"
+
+# Source-Hash: 0013b0f9a5b5a570
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Inside lot"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.lot"
+msgstr "Dentro il lotto"
+
+# Source-Hash: 142bcb2841f423c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mediterranean"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.mediterranean"
+msgstr "Mediterraneo"
+
+# Source-Hash: 47288a19b2c56748
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mountain"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.mountain"
+msgstr "Montagna"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "None"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.none"
+msgstr "Nessuno"
+
+# Source-Hash: f94cb8139f3bbeba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "North"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.north"
+msgstr "Nord"
+
+# Source-Hash: 66382fa7cf1a0dfd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Northeast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.northeast"
+msgstr "Nord-est"
+
+# Source-Hash: 9b36558b79a50eec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Northwest"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.northwest"
+msgstr "Nord-ovest"
+
+# Source-Hash: c151bebbc4507caf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Peninsula / cape"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.peninsula"
+msgstr "Penisola / capo"
+
+# Source-Hash: 3c1b30adaaf24e2f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Custom outline"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.polygon"
+msgstr "Contorno personalizzato"
+
+# Source-Hash: bdaf7f5a8b7f7f85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Real ground (address)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.realGround"
+msgstr "Terreno reale (indirizzo)"
+
+# Source-Hash: 8fc2c4f2bc846a83
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Reset to auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.resetToAuto"
+msgstr "Ripristina automatico"
+
+# Source-Hash: c4a0c715c6492911
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "River / canal"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.river"
+msgstr "Fiume / canale"
+
+# Source-Hash: 6e2d8dd7cad4cf79
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "South"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.south"
+msgstr "Sud"
+
+# Source-Hash: 6b24d6c8c5bad80e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Southeast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.southeast"
+msgstr "Sud-est"
+
+# Source-Hash: 6d6713e82770b065
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Southwest"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.southwest"
+msgstr "Sud-ovest"
+
+# Source-Hash: d96ce21cd1535c9b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Temperate"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.temperate"
+msgstr "Temperato"
+
+# Source-Hash: 494c50f4ed228357
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Tropical"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.tropical"
+msgstr "Tropicale"
+
+# Source-Hash: 4fc5ba99effb12f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "West"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.west"
+msgstr "Ovest"
+
 # Source-Hash: 91f90818d42a984e
 # Review: required
 # AI-Provider: claude-code
@@ -34865,6 +35273,14 @@ msgstr "APN"
 msgid "node.site.panel.autoMostNorthFacingEdge"
 msgstr "Auto — lato più esposto a nord"
 
+# Source-Hash: ab2fff4b35baa59f
+# Review: required
+# English: "Biome"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.biome"
+msgstr "Bioma"
+
 # Source-Hash: bc493d7655b3e3ad
 # Review: required
 # AI-Provider: claude-code
@@ -34904,6 +35320,14 @@ msgstr "es. RS-60"
 #, fuzzy
 msgid "node.site.panel.eGTampaLdc27156"
 msgstr "es. Tampa LDC §27-156"
+
+# Source-Hash: 7cb84457d52cfe74
+# Review: required
+# English: "Environment"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.environment"
+msgstr "Ambiente"
 
 # Source-Hash: 187e11889d08a2dc
 # Review: required
@@ -34974,6 +35398,14 @@ msgstr "Bordo anteriore (strada)"
 #, fuzzy
 msgid "node.site.panel.historicGround"
 msgstr "Quota storica del terreno"
+
+# Source-Hash: 4f6989d93a47a102
+# Review: required
+# English: "Horizon"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.horizonTerrain"
+msgstr "Orizzonte"
 
 # Source-Hash: 4232218226616327
 # Review: required
@@ -35115,6 +35547,14 @@ msgstr "Salva illuminazione e visualizzazione attuali come predefinite di questo
 msgid "node.site.panel.setbacks"
 msgstr "Arretramenti"
 
+# Source-Hash: c481513011236930
+# Review: required
+# English: "Shoreline"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.shoreStyle"
+msgstr "Linea di riva"
+
 # Source-Hash: 9ede31abea7ad545
 # Review: required
 # AI-Provider: claude-code
@@ -35234,6 +35674,46 @@ msgstr "Inserisci prima un indirizzo."
 #, fuzzy
 msgid "node.site.panel.useProjectLook"
 msgstr "Usa aspetto del progetto"
+
+# Source-Hash: 0f4fad921188a737
+# Review: required
+# English: "Water side"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterDirection"
+msgstr "Lato acqua"
+
+# Source-Hash: 04e2fe221ac3b26e
+# Review: required
+# English: "Water"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterGeography"
+msgstr "Acqua"
+
+# Source-Hash: 3957d302b404abb5
+# Review: required
+# English: "Water level"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterLevel"
+msgstr "Livello dell’acqua"
+
+# Source-Hash: 406219bb4f441acb
+# Review: required
+# English: "Far shore"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterReach"
+msgstr "Riva opposta"
+
+# Source-Hash: 3a0ccd6c46877a87
+# Review: required
+# English: "Width"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterWidth"
+msgstr "Larghezza"
 
 # Source-Hash: a107b4d76d6972e3
 # Review: required
@@ -41006,6 +41486,26 @@ msgstr "Spento"
 msgid "viewer.common.on"
 msgstr "Acceso"
 
+# Source-Hash: 0145e2e184ab5fad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pause day and night"
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+#, fuzzy
+msgid "viewer.daylight.cycle.pause"
+msgstr "Metti in pausa giorno e notte"
+
+# Source-Hash: 1f474a95406e8412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Play day and night"
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+#, fuzzy
+msgid "viewer.daylight.cycle.play"
+msgstr "Riproduci giorno e notte"
+
 # Source-Hash: 922fc552e352165f
 # Review: required
 # AI-Provider: claude-code
@@ -41147,6 +41647,22 @@ msgstr "Occlusione ambientale a metà risoluzione"
 msgid "viewer.daylight.quality.title"
 msgstr "Qualità"
 
+# Source-Hash: c9a89c3c58ba180c
+# Review: required
+# English: "Ultra"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultra"
+msgstr "Ultra"
+
+# Source-Hash: 877fceed7917b1d9
+# Review: required
+# English: "High lighting quality and sharper water reflections"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "Illuminazione di alta qualità e riflessi dell’acqua più nitidi"
+
 # Source-Hash: 5cdc78a33073e842
 # Review: required
 # AI-Provider: claude-code
@@ -41167,31 +41683,21 @@ msgstr "Trascina il sole per impostare l’ora"
 msgid "viewer.daylight.sky.close"
 msgstr "Chiudi"
 
-# Source-Hash: 047f94cfff30d159
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Cloud cover"
-#: packages/viewer/src/ui/components/sky-control.tsx
-#, fuzzy
-msgid "viewer.daylight.sky.cloudCover"
-msgstr "Copertura nuvolosa"
-
+# English: "Weather: {current}. Change to {next}"
 # Source-Hash: 0e5d4e93c4f657d4
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Cloud cover: {current}. Change to {next}"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeather"
 msgstr "Copertura nuvolosa: {current}. Passa a {next}"
 
-# Source-Hash: 485715dce7741562
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Cycle cloud cover"
+# English: "Cycle weather"
+# Source-Hash: 485715dce7741562
+# Review: required
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeatherTip"
@@ -41378,8 +41884,7 @@ msgstr "Ora del giorno"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Clear"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.clear"
 msgstr "Sereno"
@@ -41389,8 +41894,7 @@ msgstr "Sereno"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Cloudy"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.cloudy"
 msgstr "Nuvoloso"
@@ -41400,8 +41904,7 @@ msgstr "Nuvoloso"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Fair"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.fair"
 msgstr "Bello"
@@ -41411,11 +41914,30 @@ msgstr "Bello"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Overcast"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.overcast"
 msgstr "Coperto"
+
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Rain"
+#: packages/viewer/src/ui/lib/weather.ts
+#, fuzzy
+msgid "viewer.daylight.weather.rain"
+msgstr "Pioggia"
+
+# Source-Hash: 44659c576dcdb62e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Storm"
+#: packages/viewer/src/ui/lib/weather.ts
+#, fuzzy
+msgid "viewer.daylight.weather.storm"
+msgstr "Temporale"
 
 # Source-Hash: a1100ef1041993bd
 # Review: required
@@ -41423,6 +41945,7 @@ msgstr "Coperto"
 # AI-Model: claude-opus-5-6
 # English: "Weather"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
+#: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.title"
 msgstr "Meteo"
@@ -41856,6 +42379,26 @@ msgstr "Passeggiata: {state}"
 #, fuzzy
 msgid "viewer.walkthrough.shutters"
 msgstr "Persiane"
+
+# Source-Hash: a547e001ef36edea
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "day and night"
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.sky.cycle"
+msgstr "giorno e notte"
+
+# Source-Hash: b079edf2f20726e2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "weather"
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.sky.weather"
+msgstr "meteo"
 
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required

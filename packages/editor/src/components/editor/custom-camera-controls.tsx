@@ -10,14 +10,16 @@ import {
   deepestDrawnY,
   emitter,
   groundHeightAt,
+  levelHoldsSomething,
   lowestGroundY,
   nodesOfKind,
+  sceneMaxOrbitDistance,
   sceneRegistry,
+  terrainFieldOf,
   useScene,
 } from '@pascal-app/core'
 import {
   GRID_LAYER,
-  getLevelPresentationY,
   useSceneGroundReplacement,
   useViewer,
   worldBounds,
@@ -64,6 +66,7 @@ import {
   setKeyboardPanKey,
   syncKeyboardPanMotion,
 } from '../../lib/keyboard-pan'
+import { levelOrbitFloorY } from '../../lib/level-orbit-floor'
 import {
   diveFloorY,
   MAX_ORBIT_POLAR_ANGLE,
@@ -99,6 +102,7 @@ import {
 } from './fit-scene-framing'
 import { FloorAwareCameraControls } from './floor-aware-camera-controls'
 import { FloorSurface } from './floor-surface'
+import { expandByNode, landscapeBounds } from './landscape-bounds'
 import {
   applySavedCameraView,
   captureSavedCameraView,
@@ -116,7 +120,10 @@ const openingSphere = new Sphere()
 /** A view saved on a node (`node.camera`), when it is complete. */
 const savedView = (node: AnyNode): SavedCameraView | null => readSavedCameraView(node.camera)
 
-/** What a project holds on screen: its buildings and scans, as drawn. Null when nothing is. */
+/**
+ * What a project holds on screen: its buildings and scans, as drawn, or its landscape while there
+ * is no house on it. Null when nothing is.
+ */
 export function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
   const bounds = new Box3()
   for (const node of nodes) {
@@ -124,6 +131,7 @@ export function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
     const object = sceneRegistry.nodes.get(node.id)
     if (object) bounds.union(worldBounds(object, undefined, true))
   }
+  if (bounds.isEmpty()) bounds.copy(landscapeBounds(nodes))
   return bounds.isEmpty() ? null : bounds
 }
 
@@ -154,13 +162,30 @@ const GROUND_FOCUS_TYPES = new Set(['site', 'building', 'level', 'zone', 'slab']
 
 type LevelMode = ReturnType<typeof useViewer.getState>['levelMode']
 
-/** Where the orbit pivot rests on a level: its floor plus the pivot height. */
+const siteOf = (nodes: Record<AnyNodeId, AnyNode>) => nodesOfKind(nodes, 'site')[0]
+
+/**
+ * Where the orbit pivot rests on a level: its floor plus the pivot height. A level with nothing on
+ * it yet has no floor to look at, so over sculpted ground the pivot stands on the ground at
+ * (atX, atZ), which may be metres from the datum.
+ */
 function orbitGroundY(
   levelId: string | null | undefined,
   levelMode: LevelMode = useViewer.getState().levelMode,
+  atX = 0,
+  atZ = 0,
 ) {
-  const floorY = levelId ? getLevelPresentationY(levelId, useScene.getState().nodes, levelMode) : 0
-  return floorY + ORBIT_TARGET_HEIGHT
+  const { nodes } = useScene.getState()
+  const baseFloorY = levelOrbitFloorY(levelId, nodes, levelMode)
+  const level = levelId ? nodes[levelId as AnyNodeId] : undefined
+  if (!(level && levelHoldsSomething(level))) {
+    const site = siteOf(nodes)
+    if (terrainFieldOf(site)) {
+      const terrainY = groundHeightAt(site, atX, atZ)
+      if (Number.isFinite(terrainY)) return terrainY + ORBIT_TARGET_HEIGHT
+    }
+  }
+  return baseFloorY + ORBIT_TARGET_HEIGHT
 }
 
 /**
@@ -498,9 +523,7 @@ export const CustomCameraControls = ({
   // Survives first-person (orbit unmounted) so scene-ready fit still applies
   // once CameraControls remount.
   const pendingFitSceneRef = useRef<PendingFitScene | null>(null)
-  const floorY = useScene((state) =>
-    currentLevelId ? getLevelPresentationY(currentLevelId, state.nodes, levelMode) : 0,
-  )
+  const floorY = useScene((state) => levelOrbitFloorY(currentLevelId, state.nodes, levelMode))
   const allowUnderground = !isPreviewMode && allowUndergroundCamera
   // With the ground on Auto the eye may dive under any building, down to the dive's floor; Solid
   // keeps the eye over the ground.
@@ -927,9 +950,12 @@ export const CustomCameraControls = ({
       if (framed && boundsClose(framed, bounds)) return true
       framed = bounds
       // A sphere keeps the opening's angle (a box fit turns square to it), and a floor of
-      // a few metres keeps a single wall from filling the view.
+      // a few metres keeps a single wall from filling the view. Expand maxDistance first so
+      // fitToSphere is never clamped short on large terrains or coastal lots.
       bounds.getBoundingSphere(openingSphere)
       openingSphere.radius = Math.max(openingSphere.radius, OPENING_FRAME_MIN_RADIUS)
+      const neededMax = Math.ceil(openingSphere.radius * 7)
+      if (control.maxDistance < neededMax) control.maxDistance = neededMax
       void control.fitToSphere(openingSphere, true)
       return true
     }
@@ -989,12 +1015,18 @@ export const CustomCameraControls = ({
   }, [camera, currentLevelId, diveFloor, floorMinY, floorSurface, isFirstPersonMode])
 
   const flushPendingFitScene = useCallback(() => {
+    const pendingBounds = pendingFitSceneRef.current?.bounds ?? null
     const plan = planFitSceneOnOrbitResume({
       isPreviewMode,
       isFirstPersonMode: useEditor.getState().isFirstPersonMode,
       hasControls: !!controls.current,
       pending: pendingFitSceneRef.current,
-      groundY: orbitGroundY(lastLevelId.current),
+      groundY: orbitGroundY(
+        lastLevelId.current,
+        useViewer.getState().levelMode,
+        pendingBounds?.center[0] ?? 0,
+        pendingBounds?.center[1] ?? 0,
+      ),
     })
     if (plan.action !== 'apply' || !controls.current) return
     pendingFitSceneRef.current = null
@@ -1010,7 +1042,7 @@ export const CustomCameraControls = ({
 
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
       const groundFocus = node !== undefined && GROUND_FOCUS_TYPES.has(node.type)
-      worldBounds(object3D, tempBox)
+      expandByNode(tempBox.makeEmpty(), node, object3D)
       if (!tempBox.isEmpty()) {
         tempBox.getCenter(tempCenter)
       } else if (groundFocus && node.type === 'zone' && node.polygon.length > 0) {
@@ -1025,7 +1057,12 @@ export const CustomCameraControls = ({
         return
       }
       if (groundFocus) {
-        tempCenter.y = orbitGroundY(levelOf(nodeId) ?? lastLevelId.current)
+        tempCenter.y = orbitGroundY(
+          levelOf(nodeId) ?? lastLevelId.current,
+          useViewer.getState().levelMode,
+          tempCenter.x,
+          tempCenter.z,
+        )
       }
       controls.current.getPosition(tempPosition)
       controls.current.getTarget(tempTarget)
@@ -1520,10 +1557,7 @@ export const CustomCameraControls = ({
     const openingNodeId = opening.levelId ?? opening.buildingId
     let node = openingNodeId ? nodes[openingNodeId as AnyNodeId] : null
 
-    if (!openingNodeId) {
-      const site = nodesOfKind(nodes, 'site')[0]
-      node = site || null
-    }
+    if (!openingNodeId) node = siteOf(nodes) ?? null
     if (!node) return
 
     // Check if node has a saved camera
@@ -1955,7 +1989,12 @@ export const CustomCameraControls = ({
         isFirstPersonMode,
         hasControls: !!controls.current,
         bounds: bounds ?? null,
-        groundY: orbitGroundY(lastLevelId.current),
+        groundY: orbitGroundY(
+          lastLevelId.current,
+          useViewer.getState().levelMode,
+          bounds?.center[0] ?? 0,
+          bounds?.center[1] ?? 0,
+        ),
       })
       if (plan.action === 'ignore') return
       if (plan.action === 'queue') {
@@ -1965,7 +2004,11 @@ export const CustomCameraControls = ({
         return
       }
       pendingFitSceneRef.current = null
-      if (controls.current) applyFitLookAt(controls.current, plan.lookAt)
+      if (controls.current) {
+        const dynamicMax = sceneMaxOrbitDistance(useScene.getState().nodes)
+        controls.current.maxDistance = Math.max(controls.current.maxDistance, dynamicMax)
+        applyFitLookAt(controls.current, plan.lookAt)
+      }
     }
 
     // Any other camera command ends the opening follow, so its timers never pull the camera back.
@@ -2054,10 +2097,13 @@ export const CustomCameraControls = ({
   // Preset capture frames a single small subtree and orbits it closer still.
   const isPresetCapture = captureMode.mode === 'preset'
   const minDistance = isPresetCapture || paintIsolationTarget !== null ? 0.25 : 0.5
-  // Over modeled or mapped surroundings (a neighbourhood instead of the
-  // horizon disc) the camera may pull back far enough to take it all in.
+  // Dynamic zoom-out bound scaled to the 3D scene/terrain bounding box (min 100 m,
+  // or 1500 m when Google Earth / mapped surroundings replace the ground disc).
   const groundReplaced = useSceneGroundReplacement()
-  const maxDistance = groundReplaced ? 1500 : 100
+  const maxDistance = useScene((state) => sceneMaxOrbitDistance(state.nodes, groundReplaced))
+  useLayoutEffect(() => {
+    if (controls.current) controls.current.maxDistance = maxDistance
+  }, [maxDistance, camera, isFirstPersonMode])
 
   if (isFirstPersonMode) {
     return null

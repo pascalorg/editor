@@ -59,9 +59,9 @@ describe('saved core lawn', () => {
     {
       outline: [
         [0, 0],
-        [51, 0],
-        [51, 50],
-        [0, 50],
+        [101, 0],
+        [101, 100],
+        [0, 100],
       ],
     },
   ])('refuses an unsupported or unbounded saved lawn: %j', (fields) => {

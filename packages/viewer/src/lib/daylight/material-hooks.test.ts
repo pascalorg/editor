@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   BoxGeometry,
   Color,
+  CompressedTexture,
   CubeTexture,
+  DataTexture,
   DirectionalLight,
   Group,
   Mesh,
@@ -10,6 +12,8 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   PerspectiveCamera,
+  RepeatWrapping,
+  RGBA_S3TC_DXT5_Format,
   Scene,
   SpotLight,
   Texture,
@@ -21,10 +25,12 @@ import {
   LightsNode,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
+  NodeFrame,
   type RenderTarget,
   WebGPURenderer,
 } from 'three/webgpu'
 import { daylightReflectionRadiance } from '../../components/viewer/daylight-atmosphere'
+import { applyPomFinish, clearPomFinish, isPomNode } from '../pbr-pom'
 import { cpuNode } from './__tests__/node-cpu'
 import { compileWgsl } from './__tests__/wgsl-cpu'
 import { IndirectAOScenePass } from './indirect-ao'
@@ -46,13 +52,23 @@ import { restoreOpeningGlassMaterials, syncOpeningGlassMaterials } from './openi
 import { daylightRoomContext } from './room-context'
 import { lampFeeds } from './room-scene'
 import { daylightRooms } from './rooms'
-import { setDaylightRenderer } from './runtime'
+import { daylightUniforms, setDaylightRenderer } from './runtime'
 import { contactShadowFilter } from './shadow-pcss'
 import { createDaylightSky } from './sky'
+import { tintedPaneUniform } from './ultra-micro-tile'
 
 afterEach(() => {
   restoreOpeningGlassMaterials()
   restoreLampEmitters()
+})
+
+test('a clone shares the program of its original: the hooks add nothing of its own', () => {
+  installDaylightMaterialHooks()
+  for (const source of [new MeshStandardNodeMaterial(), new MeshPhysicalNodeMaterial()]) {
+    const clone = source.clone()
+    expect(Object.keys(clone).toSorted()).toEqual(Object.keys(source).toSorted())
+    expect(clone.customProgramCacheKey()).toBe(source.customProgramCacheKey())
+  }
 })
 
 describe('daylight opening glass isolation (Invariant 3)', () => {
@@ -624,6 +640,46 @@ describe('daylight glass hook custom tint preservation', () => {
     )
   })
 
+  test('tinted glass carries night radiance and live metalness in one slot', () => {
+    const { ultraNightGlow, lampLevel, emitterExpInv } = daylightUniforms
+    const saved = [ultraNightGlow.value, lampLevel.value, emitterExpInv.value] as const
+    const packed = tintedPaneUniform()
+    const frame = new NodeFrame()
+    const pane = new MeshStandardNodeMaterial({ metalness: 0.2 })
+    frame.material = pane
+    try {
+      lampLevel.value = 1
+      emitterExpInv.value = 0.25
+      ultraNightGlow.value = 0
+      frame.updateNode(packed)
+      expect(packed.value.toArray()).toEqual([0.2, 0])
+      pane.metalness = 0.4
+      ultraNightGlow.value = 1
+      frame.updateNode(packed)
+      expect(packed.value.toArray()).toEqual([0.4, 0.25])
+      lampLevel.value = 0
+      frame.updateNode(packed)
+      expect(packed.value.y).toBe(0)
+    } finally {
+      ;[ultraNightGlow.value, lampLevel.value, emitterExpInv.value] = saved
+      pane.dispose()
+    }
+  })
+
+  test('only surrounding massing walls receive distant city windows', () => {
+    const wall = new MeshStandardNodeMaterial()
+    const ordinary = wall.customProgramCacheKey()
+    expect(buildDaylightWgsl(wall)).not.toContain('smoothstep( 140.0, 230.0,')
+    wall.name = 'surrounding-massing-walls'
+    expect(wall.customProgramCacheKey()).not.toBe(ordinary)
+    const wgsl = buildDaylightWgsl(wall)
+    expect(wgsl).toContain('smoothstep( 140.0, 230.0,')
+    // Lit by the facade's own bay and storey. World cells would cut through the windows.
+    expect(wgsl).toMatch(/floor\( \( nodeVarying\d+\.x \/ 3\.2 \) \)/)
+    expect(wgsl).not.toMatch(/floor\( \( v_positionWorld\.\w \//)
+    wall.dispose()
+  })
+
   test('pure-TSL mirror glass transitions smooth opening glazing over 22–38 m with zero shader recompilations', () => {
     expect(OPENING_GLASS_MIRROR_START_M).toBe(22)
     expect(OPENING_GLASS_MIRROR_END_M).toBe(38)
@@ -714,6 +770,14 @@ describe('the room a far pane hints at while it turns to a mirror', () => {
   const frosted = () => pane({ color: '#e8edf0', opacity: 0.35, roughness: 0.6, metalness: 0 })
   const vitrine = () =>
     pane({ color: '#87ceeb', opacity: 0.2, roughness: 0.04, metalness: 0 }, { isGlass: true })
+  /** What a shader binds: bind points, textures, samplers, uniform fields, varyings. */
+  const bound = (wgsl: string) => ({
+    bindings: wgsl.match(/@binding\(/g)?.length ?? 0,
+    textures: wgsl.match(/: texture_\w+/g)?.length ?? 0,
+    samplers: wgsl.match(/: sampler/g)?.length ?? 0,
+    uniforms: new Set(wgsl.match(/nodeUniform\d+/g)).size,
+    varyings: wgsl.match(/@location\(/g)?.length ?? 0,
+  })
   /** How soon the ray meets a slab: the one term only the cue computes. */
   const SLAB = /max\( abs\( dot\( normalWorld, nodeConst\d+ \) \), 0\.05 \) \) \* 1\.5 \)/
   const colour = (wgsl: string) =>
@@ -743,6 +807,37 @@ describe('the room a far pane hints at while it turns to a mirror', () => {
       expect(wgsl).toContain('( 1.0 - smoothstep( 0.5, 0.8, abs( normalWorld.y ) ) )')
       expect(line).not.toContain('texture')
     }
+  })
+
+  test('costs no sampler, no varying and no program of its own, and reads only the room and furniture tables', () => {
+    const smokedPane = smoked()
+    const key = smokedPane.customProgramCacheKey()
+    const withCue = bound(buildDaylightWgsl(smokedPane))
+    expect(smokedPane.customProgramCacheKey()).toBe(key)
+    expect(key).toContain('|dl:ocs-r0-m0-e0-w0')
+    // A frosted pane shows no room, but reads two room tables to find the window that lights it.
+    // A smooth one reads a third: the light of each room's lamps. All three are loaded, never
+    // sampled, and `globalSamplers` sets them aside for every opening pane. The furniture behind it
+    // is one storage buffer, which takes no texture slot.
+    const without = bound(buildDaylightWgsl(frosted()))
+    without.bindings += 2
+    without.textures += 1
+    expect({ ...withCue, uniforms: 0 }).toEqual({ ...without, uniforms: 0 })
+    expect(withCue.uniforms).toBeLessThanOrEqual(without.uniforms)
+    expect(withCue).toEqual({ bindings: 10, textures: 5, samplers: 2, uniforms: 35, varyings: 4 })
+    // The unified room LUT replaces the separate index and level bindings
+    // without adding a uniform. Keep an exact census alongside the cue comparison.
+    const clearPane = clear()
+    const clearBindings = bound(buildDaylightWgsl(clearPane))
+    expect(Math.max(withCue.textures, clearBindings.textures)).toBeLessThanOrEqual(16)
+    expect(clearBindings).toEqual({
+      bindings: 10,
+      textures: 5,
+      samplers: 2,
+      uniforms: 33,
+      varyings: 4,
+    })
+    expect(clearPane.customProgramCacheKey()).toContain('|dl:ods-r0-m0-e0-w0')
   })
 
   test('leaves frosted panes and interior glass as they were', () => {
@@ -878,6 +973,28 @@ test('mapped brush on a tangent-only mesh guards missing UVs without disabling t
   expect(brushed.anisotropy).toBe(0.9)
 })
 
+function nacre(compressed: boolean) {
+  const map = () =>
+    compressed
+      ? new CompressedTexture([], 4, 4, RGBA_S3TC_DXT5_Format)
+      : new DataTexture(new Uint8Array([128, 200, 64, 255]), 1, 1)
+  const material = new MeshPhysicalNodeMaterial({
+    map: map(),
+    normalMap: map(),
+    roughnessMap: map(),
+    aoMap: map(),
+    metalnessMap: map(),
+    clearcoat: 1,
+    clearcoatMap: map(),
+    clearcoatRoughnessMap: map(),
+    iridescence: 1,
+    iridescenceMap: map(),
+    iridescenceThicknessMap: map(),
+  })
+  applyPomFinish(material, map(), 0.025)
+  return material
+}
+
 function buildBeauty(
   material: MeshStandardNodeMaterial | MeshStandardMaterial,
   webgl: boolean,
@@ -930,6 +1047,7 @@ function buildBeauty(
   setDaylightRenderer(renderer, true)
   try {
     pass.contextNode = daylightRoomContext()
+    pass.enableIndirectAO(undefined, { frameHistory: true })
     renderer.contextNode = pass.contextNode!
     const lightsNode = new LightsNode().setLights(lights)
     // Exercise Three's real pre-setup key lookup in the renderObject scope.
@@ -967,6 +1085,100 @@ function buildBeauty(
     pass.dispose()
   }
 }
+
+test('packed POM shares the height sampler and swizzles all four physical masks on WebGL2', () => {
+  const material = nacre(false)
+  const result = buildBeauty(material, true, 2)
+  expect(result.key).toContain('|ormh|t4')
+  expect(result.key).not.toContain('shed')
+  expect(result.textures).toBe(12)
+  expect(result.fragment.match(/textureGrad\(/g)).toHaveLength(4)
+  expect(result.fragment).toMatch(
+    /(nodeVar\d+) = textureLod\( (nodeUniform\d+), [^;]+;\s*nodeVar\d+ = \1\.w;/,
+  )
+  expect(result.fragment).toMatch(/Iridescence = .*\.z \);/)
+  expect(result.fragment).toMatch(/IridescenceThickness = mix\( .*\.w \);/)
+  expect(material.userData.__pomHeightChannel).toBeUndefined()
+  material.dispose()
+})
+
+test('compressed texture shedding follows actual shadow pressure without leaking into later builds', () => {
+  const material = nacre(true)
+  installDaylightMaterialHooks()
+  // The first TSL build resolves lazy MaterialReferences in Three's own node key.
+  buildBeauty(material, true, 0)
+  const key = material.customProgramCacheKey()
+  const original = [
+    material.clearcoatRoughnessMap,
+    material.iridescenceMap,
+    material.aoMap,
+    material.colorNode,
+    material.iridescenceNode,
+  ]
+  const minimal = buildBeauty(material, true, 0)
+  expect(minimal.key).toBe(key)
+  expect(minimal.textures).toBe(16)
+  const full = buildBeauty(material, true, 2)
+  expect(full.textures).toBe(16)
+  expect(full.key).toEndWith('|shed:iridescenceMap,clearcoatRoughnessMap')
+  expect(full.fragment.match(/textureGrad\(/g)).toHaveLength(7)
+  const extra = buildBeauty(material, true, 4)
+  expect(extra.textures).toBe(16)
+  expect(extra.key).toContain('|shed:metalnessMap,pomHeight,iridescenceMap,clearcoatRoughnessMap')
+  expect(extra.fragment).not.toContain('textureGrad(')
+  expect(material.customProgramCacheKey()).toBe(key)
+  expect(isPomNode(material.colorNode)).toBe(true)
+  for (const [i, value] of [
+    material.clearcoatRoughnessMap,
+    material.iridescenceMap,
+    material.aoMap,
+    material.colorNode,
+    material.iridescenceNode,
+  ].entries())
+    expect(value).toBe(original[i]!)
+  for (const limit of [16, 32]) {
+    const gpu = buildBeauty(material, false, 4, limit)
+    expect(gpu.key).toBe(key)
+    expect(gpu.textures).toBe(21)
+    expect(gpu.samplers).toBe(limit === 16 ? 11 : 19)
+    expect(gpu.fragment.match(/textureSampleGrad\(/g)).toHaveLength(9)
+  }
+  material.dispose()
+})
+
+test('non-POM physical masks keep every map even when Metal has fewer samplers than textures', () => {
+  const material = nacre(true)
+  clearPomFinish(material)
+  const gpu = buildBeauty(material, false, 4)
+  expect(gpu.textures).toBe(20)
+  expect(gpu.samplers).toBeLessThanOrEqual(16)
+  expect(gpu.fragment).not.toContain('textureSampleGrad(')
+  expect(buildBeauty(material, false, 4, 32).samplers).toBe(18)
+  material.dispose()
+})
+
+test('the 16-texture WebGPU minimum also budgets the SH grid, preserving the original graph', () => {
+  const packed = nacre(false)
+  const ktx = nacre(true)
+  expect(buildBeauty(packed, false, 2, 16, 16).textures).toBe(13)
+  const constrained = buildBeauty(ktx, false, 2, 16, 16)
+  expect(constrained.textures).toBe(16)
+  expect(constrained.key).toEndWith('|shed:pomHeight,iridescenceMap,clearcoatRoughnessMap')
+  expect(constrained.fragment).not.toContain('textureSampleGrad(')
+  expect(buildBeauty(ktx, false, 4).textures).toBe(21)
+  packed.dispose()
+  ktx.dispose()
+})
+
+test('WebGPU retains separate samplers when physical map addressing differs', () => {
+  const material = nacre(true)
+  material.clearcoatMap!.wrapS = RepeatWrapping
+  const gpu = buildBeauty(material, false, 4)
+  expect(gpu.textures).toBe(21)
+  expect(gpu.samplers).toBe(12)
+  expect(gpu.fragment.match(/textureSampleGrad\(/g)).toHaveLength(9)
+  material.dispose()
+})
 
 test('one shared PBR material keeps architecture discard-free and both ring draws sampler-neutral', () => {
   for (const material of [
@@ -1019,4 +1231,50 @@ test('the draw hook rejects glass, alpha graph owners and unkeyed custom program
     expect(result.fragment).not.toContain('uRing')
     material.dispose()
   }
+})
+
+describe('stained glass', () => {
+  const reads = /: (?:sampler|texture_\w+)|textureSample\w*\(/g
+  const window = (stained: boolean) => {
+    const material = new MeshPhysicalNodeMaterial({
+      map: new Texture(),
+      roughnessMap: new Texture(),
+      thickness: 0.18,
+    })
+    if (stained) material.userData.isStainedGlass = true
+    return material
+  }
+
+  test('is lit from behind with no texture read more, in a program of its own', () => {
+    const [plain, stained] = [window(false), window(true)].map((m) => buildDaylightWgsl(m))
+    expect(stained!.match(reads)!.toSorted()).toEqual(plain!.match(reads)!.toSorted())
+    expect(stained).not.toBe(plain)
+    expect(window(true).customProgramCacheKey()).toBe(
+      `${window(false).customProgramCacheKey()}|stained`,
+    )
+  })
+
+  test('tells glass from lead by the thickness map that transmission has read already', () => {
+    const rose = (stained: boolean) => {
+      const material = new MeshPhysicalNodeMaterial({ map: new Texture(), transmission: 0.65 })
+      Object.assign(material, { thickness: 0.18, thicknessMap: new Texture() })
+      if (!stained) material.userData.isWaterReflector = true
+      return buildDaylightWgsl(material)
+    }
+    const shader = rose(true)
+    const [, thin] = shader.match(/let (\w+) = \( Thickness \/ max\(/)!
+    expect(shader).toContain(`smoothstep( 0.2, 0.6, ${thin} )`)
+    expect(shader.match(/: texture_\w+/g)!.length).toBe(rose(false).match(/: texture_\w+/g)!.length)
+  })
+
+  test('keeps what the material sends out itself, and leaves no node on it', () => {
+    const material = window(true)
+    const own = vec3(0.123, 0, 0)
+    material.emissiveNode = own
+    expect(buildDaylightWgsl(material)).toContain('0.123')
+    expect(material.emissiveNode).toBe(own)
+    const plain = window(true)
+    buildDaylightWgsl(plain)
+    expect(plain.emissiveNode).toBeNull()
+  })
 })

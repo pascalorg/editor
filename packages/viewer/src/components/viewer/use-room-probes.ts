@@ -13,6 +13,7 @@ import { context } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { sameTransform } from '../../lib/daylight/camera-pose'
 import { projectionChanged } from '../../lib/daylight/frame-history'
+import { openingsSwinging } from '../../lib/daylight/opening-swing'
 import { cameraProbePending, type RoomBakeBudget } from '../../lib/daylight/room-bake-budget'
 import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
 import { type RoomPmremStats, RoomProbeCapture } from '../../lib/daylight/room-pmrem'
@@ -20,7 +21,7 @@ import { daylightRooms } from '../../lib/daylight/rooms'
 import { requestViewerFrame } from '../../lib/frame-demand'
 import { scenePendingWork } from '../../lib/perf-pending-work'
 import { heldReasons } from '../../lib/scene-visibility'
-import useViewer from '../../store/use-viewer'
+import useViewer, { lightingQuality } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallCount } from '../../systems/wall/wall-inputs'
 import { useViewerEngine } from './viewer-island'
@@ -148,7 +149,7 @@ export function useRoomProbes(
   const gl = useThree((s) => s.gl)
   const camera = useThree((s) => s.camera)
   const engine = useViewerEngine()
-  const probeQuality = useViewer((viewer) => viewer.renderQuality === 'high')
+  const probeQuality = useViewer((viewer) => lightingQuality(viewer.renderQuality) === 'high')
   const captureContext = useMemo(() => daylightRoomContext(false), [])
   const giContext = useMemo(
     () =>
@@ -196,7 +197,11 @@ export function useRoomProbes(
     const webgpuReady = Boolean(
       renderer.initialized && (renderer.backend as { device?: GPUDevice }).device,
     )
-    if (!renderer.initialized || !supportsRoomProbes(renderer) || viewer.renderQuality !== 'high') {
+    if (
+      !renderer.initialized ||
+      !supportsRoomProbes(renderer) ||
+      lightingQuality(viewer.renderQuality) !== 'high'
+    ) {
       daylightRooms.gi.presented.value = 0
       capture.current?.setPresented(false)
       daylightProbesPending = Boolean(s.rebuild) || !!s.job
@@ -244,7 +249,7 @@ export function useRoomProbes(
     const assembled = geometryAssembled && !shown.includes(false) && !selected.includes(true)
     const giEnabled =
       webgpuReady &&
-      viewer.renderQuality === 'high' &&
+      lightingQuality(viewer.renderQuality) === 'high' &&
       !s.levelsMoved &&
       !s.rebuild &&
       !s.job &&
@@ -262,7 +267,10 @@ export function useRoomProbes(
       capture.current?.invalidateRooms(daylightRooms.skyAffectedRooms())
     }
     const start = performance.now()
-    const moving = cameraMoving || pointerOrWheelActive || viewer.inputDragging
+    // A capture builds the shaders of what it draws, 20 ms at a time. An opening on its way is
+    // motion like the camera's, and its landing invalidates what it lights.
+    const moving =
+      cameraMoving || pointerOrWheelActive || viewer.inputDragging || openingsSwinging()
     // Rocks can still publish batch buffers after their dirty marks clear.
     // Yield that frame outdoors, but keep both views current so offscreen
     // work can go idle. An occupied room keeps its normal capture cadence.

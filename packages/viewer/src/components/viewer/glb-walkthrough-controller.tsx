@@ -31,6 +31,7 @@ import { turnFirstPersonLook } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { consumeWalkthroughFrame } from '../../lib/walkthrough-input'
+import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import {
   bakedWalkthroughSettings,
   WALKTHROUGH_DEFAULT_SPEEDS,
@@ -399,6 +400,7 @@ export function GlbWalkthroughController({
       if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.()
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (takeWalkthroughKey(event)) return
       // When locked, the browser intercepts Esc to release the pointer and the
       // pointerlockchange handler below exits; this only covers Esc while the
       // pointer is already free (e.g. lock never engaged).
@@ -445,14 +447,15 @@ export function GlbWalkthroughController({
     }
     document.addEventListener('mousemove', onMouseMove)
     canvas.addEventListener('click', onClick)
-    document.addEventListener('keydown', onKeyDown)
+    // Ahead of the sky panel, whose own Escape would leave this one to end the walk.
+    document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
     document.addEventListener('pointerlockchange', onPointerLockChange)
     return () => {
       document.removeEventListener('mousemove', onMouseMove)
       canvas.removeEventListener('click', onClick)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('pointerlockchange', onPointerLockChange)

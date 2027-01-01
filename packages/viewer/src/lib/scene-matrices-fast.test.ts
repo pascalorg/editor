@@ -104,6 +104,7 @@ test('folded linkedLevelProxy preserves dynamic linkedGates resolution without l
   cluster.add(chair)
 
   const before = scene.onBeforeRender
+  const after = scene.onAfterRender
   const shadowPass = [null, scene, sun.shadow.camera] as unknown as Parameters<typeof before>
 
   try {

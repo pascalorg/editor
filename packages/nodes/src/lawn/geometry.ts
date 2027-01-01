@@ -1,5 +1,6 @@
 import type { GeometryContext, LawnBuild, LawnChunk, LawnNode } from '@pascal-app/core'
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
   Group,
@@ -16,9 +17,9 @@ import { disposeLawnBakeTexture } from './bake-textures'
 import { lawnBladeMaterial, setLawnBladeDraw } from './blade-material'
 import { lawnFlowerMaterial } from './flower-material'
 import { type LawnDetailChunk, registerLawnDetail, unregisterLawnDetail } from './lod'
-import { buildVisibleLawn } from './render-build'
+import { buildVisibleLawn, sanitizeLawnForRender } from './render-build'
 import { noteLawnBuild } from './stroke-rebuild'
-import { MID_ORDER, MID_TUFT, NEAR_ORDER, NEAR_TUFT } from './tuft-shape'
+import { MID_ORDER, NEAR_ORDER, NEAR_TUFT } from './tuft-shape'
 import { lawnGroundMaterial } from './turf-ground'
 
 export type LawnMeshArrays = {
@@ -53,56 +54,72 @@ export function lawnFlowerGeometry(data: LawnBuild['flowers']) {
   geometry.setAttribute('normal', new BufferAttribute(normals, 3, true))
   geometry.setAttribute('color', new BufferAttribute(colors, 3, true))
   geometry.setAttribute('uv', new BufferAttribute(data.uv, 2, true))
+  const roots = new Float32Array((data.positions.length / 3) * 4)
+  let start = 0
+  for (const [head, end] of data.headIndexEnds.entries()) {
+    // The generator starts each stem with the two opposite corners at ground level.
+    const at = start * 3
+    const x = (data.positions[at]! + data.positions[at + 3]!) * 0.5
+    const y = data.positions[at + 1]!
+    const z = data.positions[at + 2]!
+    for (let i = start; i < end; i++) {
+      roots[i * 4] = x
+      roots[i * 4 + 1] = y
+      roots[i * 4 + 2] = z
+      roots[i * 4 + 3] = head / data.count
+    }
+    start = end
+  }
+  geometry.setAttribute('lawnFlowerRoot', new BufferAttribute(roots, 4))
+  geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
   return geometry
 }
 
+// Both levels live in a single draw. The flat card spans the first and last
+// rows of the near tuft, skipping the bend row and the crossing plane.
+const tuftIndices = new Uint16Array([...NEAR_ORDER, ...MID_ORDER.map((i) => (i < 2 ? i : i + 2))])
+
 function bladeGeometry(
-  near: boolean,
   roots: InstancedBufferAttribute,
   traits: InstancedBufferAttribute,
   sphere: Sphere,
 ) {
   const geometry = new InstancedBufferGeometry()
-  const positions = near ? NEAR_TUFT : MID_TUFT
+  const positions = NEAR_TUFT
   const normals = new Float32Array(positions.length)
   for (let index = 2; index < normals.length; index += 3) normals[index] = 1
   geometry.setAttribute('position', new BufferAttribute(positions, 3))
   geometry.setAttribute('normal', new BufferAttribute(normals, 3))
   geometry.setAttribute('lawnRootHeight', roots)
   geometry.setAttribute('lawnTraits', traits)
-  geometry.setIndex(new BufferAttribute(near ? NEAR_ORDER : MID_ORDER, 1))
+  geometry.setIndex(new BufferAttribute(tuftIndices, 1))
+  geometry.setDrawRange(0, NEAR_ORDER.length)
   geometry.boundingSphere = sphere
   return geometry
 }
 
 function detailChunk(
   node: LawnNode,
-  population: LawnBuild['blades'],
-  chunk: LawnChunk,
+  population: Pick<LawnBuild['blades'], 'rootHeight' | 'traits' | 'tuftWidthScale'>,
+  chunk: Pick<LawnChunk, 'key' | 'count' | 'start'>,
   material: MeshStandardNodeMaterial,
 ): LawnDetailChunk {
-  const [minX, minZ, maxX, maxZ] = chunk.bounds
+  const bounds = new Box3()
+  const point = new Vector3()
   let maxReach = node.height * 2
-  let minY = Infinity
-  let maxY = -Infinity
   for (let index = chunk.start; index < chunk.start + chunk.count; index++) {
-    const rootY = population.rootHeight[index * 4 + 1] ?? 0
+    bounds.expandByPoint(point.fromArray(population.rootHeight, index * 4))
     const height = population.rootHeight[index * 4 + 3] ?? node.height
     const lean = population.traits[index * 4 + 1] ?? 0
     const width = population.traits[index * 4 + 3] ?? node.bladeWidth
     maxReach = Math.max(
       maxReach,
-      height * (lean * 1.6 + node.wind * 0.48) + (width * population.tuftWidthScale) / 2,
+      height * (1 + lean * 1.6 + node.wind * 0.48) + (width * population.tuftWidthScale * 1.45) / 2,
     )
-    minY = Math.min(minY, rootY)
-    maxY = Math.max(maxY, rootY + height)
   }
-  if (!Number.isFinite(minY)) minY = maxY = 0
-  const sphere = new Sphere(
-    new Vector3((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2),
-    Math.hypot(maxX - minX, maxZ - minZ, maxY - minY) / 2 + maxReach,
-  )
+  const sphere = bounds.getBoundingSphere(new Sphere())
+  sphere.radius += maxReach
   const roots = new InstancedBufferAttribute(
     population.rootHeight.subarray(chunk.start * 4, (chunk.start + chunk.count) * 4),
     4,
@@ -111,36 +128,19 @@ function detailChunk(
     population.traits.subarray(chunk.start * 4, (chunk.start + chunk.count) * 4),
     4,
   )
-  const near = new Mesh(bladeGeometry(true, roots, traits, sphere), material)
-  const mid = new Mesh(bladeGeometry(false, roots, traits, sphere), material)
-  near.name = `lawn-blades-near-${chunk.key}`
-  mid.name = `lawn-blades-mid-${chunk.key}`
-  const configureNear = () => {
-    setLawnBladeDraw(material, true, chunk.midCount)
-  }
-  const configureMid = () => {
-    setLawnBladeDraw(material, false, chunk.midCount)
-  }
-  near.onBeforeRender = near.onBeforeShadow = configureNear
-  mid.onBeforeRender = mid.onBeforeShadow = configureMid
-  near.castShadow = mid.castShadow = true
-  near.receiveShadow = mid.receiveShadow = true
-  near.visible = mid.visible = false
-  return {
-    key: chunk.key,
-    near,
-    mid,
-    count: chunk.count,
-    midCount: chunk.midCount,
-    sphere,
-    tier: 'far',
-  }
+  const mesh = new Mesh(bladeGeometry(roots, traits, sphere), material)
+  mesh.name = `lawn-blades-near-${chunk.key}`
+  mesh.onBeforeRender = () => setLawnBladeDraw(material, chunk.count)
+  mesh.castShadow = false
+  mesh.receiveShadow = true
+  mesh.visible = false
+  return { key: chunk.key, mesh, count: chunk.count, sphere, bounds }
 }
 
-/** The two blade meshes of one chunk built on its own (`buildLawnChunk`), as the full build makes them. */
+/** Brush edits and full builds share the same root order and draw ranges. */
 export function lawnChunkDetail(
   node: LawnNode,
-  chunk: Pick<LawnChunk, 'key' | 'count' | 'midCount' | 'bounds'> & {
+  chunk: Pick<LawnChunk, 'key' | 'count'> & {
     rootHeight: Float32Array
     traits: Float32Array
   },
@@ -152,16 +152,12 @@ export function lawnChunkDetail(
     {
       rootHeight: chunk.rootHeight,
       traits: chunk.traits,
-      count: chunk.count,
-      chunks: [],
       tuftWidthScale,
     },
     {
       key: chunk.key,
       start: 0,
       count: chunk.count,
-      midCount: chunk.midCount,
-      bounds: chunk.bounds,
     },
     material,
   )
@@ -170,28 +166,30 @@ export function lawnChunkDetail(
 export function lawnGroundGeometry(base: LawnBuild['base']): BufferGeometry {
   const geometry = lawnBufferGeometry(base)
   if (base.cover) geometry.setAttribute('lawnCover', new BufferAttribute(base.cover, 1))
+  if (base.edgeAlpha) geometry.setAttribute('lawnEdgeAlpha', new BufferAttribute(base.edgeAlpha, 1))
   return geometry
 }
 
 export function buildLawnGeometry(node: LawnNode, ctx?: Partial<GeometryContext>): Group {
   const started = performance.now()
+  const renderNode = sanitizeLawnForRender(node)
   const result = new Group()
   result.name = 'lawn-geometry'
-  const built = buildVisibleLawn(node, ctx)
+  const built = buildVisibleLawn(renderNode, ctx)
   if (!built) return result
   const group = new Group()
   group.name = 'lawn-detail'
   result.add(group)
-  const turf = lawnGroundMaterial(node, !!built.base.cover)
+  const turf = lawnGroundMaterial(renderNode, !!built.base.cover, !!built.base.edgeAlpha)
   const ground = new Mesh(lawnGroundGeometry(built.base), turf.material)
   ground.name = 'lawn-ground'
   ground.receiveShadow = true
   group.add(ground)
   let blades: MeshStandardNodeMaterial | undefined
   const chunks: LawnDetailChunk[] = built.blades.chunks.map((chunk) => {
-    blades ??= lawnBladeMaterial(node, built.blades.tuftWidthScale)
-    const detail = detailChunk(node, built.blades, chunk, blades)
-    group.add(detail.near, detail.mid)
+    blades ??= lawnBladeMaterial(renderNode, built.blades.tuftWidthScale)
+    const detail = detailChunk(renderNode, built.blades, chunk, blades)
+    group.add(detail.mesh)
     return detail
   })
   let flowers: Mesh | undefined
@@ -199,20 +197,19 @@ export function buildLawnGeometry(node: LawnNode, ctx?: Partial<GeometryContext>
     const geometry = lawnFlowerGeometry(built.flowers)
     flowers = new Mesh(geometry, lawnFlowerMaterial())
     flowers.name = 'lawn-flowers'
-    flowers.castShadow = flowers.receiveShadow = true
+    flowers.castShadow = false
+    flowers.receiveShadow = true
     flowers.visible = false
     group.add(flowers)
   }
   registerLawnDetail({
     group,
-    groundDetail: turf.detailed,
-    height: node.height,
     chunks,
     flowers,
     headIndexEnds: built.flowers.headIndexEnds,
     live: {
-      nodeId: node.id,
-      strokes: node.strokes,
+      nodeId: renderNode.id,
+      strokes: renderNode.strokes,
       ground,
       groundPainted: !!built.base.cover,
       groundChunks: new Map(),
@@ -222,7 +219,7 @@ export function buildLawnGeometry(node: LawnNode, ctx?: Partial<GeometryContext>
     },
   })
   result.userData.lawn = built.facts
-  noteLawnBuild(node.id, performance.now() - started)
+  noteLawnBuild(renderNode.id, performance.now() - started)
   return result
 }
 

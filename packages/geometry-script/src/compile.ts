@@ -59,6 +59,7 @@ import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
 import { readUsageShape } from './usage-shape'
 import { inspectGeometryUvs, type UvDiagnostic } from './uv-report'
+import { applyHardSurfaceWeathering } from './weathering-bake'
 
 export type { GeometryScriptMount }
 
@@ -118,6 +119,7 @@ export const LIB = {
   OPTICAL_PBR_PRESETS,
   opticalPreset,
   createOpticalMaterial,
+  applyHardSurfaceWeathering,
 }
 
 export const MOUNTS = new Set<GeometryScriptMount>(['floor', 'wall', 'wall-side', 'ceiling'])

@@ -19,9 +19,16 @@ const TERRAIN_SAMPLES = 24
 
 let starterLot: string | undefined
 
+/** The levels of the water on a site, metres. */
+const waterLevels = (site: SiteNode): number[] =>
+  [site.water, ...(site.waters ?? [])].flatMap((body) =>
+    body && Number.isFinite(body.levelM) ? [body.levelM] : [],
+  )
+
 /** The square lot an empty scene starts with, on flat ground: nothing anyone drew or chose. */
 function isStarterLot(site: SiteNode): boolean {
-  if (site.parcel) return false
+  const { surround = 'auto', surroundDem } = site.environment ?? {}
+  if (site.parcel || surroundDem || surround !== 'auto' || waterLevels(site).length) return false
   starterLot ??= JSON.stringify(SiteNode.parse({}).polygon?.points)
   return JSON.stringify(site.polygon?.points) === starterLot
 }
@@ -92,7 +99,9 @@ export function siteLandBox(site: SiteNode, nodes: Nodes): SceneViewBox | null {
             inside.push([x, z])
         }
     }
-    const [low, high] = groundUnder(inside, field)
+    const ground = groundUnder(inside, field)
+    const water = waterLevels(site)
+    const [low, high] = [Math.min(ground[0], ...water), Math.max(ground[1], ...water)]
     boxes.push(planExtent(lot, [low, Math.max(high, low + LOT_HEIGHT)], 0))
   }
   return boxes.length ? boxAroundBoxes(boxes) : null

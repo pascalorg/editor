@@ -1,4 +1,5 @@
 import {
+  Cache,
   CompressedTexture,
   DataTexture,
   FileLoader,
@@ -10,17 +11,18 @@ import {
   Texture,
   TextureLoader,
   UnsignedByteType,
+  type WebGLRenderer,
 } from 'three'
 // Deep path, NOT the `Addons.js` aggregate: the aggregate re-exports
 // LottieLoader/TTFLoader, whose CDN URL imports (`lottie-web`, `opentype.js`)
 // crash bun's test runtime for every consumer of the viewer barrel.
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { WorkerPool } from 'three/examples/jsm/utils/WorkerPool.js'
-import { setKtx2Formats, shareKtx2Image } from './ktx2-image'
+import { type DeviceFormats, readKtx2Levels, setKtx2Formats, shareKtx2Image } from './ktx2-image'
 import { pendingPerfWork } from './perf-pending-work'
 import { getViewerConfig } from './viewer-config'
 
-export { adoptKtx2Image, withKtx2Levels } from './ktx2-image'
+export { adoptKtx2Image } from './ktx2-image'
 
 /** The private KTX2Loader surface this module relies on (stable across three
  *  releases but not part of the public types). */
@@ -220,6 +222,25 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     })
   }
 
+  /** The same in RGBA8, which needs no feature of the device. */
+  async loadUncompressed(url: string): Promise<CompressedTexture> {
+    const finishPending = this.trackPendingLoad(url)
+    try {
+      const files = new FileLoader(this.manager)
+      files.setPath(this.path)
+      files.setCrossOrigin(this.crossOrigin)
+      files.setWithCredentials(this.withCredentials)
+      files.setRequestHeader(this.requestHeader)
+      files.setResponseType('arraybuffer')
+      const file = (await files.loadAsync(url)) as ArrayBuffer
+      // The worker takes its buffer away, and the one in three's cache is read again.
+      const own = Cache.enabled ? file.slice(0) : file
+      return (await this.fallbackLoader()._createTexture(own)) as CompressedTexture
+    } finally {
+      finishPending()
+    }
+  }
+
   private fallbackLoader(): KTX2LoaderInternals {
     if (!this.rgbaFallback) {
       this.rgbaFallback = new RestartingKtx2Loader(this.manager)
@@ -246,7 +267,9 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     const tasks = this.alignedTaskCache
     const task = this.runCreateAlignedTexture(buffer, config)
     tasks.set(buffer, task)
-    task.catch(() => tasks.delete(buffer))
+    const forget = () => tasks.delete(buffer)
+    // Three's cache hands out this buffer for good, and the first upload frees the levels of `task`.
+    task.then(() => Cache.enabled && forget(), forget)
     return task
   }
 
@@ -270,13 +293,15 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     config?: Record<string, unknown>,
   ): Promise<unknown> {
     const misaligned = readMisalignedBasisSize(buffer)
+    // The worker takes its buffer away, and the one in three's cache is read again.
+    const file = Cache.enabled ? buffer.slice(0) : buffer
     if (misaligned) {
       console.warn(
         `[viewer] KTX2 texture is ${misaligned.width}x${misaligned.height} (not multiple-of-4); ` +
           'transcoding uncompressed so WebGPU can create it.',
       )
       const transcoded = (await this.fallbackLoader()._createTexture(
-        buffer,
+        file,
         config,
       )) as CompressedTexture
       // The RGBA32 result still arrives as a CompressedTexture; three's WebGPU
@@ -313,7 +338,7 @@ class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
     }
     return (KTX2Loader.prototype as unknown as KTX2LoaderInternals)._createTexture.call(
       this,
-      buffer,
+      file,
       config,
     )
   }
@@ -400,6 +425,20 @@ export function ensureKtx2Support(renderer: unknown): boolean {
   }
 }
 
+/**
+ * The texture with its levels in memory, or a copy that has them, in a format that `renderer` reads.
+ * For a caller with a renderer of its own that cannot wait for a later frame: the decompressor of an
+ * export. Without a renderer it is the device that files are transcoded for.
+ */
+export async function withKtx2Levels(texture: Texture, renderer?: unknown): Promise<Texture> {
+  if (!renderer) return readKtx2Levels(texture)
+  return readKtx2Levels(texture, () => {
+    // Asked of a loader of its own: the shared one goes on for the renderer of the viewer.
+    const reader = new KTX2Loader().detectSupport(renderer as WebGLRenderer)
+    return (reader as unknown as KTX2LoaderInternals).workerConfig as DeviceFormats
+  })
+}
+
 export function configureKtx2Support<T>(
   loader: { setKTX2Loader: (ktx2: T) => unknown },
   renderer: unknown,
@@ -435,7 +474,8 @@ function readMean(file: ArrayBuffer): number[] | undefined {
 }
 
 /** Apart from where the file is decoded: a closure made there keeps the file, and so its levels. */
-const reloader = (url: string) => () => ktx2Loader.loadLevels(url)
+const reloader = (url: string) => (uncompressed?: boolean) =>
+  uncompressed ? ktx2Loader.loadUncompressed(url) : ktx2Loader.loadLevels(url)
 
 /** An artifact is addressed by its content hash, and one stored by this tab by a `blob:` URL. */
 const ARTIFACT_ADDRESS = /^blob:|\/artifacts\/[0-9a-f]{64}(?:[?#]|$)/

@@ -47,6 +47,7 @@ import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { releaseHeldShaderBuilds } from '../lib/held-shader-builds'
 import { InitialPresentation } from '../lib/initial-presentation'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
+import { FarPomController } from '../lib/pbr-pom-far'
 import { observePerfFrameSubmission, refreshPerfPendingWork } from '../lib/perf-pending-work'
 import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
 import { renderWithSceneMatrices } from '../lib/scene-matrices'
@@ -74,6 +75,7 @@ import { installRenderArrayCache } from './render-bundles-array-cache'
 import { emptyBundleDiagnostics } from './render-bundles-cache'
 import { acquireEngineRenderer, type ManagedRenderer } from './renderer-lifecycle'
 import { Residency } from './residency'
+import { RestAhead } from './rest-ahead'
 import type { RestWork } from './rest-loop'
 import {
   bumpRenderImmutabilityEpoch,
@@ -98,7 +100,6 @@ import {
   type RenderBundleStats,
   type SnapshotCaptureOptions,
   type SnapshotPipelineFactory,
-  type StaticSceneGuard,
   type ViewerEngineContract,
   type ViewerEngineOptions,
 } from './types'
@@ -219,6 +220,8 @@ export class ViewerEngine implements ViewerEngineContract {
   readonly initialPresentation = new InitialPresentation()
   private firstDrawHolds = 0
   private readonly captureViews: ViewRequest[] = []
+  private readonly farPom = new FarPomController()
+  private readonly restWork = new RestAhead((reason) => this.requestFrame(reason))
 
   get renderBundleStats(): RenderBundleStats {
     return (
@@ -340,7 +343,6 @@ export class ViewerEngine implements ViewerEngineContract {
   private restoreArrayCache?: () => void
   private bundles?: RenderBundles
   private staticScene?: StaticRenderScene
-  private restBakeAsked = false
   private readonly immutability = new RenderImmutabilityController()
   private immutabilityMode: ImmutabilityMode = 'hybrid'
   private refreshedEpoch: object | null = null
@@ -1124,6 +1126,8 @@ export class ViewerEngine implements ViewerEngineContract {
     this.compiler.clear()
     this.stopTelemetryDelivery()
     this.perf.dispose()
+    this.farPom.dispose()
+    this.restWork.dispose()
     for (const phase of ENGINE_FRAME_PHASES) {
       this.phaseListeners[phase].clear()
     }
@@ -1406,15 +1410,6 @@ export class ViewerEngine implements ViewerEngineContract {
     bumpRenderImmutabilityEpoch('engine')
   }
 
-  /** The static scene bakes on its second idle draw, and at rest nothing else asks for one. */
-  private wakeForRestBake({ hasDirtyNodes, liveLevelIds }: StaticSceneGuard): void {
-    const scene = this.staticScene
-    const waiting = !!scene && !scene.isReady && !hasDirtyNodes && !liveLevelIds?.size
-    const idle = waiting && scene.getStats().lastFallbackReason === 'not-armed-idle'
-    if (idle && !this.restBakeAsked) this.requestFrame('static-prebake')
-    this.restBakeAsked = idle
-  }
-
   private drawScene(dt: number, wallTimeMs: number): void {
     if (this.disposed) return
     const renderer = this.managedRenderer?.renderer ?? null
@@ -1453,7 +1448,7 @@ export class ViewerEngine implements ViewerEngineContract {
           compilerGeneration: this.compiler.pageGeneration,
           guard,
         }) ?? false
-      if (guard?.hasNodes) this.wakeForRestBake(guard)
+      if (guard?.hasNodes) this.restWork.wakeForBake(this.staticScene, guard)
       // Prewarm queues include hidden materials. RenderBundles checks each visible
       // material's maps and versions, then warms it through two native submissions.
       const bundlesBypassed = bypass || (useBaked && !this.staticScene?.keepBundles)
@@ -1463,20 +1458,23 @@ export class ViewerEngine implements ViewerEngineContract {
         immutabilityFrame(immutabilityMode, walkActive, bypass, bundlesBypassed, storeys, guard),
         this.activeCamera,
       )
+      const settled = initialPresentation.complete && !hasDirtyHydration && !bypass
+      const openings = settled ? guard?.openings : undefined
+      const bake = useBaked || bypass ? null : this.staticScene?.ahead
       const hooked = {
         renderer,
         scene: this.scene,
         activeCamera: this.activeCamera,
         compiler: this.compiler,
+        farPom: this.farPom,
+        bundlesBypassed,
         customRenderPass: this.renderPass,
         resources,
         dt,
+        ahead: this.restWork.ahead(bake, openings, this.compiler, this.activeCamera),
       }
-      const ahead = useBaked || bypass ? null : this.staticScene?.ahead
       const renderPassWithScene = (lights: Parameters<typeof renderWithFrameHooks>[1]) =>
-        ahead
-          ? ahead.render(renderer, this.scene, () => renderWithFrameHooks(hooked, lights))
-          : renderWithFrameHooks(hooked, lights)
+        renderWithFrameHooks(hooked, lights)
       const draw = () =>
         useBaked
           ? this.staticScene!.render(this.scene, renderPassWithScene, renderer.shadowMap.enabled)

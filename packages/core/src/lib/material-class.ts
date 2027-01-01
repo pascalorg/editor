@@ -107,6 +107,7 @@ function sceneMaterialClass(entry: SceneMaterial): MaterialClass | undefined {
   if (preset && PRESET_CLASS[preset]) return PRESET_CLASS[preset]
   if (texture) return namedClass(name, STUFF_NAMES)
   if ((properties?.metalness ?? 0) >= 0.85) return 'metal'
+  if ((properties?.transmission ?? 0) >= 0.5) return 'glass'
   return undefined
 }
 

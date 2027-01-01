@@ -9,6 +9,7 @@ import {
   Vector3,
 } from 'three'
 import { GRID_LAYER, OVERLAY_LAYER, SCENE_LAYER, ZONE_LAYER } from '../lib/layers'
+import { hasWideUvSpan } from '../lib/materials/anti-tiling'
 import { interiorSegments } from './static-render-collect'
 import {
   type AttrSpec,
@@ -157,7 +158,8 @@ export function bakeSlice(root: Object3D, opts: BakeSliceOptions): BakedSlice {
     }
     let attrSig = ''
     for (let i = 0; i < attrs.length; i++) attrSig += `${attrs[i]!.name}:${attrs[i]!.itemSize},`
-    const key = `${material.id}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${layerMask}|${renderOrder}|${attrSig}|${cellKey}|${gate ? gate.id : 0}|${transversalRoot ? transversalRoot.id : 0}|${clipped ? 1 : 0}|${interiorHeld ? 1 : 0}`
+    const wideUv = hasWideUvSpan(geometry, material)
+    const key = `${material.id}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${layerMask}|${renderOrder}|${attrSig}|${cellKey}|${gate ? gate.id : 0}|${transversalRoot ? transversalRoot.id : 0}|${clipped ? 1 : 0}|${interiorHeld ? 1 : 0}|${wideUv ? 1 : 0}`
     let bucket = mergeBuckets.get(key)
     if (!bucket) {
       bucket = {
@@ -171,6 +173,7 @@ export function bakeSlice(root: Object3D, opts: BakeSliceOptions): BakedSlice {
         transversalRoot,
         clipped,
         interiorHeld,
+        wideUv,
         sources: [],
       }
       mergeBuckets.set(key, bucket)

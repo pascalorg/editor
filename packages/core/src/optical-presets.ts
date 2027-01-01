@@ -1,33 +1,5 @@
-import { z } from 'zod'
 import { linearColor } from './lib/color-rgb'
 import { MaterialProperties } from './schema/material'
-
-/**
- * Three.js physical inputs a compiled GLB can carry. They extend the stored `MaterialProperties`
- * here, not in the schema: a scene material and the paint tool keep the fields the viewer draws.
- */
-export const OpticalMaterialProperties = MaterialProperties.extend({
-  clearcoat: z.number().min(0).max(1).optional(),
-  clearcoatRoughness: z.number().min(0).max(1).optional(),
-  iridescence: z.number().min(0).max(1).optional(),
-  iridescenceIOR: z.number().min(1).max(2.333).optional(),
-  iridescenceThicknessMinimum: z.number().min(0).max(1400).optional(),
-  iridescenceThicknessMaximum: z.number().min(0).max(1400).optional(),
-  anisotropy: z.number().min(0).max(1).optional(),
-  anisotropyRotation: z.number().optional(),
-  sheen: z.number().min(0).max(1).optional(),
-  sheenRoughness: z.number().min(0).max(1).optional(),
-  sheenColor: z.string().optional(),
-  ior: z.number().min(1).max(2.333).optional(),
-  specularIntensity: z.number().min(0).max(1).optional(),
-  specularColor: z.string().optional(),
-  transmission: z.number().min(0).max(1).optional(),
-  thickness: z.number().min(0).max(10).optional(),
-  attenuationColor: z.string().optional(),
-  attenuationDistance: z.number().optional(),
-  dispersion: z.number().min(0).max(5).optional(),
-})
-export type OpticalMaterialProperties = z.infer<typeof OpticalMaterialProperties>
 
 export const OPTICAL_PBR_PRESET_IDS = [
   'velvet',
@@ -39,17 +11,11 @@ export type OpticalPbrPresetId = (typeof OPTICAL_PBR_PRESET_IDS)[number]
 
 export type OpticalPbrPreset = {
   readonly id: OpticalPbrPresetId
-  readonly properties: Readonly<OpticalMaterialProperties>
+  readonly properties: Readonly<MaterialProperties>
 }
 
-function preset(
-  id: OpticalPbrPresetId,
-  properties: Partial<OpticalMaterialProperties>,
-): OpticalPbrPreset {
-  return Object.freeze({
-    id,
-    properties: Object.freeze(OpticalMaterialProperties.parse(properties)),
-  })
+function preset(id: OpticalPbrPresetId, properties: Partial<MaterialProperties>): OpticalPbrPreset {
+  return Object.freeze({ id, properties: Object.freeze(MaterialProperties.parse(properties)) })
 }
 
 // A neutral fibre reflection keeps even black pile visible. Apply one gain in linear
@@ -131,9 +97,9 @@ export function getOpticalPbrPreset(id: OpticalPbrPresetId): OpticalPbrPreset {
 /** Resolve a fresh inline finish. Supply a hex velvet dye for automatic sheen or set sheenColor. */
 export function resolveOpticalMaterialProperties(
   id: OpticalPbrPresetId,
-  overrides: Partial<OpticalMaterialProperties> = {},
-): OpticalMaterialProperties {
-  const properties = OpticalMaterialProperties.parse({
+  overrides: Partial<MaterialProperties> = {},
+): MaterialProperties {
+  const properties = MaterialProperties.parse({
     ...getOpticalPbrPreset(id).properties,
     ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => value !== undefined)),
   })

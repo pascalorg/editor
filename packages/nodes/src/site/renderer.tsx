@@ -29,7 +29,6 @@ import {
   backdropGradient,
   createDaylightGroundMaterial,
   DAYLIGHT_PARCEL,
-  groundWindowMaskNode,
   isDaylightAtmosphere,
   NodeRenderer,
   SITE_GROUND,
@@ -67,8 +66,9 @@ import {
   GroundHole,
   groundHoleColorNode,
   groundHoleShadowNode,
-  solidGroundMaskNode,
+  setSolidGroundMask,
 } from './ground-hole'
+import { useGroundPastLot } from './ground-past-lot'
 import { GroundVeil, groundVeilMaterial, horizonVeilMaterial, noopRaycast } from './ground-veil'
 import { GroundWindowSystem } from './ground-window-system'
 import {
@@ -77,7 +77,11 @@ import {
   SETBACK_LINE_PATTERN,
   updateRibbonHeights,
 } from './line-ribbon'
+import { groundPitOpeningRings } from './pit-openings'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
+import { applyShoreGround, hasLandscape } from './shore-ground'
+import { SiteLandscape, useSurroundApron } from './site-landscape'
+import { surroundShown } from './site-surround'
 import {
   buildDrapedPolyline,
   type DrapedPolyline,
@@ -228,6 +232,13 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     ? (useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField)
     : persistedField
   const terrainKey = terrainGridKey(terrainGrid)
+  // The ground what stands round the lot is built from: the persisted terrain, or the stroke's
+  // first field on a site that had none. A dab in between leaves it.
+  const landscapeField = useMemo(
+    () =>
+      persistedField ?? (hasTerrain ? useDrawnTerrain.getState().fieldOf(node.id) : null) ?? null,
+    [persistedField, hasTerrain, node.id],
+  )
 
   // Centroid + radius of the lot polygon, for the presentation fade below.
   const fadeBounds = useMemo(() => {
@@ -257,14 +268,18 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     state.hideLevelsAboveSelection ? state.selection.levelId : null,
   )
   const belowGrade = useViewer((state) => state.belowGrade)
+  const landShown = useViewer((state) => surroundShown(node, state))
   const groundMode = useViewer((state) => state.groundMode)
+  // The look that implies the earth under the ground: off, the materials know nothing of it.
+  const impliedBelow = useViewer((state) => state.undergroundLook.ground === 'implied')
   const buriedCache = useRef<{
     all: [number, number][][]
     shown: [number, number][][]
+    openings: [number, number][][]
     floorY: number | null
     drawnFloorY: number | null
     covered: [number, number][][]
-  }>({ all: [], shown: [], floorY: null, drawnFloorY: null, covered: [] })
+  }>({ all: [], shown: [], openings: [], floorY: null, drawnFloorY: null, covered: [] })
   const buried = useScene(() => {
     const { nodes } = useScene.document.retainedView()
     const prev = buriedCache.current
@@ -273,10 +288,12 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     const foundCovered = all.length > 0 ? coveredBelowGradeFootprints(nodes) : []
     const covered = polygonsMatch(foundCovered, prev.covered) ? prev.covered : foundCovered
     let shown: [number, number][][] = []
+    let openings: [number, number][][] = []
     let floorY: number | null = null
     let drawnFloorY: number | null = null
     if (all.length > 0) {
       shown = shownLevelId ? belowGradeFootprints(nodes, shownLevelId) : []
+      openings = groundPitOpeningRings(nodes, shownLevelId)
       floorY = shownLevelId ? belowGradeFloorY(nodes, shownLevelId) : null
       drawnFloorY = shownLevelId ? groundPitFloorY(nodes, shownLevelId) : null
       if (shown.length === 0) shown = prev.shown.length > 0 ? prev.shown : all
@@ -284,15 +301,17 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       drawnFloorY ??= prev.drawnFloorY
     }
     if (polygonsMatch(shown, prev.shown)) shown = prev.shown
+    if (polygonsMatch(openings, prev.openings)) openings = prev.openings
     if (
       all === prev.all &&
       shown === prev.shown &&
+      openings === prev.openings &&
       floorY === prev.floorY &&
       drawnFloorY === prev.drawnFloorY &&
       covered === prev.covered
     )
       return prev
-    buriedCache.current = { all, shown, floorY, drawnFloorY, covered }
+    buriedCache.current = { all, shown, openings, floorY, drawnFloorY, covered }
     return buriedCache.current
   })
   // Where the pit's walls start: the ground itself, flat or the sculpted terrain.
@@ -307,6 +326,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // The hole's nodes are in the material from the moment the scene has a level below grade (once,
   // not when a floor is picked), the opening a uniform; without one the materials stay plain.
   const hasBasement = buried.all.length > 0
+  const landscaped = hasLandscape(node)
+  const biome = node.environment?.biome
   const groundMaterial = useMemo(() => {
     const material = daylight
       ? createDaylightGroundMaterial(solid, { color: bgColor })
@@ -317,15 +338,15 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     // The ground window cuts the solid ground where it stands in the eye's way (viewer
     // lib/ground-window), and the hole opens over a level below grade (ground-hole.tsx), its
     // edge a noise threshold with a thin slate rim; with both closed the mask passes everywhere.
+    setSolidGroundMask(material, hasBasement, impliedBelow)
+    if (landscaped) applyShoreGround(material, { water: node.water, biome })
     if (hasBasement) {
-      ;(material as unknown as { maskNode: unknown }).maskNode = solidGroundMaskNode()
-      material.colorNode = groundHoleColorNode(UNDERGROUND_RIM)
+      material.colorNode = groundHoleColorNode(UNDERGROUND_RIM, material.colorNode ?? undefined)
       material.receivedShadowNode = groundHoleShadowNode()
-    } else {
-      ;(material as unknown as { maskNode: unknown }).maskNode = groundWindowMaskNode()
     }
     return material
-  }, [bgColor, daylight, hasBasement, solid])
+  }, [bgColor, daylight, hasBasement, impliedBelow, landscaped, node.water, biome, solid])
+  useEffect(() => () => groundMaterial.dispose(), [groundMaterial])
 
   // Presentation horizon: a large ground disc under the lot, fading into the
   // active fog radiance (or the theme backdrop when there is no atmosphere) so
@@ -337,12 +358,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       material.polygonOffset = true
       material.polygonOffsetFactor = 2
       material.polygonOffsetUnits = 2
-      if (hasBasement) {
-        ;(material as unknown as { maskNode: unknown }).maskNode = solidGroundMaskNode()
-        material.receivedShadowNode = groundHoleShadowNode()
-      } else {
-        ;(material as unknown as { maskNode: unknown }).maskNode = groundWindowMaskNode()
-      }
+      setSolidGroundMask(material, hasBasement, impliedBelow)
+      if (hasBasement) material.receivedShadowNode = groundHoleShadowNode()
       return material
     }
     const material = new MeshLambertNodeMaterial({ color: bgColor })
@@ -390,17 +407,14 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     material.polygonOffset = true
     material.polygonOffsetFactor = 2
     material.polygonOffsetUnits = 2
-    if (hasBasement) {
-      ;(material as unknown as { maskNode: unknown }).maskNode = solidGroundMaskNode()
-      material.receivedShadowNode = groundHoleShadowNode()
-    } else {
-      ;(material as unknown as { maskNode: unknown }).maskNode = groundWindowMaskNode()
-    }
+    setSolidGroundMask(material, hasBasement, impliedBelow)
+    if (hasBasement) material.receivedShadowNode = groundHoleShadowNode()
     return material
   }, [
     solid,
     daylight,
     hasBasement,
+    impliedBelow,
     atmosphere,
     bgColor,
     backgroundColor,
@@ -413,14 +427,17 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   ])
 
   // Over a level below grade the ground is drawn as a veil (ground-veil.tsx).
-  const groundVeil = useMemo(() => groundVeilMaterial(bgColor), [bgColor])
+  const groundVeil = useMemo(
+    () => groundVeilMaterial(bgColor, impliedBelow),
+    [bgColor, impliedBelow],
+  )
   useEffect(() => () => groundVeil.dispose(), [groundVeil])
   const horizonVeil = useMemo(
     () =>
       fadeBounds && polygonPoints && !groundReplaced
-        ? horizonVeilMaterial(bgColor, polygonPoints, fadeBounds)
+        ? horizonVeilMaterial(bgColor, polygonPoints, fadeBounds, impliedBelow)
         : null,
-    [bgColor, fadeBounds, polygonPoints, groundReplaced],
+    [bgColor, fadeBounds, polygonPoints, groundReplaced, impliedBelow],
   )
   useEffect(() => () => horizonVeil?.dispose(), [horizonVeil])
 
@@ -484,10 +501,16 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // With terrain the lot is a block — its ground cut to the property line, its
   // skirt dropping to one flat base — and the disc lies just under that base, so
   // nothing of it caps the lot and nothing of the block stands proud of it from
-  // the far side. The recessed slabs are still punched: a basement can go deeper.
+  // the far side. The recessed slabs are still punched: a basement can go deeper. Under a sea it
+  // stays a metre below the surface.
+  const waterLevelM = node.water?.levelM ?? Number.POSITIVE_INFINITY
   const horizonY = useMemo(
-    () => (terrainGrid ? terrainBlockBase(terrainGrid) - 0.02 : HORIZON_PLANE_Y),
-    [terrainGrid],
+    () =>
+      Math.min(
+        terrainGrid ? terrainBlockBase(terrainGrid) - 0.02 : HORIZON_PLANE_Y,
+        waterLevelM - 1,
+      ),
+    [terrainGrid, waterLevelM],
   )
 
   const horizonGeometry = useMemo(() => {
@@ -708,6 +731,20 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // below grade is shown: the level display hides that geometry then, and the ground stands in.
   const showSiteSurfaces = node.visible !== false
   const showGround = siteGroundShown(node, { belowGrade })
+  const showLandscape = showSiteSurfaces && showGround
+  const hazed = daylight ? (atmosphere?.fogRadiance ?? null) : null
+  const apron = useSurroundApron({
+    field: landscapeField,
+    ground: groundMaterial,
+    haze: hazed,
+    polygon: polygonPoints,
+    shown: showSiteSurfaces && landShown && !groundReplaced && !immersiveXR,
+    site: node,
+  })
+  useGroundPastLot(
+    horizonY,
+    showTerrain && showLandscape && !immersiveXR && horizonGeometry ? polygonPoints : null,
+  )
 
   if (!(node && lineGeometry)) {
     return null
@@ -720,6 +757,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
         drawnFloorY={buried.drawnFloorY}
         floorY={buried.floorY}
         footprints={buried.shown}
+        openings={buried.openings}
         present={hasBasement}
         topAt={groundTopAt}
         topsoil={bgColor}
@@ -737,6 +775,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
             holes={holes}
             material={groundMaterial}
             polygon={polygonPoints}
+            showSkirt={!apron}
             site={node}
             veil={groundVeil}
           />
@@ -764,15 +803,33 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       </SiteSurfaceScope>
       <SiteSurfaceScope siteId={node.id} object={() => ref.current}>
         {/* Infinite-ground presentation disc fading into the sky at the horizon */}
-        {showGround && !immersiveXR && horizonGeometry && horizonMaterial && fadeBounds && (
-          <mesh
-            geometry={horizonGeometry}
-            material={horizonMaterial}
-            position={[fadeBounds.cx, horizonY, fadeBounds.cz]}
-            raycast={noopRaycast}
-            receiveShadow
-            rotation={FLAT_ON_THE_GROUND}
-            userData={{ pascalExport: 'strip', [SITE_GROUND]: 'solid', [SITE_HORIZON]: true }}
+        {showGround &&
+          !immersiveXR &&
+          !apron &&
+          horizonGeometry &&
+          horizonMaterial &&
+          fadeBounds && (
+            <mesh
+              geometry={horizonGeometry}
+              material={horizonMaterial}
+              position={[fadeBounds.cx, horizonY, fadeBounds.cz]}
+              raycast={noopRaycast}
+              receiveShadow
+              rotation={FLAT_ON_THE_GROUND}
+              userData={{ pascalExport: 'strip', [SITE_GROUND]: 'solid', [SITE_HORIZON]: true }}
+            />
+          )}
+        {showLandscape && polygonPoints && (
+          <SiteLandscape
+            apron={apron}
+            daylight={daylight}
+            fadeBounds={fadeBounds}
+            field={landscapeField}
+            haze={atmosphere?.fogRadiance}
+            mainWater={!groundReplaced && landShown}
+            polygon={polygonPoints}
+            site={node}
+            solid={solid}
           />
         )}
         {showGround && !immersiveXR && horizonGeometry && horizonVeil && fadeBounds && (

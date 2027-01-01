@@ -12,6 +12,7 @@ import type { Object3D } from 'three'
 import type { ViewerEngine } from '../../engine'
 import type { StaticSceneGuard } from '../../engine/types'
 import { canCompileNode } from '../../lib/compiler-ownership'
+import { openingsSwinging } from '../../lib/daylight/opening-swing'
 import { isIsolationActive } from '../../lib/isolation'
 import { isEdited, liveTransformEdits } from '../../lib/live-edits'
 import {
@@ -19,6 +20,7 @@ import {
   hasPendingTexturePrewarm,
   materialMapsSettled,
 } from '../../lib/materials'
+import { openingIds } from '../../lib/opening-nodes'
 import { readOptimizationView } from '../../lib/perf-panel-store'
 import { sectionActive } from '../../lib/section'
 import {
@@ -157,6 +159,7 @@ function readGuard(cache: SceneGuardCache, engine?: ViewerEngine): StaticSceneGu
     linkedDependentsByProto,
     compilerDraws: (node) => canCompileNode(node as AnyNode, engine),
     hasNodes: scene.rootNodeIds.length > 0,
+    openings: { ids: openingIds, swinging: openingsSwinging() },
     interactiveObjects: hasSelection ? [...interactive] : undefined,
     interactiveBypass:
       bypass ||

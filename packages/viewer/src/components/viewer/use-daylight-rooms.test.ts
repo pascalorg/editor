@@ -781,7 +781,7 @@ test('a car with lamps that drives itself rebuilds nothing; one that is dragged 
   expect(tasks.length).toBeGreaterThan(queued)
 })
 
-test('steady daylight frames do no door lookups and a transient swing updates immediately', async () => {
+test('steady daylight frames do no door lookups and a transient pose updates at once, a swing when it lands', async () => {
   const scene = await mountedRooms('live', 'stacked')
   const id = 'door_rooms_0'
   await scene.renderer.advanceFrames(20, 0.016)
@@ -795,6 +795,20 @@ test('steady daylight frames do no door lookups and a transient swing updates im
   await scene.renderer.advanceFrames(1, 0.016)
   expect(daylightRooms.portals.find((p) => p.doorId === id)?.gain).toBeLessThan(1)
   expect(updates).toHaveBeenCalledTimes(2)
+  const { lightingRevision } = daylightRooms
+  const store = useInteractive.getState()
+  const run = { field: 'swingAngle', from: 0, to: 1.5, startedAt: 0, durationMs: 520 } as const
+  store.startDoorAnimation(id, { ...run, persist: false })
+  for (let i = 1; i <= 8; i++) {
+    store.setDoorOpenState(id, { swingAngle: i / 6 })
+    await scene.renderer.advanceFrames(1, 0.016)
+  }
+  expect(daylightRooms.lightingRevision).toBe(lightingRevision)
+  store.cancelDoorAnimation(id)
+  await scene.renderer.advanceFrames(4, 0.016)
+  expect(updates).toHaveBeenCalledTimes(3)
+  expect(daylightRooms.lightingRevision).toBe(lightingRevision + 1)
+  store.removeDoorOpenState(id)
 })
 
 test('live to baked opens doors fully only when the replacement commits', async () => {
@@ -1609,7 +1623,7 @@ test.each(['stacked', 'exploded'] as const)(
 test('moving an opening on one storey retains both GI tiles and queues only that storey', async () => {
   const scene = await mountedRooms('live', 'stacked')
   stubGpu(scene.three)
-  const _tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
+  const tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
   const invalidate = spyOn(daylightRooms.gi, 'invalidateRooms')
   await scene.renderer.advanceFrames(16, 0.016)
   daylightRooms.markRoomGIPublished(0)
@@ -1629,7 +1643,7 @@ test('moving an opening on one storey retains both GI tiles and queues only that
 
 test('an unresolved scene edit runs a full GI reset, clears published probe flags, and invalidates all PMREM rooms', async () => {
   const scene = await mountedProbeRooms()
-  const _tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
+  const tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
   const pmremInvalidate = spyOn(RoomProbeCapture.prototype, 'invalidateRooms')
   await scene.renderer.advanceFrames(16, 0.016)
   expect(daylightRooms.rooms).toHaveLength(2)
@@ -1659,7 +1673,7 @@ test('the frame hook defers expensive GI submissions and preserves demand while 
   const scene = await mountedRooms('live', 'stacked')
   stubGpu(scene.three)
   let submitted = 0
-  const _tick = spyOn(daylightRooms.gi, 'tick').mockImplementation((...args) => {
+  const tick = spyOn(daylightRooms.gi, 'tick').mockImplementation((...args) => {
     if (!args[6]?.canSubmit) return false
     submitted++
     taskTime += 32
@@ -2145,7 +2159,7 @@ test.each(['delete', 'detach', 'opening'] as const)(
 )
 
 test('fallback readiness only checks current geometry affecting the rebuilt rooms', async () => {
-  await mountedHouse([])
+  const scene = await mountedHouse([])
   const neighbour = 'wall_edit_0_1'
   patchNode(neighbour, { wallType: 'railing', height: 1 })
   useScene.getState().markDirty(neighbour)
@@ -2226,6 +2240,7 @@ test.each(['door', 'window'] as const)(
     await scene.renderer.advanceFrames(30, 0.016)
     const id = `${kind}_edit_0`
     const hostId = useScene.getState().nodes[id]!.parentId!
+    const levelId = useScene.getState().nodes[hostId]!.parentId!
     const settleModel = scriptOpening(scene, id)
     await scene.renderer.advanceFrames(10, 0.016)
     taskTime += 2500

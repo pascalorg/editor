@@ -32,6 +32,7 @@ import {
   oscSine,
   output,
   premultiplyAlpha,
+  renderGroup,
   renderOutput,
   sample,
   saturation,
@@ -60,6 +61,8 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu'
 import { backdropColors, flatBackdropOutput } from '../../lib/backdrop'
+import { daylightAerialPerspective } from '../../lib/daylight/aerial-perspective'
+import { createContactShadows } from '../../lib/daylight/contact-shadows'
 import {
   historyState,
   invalidateHistory,
@@ -67,10 +70,13 @@ import {
   projectionChanged,
 } from '../../lib/daylight/frame-history'
 import {
+  blueHourGain,
   CONTACT_SKY_BOUNCE,
   ContactAO,
+  daylightDetailAttachments,
   IndirectAOScenePass,
   indirectDiffuseAttachment,
+  warmDisplayShadows,
 } from '../../lib/daylight/indirect-ao'
 import {
   DAYLIGHT_BLOOM,
@@ -83,7 +89,15 @@ import { startPipelineProfilePrewarm } from '../../lib/daylight/pipeline-profile
 import { rcasSharpen } from '../../lib/daylight/rcas-sharpen'
 import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
 import { roomSpotMode } from '../../lib/daylight/room-spot-gate'
+import { daylightRooms } from '../../lib/daylight/rooms'
+import { daylightUniforms, setUltraWeathering } from '../../lib/daylight/runtime'
+import { supportsUltra } from '../../lib/daylight/sampler-budget'
 import { setShadowMotionFactor } from '../../lib/daylight/shadow-pcss'
+import { paneTintNode, WEATHER_COVER } from '../../lib/daylight/sky'
+import { solarGlareNode } from '../../lib/daylight/solar-glare'
+import { isStaticPresentationUltra } from '../../lib/daylight/ultra-csm'
+import { lookBloom, ultraGradeRgb } from '../../lib/daylight/ultra-look'
+import { createSdfTrace } from '../../lib/daylight/ultra-sdf-trace'
 import {
   describeMaterial,
   type PassKey,
@@ -91,7 +105,19 @@ import {
   structuralKey,
   type VariantRepresentative,
 } from '../../lib/daylight/variant-registry'
+import { volumetricClouds } from '../../lib/daylight/volumetric-clouds'
+import { volumetricGodrays } from '../../lib/daylight/volumetric-godrays'
+import { WalkthroughLens } from '../../lib/daylight/walkthrough-lens'
+import { bindUnderwaterSdf } from '../../lib/daylight/water-caustics'
+import { bindRainCover } from '../../lib/daylight/weather-rain'
+import {
+  addBloomLight,
+  backdropDirection,
+  windowGainNode,
+  windowGlow,
+} from '../../lib/daylight/window-radiance'
 import { buildDebugAovDisplayRgb } from '../../lib/debug-aov'
+import { tierCapabilities } from '../../lib/device-tier'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
 import { createEdgeDepthSampler, inkedEdges } from '../../lib/ink-edges'
 import { refreshIsolation } from '../../lib/isolation'
@@ -104,6 +130,7 @@ import {
   ZONE_LAYER,
 } from '../../lib/layers'
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
+import { LookTransition } from '../../lib/look-transition'
 import { mergedOutline, sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import {
   attachOcclusionCuller,
@@ -136,7 +163,7 @@ import {
 } from '../../lib/underground-ambiance'
 import { lod0Locked } from '../../lib/visual-lod'
 import { xrayActive } from '../../lib/xray'
-import useViewer from '../../store/use-viewer'
+import useViewer, { lightingQuality } from '../../store/use-viewer'
 import { buildGuardedCompositedScene } from './composited-scene'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import { useViewerEngine } from './viewer-island'
@@ -183,6 +210,9 @@ const emptyScene = new Scene()
 
 function noop() {}
 
+const isWebGPU = (renderer: unknown) =>
+  (renderer as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend === true
+
 const MAX_PIPELINE_RETRIES = 3
 const RETRY_DELAY_MS = 500
 
@@ -218,27 +248,41 @@ export function resolveScenePassMrtPlan({
   temporalAA,
   bloomEnabled,
   diagnosticAov,
+  daylightTier,
 }: {
   inkEnabled: boolean
-  aoTier: 'high' | 'medium' | null
+  aoTier: 'ultra' | 'high' | 'medium' | null
   temporalAA: boolean
   bloomEnabled: boolean
   diagnosticAov: string | null
+  daylightTier?: 'high' | 'ultra'
 }) {
   // High and Medium both compute ½-res contact GTAO directly from main scene depth
   // (reconstructing normals in-shader when ink/AOV don't need a normal MRT), avoiding
-  // an extra opaque scene redraw.
+  // HalfResolutionNormalPass's extra opaque scene redraw. Ultra runs its dual-scale GTAO on the
+  // previous frame's beauty depth (`IndirectAOScenePass` frame history) unless an experiment flag
+  // (bent normals / sun contact) needs the half-resolution prepass.
   const mediumBeauty = (aoTier === 'medium' || aoTier === 'high') && diagnosticAov === null
-  const needsNormalMRT = inkEnabled || diagnosticAov !== null
+  const details =
+    daylightTier &&
+    temporalAA &&
+    !inkEnabled &&
+    !diagnosticAov &&
+    bloomEnabled &&
+    (daylightTier === aoTier || (daylightTier === 'ultra' && aoTier === null))
+      ? daylightTier
+      : undefined
+  const needsNormalMRT = inkEnabled || diagnosticAov !== null || !!details
   const needsAlbedoMRT = diagnosticAov === 'albedo'
-  const needsLightingMRT = mediumBeauty || bloomEnabled || diagnosticAov !== null
+  const needsLightingMRT = mediumBeauty || (bloomEnabled && !details) || diagnosticAov !== null
   // When `mediumBeauty` uses `lighting` for HDR indirect diffuse, keep bloom's highlight mask
   // in an RGBA8 `bloomMask` attachment (28 bytes/px in all, within WebGPU's 32-byte floor).
-  const needsBloomMaskMRT = mediumBeauty && bloomEnabled
+  const needsBloomMaskMRT = mediumBeauty && bloomEnabled && !details
   const needsVelocityMRT = temporalAA
   const needsMRT =
     needsNormalMRT || needsAlbedoMRT || needsLightingMRT || needsBloomMaskMRT || needsVelocityMRT
   return {
+    ...(details ? { details, sunContact: aoTier !== null } : {}),
     mediumBeauty,
     needsNormalMRT,
     needsAlbedoMRT,
@@ -440,12 +484,18 @@ type RetainedScenePass = {
   camera: object
   owner: object
   contact?: ContactAO
+  microShadow?: ReturnType<typeof createContactShadows>
+  sdf?: ReturnType<typeof createSdfTrace>
+  bloomLook?: Parameters<typeof lookBloom>[3]
   bloom?: SceneBloom
+  bloomAtmosphere?: ReturnType<typeof useSceneAtmosphere>
   layers?: LayerPassIndex
   zone?: LayerPassNode
   lampGlow?: LampGlowPass
   overlay?: LayerPassNode
   pass: IndirectAOScenePass
+  /** Ultra's AO visibility (screen-space), created once with the pass. */
+  ultraAo: ReturnType<IndirectAOScenePass['enableIndirectAO']> | null
 }
 
 function setSceneResolution(retained: RetainedScenePass, scale: number) {
@@ -453,17 +503,22 @@ function setSceneResolution(retained: RetainedScenePass, scale: number) {
   retained.zone?.setResolutionScale(scale)
   retained.lampGlow?.setResolutionScale(scale)
   retained.bloom?.setResolutionScale(0.5 * scale)
+  retained.microShadow?.setResolutionScale(0.5 * scale)
   if (retained.contact) retained.contact.resolutionScale = 0.5 * scale
 }
 
 /** Everything that shapes the scene pass's targets, MRT graph, lighting context and AO producers. */
 export function scenePassPlanKey(
   plan: ScenePassMrtPlan,
-  extra: { singleSampled: boolean; daylight: boolean },
+  extra: { singleSampled: boolean; ultraAO: boolean; daylight: boolean },
 ): string {
   return [
     extra.singleSampled,
+    extra.ultraAO,
     extra.daylight,
+    plan.details === 'high',
+    plan.details === 'ultra',
+    plan.sunContact,
     plan.mediumBeauty,
     plan.needsNormalMRT,
     plan.needsAlbedoMRT,
@@ -481,16 +536,20 @@ function createViewerScenePass({
   camera,
   plan,
   singleSampled,
+  ultraAO,
   daylight,
   roomProbes,
+  sunView,
 }: {
   renderer: WebGPURenderer
   scene: Scene
   camera: ConstructorParameters<typeof IndirectAOScenePass>[2]
   plan: ScenePassMrtPlan
   singleSampled: boolean
+  ultraAO: boolean
   daylight: boolean
   roomProbes: boolean
+  sunView: Node<'vec3'>
 }): Omit<RetainedScenePass, 'key' | 'scene' | 'camera' | 'owner'> {
   const pass = new ViewerScenePass(
     'color',
@@ -498,7 +557,19 @@ function createViewerScenePass({
     camera,
     singleSampled ? { samples: 0 } : undefined,
   )
+  pass.reconstructAoNormals = !!plan.details
   if (plan.needsMRT) {
+    // At most 32 attachment cost bytes even counting RGBA8 as eight:
+    // beauty 8 + normal 8 + indirect diffuse OR specular 8 + velocity 4
+    // + two RG8 targets (key RG, key B and bloom/F0) 4.
+    const extra = plan.details
+      ? daylightDetailAttachments(
+          pass,
+          plan.sunContact ? sunView : undefined,
+          sceneLightingMask().g,
+          plan.details === 'ultra',
+        )
+      : null
     pass.setMRT(
       scenePassMrt({
         output,
@@ -510,6 +581,7 @@ function createViewerScenePass({
             }
           : {}),
         ...(plan.needsBloomMaskMRT ? { bloomMask: sceneLightingMask() } : {}),
+        ...extra,
         ...(plan.needsVelocityMRT
           ? { velocity: (velocity as unknown as Node<'vec2'>).clamp(-2, 2) }
           : {}),
@@ -517,11 +589,19 @@ function createViewerScenePass({
     )
     if (plan.needsAlbedoMRT) pass.getTexture('diffuseColor').type = UnsignedByteType
     if (plan.needsNormalMRT) pass.getTexture('normal').type = UnsignedByteType
-    // Single-pass contact AO uses this slot for HDR indirect diffuse; AOV uses the mask.
+    // Single-pass contact AO uses this slot for HDR indirect diffuse; Ultra/AOV use the mask.
     if (plan.needsLightingMRT) {
       pass.getTexture('lighting').type = plan.mediumBeauty ? HalfFloatType : UnsignedByteType
     }
     if (plan.needsBloomMaskMRT) pass.getTexture('bloomMask').type = UnsignedByteType
+    if (extra) {
+      if (extra.reflection) pass.getTexture('reflection').type = HalfFloatType
+      for (const name of extra.keyRG ? ['keyRG', 'surface'] : ['surface']) {
+        const tex = pass.getTexture(name)
+        tex.format = RGFormat
+        tex.type = UnsignedByteType
+      }
+    }
     if (plan.needsVelocityMRT) {
       // Motion vectors only carry XY NDC deltas: RG16F halves velocity RT bandwidth vs RGBA16F.
       const velocityTexture = pass.getTexture('velocity')
@@ -530,7 +610,12 @@ function createViewerScenePass({
     }
   }
   installMainPass(pass, renderer, daylight ? daylightRoomContext(roomProbes) : null)
-  return { pass }
+  // Viewport frames are consecutive, so Ultra may take its GTAO from the previous frame's
+  // beauty depth (no prepass draw) and skip every AO producer while camera + draws are idle.
+  const ultraAo = ultraAO
+    ? pass.enableIndirectAO(undefined, { renderer, frameHistory: true, primeHistory: true })
+    : null
+  return { pass, ultraAo }
 }
 
 const PostProcessingPasses = ({
@@ -550,11 +635,16 @@ const PostProcessingPasses = ({
   const texelSize = useMemo(() => uniform(new Vector2(1, 1)), [])
   const rcasStrength = useMemo(() => uniform(0), [])
   const edgeStrength = useMemo(() => uniform(0), [])
+  const lens = useMemo(() => new WalkthroughLens(), [])
+  const sunView = useMemo(() => uniform(new Vector3()).setGroup(renderGroup), [])
+  const sunWorld = useMemo(() => uniform(new Vector3()), [])
+  const outdoors = useMemo(() => uniform(0), [])
+  const fogEnd = useMemo(() => uniform(2600), [])
   const frameHistory = useRef({
     revision: 0,
     clip: '',
     projection: new Matrix4(),
-    content: null as number | null,
+    content: null as object | number | null,
   })
   const frameRef = useRef<{
     drawing: boolean
@@ -576,6 +666,7 @@ const PostProcessingPasses = ({
     [atmosphere],
   )
   const hasPipelineErrorRef = useRef(false)
+  const transition = useMemo(() => new LookTransition(), [])
   const retryCountRef = useRef(0)
   const rebuildTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const skippedZeroSizeRef = useRef(false)
@@ -660,9 +751,16 @@ const PostProcessingPasses = ({
   const inkEnabled = useViewer((s) => s.edges !== 'off') && !isDaylight(atmosphere)
   const inkOpacity = useMemo(() => uniform(0.5), [])
   const transparentBackground = useViewer((s) => s.transparentBackground)
-  const renderQuality = useViewer((s) => s.renderQuality)
+  // Editing shares High's attachments and contact shadows. Keep the requested Ultra display grade.
+  const rawRenderQuality = useViewer((s) =>
+    isStaticPresentationUltra(s) && supportsUltra(renderer)
+      ? 'ultra'
+      : lightingQuality(s.renderQuality),
+  )
+  const renderQuality = lightingQuality(rawRenderQuality)
   const debugAov = useViewer((s) => s.debugAov)
   // Daylight look uniforms, refreshed every frame from the atmosphere/exposure.
+  const shadowGain = useMemo(() => uniform(0), [])
   const whiteBalance = useMemo(() => uniform(new Vector3(1, 1, 1)), [])
   // 1 / exposure: the bloom threshold (only display-white blooms) and the daylight look's
   // compensation of unlit overlays (zones, editor overlays), which keep their designed brightness.
@@ -702,6 +800,15 @@ const PostProcessingPasses = ({
   // Bump this to force a pipeline rebuild (used by retry logic)
   const [pipelineVersion, setPipelineVersion] = useState(0)
 
+  // In the commit that changes the lights, so that no frame draws with half of the new tier.
+  const presentedQuality = useRef(rawRenderQuality)
+  useLayoutEffect(() => {
+    if (presentedQuality.current === rawRenderQuality) return
+    presentedQuality.current = rawRenderQuality
+    if (engine && !disablePostFx && !PERF_POST_FX_DISABLED && isWebGPU(renderer)) transition.begin()
+  }, [engine, renderer, disablePostFx, rawRenderQuality, transition])
+  useEffect(() => () => transition.end(), [transition])
+
   const requestPipelineRebuild = useCallback(() => {
     if (rebuildTimeoutRef.current !== null) {
       clearTimeout(rebuildTimeoutRef.current)
@@ -738,7 +845,13 @@ const PostProcessingPasses = ({
     retained.overlay?.dispose()
     retained.bloom?.dispose()
     retained.contact?.dispose()
+    retained.microShadow?.dispose()
+    bindRainCover(null)
+    retained.sdf?.dispose()
+    bindUnderwaterSdf(null)
     retained.pass.dispose()
+    daylightUniforms.ultraMicroTile.value = 0
+    setUltraWeathering(false)
   }, [])
   useEffect(() => disposeRetainedScenePass, [disposeRetainedScenePass])
 
@@ -792,6 +905,8 @@ const PostProcessingPasses = ({
   // Layout effects publish atmosphere ownership on mount. Coalesce superseded builds
   // (including StrictMode replay) before allocating any passes, targets or pipeline.
   const buildPipeline = useCallback(() => {
+    daylightUniforms.ultraMicroTile.value = 0
+    setUltraWeathering(false)
     if (!(renderer && scene && camera)) {
       console.warn('[viewer/post-processing] Skipping pipeline build — missing dependency.', {
         hasRenderer: !!renderer,
@@ -828,7 +943,9 @@ const PostProcessingPasses = ({
       return
     }
     // Quality tiers (both appearances; the enhanced-viewer reference):
-    //  high   — single half-resolution contact GTAO from beauty depth, TRAA, daylight bloom
+    //  ultra  — dual-scale GTAO from the previous frame's beauty depth (reprojected, idle-cached)
+    //           in forward lighting, TRAA, daylight bloom + sun contact + Hi-Z reflections
+    //  high   — single half-resolution contact GTAO from beauty depth, TRAA, daylight bloom + sun contact
     //  medium — single half-resolution contact GTAO from beauty depth, TRAA
     //  low    — no AO, FXAA
     // The colored appearance adds the daylight look: Neutral tone mapping, white balance, grade
@@ -847,18 +964,28 @@ const PostProcessingPasses = ({
     }
     const diagnosticAov = debugAov !== 'beauty' ? debugAov : null
     const aoTier =
-      ambientOcclusion && !perfDisable.ao && renderQuality !== 'low' ? renderQuality : null
+      ambientOcclusion && !perfDisable.ao && rawRenderQuality !== 'low' ? rawRenderQuality : null
     const temporalAA = !transparentBackground && renderQuality !== 'low' && diagnosticAov === null
     const fxaaEnabled = !transparentBackground && renderQuality === 'low'
     const bloomEnabled = daylight && !transparentBackground && renderQuality === 'high'
     const outlineEnabled = !perfDisable.outline
     const gpu = renderer as unknown as WebGPURenderer
+    const daylightWebGPU =
+      daylight &&
+      !!gpu.backend &&
+      'isWebGPUBackend' in gpu.backend &&
+      gpu.backend.isWebGPUBackend === true &&
+      !gpu.logarithmicDepthBuffer
     const plan = resolveScenePassMrtPlan({
       inkEnabled,
       aoTier,
       temporalAA,
       bloomEnabled,
       diagnosticAov,
+      daylightTier:
+        daylightWebGPU && (rawRenderQuality === 'high' || rawRenderQuality === 'ultra')
+          ? rawRenderQuality
+          : undefined,
     })
     const {
       mediumBeauty,
@@ -873,7 +1000,7 @@ const PostProcessingPasses = ({
 
     console.log('[viewer/post-processing] Building pipeline', {
       version: pipelineVersion,
-      quality: renderQuality,
+      quality: rawRenderQuality,
       aoTier,
       outline: outlineEnabled,
       perfDisable,
@@ -903,12 +1030,15 @@ const PostProcessingPasses = ({
       // The scene pass (targets, MRT graph, room context, AO producers) survives rebuilds whose
       // attachment plan is unchanged: an ink, grade, backdrop or AOV-display toggle rebuilds
       // only the composite, and plugins keep the same snapshot nodes.
+      const ultraAO = aoTier === 'ultra'
       const roomProbes = renderQuality === 'high' && supportsRoomProbes(renderer)
+      const aerial = daylightWebGPU && !transparentBackground && diagnosticAov === null
       const passKey = structuralKey({
-        plan: scenePassPlanKey(plan, { singleSampled, daylight }),
+        plan: scenePassPlanKey(plan, { singleSampled, ultraAO, daylight }),
         roomProbes,
         samples: singleSampled ? 0 : ((renderer as { samples?: number }).samples ?? 0),
         camera: camera.type,
+        aerial,
         reversedDepth: gpu.reversedDepthBuffer === true,
         logarithmicDepth: gpu.logarithmicDepthBuffer === true,
         output: renderer.outputColorSpace,
@@ -939,13 +1069,16 @@ const PostProcessingPasses = ({
             camera,
             plan,
             singleSampled,
+            ultraAO,
             daylight,
             roomProbes,
+            sunView,
           }),
         }
         retainedScenePassRef.current = retained
       }
       const scenePass = retained.pass
+      scenePass.compositeFog = aerial
       sceneVariantKeys.set(scenePass, passKey)
       publishViewerSceneSnapshot(scenePass)
       scenePass.setLayers(sceneOnlyLayers)
@@ -981,6 +1114,7 @@ const PostProcessingPasses = ({
       let lit = scenePassColor.rgb
 
       // Scene depth is shared by AO, ink, and outlines.
+      // Daylight rays sample the material normal. AO can still use depth alone.
       const scenePassDepth = scenePass.getTextureNode('depth')
       // Overlay materials that hide or dim behind the scene read its depth (`overlay-scene-depth.ts`).
       // Only expose a single-sampled depth texture so WGSL `textureSample` stays valid when MSAA is on.
@@ -1020,15 +1154,21 @@ const PostProcessingPasses = ({
       let temporalDepth: any = null
       let temporalVelocity: any = null
       let aoSample: any = null
-      if (aoTier === 'high' || aoTier === 'medium') {
+      if (aoTier === 'ultra') {
+        aoSample = retained.ultraAo
+      } else if (aoTier === 'high' || aoTier === 'medium') {
         // When `sceneNormal` is null (daylight High/Medium), GTAONode reconstructs view-space
         // normals directly from `scenePassDepth`, avoiding both a prepass and a normal MRT.
         // The scene pass owns its contact and bloom targets across composite rebuilds.
         // Their formats/lifetimes differ, so they cannot alias each other within a frame.
-        retained.contact ??= new ContactAO(scenePass, scenePassDepth, sceneNormal)
+        retained.contact ??= new ContactAO(
+          scenePass,
+          scenePassDepth,
+          plan.details ? null : sceneNormal,
+        )
         const contact = retained.contact
-        // Fade contact AO to 1 at far depth so
-        // quantized far depth never produces horizon-grazing barcode stripes.
+        // Fade contact AO to 1 at far depth (matching Ultra's calibrated 0.9994–0.9998 domain)
+        // so quantized far depth never produces horizon-grazing barcode stripes.
         const farFade = smoothstep(tslFloat(0.9994), tslFloat(0.9998), sampleEdgeDepth(screenUV))
         aoSample = mix(contact.getTextureNode().sample(screenUV).r, tslFloat(1), farFade)
         if (mediumBeauty && scenePassLighting) {
@@ -1048,8 +1188,62 @@ const PostProcessingPasses = ({
         resources.effects.push(aoDiag)
         aoSample = aoDiag.getTextureNode().sample(screenUV).r
       }
+      const surface = plan.details ? scenePass.getTextureNode('surface') : null
+      if (surface && scenePassNormal) {
+        const ultra = plan.details === 'ultra'
+        // The opt-in forward PCSS contact experiment already shades the sun.
+        if (
+          plan.sunContact &&
+          !(scenePass.contextNode?.value as { getSunContact?: unknown })?.getSunContact
+        ) {
+          retained.microShadow ??= createContactShadows({
+            renderer: gpu,
+            camera,
+            depth: scenePassDepth,
+            normal: scenePassNormal,
+            reflection: ultra ? scenePass.getTextureNode('reflection') : undefined,
+            ultra,
+            high: plan.details === 'high',
+            lightDirectionView: sunView,
+            steps: 4,
+          })?.setResolutionScale(0.5)
+          if (retained.microShadow) {
+            const key = vec3(scenePass.getTextureNode('keyRG').rg, surface.r).mul(
+              scenePassColor.rgb,
+            )
+            lit = lit.sub(key.mul(retained.microShadow.r.oneMinus()))
+          }
+        }
+        if (ultra && isDaylight(atmosphere)) {
+          retained.sdf ??= createSdfTrace(scenePass, atmosphere, Boolean(plan.sunContact), {
+            reversedDepth: gpu.reversedDepthBuffer === true,
+            onSnapshotReady: invalidate,
+            staticPresentation: true,
+          })
+          retained.sdf.volume.setLight(atmosphere)
+          bindRainCover(retained.sdf.volume)
+          bindUnderwaterSdf(retained.sdf.volume)
+          lit = lit.add(retained.sdf.delta).mul(retained.sdf.contact).add(retained.sdf.bevel)
+        }
+        lit = lit.max(0)
+      }
+      const polish = tierCapabilities(rawRenderQuality)
+      daylightUniforms.ultraMicroTile.value =
+        daylightWebGPU && temporalAA && !inkEnabled && polish.microTile ? 1 : 0
+      setUltraWeathering(daylightWebGPU && !inkEnabled && polish.weathering)
       // After the resolve: the halos are in front of the surfaces it relights.
       if (lampGlow) lit = lit.add(lampGlow.rgb)
+      if (aerial && atmosphere) {
+        lit = daylightAerialPerspective(
+          lit,
+          scenePassDepth.r,
+          camera,
+          outdoors,
+          sunWorld,
+          atmosphere.fogRadiance,
+          fogEnd,
+        )
+      }
       let sceneColor = vec4(lit.add(zoneRgb), contentAlpha)
       if (needsVelocityMRT && !temporalVelocity) {
         temporalDepth = scenePassDepth
@@ -1074,26 +1268,45 @@ const PostProcessingPasses = ({
         )
       }
 
+      const presentation = rawRenderQuality === 'ultra' && daylight && !transparentBackground
+      let glow: SceneBloom | undefined
       // Bloom on the HDR image; the threshold follows exposure so only display-white blooms.
       if (bloomEnabled) {
         // Editor highlights stay out of it (`markHighlight`): they must not haze over the object.
-        const surfaceWeight = scenePassBloomMask
-          ? scenePassBloomMask.g
-          : scenePassLighting
-            ? scenePassLighting.g
-            : tslFloat(1)
+        const surfaceWeight = surface
+          ? surface.g.greaterThan(0).select(1, 0)
+          : scenePassBloomMask
+            ? scenePassBloomMask.g
+            : scenePassLighting
+              ? scenePassLighting.g
+              : tslFloat(1)
         const bloomWeight = lampGlow
           ? tslFloat(surfaceWeight).max(lampGlow.a.saturate())
           : surfaceWeight
+        const look = presentation ? 'ultra' : 'daylight'
+        const input = vec4(sceneColor.rgb.mul(bloomWeight), sceneColor.a)
         // Bloom only runs for daylight (no ink). The scene attachment plan fixes
         // both the AO input and the highlight mask, independently of the final grade.
-        retained.bloom ??= new SceneBloom(
-          vec4(sceneColor.rgb.mul(bloomWeight), sceneColor.a),
-          DAYLIGHT_BLOOM.strength,
-          DAYLIGHT_BLOOM.radius,
-          exposureInverse,
-        )
-        const glow = retained.bloom
+        // A replaced sky owns different fog uniforms in this bloom input.
+        if (retained.bloomAtmosphere !== atmosphere || retained.bloomLook !== look) {
+          retained.bloomLook = look
+          retained.bloom?.dispose()
+          retained.bloom = undefined
+          retained.bloomAtmosphere = atmosphere
+        }
+        if (!retained.bloom) {
+          retained.bloom = lookBloom(SceneBloom, input, exposureInverse, look)
+          if (presentation && atmosphere) {
+            const light = windowGlow({
+              coverage: contentAlpha,
+              direction: backdropDirection(camProjInvUniform.current, camWorldUniform.current),
+              sky: (direction) => atmosphere.reflectionRadiance(direction),
+              exposureInverse,
+            })
+            addBloomLight(retained.bloom, light)
+          }
+        }
+        glow = retained.bloom
         glow.smoothWidth.value = DAYLIGHT_BLOOM.softKnee
         sceneColor = vec4(sceneColor.rgb.add(glow.rgb), sceneColor.a)
       }
@@ -1105,7 +1318,7 @@ const PostProcessingPasses = ({
       // balance (sky and scene alike).
       const gradeRgb = (rgb: any) =>
         daylight
-          ? daylightGradeRgb(rgb, whiteBalance)
+          ? (presentation ? ultraGradeRgb : daylightGradeRgb)(rgb, whiteBalance)
           : saturation(
               rgb.div(0.18).pow(vec3(GRADE_PARAMS.contrast)).mul(0.18),
               GRADE_PARAMS.saturation,
@@ -1182,7 +1395,43 @@ const PostProcessingPasses = ({
         graded,
         gradeRgb,
         transparentBackground,
+        premultiplied: presentation,
+        glow: presentation ? glow?.rgb : undefined,
       })
+      if (isDaylight(atmosphere) && scenePassDepth)
+        composited = volumetricClouds(composited, {
+          enabled:
+            presentation && aerial && (camera as PerspectiveCamera).isPerspectiveCamera === true,
+          depth: scenePassDepth.r,
+          coverage: visualAlpha,
+          projectionInverse: camProjInvUniform.current,
+          cameraWorld: camWorldUniform.current,
+          horizon: atmosphere.fogRadiance,
+          outdoors,
+          cameraOutside: daylightUniforms.cameraOutside,
+          gain: windowGainNode().mul(paneTintNode()),
+          grade: graded ? gradeRgb : undefined,
+        })
+      if (isDaylight(atmosphere))
+        composited = volumetricGodrays({
+          color: composited,
+          beauty: scenePass,
+          scene,
+          sun: atmosphere,
+          weatherCover: () => WEATHER_COVER[useViewer.getState().weather],
+          effects: resources.effects,
+          enabled: presentation && aerial,
+        })
+      if (isDaylight(atmosphere) && scenePassDepth)
+        composited = solarGlareNode({
+          color: composited,
+          depth: scenePassDepth,
+          camera,
+          sun: atmosphere,
+          weatherCover: () => WEATHER_COVER[useViewer.getState().weather],
+          exposureInverse,
+          enabled: presentation,
+        })
       // Temporal AA resolves the whole picture, so silhouettes against the sky are smoothed too.
       // Materialize `composited` into one RTT shared by TRAA and the sky-passthrough mix so
       // skyRadiance, bloom, grade, and outlines never evaluate twice per frame.
@@ -1269,7 +1518,10 @@ const PostProcessingPasses = ({
           .mul(1.35)
           .pow(2.5)
           .mul(DAYLIGHT_GRADE.vignette)
-        displayScene = vec4(displayScene.rgb.mul(tslFloat(1).sub(vignette)), 1)
+        displayScene = vec4(
+          warmDisplayShadows(displayScene.rgb, shadowGain).mul(tslFloat(1).sub(vignette)),
+          1,
+        )
       }
       // A clear overlay still covers the full Retina canvas. Only convert
       // its RGB to display space at pixels that actually contribute.
@@ -1289,7 +1541,12 @@ const PostProcessingPasses = ({
           .mul(overlayAlpha)
           .add(sceneComposite.mul(visualAlpha).mul(overlayAlpha.oneMinus()))
           .div(alpha.max(tslFloat(0.00001)))
-        finalOutput = premultiplyAlpha(renderOutput(vec4(straightRgb, alpha)))
+        const display = renderOutput(vec4(straightRgb, alpha))
+        finalOutput = premultiplyAlpha(
+          daylight
+            ? vec4(warmDisplayShadows(display.rgb, shadowGain.mul(overlayAlpha.oneMinus())), alpha)
+            : display,
+        )
       } else if (flatBackground && !atmosphere) {
         const backdrop = flatBackdropOutput({
           background: bgUniform.current,
@@ -1304,7 +1561,13 @@ const PostProcessingPasses = ({
           renderer.outputColorSpace,
         )
         finalOutput = vec4(mix(backdrop.rgb, overlay.rgb, overlayColor.a), 1)
-      }
+      } else if (
+        daylight &&
+        polish.walkthroughLens &&
+        diagnosticAov === null &&
+        'isPerspectiveCamera' in camera
+      )
+        finalOutput = lens.bend(finalOutput) // with its overlay: the rain lies on the scene's depth
 
       // Low tier: FXAA on the display image (no temporal AA, no MSAA).
       if (fxaaEnabled && diagnosticAov === null) {
@@ -1376,12 +1639,19 @@ const PostProcessingPasses = ({
     colorGrading,
     flatBackground,
     transparentBackground,
+    rawRenderQuality,
     renderQuality,
     debugAov,
     whiteBalance,
+    shadowGain,
     texelSize,
     rcasStrength,
     edgeStrength,
+    lens,
+    sunView,
+    sunWorld,
+    outdoors,
+    fogEnd,
     exposureInverse,
     // Rebuild only on zero↔non-zero viewport transitions; live resizes are handled in-place by
     // PassNode, RTTNode, TRAANode, GTAONode, BloomNode, and MergedOutlineNode updateBefore().
@@ -1432,7 +1702,8 @@ const PostProcessingPasses = ({
     const viewerState = useViewer.getState()
     const history = frameHistory.current
     const retained = retainedScenePassRef.current
-    const content = viewerState.geometryRevision
+    // A settled presentation tracks the published document, independent of geometry notifications.
+    const content = retained?.sdf?.volume.producer.getSnapshot() ?? viewerState.geometryRevision
     const clip = sectionActive(viewerState) ? sectionSignature(viewerState) : ''
     if (hasPrevCameraRef.current) {
       // This runs before TRAA sets the subpixel camera offset.
@@ -1453,6 +1724,14 @@ const PostProcessingPasses = ({
     hasPrevCameraRef.current = true
 
     const captureActive = engine?.viewRequest?.capture || isCaptureSessionOn() || lod0Locked()
+    if (lens.advance(viewerState, camera, delta, captureActive)) invalidate()
+    if (captureActive) transition.end()
+    if (transition.running) {
+      engine?.initialPresentation.startOver()
+      if (cameraMoved) transition.move()
+    }
+    // Dragging can remain latched while the camera is stationary.
+    if (retained?.pass.usesFrameHistory) retained.pass.setViewportMotion(cameraMoved, captureActive)
     const input = upscaleInput.current
     const drs = engine?.dynamicResolution
     let scale = 1
@@ -1514,7 +1793,18 @@ const PostProcessingPasses = ({
     bgSkyDeepCurrent.current.lerp(bgSkyDeepTarget.current, blend)
     bgSkyDeepUniform.current.value.copy(bgSkyDeepCurrent.current)
     if (isDaylight(atmosphere)) {
+      if (retained?.pass.compositeFog) {
+        sunWorld.value.copy(atmosphere.sunDirection).normalize()
+        sunView.value.copy(sunWorld.value).transformDirection(camera.matrixWorldInverse)
+        // Clear glass leaves the skyline's depth in the buffer. Keep the distant
+        // atmosphere through daylight openings. The aerial pass skips the first 120 m.
+        const { room, inside } = daylightRooms.isEnclosedAt(camera.position)
+        const seesSky = !inside || (daylightRooms.rooms[room]?.skyVisibility ?? 0) > 0
+        outdoors.value = seesSky && earthNow() <= 0 ? 1 : 0
+        fogEnd.value = atmosphere.fogEnd
+      }
       whiteBalance.value.copy(atmosphere.whiteBalance)
+      shadowGain.value = blueHourGain(atmosphere.elevation)
     }
     if (
       colorsApart(bgCurrent.current, bgTarget.current) ||
@@ -1557,6 +1847,9 @@ const PostProcessingPasses = ({
 
   const drawFrame = () => {
     if (!frameRef.current.drawing) return
+    // The pipeline of the new tier is built in a moment.
+    if (transition.running && !resourcesRef.current?.pipeline && !hasPipelineErrorRef.current)
+      return
     if (frameRef.current.direct) {
       try {
         const clearAlpha = transparentBackground ? 0 : 1
@@ -1584,10 +1877,11 @@ const PostProcessingPasses = ({
       // making scenePassColor.a a reliable geometry mask (geometry pixels write a=1 via output node).
       ;(renderer as any).setClearAlpha(0)
       advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
-      pipeline.render()
+      transition.draw(renderer as unknown as WebGPURenderer, scene, () => pipeline.render())
       retryCountRef.current = 0
     } catch (error) {
       hasPipelineErrorRef.current = true
+      transition.end()
       // A thrown draw skips r187's after-render jitter cleanup.
       temporalRef.current?.clearViewOffset()
       // A failed MRT pass may leave its target bound; clear it before the fallback render.

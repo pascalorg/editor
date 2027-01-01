@@ -31,7 +31,7 @@ function webgpuDevice(renderer: object) {
 export function supportsRoomProbes(renderer: object): boolean {
   const device = webgpuDevice(renderer)
   if (!device) return false
-  // Indoor High needs 17–18 textures before extra material maps. Samplers have a
+  // Indoor High/Ultra need 17–18 textures before extra material maps. Samplers have a
   // separate budget (Metal can expose 32 sampled textures with only 16 samplers).
   const limit = device.limits?.maxSampledTexturesPerShaderStage
   return typeof limit !== 'number' || limit >= MIN_ROOM_PROBE_SAMPLED_TEXTURES
@@ -45,6 +45,13 @@ export function supportsRoomShadowSpots(renderer: object): boolean {
 
 /** Window spill only: receivers darker than this albedo are lit as if they had it (decal-style). */
 const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
+
+/** What the surfaces of an enclosed room bounce, day and night: nothing elsewhere. */
+export function roomBounceNode({ room, header: [h0, h1, , h3] }: N): N {
+  const { bounceGain, lampGain } = daylightRooms
+  const light = h1.yzw.mul(bounceGain).add(h3.xyz.mul(lampGain))
+  return room.greaterThanEqual(0).and(h0.x.greaterThan(0.5)).select(light, vec3(0))
+}
 
 /**
  * The daylight look's scene-pass lighting hooks:
@@ -109,6 +116,8 @@ export function daylightRoomContext(probesEnabled = true): N {
       if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null
       return enclosure
     },
+    // Read by Ultra alone, whose creases take this hue.
+    getRoomBounce: ({ material }: N) => (material.userData?.noRooms ? null : roomBounceNode(probe)),
     getRoomSpecular: ({ material, object }: N) => {
       if (material.userData?.noRooms) return null
       if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null

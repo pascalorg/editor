@@ -137,10 +137,15 @@ describe('two placements of one image', () => {
       ['normalMap', 'normalMap'],
       ['roughnessMap', 'roughnessMap'],
       ['metalnessMap', 'metalnessMap'],
+      ['displacementMap', 'displacementMap'],
       ['aoMap', 'aoMap'],
       ['bumpMap', 'bumpMap'],
       ['alphaMap', 'alphaMap'],
       ['emissiveMap', 'emissiveMap'],
+      ['clearcoatMap', 'clearcoatMap'],
+      ['clearcoatRoughnessMap', 'clearcoatRoughnessMap'],
+      ['sheenColorMap', 'sheenColorMap'],
+      ['sheenRoughnessMap', 'sheenRoughnessMap'],
     ] as const
     const maps = Object.fromEntries(slots.map(([, map]) => [map, url(map)]))
     const placements = [

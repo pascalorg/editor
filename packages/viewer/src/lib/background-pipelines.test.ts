@@ -325,6 +325,34 @@ test('an incomplete warm frame leaves the cached shadow maps their redraw', () =
   expect(current.shadow.needsUpdate).toBe(false)
 })
 
+test('shadow maps that are put off are not drawn, and stay owed however whole the frame is', () => {
+  const { renderer, frame } = fakeRenderer()
+  installBackgroundPipelines(renderer)
+  const scene = new Scene()
+  const { shadow } = scene.add(new DirectionalLight()).children[0] as DirectionalLight
+  shadow.autoUpdate = false
+  shadow.needsUpdate = true
+  let asked: boolean | null = null
+  const render = () => {
+    asked = shadow.needsUpdate
+  }
+  expect(warmRenderPipelines(renderer, scene, render, { putOffShadows: true })).toBeNull()
+  expect([asked, shadow.needsUpdate]).toEqual([false, true] as never)
+  expect(() =>
+    warmRenderPipelines(
+      renderer,
+      scene,
+      () => {
+        throw new Error('lost')
+      },
+      { putOffShadows: true },
+    ),
+  ).toThrow()
+  expect(shadow.needsUpdate).toBe(true)
+  warmRenderPipelines(renderer, scene, render)
+  expect(asked as unknown).toBe(true)
+})
+
 test('a released pipeline is kept until nothing has asked for it again', () => {
   const timers: (() => void)[] = []
   spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {

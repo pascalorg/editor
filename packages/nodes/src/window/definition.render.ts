@@ -4,7 +4,7 @@ import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
-import type { WallCompilerHooks } from '@pascal-app/viewer'
+import type { ViewerContribution, WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
@@ -70,7 +70,9 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   compiledGeometry: { wall: WallCompilerHooks }
 } = {
   kind: 'window',
-  extensions: { 'pascal:viewer': { family: 'openings' } },
+  extensions: {
+    'pascal:viewer': { family: 'openings', opens: true } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['window'],
   schema: WindowNode,

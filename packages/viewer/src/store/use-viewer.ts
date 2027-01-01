@@ -31,10 +31,17 @@ import { SECTION_DEFAULTS, type SectionAxis, type SectionShadows } from '../lib/
 import { viewerPreferenceStorage } from '../lib/viewer-preference-storage'
 import { createWalkthroughInput } from '../lib/walkthrough-input'
 
-export type RenderContext = 'editor' | 'viewer'
 const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
 
-export type RenderQuality = 'low' | 'medium' | 'high'
+export type RenderContext = 'editor' | 'viewer'
+export type LightingQuality = 'low' | 'medium' | 'high'
+export type RenderQuality = LightingQuality | 'ultra'
+
+/** Ultra spends its extra pixels on planar water reflections. */
+export function lightingQuality(quality: RenderQuality): LightingQuality {
+  return quality === 'ultra' ? 'high' : quality
+}
+
 /** A quality tier, or `auto`: the tier the device was detected for. */
 export type RenderQualityChoice = RenderQuality | 'auto'
 export type MetricNotation = 'meters' | 'millimeters'
@@ -226,6 +233,14 @@ type ViewerState = {
    */
   eyeUnderGround: boolean
   /**
+   * Where the ground is drawn past the property line. A sculpted site draws its ground to the
+   * line only, as a block of earth, and past it the horizon disc under the block's base, however
+   * the height field continues out there: an eye past the line is under the ground only under
+   * that disc. Set by the site renderer; `null` where the ground is one surface (a flat site) or
+   * the site draws none. Never persisted.
+   */
+  groundPastLot: GroundPastLot | null
+  /**
    * The world is turned, or turning, to earth (the underground ambiance's factor is above 0).
    * Its factor itself eases every frame and lives with the shaders, not here; this flips only at
    * the crossing's ends. Set by the viewer's underground ambiance; never persisted.
@@ -298,6 +313,10 @@ type ViewerState = {
   /** The sky follows the clock: now, live. */
   skyLive: boolean
   setSkyLive: (live: boolean) => void
+  /** The sky runs through whole days (see `DayNightCycle`) until a time is chosen by hand. */
+  dayNightCycle: boolean
+  setDayNightCycle: (on: boolean) => void
+  toggleDayNightCycle: () => void
   /** Colored appearance: cloud cover preset. */
   weather: Weather
   setWeather: (weather: Weather) => void
@@ -310,14 +329,23 @@ type ViewerState = {
   /** Post-processing tier of the colored appearance (bloom/AO/AA/shadow resolution) in effect:
    * the user's pick, or on `auto` the tier detected for the device. */
   renderQuality: RenderQuality
+  /** Ultra has one look: old capture scripts may still set this, and it changes nothing. */
+  ultraLookProfile: 'neutral' | 'cinematic'
+  setUltraLookProfile: (profile: ViewerState['ultraLookProfile']) => void
   /** What the user picked (persisted); `auto` follows `detectedRenderQuality`. */
   renderQualityChoice: RenderQualityChoice
   /** The tier the device's capabilities call for (GPU, memory, form factor); never persisted. */
   detectedRenderQuality: RenderQuality | null
   /** The device renders on the CPU (software adapter or rasterizer); never persisted. */
   softwareRenderer: boolean
+  /** False where the device cannot bind what Ultra draws with: Ultra is then drawn as High. */
+  ultraSupported: boolean
   setRenderQuality: (quality: RenderQualityChoice) => void
-  setDetectedRenderQuality: (quality: RenderQuality, softwareRenderer?: boolean) => void
+  setDetectedRenderQuality: (
+    quality: RenderQuality,
+    softwareRenderer?: boolean,
+    ultraSupported?: boolean,
+  ) => void
 
   // Embed-controlled ink-edge opacity override (null = use the per-mode default).
   inkOpacity: number | null
@@ -434,11 +462,12 @@ type PersistedViewerState = Partial<
 >
 
 const TIMES_OF_DAY = ['dawn', 'golden', 'midday', 'blue', 'night'] as const
-const WEATHERS = ['clear', 'fair', 'cloudy', 'overcast'] as const
-const RENDER_QUALITY_CHOICES = ['auto', 'low', 'medium', 'high'] as const
+/** In the order the weather button and its key go through them. */
+export const WEATHERS: readonly Weather[] = ['clear', 'fair', 'cloudy', 'overcast', 'rain', 'storm']
+const RENDER_QUALITY_CHOICES = ['auto', 'low', 'medium', 'high', 'ultra'] as const
 
 /** Until the renderer is up and the device detected: touch devices Medium, others High. */
-function provisionalRenderQuality(): RenderQuality {
+export function provisionalRenderQuality(): LightingQuality {
   if (typeof window === 'undefined' || !window.matchMedia) return 'high'
   return window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'
 }
@@ -446,8 +475,10 @@ function provisionalRenderQuality(): RenderQuality {
 function effectiveRenderQuality(
   choice: RenderQualityChoice,
   detected: RenderQuality | null,
+  ultraSupported: boolean,
 ): RenderQuality {
-  return choice === 'auto' ? (detected ?? provisionalRenderQuality()) : choice
+  const quality = choice === 'auto' ? (detected ?? provisionalRenderQuality()) : choice
+  return quality === 'ultra' && !ultraSupported ? 'high' : quality
 }
 
 function normalizeLatLng(value: unknown): LatLng | null {
@@ -634,6 +665,7 @@ function persistedSolid(state: Record<string, unknown>): boolean {
 export const DEFAULT_UNDERGROUND_LOOK: UndergroundLook = {
   edge: 'section-earth',
   transition: 'fade',
+  ground: 'drawn',
 }
 
 function resolveLook(state: ViewerState, patch: Partial<ViewerState>): Partial<ViewerState> {
@@ -840,6 +872,7 @@ const useViewer = create<ViewerState>()(
       hasLevelBelowGrade: false,
       diveAvailable: false,
       eyeUnderGround: false,
+      groundPastLot: null,
       ambianceActive: false,
       undergroundLook: DEFAULT_UNDERGROUND_LOOK,
       setUndergroundLook: (look) =>
@@ -915,11 +948,16 @@ const useViewer = create<ViewerState>()(
       setTransparentBackground: (transparent) => set({ transparentBackground: transparent }),
 
       timeOfDay: 'midday',
-      setTimeOfDay: (timeOfDay) => set({ timeOfDay, timeOfDayMinutes: null, skyLive: false }),
+      setTimeOfDay: (timeOfDay) =>
+        set({ timeOfDay, timeOfDayMinutes: null, skyLive: false, dayNightCycle: false }),
       timeOfDayMinutes: null,
-      setTimeOfDayMinutes: (timeOfDayMinutes) => set({ timeOfDayMinutes, skyLive: false }),
+      setTimeOfDayMinutes: (timeOfDayMinutes) =>
+        set({ timeOfDayMinutes, skyLive: false, dayNightCycle: false }),
       skyLive: false,
-      setSkyLive: (skyLive) => set({ skyLive }),
+      setSkyLive: (skyLive) => set({ skyLive, dayNightCycle: false }),
+      dayNightCycle: false,
+      setDayNightCycle: (dayNightCycle) => set({ dayNightCycle }),
+      toggleDayNightCycle: () => set((state) => ({ dayNightCycle: !state.dayNightCycle })),
       weather: 'fair',
       setWeather: (weather) => set({ weather }),
       daylightSite: null,
@@ -927,19 +965,35 @@ const useViewer = create<ViewerState>()(
       deviceLocation: null,
       setDeviceLocation: (deviceLocation) => set({ deviceLocation }),
       renderQuality: provisionalRenderQuality(),
+      ultraLookProfile: 'neutral',
+      setUltraLookProfile: (ultraLookProfile) => set({ ultraLookProfile }),
       renderQualityChoice: 'auto',
       detectedRenderQuality: null,
       softwareRenderer: false,
+      ultraSupported: true,
       setRenderQuality: (renderQualityChoice) =>
         set((state) => ({
           renderQualityChoice,
-          renderQuality: effectiveRenderQuality(renderQualityChoice, state.detectedRenderQuality),
+          renderQuality: effectiveRenderQuality(
+            renderQualityChoice,
+            state.detectedRenderQuality,
+            state.ultraSupported,
+          ),
         })),
-      setDetectedRenderQuality: (detectedRenderQuality, softwareRenderer = false) =>
+      setDetectedRenderQuality: (
+        detectedRenderQuality,
+        softwareRenderer = false,
+        ultraSupported = true,
+      ) =>
         set((state) => ({
           detectedRenderQuality,
           softwareRenderer,
-          renderQuality: effectiveRenderQuality(state.renderQualityChoice, detectedRenderQuality),
+          ultraSupported,
+          renderQuality: effectiveRenderQuality(
+            state.renderQualityChoice,
+            detectedRenderQuality,
+            ultraSupported,
+          ),
         })),
 
       inkOpacity: null,
@@ -1084,6 +1138,7 @@ const useViewer = create<ViewerState>()(
           renderQuality: effectiveRenderQuality(
             renderQualityChoice,
             currentState.detectedRenderQuality,
+            currentState.ultraSupported,
           ),
           ...resolveLook(currentState, {
             ...persisted,
@@ -1111,7 +1166,8 @@ const useViewer = create<ViewerState>()(
           Object.entries(state.projectPreferences).filter(([key]) => key !== ''),
         ),
         timeOfDay: state.timeOfDay,
-        timeOfDayMinutes: state.timeOfDayMinutes,
+        // Where a running cycle happens to be is no choice of the person's.
+        timeOfDayMinutes: state.dayNightCycle ? null : state.timeOfDayMinutes,
         skyLive: state.skyLive,
         weather: state.weather,
         deviceLocation: state.deviceLocation,
@@ -1208,7 +1264,24 @@ export type UndergroundEdge = 'noise' | 'quiet' | 'section' | 'section-earth'
 /** The dive under the ground: `noise` closes a noise mask over the screen, `fade` fades the whole frame at once. */
 export type UndergroundTransition = 'noise' | 'fade'
 
-export type UndergroundLook = { edge: UndergroundEdge; transition: UndergroundTransition }
+/**
+ * What an eye under the ground sees of the ground itself. `drawn`: whatever the site draws. A flat
+ * lot's ground is seen from above only, so nothing; a sculpted lot is a block of earth (its
+ * surface, the skirt along the property line, the horizon disc under its base), and an eye inside
+ * it sees the disc as a sunlit floor, the ground it is level with, and the veil. `implied`: under
+ * the ground no ground is drawn on any lot, so the inside of a hill looks as the underside of a
+ * flat lot does. Above the ground the two are the same.
+ */
+export type UndergroundGround = 'drawn' | 'implied'
+
+export type UndergroundLook = {
+  edge: UndergroundEdge
+  transition: UndergroundTransition
+  ground: UndergroundGround
+}
+
+/** The ground past a sculpted lot's property line: its height, world Y, and the line, in plan. */
+export type GroundPastLot = { y: number; lot: ReadonlyArray<readonly [number, number]> }
 
 /**
  * Whether the site's ground is drawn as a veil wholesale: a level below grade is shown, the

@@ -1,6 +1,7 @@
 import { coreDefinitions, type ItemNode as ItemNodeType, itemCuts } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
@@ -8,6 +9,8 @@ import { authoredItemFaceHost } from './authored-face-host'
 import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { itemFurnishes } from './furnishes'
+import { itemFurniture } from './furniture'
+import { itemLabels } from './labels'
 import { ItemNode } from './schema'
 import { itemLoadSphere, itemTiers } from './visual-tiers'
 
@@ -51,7 +54,15 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     loadSphere: itemLoadSphere,
     load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
   },
-  extensions: { 'pascal:viewer': { family: 'items' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'items',
+      rainShelter: 'model',
+      thingLabels: itemLabels,
+      furniture: itemFurniture,
+      solidMeshes: true,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['item'],
   schema: ItemNode,
   frame: itemFrame,

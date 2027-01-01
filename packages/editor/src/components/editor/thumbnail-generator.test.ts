@@ -281,6 +281,17 @@ describe('a sheet capture session', () => {
     expect(writes).toBe(0)
   })
 
+  test('holds the day/night cycle at midday, then lets it run on from where it was', () => {
+    const viewer = useViewer.getState()
+    viewer.setTimeOfDay('midday')
+    useViewer.setState({ timeOfDayMinutes: 1200, dayNightCycle: true })
+    const restore = presentFinished()
+    expect(useViewer.getState()).toMatchObject({ timeOfDayMinutes: null, dayNightCycle: false })
+    restore()
+    expect(useViewer.getState()).toMatchObject({ timeOfDayMinutes: 1200, dayNightCycle: true })
+    viewer.setTimeOfDay('midday')
+  })
+
   // A sheet's pictures and an agent's view can overlap: the user's view is the one before the
   // first, never a run's finished presentation.
   test('runs that overlap present once and put the view back after the last', () => {

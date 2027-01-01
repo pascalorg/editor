@@ -1449,6 +1449,57 @@ test('ActiveRoomShadowLamps hysteresis prevents ping-pong near equidistant fixtu
   }
 })
 
+test('controller-only Walk and Drone handoffs publish no static shadow mark, including beauty-only layer changes', async () => {
+  const door = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+  const renderer = await create(
+    <>
+      <Lights />
+      <primitive object={door} castShadow />
+    </>,
+  )
+  try {
+    const scene = renderer.scene.instance
+    const light = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
+    const draw = async () => {
+      await renderer.advanceFrames(1, 0.016)
+      return renderWithSceneMatrices(scene, () => {
+        const drew = light.shadow.needsUpdate
+        light.shadow.needsUpdate = false
+        return drew
+      })
+    }
+    await draw()
+    await draw()
+    resetShadowCacheStatsForTests()
+    for (const movement of ['walk', 'drone', 'walk', 'drone'] as const) {
+      useViewer.setState({ walkthroughMode: true, walkthroughMovement: movement })
+      setInteriorHold(door, true)
+      expect(await draw()).toBe(false)
+      expect(door.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(true)
+      setInteriorHold(door, false)
+      useViewer.getState().setWalkthroughMode(false)
+      expect(await draw()).toBe(false)
+    }
+    expect(readShadowCacheStats()).toMatchObject({ invalidations: 0, renders: 0 })
+    door.rotation.y = 1
+    expect(await draw()).toBe(true)
+    expect(await draw()).toBe(false)
+    useViewer.setState({
+      sectionEnabled: true,
+      sectionShadows: 'cut',
+      sectionAxis: 'x',
+      sectionPosition: 1,
+    })
+    expect(await draw()).toBe(true)
+    useViewer.setState({ sectionFlipped: true })
+    expect(await draw()).toBe(true)
+  } finally {
+    await renderer.unmount()
+    door.geometry.dispose()
+    door.material.dispose()
+  }
+})
+
 test('an observed fit ignores caster and layout churn until a structural publication', async () => {
   const door = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
   door.castShadow = true

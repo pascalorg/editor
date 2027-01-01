@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, useInteractive, useScene } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
 import { useRef } from 'react'
@@ -174,6 +174,32 @@ test('a picture that still lacks surfaces has the compiler to itself', async () 
     probes.step()
     expect(submitted()).toBe(true)
   } finally {
+    await probes.renderer.unmount()
+  }
+})
+
+test('an opening on its way has the frames to itself, and the rooms are solved once it has landed', async () => {
+  const probes = await mountedProbes(-1)
+  const update = RoomProbeCapture.prototype.update as unknown as ReturnType<typeof spyOn>
+  try {
+    for (const swing of [
+      { doorAnimations: { door_front: { to: 1 } } },
+      { windowAnimations: { window_front: { to: 1 } } },
+    ]) {
+      const before = [...left]
+      useInteractive.setState(swing as never)
+      await probes.renderer.advanceFrames(3, 0.016)
+      expect(probes.step()).toBe(true)
+      expect(left).toEqual(before)
+      // Reflections yield as they do to the camera, and keep the faces they have.
+      expect(update.mock.calls.at(-1)![5]).toBe(true)
+      expect(update.mock.calls.at(-1)![10]).toMatchObject({ cameraMotionOnly: true })
+      useInteractive.setState({ doorAnimations: {}, windowAnimations: {} })
+      probes.step()
+      expect(left).toEqual(before.slice(1))
+    }
+  } finally {
+    useInteractive.setState({ doorAnimations: {}, windowAnimations: {} })
     await probes.renderer.unmount()
   }
 })

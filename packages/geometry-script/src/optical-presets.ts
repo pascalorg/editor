@@ -1,6 +1,6 @@
 import {
+  type MaterialProperties,
   OPTICAL_PBR_PRESETS,
-  type OpticalMaterialProperties,
   type OpticalPbrPresetId,
   resolveOpticalMaterialProperties,
 } from '@pascal-app/core'
@@ -12,7 +12,7 @@ export {
   resolveOpticalMaterialProperties as opticalPreset,
 }
 
-type OpticalMaterialOverrides = Partial<OpticalMaterialProperties> & { slot?: string }
+type OpticalMaterialOverrides = Partial<MaterialProperties> & { slot?: string }
 
 /** Use the script's Three.js instance so the compiler can identify the material. */
 export function createOpticalMaterial(

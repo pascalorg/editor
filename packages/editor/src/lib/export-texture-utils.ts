@@ -64,8 +64,9 @@ export function createExportTextureUtils(
       }
       pending ??= initialize()
       const renderer = await pending
-      // The viewer frees the levels of a KTX2 map once they are on its own GPU.
-      const source = await withKtx2Levels(texture)
+      // The viewer frees the levels of a KTX2 map once they are on its own GPU, and has them in a
+      // format of that GPU, or of the one before it. This renderer may read neither.
+      const source = await withKtx2Levels(texture, renderer)
 
       // Everything below the await is synchronous, which is what lets
       // overlapping calls share the renderer's size and colour space.

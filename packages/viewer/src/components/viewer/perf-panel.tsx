@@ -139,8 +139,9 @@ const legend: Record<
     ['frustum', 'Frozen'],
   ],
   shading: [
+    ['pom', 'POM <15 m'],
     ['physical', 'Tier 4'],
-    ['standard', 'Standard'],
+    ['standard', 'Standard / far POM'],
   ],
 }
 const lodLegend: [LodTier, string][] = [
@@ -278,6 +279,14 @@ function Status({ status }: { status: OptimizationStatus }) {
             {formatDebugCount(counts.visibleTriangles)}/{formatDebugCount(counts.hiddenTriangles)}{' '}
             {/* i18n-ignore: developer diagnostics */}
             tri
+          </Pill>
+          <Pill
+            state={counts.nearPom ? 'amber' : 'green'}
+            // i18n-ignore: developer diagnostics
+            title="Drawn POM material slots by nearest mesh bounds. The heatmap uses per-pixel distance."
+          >
+            {/* i18n-ignore: developer diagnostics */}
+            {`POM <15 m ${counts.nearPom} · ≥15 m ${counts.farPom}`}
           </Pill>
         </>
       )}

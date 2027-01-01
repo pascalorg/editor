@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  LAWN_TINT,
   LawnBuildError,
   type LawnNode,
   planLawn,
@@ -73,7 +74,11 @@ export const buildPlainLawnGeometry: PlainGeometryBuilder<LawnNode, LawnGeometry
     const indices =
       vertexCount > 65535 ? new Uint32Array(vertexCount) : new Uint16Array(vertexCount)
     const [r, g, b] = linearColor(plan.node.color)
-    const grass = [r * 0.5, g * 0.63, b * 0.98] as const
+    const grass = [
+      r * LAWN_TINT.ground[0],
+      g * LAWN_TINT.ground[1],
+      b * LAWN_TINT.ground[2],
+    ] as const
     const soil = linearColor('#66513a')
 
     let minX = Infinity,

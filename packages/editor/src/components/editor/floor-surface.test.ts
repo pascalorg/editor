@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type AnyNode, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, nodeRegistry, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
 import * as THREE from 'three'
 import { FloorSurface } from './floor-surface'
 
@@ -110,6 +110,72 @@ test('on the ground level the site ground counts; on other levels it does not', 
   expect(topAt(surface, 3, 3)).toBeCloseTo(-0.05, 6)
   surface.levelId = UPPER
   expect(topAt(surface, 3, 3, 2.71)).toBeNull()
+})
+
+test('the surface says how high the sculpted ground stands', () => {
+  scene([
+    node(GROUND, 'level', null, { level: 0 }),
+    node(UPPER, 'level', null, { level: 1 }),
+    node('site_a', 'site', null),
+    node('building_a', 'building', 'site_a'),
+  ])
+  const site = new THREE.Group()
+  const terrain = new THREE.Group()
+  terrain.add(slabMesh(3, 0.01))
+  const building = new THREE.Group()
+  building.add(slabMesh(8, 0.3))
+  site.add(terrain, building)
+  register('building_a', 'building', building)
+  register('site_a', 'site', site)
+
+  const surface = new FloorSurface()
+  surface.levelId = GROUND
+  // The hill, 3 m over the level's floor, and not the building standing on the site.
+  expect(topAt(surface, 3, 3)).toBeCloseTo(3, 6)
+  expect(surface.reachY).toBeCloseTo(3, 6)
+  // Sculpted in place, it stands higher at once.
+  terrain.children[0]!.position.y += 2.5
+  terrain.updateMatrixWorld(true)
+  expect(surface.reachY).toBeCloseTo(5.5, 6)
+  // Another level's floor is not the ground.
+  surface.levelId = UPPER
+  expect(topAt(surface, 3, 3, 2.71)).toBeNull()
+  expect(surface.reachY).toBeNull()
+})
+
+test('past the property line the sculpted ground is not there: nothing of it is drawn', () => {
+  const restoreKinds = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  nodeRegistry._register({
+    kind: 'site',
+    schemaVersion: 1,
+    capabilities: {},
+    extensions: { 'pascal:viewer': { lot: ({ line }: any) => line } },
+  } as never)
+  scene([
+    node(GROUND, 'level', null, { level: 0 }),
+    // A lot of 4 x 4 m on terrain that reaches 5 m each way, as a height field does past any lot.
+    node('site_a', 'site', null, {
+      line: [
+        [-2, -2],
+        [2, -2],
+        [2, 2],
+        [-2, 2],
+      ],
+    }),
+  ])
+  const site = new THREE.Group()
+  site.add(slabMesh(3, 0.01))
+  register('site_a', 'site', site)
+
+  const surface = new FloorSurface()
+  surface.levelId = GROUND
+  expect(topAt(surface, 1, 1)).toBeCloseTo(3, 6)
+  // Over the terrain's own geometry still, but past the line: the hill is not drawn here, and an
+  // eye out there is not held over it.
+  expect(topAt(surface, 4, 1)).toBeNull()
+  expect(topAt(surface, -1, -4.5)).toBeNull()
+  restoreKinds()
 })
 
 test('rebuilding a slab in place moves the revision so a cached answer is refreshed', () => {

@@ -127,6 +127,13 @@ async function backAway(ultra: boolean, stopHalfway = false) {
   }
 }
 
+test('on Ultra a table lamp keeps its pool while the camera backs away from it', async () => {
+  const { pool, jump, visible } = await backAway(true)
+  expect(Math.min(...pool)).toBeCloseTo(6.97)
+  expect(jump).toBeLessThan(0.9)
+  expect(visible).toBe(true)
+})
+
 test('on High a lamp that loses its spot fades out', async () => {
   const { pool, jump } = await backAway(false)
   expect(pool[0]).toBeCloseTo(6.97)

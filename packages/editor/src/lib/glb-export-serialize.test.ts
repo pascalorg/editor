@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeDefinition,
   DoorNode,
+  ItemNode,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -219,6 +220,50 @@ describe('exportSceneToGlb', () => {
     expect(extras).toMatchObject({ pascalId: level.id, kind: 'level' })
     expect(extras).not.toHaveProperty('metadata')
     expect(extras).not.toHaveProperty('editorCache')
+  })
+
+  test('a published plant is one in the file, whatever it is called', async () => {
+    installExporterDom({ reads: 0, failAt: Number.POSITIVE_INFINITY })
+    const restore = nodeRegistry._snapshot()
+    const baseItem = nodeRegistry.get('item')
+    try {
+      nodeRegistry._register({
+        ...(baseItem ?? {
+          kind: 'item',
+          schemaVersion: 1,
+          schema: ItemNode,
+          category: 'furnish',
+          defaults: () => ({}) as never,
+          capabilities: {},
+        }),
+        extensions: {
+          ...baseItem?.extensions,
+          'pascal:viewer': {
+            ...(baseItem?.extensions?.['pascal:viewer'] as Record<string, unknown> | undefined),
+            thingLabels: (node: AnyNode) => {
+              const { asset } = node as ItemNode
+              return { names: [asset?.name, node.name], category: asset?.category }
+            },
+          },
+        },
+      } as AnyNodeDefinition)
+      const { object, root } = metadataFixture({})
+      const asset = { id: 'plant', name: 'Indoor Plant', category: 'furniture', thumbnail: '' }
+      const plant = ItemNode.parse({
+        id: 'item_plant',
+        name: 'Corner 01',
+        asset: { ...asset, src: 'https://example.com/plant.glb', dimensions: [1, 1, 1] },
+      })
+      sceneRegistry.nodes.clear()
+      sceneRegistry.nodes.set(plant.id, object)
+      const nodes = { [plant.id]: plant }
+      const glb = await exportSceneToGlb(root, nodes, { textureUtils: passthroughUtils() })
+      const extras = readGlbNodes(glb).find((node) => node.name === plant.id)?.extras
+
+      expect(extras).toMatchObject({ kind: 'item', label: 'Corner 01', foliage: true })
+    } finally {
+      restore()
+    }
   })
 
   test('exports authored metadata under GLB node extras when explicitly enabled', async () => {

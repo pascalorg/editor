@@ -17,6 +17,7 @@ import type {
   WebGPURenderer,
 } from 'three/webgpu'
 import { instanceVersion } from '../lib/linked-visual'
+import { isPomNode, resolvePomHeight } from '../lib/pbr-pom'
 import type { List } from './render-bundles-types'
 
 // A dispose can destroy GPU buffers even if the owner reuses the same JS object.
@@ -326,6 +327,9 @@ export function materialReady(
   state.add(mat.userData.__packedRoughnessId)
   state.add(mat.userData.noRooms)
   state.add(mat.userData.pascalImportedUnlit)
+  state.add(mat.userData.__pomHeightId)
+  state.add(mat.userData.__pomHeightChannel)
+  state.add(mat.userData.__pomScale)
   if (mat.isMeshPhysicalNodeMaterial) {
     state.add(mat.clearcoat)
     state.add(mat.clearcoatRoughness)
@@ -349,7 +353,9 @@ export function materialReady(
     state.add(mat.attenuationDistance)
     state.color(mat.attenuationColor)
   }
-  let fixed = true
+  const height = resolvePomHeight(mat)
+  let fixed = staticTexture(height) && (mat.userData.__pomHeightId == null || !!height)
+  state.texture(height)
   if (mat.isNodeMaterial) {
     let graph: Set<Node> | undefined
     for (const key of surfaceNodes) {
@@ -359,6 +365,11 @@ export function materialReady(
       // receivedShadowNode may also be a plain setup callback.
       const root = node as Node
       if (!root.isNode) continue
+      if (isPomNode(root)) {
+        state.add(root.version)
+        fixed &&= !!height
+        continue
+      }
       graph ??= new Set()
       graph.add(root)
     }

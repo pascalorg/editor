@@ -185,6 +185,8 @@ export type EnginePerfCounters = {
 }
 
 /** Optional island resources. The plain engine never loads scene stores. */
+export type SceneOpenings = { ids: Iterable<string>; swinging: boolean }
+
 export interface StaticSceneGuard {
   nodesRef: object
   geometryRevision: number
@@ -206,6 +208,8 @@ export interface StaticSceneGuard {
   linkedDependentsByProto?: ReadonlyMap<string, readonly string[]>
   /** False while the document has not loaded any root nodes yet (prevents premature empty-scene bake). */
   hasNodes?: boolean
+  /** The doors and the windows, and whether one of them is on its way. */
+  openings?: SceneOpenings
   /** Currently hovered/selected scene objects so batched furniture released by NodeBatchSystem stays visible. */
   interactiveObjects?: readonly Object3D[]
 }

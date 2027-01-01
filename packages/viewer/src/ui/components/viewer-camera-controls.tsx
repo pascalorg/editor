@@ -1,6 +1,12 @@
 'use client'
 
-import { type CameraControlFrameEvent, emitter, useNodesOfKind } from '@pascal-app/core'
+import {
+  type CameraControlFrameEvent,
+  emitter,
+  sceneMaxOrbitDistance,
+  useNodesOfKind,
+  useScene,
+} from '@pascal-app/core'
 import { CameraControls, type CameraControlsImpl } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -50,6 +56,7 @@ export const ViewerCameraControls = ({
   const controls = useRef<CameraControlsImpl>(null!)
   const keyState = useRef({ space: false }).current
   const site = useNodesOfKind('site')[0]
+  const dynamicMaxDistance = useScene((s) => sceneMaxOrbitDistance(s.nodes, false))
   const cameraMode = useViewer((s) => s.cameraMode)
   const walkthroughMode = useViewer((s) => s.walkthroughMode)
   const firstLoad = useRef(true)
@@ -231,7 +238,7 @@ export const ViewerCameraControls = ({
   return (
     <CameraControls
       makeDefault
-      maxDistance={limits?.maxDistance ?? 100}
+      maxDistance={limits?.maxDistance ?? dynamicMaxDistance}
       maxPolarAngle={limits?.maxPolarAngle ?? Math.PI / 2 - 0.1}
       minDistance={limits?.minDistance ?? 5}
       minPolarAngle={limits?.minPolarAngle ?? 0}

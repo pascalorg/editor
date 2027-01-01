@@ -94,6 +94,15 @@ const TEXTURE_MAPS = [
   'roughnessMap',
   'metalnessMap',
   'aoMap',
+  'displacementMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'iridescenceMap',
+  'iridescenceThicknessMap',
+  'anisotropyMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'thicknessMap',
 ] as const
 
 const textureRows = (material: string) =>
@@ -1145,6 +1154,12 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
     kind: 'site',
     path: 'wallTypes[].id',
     reason: "Defines a project wall type's key (what a wall's `assembly.presetId` names).",
+  },
+  { kind: 'site', path: 'waters[].id', reason: "Defines a water body's key on its own site." },
+  {
+    kind: 'site',
+    path: 'surroundingBuildings[].id',
+    reason: "Defines a context building's key on its own site.",
   },
   {
     kind: 'gutter',
