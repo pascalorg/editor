@@ -494,3 +494,60 @@ test('B3: an unrelated static rebuild invalidates active door edit clearance imm
     await unmount()
   }
 })
+
+test('B1 (Sign-Off #13): starting a walk during a capture hold defers initial collider acquisition until capture restores', async () => {
+  const colObj = sceneRegistry.nodes.get(column.id)!
+  colObj.position.set(10, 3, 0)
+  colObj.updateMatrixWorld(true)
+
+  const hitAtY = (ground: ReturnType<typeof useStreamedColliderWorld>['ground'], y: number) =>
+    new Raycaster(new Vector3(10, y, -3), new Vector3(0, 0, 1)).intersectObjects(
+      ground.world()?.meshes ?? [],
+      false,
+    ).length > 0
+
+  // Capture holds the live frame and temporarily presents the storey exploded at Y = 8.
+  const releaseCapture = holdLiveFrame()
+  colObj.position.set(10, 8, 0)
+  colObj.updateMatrixWorld(true)
+
+  const { ground, pass, unmount } = await walk()
+  try {
+    // While the capture holds the frame, nothing from the exploded Y = 8 presentation is installed.
+    expect(ground().world()).toBeNull()
+    expect(ground().isStale()).toBe(true)
+    expect(ground().canStep(0.25)).toBe(false)
+
+    // Restore normal presentation at Y = 3 and release the capture hold.
+    colObj.position.set(10, 3, 0)
+    colObj.updateMatrixWorld(true)
+    releaseCapture()
+    await pass(4)
+
+    expect(ground().world()).not.toBeNull()
+    expect(ground().isStale()).toBe(false)
+    expect(ground().canStep(0.25)).toBe(true)
+    expect(hitAtY(ground(), 3)).toBe(true)
+    expect(hitAtY(ground(), 8)).toBe(false)
+  } finally {
+    releaseCapture()
+    await unmount()
+  }
+})
+
+test('first-draw loading hold still permits initial collider acquisition while keeping stepping gated', async () => {
+  const releaseFirstDraw = holdLiveFrame(60_000, { firstDraw: true })
+  const { ground, pass, unmount } = await walk()
+  try {
+    expect(ground().world()).not.toBeNull()
+    expect(ground().isStale()).toBe(true)
+    expect(ground().canStep(0.25)).toBe(false)
+    releaseFirstDraw()
+    await pass(2)
+    expect(ground().isStale()).toBe(false)
+    expect(ground().canStep(0.25)).toBe(true)
+  } finally {
+    releaseFirstDraw()
+    await unmount()
+  }
+})

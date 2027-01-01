@@ -12,7 +12,7 @@ import {
 import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type { Vector3 } from 'three'
-import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
+import { isCaptureHoldActive, isLiveFrameHeld } from '../../../lib/live-frame-hold'
 import type { BVHEcctrlApi } from '../bvh-ecctrl'
 import type { useViewerEngine } from '../viewer-island'
 import type { WalkWorld } from './build-collider-world'
@@ -84,8 +84,8 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     )
   }, [editGate, leaseSatisfiesRequiredSources])
 
-  /** A capture may have the scene dressed up: nothing is read for who already has their ground. */
-  const isHeld = useCallback(() => !!worldRef.current && isLiveFrameHeld(), [])
+  /** A capture may have the scene dressed up: defer initial and subsequent reads while it holds the frame. */
+  const isHeld = useCallback(() => isCaptureHoldActive(), [])
 
   /** Whether an edit that is still being built leaves the ground around `position` as it was. */
   const isClear = useCallback(
