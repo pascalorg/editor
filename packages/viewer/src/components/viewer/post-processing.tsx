@@ -956,7 +956,10 @@ const PostProcessingPasses = ({
     // the WebGPURenderer facade but switches its backend to WebGL2. Use the same
     // direct path as a browser without WebGPU, without scheduling pipeline retries.
     const backend = (renderer as { backend?: { isWebGLBackend?: boolean } }).backend
-    if (typeof navigator === 'undefined' || !('gpu' in navigator) || backend?.isWebGLBackend) {
+    const webgpu = engine?.backend
+      ? engine.backend === 'webgpu'
+      : typeof navigator !== 'undefined' && 'gpu' in navigator
+    if (!webgpu || backend?.isWebGLBackend) {
       hasPipelineErrorRef.current = false
       disposePipeline()
       disposeRetainedScenePass()
@@ -1625,6 +1628,7 @@ const PostProcessingPasses = ({
     invalidate,
     disablePostFx,
     disposePipeline,
+    engine,
     disposeRetainedScenePass,
     hoverHiddenColor,
     hoverPulseMix,
