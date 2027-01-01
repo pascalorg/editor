@@ -1188,6 +1188,12 @@ export {
 export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-pose'
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
+export {
+  type GutterWithSegment,
+  gutterRunNodes,
+  gutterSegment,
+  gutterSiblings,
+} from './node-behaviors/roof-relations'
 export * from './node-slots'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
@@ -1478,10 +1484,6 @@ export {
 } from './systems/roof/gutter-mitres'
 export {
   computeSharedEaveY,
-  type GutterWithSegment,
-  gutterRunNodes,
-  gutterSegment,
-  gutterSiblings,
   resolveGutterFrameEaveY,
 } from './systems/roof/gutter-run'
 export * from './systems/roof/outlet-lookup'

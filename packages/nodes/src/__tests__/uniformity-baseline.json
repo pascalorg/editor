@@ -427,7 +427,7 @@
     "core/src/material-library.ts": 23,
     "core/src/node-behaviors/ports.ts": 9,
     "core/src/node-behaviors/roof-accessories.ts": 6,
-    "core/src/node-behaviors/roof-relations.ts": 24,
+    "core/src/node-behaviors/roof-relations.ts": 22,
     "core/src/node-behaviors/roof-segment-surfaces.ts": 1,
     "core/src/procedural-items/design-placement.ts": 7,
     "core/src/procedural-items/design.ts": 6,
