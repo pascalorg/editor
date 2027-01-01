@@ -33,6 +33,7 @@ function checkSolid(part: PlainMeshPart, holes: number, expectedVolume: number) 
   // Match exact positions across the split normals and UV seams. Each directed
   // edge occurs once and has exactly one mate in the opposite direction.
   const edges = new Set<string>()
+  const oppositeAngles = new Map<string, number>()
   let volume = 0
   for (let i = 0; i < count; i += 3) {
     const ids = [i, i + 1, i + 2].map((k) => indices?.[k] ?? k)
@@ -47,6 +48,16 @@ function checkSolid(part: PlainMeshPart, holes: number, expectedVolume: number) 
       edges.add(`${p.toArray()}:${points[(j + 1) % 3]!.toArray()}`)
       expect(new Vector3().fromArray(normals, 3 * id).distanceTo(face)).toBeLessThan(1e-6)
       if (Math.abs(face.y) > 0.99) {
+        // Interior cap diagonals should be locally Delaunay, even on a narrow bridge.
+        const next = ids[(j + 1) % 3]!
+        const apex = points[(j + 2) % 3]!
+        const angle = p
+          .clone()
+          .sub(apex)
+          .angleTo(points[(j + 1) % 3]!.clone().sub(apex))
+        const other = oppositeAngles.get(`${next}:${id}`)
+        if (other !== undefined) expect(angle + other).toBeLessThan(Math.PI + 1e-6)
+        oppositeAngles.set(`${id}:${next}`, angle)
         expect(uvs![2 * id]).toBeCloseTo(p.x - bounds[0], 6)
         expect(uvs![2 * id + 1]).toBeCloseTo(face.y > 0 ? bounds[5] - p.z : p.z - bounds[2], 6)
       }

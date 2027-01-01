@@ -20,6 +20,46 @@ function rim(x: number, z: number, width: number, depth: number): Point2[] {
   return rectangle(x, z, width, depth).map(([u, v]) => [Math.fround(u), Math.fround(v)])
 }
 
+// Ear clipping can leave a long diagonal across the narrow bridge between sinks.
+// Flip only interior cap edges. Split normals keep walls and the two caps separate.
+function improveCapDiagonals(indices: number[], positions: number[]) {
+  const stride = positions.length / 3
+  const x = (i: number) => positions[i * 3]!
+  const z = (i: number) => positions[i * 3 + 2]!
+  const turn = (a: number, b: number, c: number) =>
+    (x(b) - x(a)) * (z(c) - z(a)) - (z(b) - z(a)) * (x(c) - x(a))
+  const cotangent = (a: number, b: number, c: number) =>
+    ((x(b) - x(a)) * (x(c) - x(a)) + (z(b) - z(a)) * (z(c) - z(a))) / Math.abs(turn(a, b, c))
+  const next = (i: number) => (i % 3 === 2 ? i - 2 : i + 1)
+  const edges = new Map<number, number>()
+  // Rebuild adjacency after a flip. Bound the work on unusually long runs.
+  for (let pass = 0; pass < indices.length / 3; pass++) {
+    edges.clear()
+    let changed = false
+    for (let i = 0; i < indices.length; i++) {
+      const a = indices[i]!,
+        b = indices[next(i)]!,
+        c = indices[next(next(i))]!
+      const winding = turn(a, b, c)
+      if (!winding) continue // vertical wall in XZ
+      const j = edges.get(b * stride + a)
+      if (j === undefined) {
+        edges.set(a * stride + b, i)
+        continue
+      }
+      const d = indices[next(next(j))]!
+      if (turn(d, b, c) * winding <= 0 || turn(c, a, d) * winding <= 0) continue
+      // Local Delaunay test. Keep the existing diagonal on a near tie.
+      if (cotangent(c, a, b) + cotangent(d, b, a) >= -1e-10) continue
+      indices[i] = d
+      indices[j] = c
+      changed = true
+      break
+    }
+    if (!changed) break
+  }
+}
+
 function cutSlab(slab: CabinetSlab, openings: Openings) {
   const [w, h, d] = slab.size
   const [cx, , cz] = slab.position
@@ -69,6 +109,7 @@ function cutSlab(slab: CabinetSlab, openings: Openings) {
     }
     indices.push(index)
   }
+  improveCapDiagonals(indices, positions)
   const uv = new Float32BufferAttribute(uvs, 2)
   return new BufferGeometry()
     .setAttribute('position', new Float32BufferAttribute(positions, 3))
