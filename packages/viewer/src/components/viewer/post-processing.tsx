@@ -404,6 +404,12 @@ const PostProcessingPasses = ({
     // and a display-space vignette. Ink edges belong to the monochrome appearance only.
     const daylight = isDaylight(atmosphere)
     renderer.toneMapping = daylight ? NeutralToneMapping : ACESFilmicToneMapping
+    // An exposed navigator.gpu can still yield WebGL2 after negotiation or a reset.
+    // Leave the pipeline empty so the frame draws directly on that backend.
+    if (engine?.backend !== 'webgpu') {
+      disposePipeline()
+      return
+    }
     const aoTier =
       ambientOcclusion && !perfDisable.ao && renderQuality !== 'low' ? renderQuality : null
     const temporalAA = !transparentBackground && renderQuality !== 'low'
@@ -429,21 +435,6 @@ const PostProcessingPasses = ({
     })
 
     hasPipelineErrorRef.current = false
-
-    // WebGPU availability check: GTAO, TRAA, and RenderPipeline are all
-    // WebGPU-only APIs. When the browser falls back to WebGL2 (no
-    // `navigator.gpu`, or the device couldn't be created), building the
-    // pipeline either throws silently or produces a broken output where
-    // the scene renders for a few frames and then goes black as the retry
-    // loop fights the direct-render fallback path. Short-circuit here so
-    // the frame uses the direct `renderer.render(scene, camera)` path
-    // exclusively and never attempts the TSL pipeline.
-    const hasWebGPU = typeof navigator !== 'undefined' && 'gpu' in navigator
-    if (!hasWebGPU) {
-      hasPipelineErrorRef.current = true
-      resourcesRef.current = null
-      return
-    }
 
     // Clear outliner arrays synchronously to prevent stale Object3D refs
     // from the previous project leaking into the new pipeline's outline passes.
@@ -806,6 +797,7 @@ const PostProcessingPasses = ({
     camera,
     disablePostFx,
     disposePipeline,
+    engine,
     hoverHiddenColor,
     hoverPulseMix,
     hoverStrength,

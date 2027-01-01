@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { type RootState, useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
+import { createTestEngine } from './__tests__/test-engine'
 import PostProcessingPasses from './post-processing'
+import { ViewerEngineContext } from './viewer-island'
 
 const globals = globalThis as Record<string, unknown>
 const names = ['navigator', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
@@ -16,7 +18,7 @@ const define = (values: unknown[]) => {
     })
 }
 
-// The pipeline is only built where WebGPU is available.
+// Both engines run with navigator.gpu exposed, including the fallback case.
 beforeEach(() => {
   saved = names.map((name) => globals[name])
   define([{ gpu: {} }, globals.cancelAnimationFrame ?? (() => {}), true])
@@ -31,13 +33,18 @@ test('a canvas resize keeps the post-processing pipeline; only a canvas without 
     setSize = useThree((state) => state.setSize)
     return null
   }
+  const { engine } = await createTestEngine({
+    externalLoop: true,
+    backend: 'webgpu',
+    gpu: { requestAdapter: async () => ({ requestDevice: async () => ({}) }) },
+  })
   const builds = spyOn(console, 'log').mockImplementation(() => {})
   const disposals = spyOn(PostProcessingResources.prototype, 'dispose')
   const renderer = await create(
-    <>
+    <ViewerEngineContext.Provider value={engine}>
       <SizeHandle />
       <PostProcessingPasses />
-    </>,
+    </ViewerEngineContext.Provider>,
   )
   try {
     const buildCount = () =>
@@ -59,7 +66,42 @@ test('a canvas resize keeps the post-processing pipeline; only a canvas without 
     expect(buildCount()).toBe(2)
   } finally {
     await renderer.unmount()
+    await engine.dispose()
     builds.mockRestore()
     disposals.mockRestore()
+  }
+})
+
+test('the WebGL2 fallback draws directly even when navigator.gpu is present', async () => {
+  const { engine } = await createTestEngine({
+    externalLoop: true,
+    backend: 'auto',
+    gpu: { requestAdapter: async () => null },
+  })
+  expect(engine.backend).toBe('webgl')
+  let gl!: RootState['gl']
+  function Handle() {
+    gl = useThree((state) => state.gl)
+    return null
+  }
+  const builds = spyOn(console, 'log').mockImplementation(() => {})
+  const renderer = await create(
+    <ViewerEngineContext.Provider value={engine}>
+      <Handle />
+      <PostProcessingPasses />
+    </ViewerEngineContext.Provider>,
+  )
+  const draw = spyOn(gl, 'render').mockImplementation(() => {})
+  try {
+    engine.step()
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(
+      builds.mock.calls.some((call) => call[0] === '[viewer/post-processing] Building pipeline'),
+    ).toBe(false)
+  } finally {
+    draw.mockRestore()
+    builds.mockRestore()
+    await renderer.unmount()
+    await engine.dispose()
   }
 })
