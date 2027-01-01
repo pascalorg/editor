@@ -10,6 +10,7 @@ import {
 } from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { heldReasons } from '../../../lib/scene-visibility'
+import { isKindInstalled } from '../../../lib/viewer-contribution'
 import useViewer from '../../../store/use-viewer'
 
 export type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
@@ -73,7 +74,7 @@ export function hasDedicatedCollider(node: AnyNode) {
 }
 
 export function isGenericColliderNode(node: AnyNode) {
-  if (node.visible === false) return false
+  if (node.visible === false || !isKindInstalled(node.type)) return false
   if (hasDedicatedCollider(node)) return false
   const def = nodeRegistry.forNode(node)
   // Ceilings are a transparent mount surface for fixtures (lights, fans), not a

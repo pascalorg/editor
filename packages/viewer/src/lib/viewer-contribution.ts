@@ -1,4 +1,10 @@
-import { type AnyNode, type GroundRead, nodeRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type GroundRead,
+  isNodeKindEnabled,
+  nodeRegistry,
+  useScene,
+} from '@pascal-app/core'
 import type { Box3, BufferGeometry, Mesh, Object3D } from 'three'
 
 type Point2 = readonly [number, number]
@@ -110,3 +116,15 @@ export const viewerContribution = (node: AnyNode) => read(nodeRegistry.forNode(n
 
 /** The same for a kind by its name, as a published scene has it. */
 export const viewerContributionOfKind = (kind: string) => read(nodeRegistry.get(kind))
+
+/** Whether the scene has the plugin of a kind. What is left of the others is neither drawn nor solid. */
+export const isKindInstalled = (kind: string) =>
+  isNodeKindEnabled(kind, useScene.getState().installedPlugins)
+
+/** What the kind of a node tells a scene that has its plugin. */
+export const installedContribution = (node: AnyNode) =>
+  isKindInstalled(node.type) ? viewerContribution(node) : undefined
+
+/** The same for a kind by its name. */
+export const installedContributionOfKind = (kind: string) =>
+  isKindInstalled(kind) ? viewerContributionOfKind(kind) : undefined

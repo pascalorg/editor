@@ -114,6 +114,15 @@ useViewer.subscribe((next, previous) => {
   tell(undefined, 'viewer', false)
 })
 
+// What a plugin adds to a scene is solid while the scene has the plugin.
+useScene.subscribe(({ installedPlugins }, { installedPlugins: before }) => {
+  if (installedPlugins === before) return
+  const [now, then] = [new Set(installedPlugins), new Set(before)]
+  if (now.size === then.size && [...now].every((id) => then.has(id))) return
+  colliderSourceRevision += 1
+  tell(undefined, 'viewer', false)
+})
+
 // A wall that came out as it was is reported too, with nothing changed.
 subscribeWallRebuilds((wallId, changed) => {
   if (!changed) return

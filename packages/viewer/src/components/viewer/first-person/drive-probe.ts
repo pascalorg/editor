@@ -5,13 +5,14 @@ import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { setSurfaceRaycastLayers } from '../../../lib/layers'
 import { heldReasons } from '../../../lib/scene-visibility'
-import { viewerContributionOfKind } from '../../../lib/viewer-contribution'
+import { isKindInstalled, viewerContributionOfKind } from '../../../lib/viewer-contribution'
 import { openingHitMaterial } from '../../../systems/wall/opening-pick-volume'
 import * as Drive from './driving-physics'
 import { clearanceOf } from './way-ahead'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
-const isSoft = (kind = '') => viewerContributionOfKind(kind)?.drivenThrough === true
+const isSoft = (kind = '') =>
+  !isKindInstalled(kind) || viewerContributionOfKind(kind)?.drivenThrough === true
 /** Metres a wheel may stand above or below the middle of the car: a kerb, not a wall or a drop. */
 const MAX_SIDE_STEP = 0.3
 /** Metres around the car that its rays are tested in, and that it drives before they are listed anew. */

@@ -1,7 +1,7 @@
 import { type AnyNode, nodeRegistry, queryNodes, resolveSiteGround } from '@pascal-app/core'
 import {
-  viewerContribution,
-  viewerContributionOfKind,
+  installedContribution,
+  installedContributionOfKind,
   type WalkObstacle,
 } from '../../../lib/viewer-contribution'
 
@@ -22,10 +22,10 @@ export function* siteObstacles(
 ): Generator<SiteObstacle> {
   const type: AnyNode['type'][] = []
   for (const [kind] of nodeRegistry.entries())
-    if (viewerContributionOfKind(kind)?.walkObstacles) type.push(kind as AnyNode['type'])
+    if (installedContributionOfKind(kind)?.walkObstacles) type.push(kind as AnyNode['type'])
   if (type.length === 0) return
   const context = { nodes, ground: resolveSiteGround(siteId, nodes) }
   for (const node of queryNodes(nodes, { type, parentId: siteId as AnyNode['id'] }))
-    for (const obstacle of viewerContribution(node)?.walkObstacles?.(node, context) ?? [])
+    for (const obstacle of installedContribution(node)?.walkObstacles?.(node, context) ?? [])
       yield { ...obstacle, node }
 }
