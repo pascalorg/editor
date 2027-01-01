@@ -271,6 +271,52 @@ describe('apply_patch terrain-version guard', () => {
       expect(bridge.flushDirty()).toEqual([])
     })
 
+  for (const [what, after] of [
+    ['deleted again', [{ op: 'delete', id: 'ramp_transient' }]],
+    [
+      'edited, then deleted again',
+      [
+        { op: 'update', id: 'ramp_transient', data: { endHeight: -2 } },
+        { op: 'delete', id: 'ramp_transient' },
+      ],
+    ],
+    ['moved to a v2 site', [{ op: 'update', id: 'ramp_transient', data: { parentId: 'site_v2' } }]],
+  ] as [string, Record<string, unknown>[]][])
+    for (const terrainMode of ['cut-fill', 'none'])
+      test(`blocks a ramp (${terrainMode}) created on v1 and ${what} in the same patch`, async () => {
+        setupMixedScene()
+        bridge.clearHistory()
+        const before = JSON.stringify(bridge.exportJSON())
+        const create = {
+          op: 'create',
+          parentId: siteV1Id,
+          node: {
+            id: 'ramp_transient',
+            type: 'ramp',
+            start: [0, 0],
+            segments: [{ type: 'line', end: [6, 0] }],
+            endHeight: -1,
+            terrainMode,
+          },
+        }
+        // Twice: a tile left by the first would have brought the site to v2 for the second.
+        for (const patches of [[create, ...after], [create]]) {
+          const res = await callPatch(patches)
+          expect(res.isError).toBe(true)
+          expect(res.body).toMatchObject({
+            code: 'requires_terrain_v2',
+            patchIndex: 0,
+            id: 'ramp_transient',
+          })
+          expect(JSON.stringify(bridge.exportJSON())).toBe(before)
+          expect(bridge.getHistory()).toEqual({ pastCount: 0, futureCount: 0 })
+          expect(bridge.flushDirty()).toEqual([])
+        }
+        expect(Object.values(bridge.getNodes()).some(({ type }) => type === 'terrain-tile')).toBe(
+          false,
+        )
+      })
+
   test('duplicate_node copies a draped slab only onto a level of a v2 site', async () => {
     setupMixedScene()
     const levelV2b = LevelNode.parse({ id: 'level_v2b', parentId: 'site_v2', children: [] })

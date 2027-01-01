@@ -4,7 +4,12 @@ import {
   planRampWrite,
   rampsGoingWith,
 } from '@pascal-app/core'
-import type { SceneChanges } from '@pascal-app/core/agent-operations'
+import {
+  type NodeWrite,
+  type SceneChanges,
+  terrainWriteRefusal,
+} from '@pascal-app/core/agent-operations'
+import { AgentRefusal, refuse } from '@pascal-app/core/agent-tools'
 import type { AnyNode, AnyNodeId, RampNode } from '@pascal-app/core/schema'
 import { coreNodeKinds, parseRegisteredNode } from './parse-registered-node'
 import type { Patch } from './scene-bridge'
@@ -16,8 +21,6 @@ export type FoldedPatch = {
   updates: Map<AnyNodeId, Partial<AnyNode>>
   deletes: Set<AnyNodeId>
 }
-
-export type PatchOrigin = { planned?: boolean }
 
 /** The scene as a patch leaves it, for the deletion and ramp planners. */
 export function patchedNodes(
@@ -31,6 +34,28 @@ export function patchedNodes(
   return next
 }
 
+/** Refuses, at the patch that asked for it, ground or a ramp that a Terrain v1 site cannot hold. */
+function keepTerrainVersion(nodes: Nodes, writes: NodeWrite[], patchIndex: number) {
+  const refusal = terrainWriteRefusal(nodes, writes)
+  if (!refusal) return
+  const { index: _, ...details } = refusal.details
+  throw new AgentRefusal(refusal.code, refusal.message, { ...details, patchIndex })
+}
+
+/**
+ * Why a ramp is not written with `grade: false`; null for any other. Its schema would drop the field
+ * in silence, and the ground be graded against what was asked.
+ */
+export const ungradedRampRefusal = (fields: object): string | null =>
+  (fields as { grade?: unknown }).grade === false
+    ? 'A ramp has no "grade" field. To leave the ground as it is, give it terrainMode: "none".'
+    : null
+
+function refuseUngraded(fields: object, id: string, patchIndex: number) {
+  const refusal = ungradedRampRefusal(fields)
+  if (refusal) refuse('invalid_input', refusal, { id, patchIndex })
+}
+
 /**
  * A patch's operations folded into one write per node, in their order: what the store receives at
  * once. `parsed` holds each create as its schema read it, by its index in the patch.
@@ -39,14 +64,18 @@ export function patchedNodes(
  * profile grade, and its deletion gives the ground back. Terrain the patch writes after that is laid
  * over it.
  *
- * `planned` is for changes that a core operation made: a ramp that comes with the receipt of its
- * ground has that ground beside it. In any other patch a receipt is dropped, never believed.
+ * `planned` is for changes that a core operation made (`asPlanned`): a ramp that comes with the
+ * receipt of its ground has that ground beside it. In any other patch a receipt is dropped, never
+ * believed.
+ *
+ * A Terrain v1 site is kept from ramps and their ground twice: as each ramp is made, so none passes
+ * through on its way to another site or to its deletion, and over all that is left to write.
  */
 export function foldPatches(
   nodes: Nodes,
   patches: readonly Patch[],
   parsed: ReadonlyMap<number, AnyNode>,
-  { planned = false }: PatchOrigin = {},
+  planned = false,
 ): FoldedPatch {
   const folded: FoldedPatch = { creates: new Map(), updates: new Map(), deletes: new Set() }
   const { creates, updates, deletes } = folded
@@ -74,10 +103,18 @@ export function foldPatches(
     } else created.node = { ...created.node, ...data } as AnyNode
     if (data.parentId !== undefined) created.parentId = data.parentId as AnyNodeId
   }
+  // The patch that last moved ground, where a ramp did.
+  let gradedAt: number | undefined
   const grade = (ground: SceneChanges, index: number) => {
+    gradedAt = index
     for (const { node, parentId } of ground.create ?? [])
       creates.set(node.id as AnyNodeId, { node, parentId: parentId as AnyNodeId | undefined })
     for (const { id, data } of ground.update ?? []) update(id as AnyNodeId, data, index)
+  }
+
+  const release = (id: AnyNodeId, index: number) => {
+    for (const ground of planDeletedRampReleases([id], patchedNodes(nodes, folded)))
+      grade(ground, index)
   }
 
   const isRamp = (id: AnyNodeId) => (creates.get(id)?.node ?? nodes[id])?.type === 'ramp'
@@ -87,6 +124,10 @@ export function foldPatches(
     if (patch.op === 'create') {
       const node = parsed.get(index)!
       if (node.type === 'ramp' && !graded(node)) {
+        refuseUngraded(patch.node, node.id, index)
+        keepTerrainVersion(nodes, [{ op: 'create', node }], index)
+        // A ramp that stands under this id gives its ground back first.
+        release(node.id, index)
         // The place it is given back to, if the patch took it out before.
         deletes.delete(node.id)
         const { terrainEffect: _, ...ramp } = node
@@ -102,19 +143,31 @@ export function foldPatches(
         update(patch.id, patch.data, index)
         continue
       }
+      refuseUngraded(patch.data, patch.id, index)
       const { terrainEffect: _, ...data } = patch.data as Partial<RampNode>
       const regraded = planRampWrite(patch.id, data, patchedNodes(nodes, folded))
       if (regraded) grade(regraded, index)
-      else update(patch.id, data, index)
+      else if (Object.keys(data).length) update(patch.id, data, index)
     } else if (patch.op === 'delete') {
       if (isRamp(patch.id) || rampsGoingWith(nodes, new Set([patch.id])).length)
-        for (const ground of planDeletedRampReleases([patch.id], patchedNodes(nodes, folded)))
-          grade(ground, index)
+        release(patch.id, index)
       deletes.add(patch.id)
       creates.delete(patch.id)
       pluginInputs.delete(patch.id)
       updates.delete(patch.id)
     }
+  }
+  if (gradedAt !== undefined && !planned) {
+    const writes: NodeWrite[] = [
+      ...[...deletes].map((id) => ({ op: 'delete' as const, id })),
+      ...[...creates.values()].map(({ node, parentId }) => ({
+        op: 'create' as const,
+        node,
+        parentId,
+      })),
+      ...[...updates].map(([id, data]) => ({ op: 'update' as const, id, data })),
+    ]
+    keepTerrainVersion(nodes, writes, gradedAt)
   }
   return folded
 }

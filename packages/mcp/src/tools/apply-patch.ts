@@ -152,6 +152,15 @@ export function registerApplyPatch(server: McpServer, bridge: SceneOperations): 
             isError: true,
           }
         }
+        // The bridge's own refusal of one patch, in the shape of a guard's.
+        if (isAgentRefusal(err) && typeof err.details.patchIndex === 'number') {
+          const { patchIndex, id } = err.details
+          const refusal = { code: err.code, patchIndex, id, message: err.message }
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify(refusal) }],
+            isError: true,
+          }
+        }
         // A refusal the store made (an accidental wipe) answers with its code, as the shared tools'.
         if (isAgentRefusal(err)) return refusalResult(err)
         if (err instanceof ProtocolError) throw err

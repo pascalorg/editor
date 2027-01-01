@@ -1,8 +1,10 @@
 import {
   type AnyNode,
+  getLevelElevations,
   getRenderableSlabPolygon,
   isFloorPlate,
   isNativeSlab,
+  levelLocalToWorldXZ,
   queryNodes,
   queryWalls,
   type SlabNode,
@@ -10,6 +12,7 @@ import {
   type WallNode,
 } from '@pascal-app/core'
 
+/** Each recessed slab of the lowest storey, as it is drawn, where its building stands on the Site. */
 export function getRecessedSlabGroundHoles(
   nodes: Record<string, AnyNode>,
 ): Array<Array<[number, number]>> {
@@ -19,6 +22,12 @@ export function getRecessedSlabGroundHoles(
     if (node.type !== 'level') continue
     levelIndexById.set(node.id, node.level)
     lowestLevelIndex = Math.min(lowestLevelIndex, node.level)
+  }
+
+  const buildingOf = (levelId: string | null) => {
+    const buildingId = levelId ? getLevelElevations(nodes).get(levelId)?.buildingId : null
+    const building = buildingId ? nodes[buildingId] : undefined
+    return building?.type === 'building' ? building : null
   }
 
   const contexts = new Map<string | null, { walls: WallNode[]; slabs: SlabNode[] }>()
@@ -52,6 +61,9 @@ export function getRecessedSlabGroundHoles(
           (sibling) => 'polygon' in sibling && sibling.id !== slab.id,
         ),
       }
-      return getRenderableSlabPolygon(slab, context)
+      const building = buildingOf(levelId)
+      return getRenderableSlabPolygon(slab, context).map(([x, z]) =>
+        levelLocalToWorldXZ(building, x, z),
+      )
     })
 }

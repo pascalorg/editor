@@ -144,6 +144,7 @@ import {
   UnitNode,
 } from '@pascal-app/core/schema'
 import { z } from 'zod'
+import { asPlanned } from '../bridge/planned-patches'
 import type { Patch } from '../bridge/scene-bridge'
 import type { SceneOperations } from '../operations'
 import {
@@ -967,7 +968,7 @@ export function agentRuntime(bridge: SceneOperations): AgentHostRuntime {
           'This host cannot atomically persist native materials; nothing was painted.',
         )
       const next = toPatches(changes)
-      if (next.length) bridge.applyPatch(next, { planned: true })
+      if (next.length) bridge.applyPatch(asPlanned(next))
       if (changes.collections && Object.keys(changes.collections).length)
         // Copying the others is not a read: the operation recorded what it read of them.
         bridge.setCollections(

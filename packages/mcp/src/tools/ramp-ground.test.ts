@@ -270,6 +270,13 @@ describe('creating a ramp by a plain patch', () => {
     expect(tiles()).toEqual(before)
   })
 
+  test('with grade: false is refused, naming terrainMode, with nothing written', async () => {
+    const before = nodes()
+    await expect(patch(raw({ grade: false }))).rejects.toThrow(/invalid_input.*terrainMode/)
+    expect(nodes()).toEqual(before)
+    expect(bridge.getHistory().pastCount).toBe(0)
+  })
+
   test('takes no receipt with it', async () => {
     const { terrainEffect } = nodes()[rampId] as RampNode
     await expect(patch(raw({ terrainEffect }))).rejects.toThrow('immutable_field')

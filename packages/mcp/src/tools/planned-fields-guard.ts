@@ -1,6 +1,7 @@
 import { withoutPlannedFields } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { AnyNode } from '@pascal-app/core/schema'
+import { ungradedRampRefusal } from '../bridge/patch-fold'
 import type { Patch } from '../bridge/scene-bridge'
 import { type PatchRefusalCode, PatchRefusedError, registerPatchGuard } from './patch-guards'
 
@@ -10,6 +11,10 @@ function plannedFields(patches: Patch[], scene: Readonly<Record<string, AnyNode>
   for (const [index, patch] of patches.entries()) {
     if (patch.op !== 'create' && patch.op !== 'update') continue
     const id = patch.op === 'create' ? patch.node.id : patch.id
+    // Here too: a created node is parsed, and loses the field, before the bridge sees it.
+    const ungraded =
+      patch.op === 'create' && patch.node.type === 'ramp' ? ungradedRampRefusal(patch.node) : null
+    if (ungraded) throw new PatchRefusedError('invalid_input', index, id, ungraded)
     try {
       if (patch.op === 'create') {
         patch.node = withoutPlannedFields(patch.node, patch.node)

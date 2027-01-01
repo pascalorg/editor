@@ -24,6 +24,7 @@ import { openGroundRings } from './open-ground'
 import type { RampGroundCut } from './ramp-ground-holes'
 import { getRampGroundCuts } from './ramp-ground-holes'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
+import { nodesOfSite } from './site-nodes'
 import { getTerrainBreakGround, type TerrainBreakGround } from './terrain-break-split'
 import type { TerrainMeshBuffers } from './terrain-geometry'
 
@@ -52,8 +53,8 @@ export function resolveTerrainGeometryDependenciesForNodes(
 ): TerrainGeometryDeps {
   const site = node.parentId ? nodes[node.parentId] : undefined
   if (site?.type !== 'site') return NO_SITE
-  const scene = nodes as Record<string, AnyNode>
-  const shaping = Object.values(nodes).filter(
+  const own = nodesOfSite(nodes, site.id) as Record<string, AnyNode>
+  const shaping = Object.values(own).filter(
     ({ parentId, type }) =>
       parentId === site.id &&
       (type === 'terrain-tile' || type === 'terrain-break' || type === 'ramp'),
@@ -62,8 +63,8 @@ export function resolveTerrainGeometryDependenciesForNodes(
     nodes: Object.fromEntries([site, ...shaping].map((entry) => [entry.id, entry])),
     siteId: site.id,
     openings: openGroundRings(
-      getRecessedSlabGroundHoles(scene),
-      [...coveredBelowGradeFootprints(scene), ...terrainOverFloors(scene)],
+      getRecessedSlabGroundHoles(own),
+      [...coveredBelowGradeFootprints(own), ...terrainOverFloors(own)],
       site.polygon?.points,
     ),
     breakGround: getTerrainBreakGround(),
