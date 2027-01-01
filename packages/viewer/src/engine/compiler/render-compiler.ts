@@ -35,7 +35,7 @@ import { CellGrid } from './cell-grid'
 import { CompiledBounds, copyBounds } from './compiled-bounds'
 import type { CompiledParts } from './compiled-parts'
 import { CompilerIdentityTable } from './identity'
-import { trackPage } from './page-contents'
+import { touchDraw, trackPage } from './page-contents'
 import { bucketKey, mergesPage, sortedAlone } from './page-limits'
 import { buildPage, type Cell, disposePage, drawBounds, type Page, partBox } from './page-mesh'
 import { type PagePlan, planPages, samePart } from './page-plan'
@@ -516,9 +516,18 @@ export class RenderCompiler implements CompiledParts {
         const material = this.overrides.get(key) ?? entry.material
         if (!shadows.has(material)) shadows.set(material, opaqueShadowState(material))
       }
-    const neutral =
-      retainedBatches.size === 0 &&
-      this.publicationShadowNeutral(changed, replacements, shadows, tierOnly)
+    for (const updates of retainedBatches.values())
+      for (const entry of updates) {
+        const material = this.overrides.get(entry.key) ?? entry.material
+        if (!shadows.has(material)) shadows.set(material, opaqueShadowState(material))
+      }
+    const neutral = this.publicationShadowNeutral(
+      changed,
+      replacements,
+      retainedBatches,
+      shadows,
+      tierOnly,
+    )
     if (!neutral) this.shadowChange = true
     const commit = () => this.commitPages(changed, replacements, shadows, retainedBatches)
     if (tierOnly && neutral) withSuppressedLayoutRevision(commit)
@@ -650,21 +659,14 @@ export class RenderCompiler implements CompiledParts {
         const old = slot.primitive
         if (old.pickVolume !== entry.pickVolume) old.pickVolume?.dispose()
         const material = this.overrides.get(key) ?? entry.material
-        const shadow = opaqueShadowState(material)
-        if (
-          old.part.visible !== entry.part.visible ||
-          !old.matrix.equals(entry.matrix) ||
-          shadow === null ||
-          shadow !== this.shadowMaterials.get(key)
-        )
-          this.shadowChange = true
-        this.shadowMaterials.set(key, shadow)
+        this.shadowMaterials.set(key, shadows.get(material)!)
         slot.primitive = entry
         page.entries.set(key, entry)
         affectedNodes.add(entry.nodeId)
         this.draws.refreshSlot(key, false, true)
         this.stats.matrixWrites++
       }
+      if (updates.length) touchDraw(page.mesh)
       this.bounds.refitPage(page)
       const first = page.entries.values().next().value!
       this.dirtyCells.add(page.cell.key)
@@ -704,9 +706,27 @@ export class RenderCompiler implements CompiledParts {
   private publicationShadowNeutral(
     changed: PagePlan,
     replacements: Map<number, Page>,
+    retainedBatches: Map<Page, CompilerPrimitive[]>,
     shadows: Map<Material, string | null>,
     tierOnly: boolean,
   ): boolean {
+    for (const updates of retainedBatches.values())
+      for (const entry of updates) {
+        const previous = this.identity.slots.get(entry.key)?.primitive
+        if (tierOnly && !previous?.part.castShadow && !entry.part.castShadow) continue
+        if (!previous) return false
+        const shadow = shadows.get(this.overrides.get(entry.key) ?? entry.material)!
+        if (
+          previous.storeyId !== entry.storeyId ||
+          previous.geometryHash !== entry.geometryHash ||
+          previous.part.visible !== entry.part.visible ||
+          previous.part.castShadow !== entry.part.castShadow ||
+          !previous.matrix.equals(entry.matrix) ||
+          shadow === null ||
+          shadow !== this.shadowMaterials.get(entry.key)
+        )
+          return false
+      }
     // Per key, stopping at the first part added or removed: a loading scene's publications add
     // parts, and building a shadow state for every part of every page cost 20 ms each.
     const before = new Map<string, CompilerPrimitive>()

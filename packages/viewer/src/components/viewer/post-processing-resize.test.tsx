@@ -5,6 +5,7 @@ import { type PerspectiveCamera, WebGPUCoordinateSystem } from 'three'
 import { RenderPipeline } from 'three/webgpu'
 import type { ViewerEngine } from '../../engine'
 import { historyState } from '../../lib/daylight/frame-history'
+import { OVERLAY_LAYER } from '../../lib/layers'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import PostProcessingPasses, { getViewerSceneSnapshot } from './post-processing'
 import { ViewerEngineContext } from './viewer-island'
@@ -146,6 +147,7 @@ test('a WebGL2 backend under navigator.gpu draws the scene and overlays directly
   const view = await create(
     <ViewerEngineContext.Provider value={engine}>
       <WebGLFallback />
+      <mesh layers={OVERLAY_LAYER} />
       <PostProcessingPasses />
     </ViewerEngineContext.Provider>,
   )

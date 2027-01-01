@@ -1,7 +1,7 @@
 import { describe, expect, jest, spyOn, test } from 'bun:test'
 import { act, create } from '@react-three/test-renderer'
 import { createElement, StrictMode } from 'react'
-import { type Camera, Color, MeshStandardMaterial, PerspectiveCamera } from 'three'
+import { type Camera, Color, Mesh, MeshStandardMaterial, PerspectiveCamera } from 'three'
 import BloomNode from 'three/addons/tsl/display/BloomNode.js'
 import { color, vec4 } from 'three/tsl'
 import { RenderPipeline, type RenderTarget, Scene } from 'three/webgpu'
@@ -41,6 +41,9 @@ describe('direct rendering preserves the scene beneath overlays', () => {
           throwOnPass === null ? 'success' : `render ${throwOnPass} throws`
         }`, () => {
           const scene = new Scene()
+          const overlay = new Mesh()
+          overlay.layers.set(OVERLAY_LAYER)
+          scene.add(overlay)
           const background = new Color('#123456')
           const backgroundNode = color('#abcdef')
           scene.background = background

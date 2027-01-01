@@ -1008,7 +1008,7 @@ export function CompilerBridge({
               (output) => output.result,
               (error) => {
                 if (isSuperseded(error)) throw error
-                return build()
+                return admit(() => build())
               },
             )
         }
