@@ -2,10 +2,26 @@ import {
   type DocumentCommit,
   nodeRegistry,
   type Revision,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTerrain,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import type { Vector3 } from 'three'
+
+// The registry may draw a preview at a different pose from the document.
+// Include fields, additions and terrain as well as direct drag transforms.
+function hasPreview() {
+  const { overrides, added } = useDrawnOverrides.getState()
+  const { strokes, remoteStrokes } = useDrawnTerrain.getState()
+  return Boolean(
+    overrides.size ||
+      added.size ||
+      useDrawnTransforms.getState().transforms.size ||
+      strokes.size ||
+      remoteStrokes.size,
+  )
+}
 
 function changedStrip(commit: DocumentCommit) {
   const { patch, inverse, changedIds } = commit
@@ -33,7 +49,7 @@ function changedStrip(commit: DocumentCommit) {
     return
   const doc = useScene.document
   const node = doc.get(update.id)
-  if (!node || useLiveTransforms.getState().transforms.size || !('position' in before.data)) return
+  if (!node || hasPreview() || !('position' in before.data)) return
   const resolve = nodeRegistry.forNode(node)?.walkCollisionStrip
   if (!resolve) return
   try {
@@ -69,15 +85,10 @@ export function walkClearance() {
     clear() {
       strips.clear()
       base = latest = undefined
-      blocked = false
+      blocked = hasPreview()
     },
     permits(source: Revision, position: Vector3, reach: number) {
-      if (
-        blocked ||
-        source !== base ||
-        latest !== useScene.document.revision() ||
-        useLiveTransforms.getState().transforms.size
-      )
+      if (blocked || source !== base || latest !== useScene.document.revision() || hasPreview())
         return false
       for (const { x, z, nx, nz, depth } of strips.values()) {
         if (!(Math.abs((position.x - x) * nx + (position.z - z) * nz) > depth + reach)) return false
