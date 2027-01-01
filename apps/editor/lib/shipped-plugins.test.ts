@@ -189,6 +189,44 @@ test('each shipped plugin loads and registers its kinds', async () => {
       expect(nodeRegistry.get((kind as { kind: string }).kind)).toBeDefined()
 })
 
+test('plugin invalidation agrees with plain snapshots without walking unrelated nodes', async () => {
+  await plugins()
+  const signs = await source('@pascal-app/plugin-streetscape', 'road-sign-scene-normalization.ts')
+  const pools = await source('@pascal-app/plugin-pool', 'editor/opening-system.tsx')
+  const ground = await source('@pascal-app/plugin-environment', 'ground-cover/obstacle-adapter.ts')
+  const terrain = await source('@pascal-app/plugin-landscape', 'pond/terrain-input.ts')
+  const changes = (next: Nodes, prev: Nodes) => [
+    signs.planRoadSignNormalization(next, prev),
+    pools.collectPoolSyncChanges(next, prev),
+    ground.changedGrassObstacleSiteIds(next, prev),
+    terrain.pondTerrainInputKey(next),
+  ]
+  open([], false)
+  const read = () => useScene.document.retainedView().nodes as Nodes
+  let before = read()
+  const compare = () => {
+    const after = read()
+    expect(after).not.toBe(before)
+    const count = useScene.document.diagnostics.nodeEnumerations
+    const indexed = changes(after, before)
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
+    expect(indexed).toEqual(changes({ ...after }, { ...before }))
+    before = after
+  }
+  const extra = ['wall_z', 'wall_a'].map((id, index) =>
+    WallNode.parse({ id, parentId: level, start: [0, index + 1], end: [10, index + 1] }),
+  )
+  useScene.getState().createNodes(extra.map((node) => ({ node, parentId: wall.parentId! })))
+  compare()
+  useScene.getState().updateNode(wall.id, { name: 'Renamed' })
+  compare()
+  useScene.getState().deleteNode(extra[0]!.id)
+  compare()
+  useScene.temporal.getState().undo()
+  compare()
+  expect(read()[extra[0]!.id]).toBeDefined()
+})
+
 test('a tree and a walkway are copied with their group; a pool is named and stays out, and what was there stays', async () => {
   await plugins()
   const { TreeNode } = await source('@pascal-app/plugin-trees', 'schema.ts')
