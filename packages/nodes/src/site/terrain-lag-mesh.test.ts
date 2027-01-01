@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { persistedTerrainFieldOf, terrainTilesOf, tileFieldOf } from '@pascal-app/core'
-import { terrainLagScenes } from '../../../core/src/lib/__fixtures__/terrain-lag-scenes'
 import golden from './__fixtures__/terrain-lag-mesh-golden.json'
+import { terrainLagScenes } from './__fixtures__/terrain-lag-scenes'
 import { buildTerrainGroundMesh } from './terrain-ground'
 
 /*

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import {
-  type AnyNode,
   type AnyNodeId,
   heightAt,
   persistedTerrainFieldOf,
@@ -18,15 +17,13 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import { agentHouse, runSettled } from '../../../core/src/agent-operations/__fixtures__/sloped-lots'
+import { houseInHill } from './__fixtures__/house-in-hill'
 import type { GroundCutFaceSpec } from './ramp-cut-faces'
 import { buildTerrainGroundMesh } from './terrain-ground'
 
 /** The house of the lot (x -6..6, z -4..4) put in a hill, open to +z, and its ground as it is drawn. */
 function drawn() {
-  const nodes = runSettled(agentHouse({ ground: null }), 'seat_house', {
-    strategy: 'earth_sheltered',
-  }).nodes as Record<AnyNodeId, AnyNode>
+  const nodes = houseInHill()
   const field = persistedTerrainFieldOf(nodes['site_lot' as AnyNodeId] as SiteNode, nodes)!
   const holes = terrainOverFloors(nodes)
   const cuts = terrainOverFloorCuts(nodes).map(

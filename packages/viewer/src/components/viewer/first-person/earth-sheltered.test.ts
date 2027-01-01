@@ -13,10 +13,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { BoxGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import {
-  agentHouse,
-  runSettled,
-} from '../../../../../core/src/agent-operations/__fixtures__/sloped-lots'
+import { houseInHill } from './__tests__/house-in-hill.fixture'
 import { mount, register, releaseWorlds, worlds } from './__tests__/walk-world.fixture'
 import type { WalkWorld } from './build-collider-world'
 import { stepCapsuleWithBvhCollisions } from './bvh-capsule-collision'
@@ -45,8 +42,7 @@ beforeEach(() => {
   register('slab', 'structure', SlabNode)
   register('wall', 'structure', WallNode)
   // The house of the lot (x -6..6, z -4..4), in a hill open to +z, a 1 m doorway in its front wall.
-  nodes = runSettled(agentHouse({ ground: null }), 'seat_house', { strategy: 'earth_sheltered' })
-    .nodes as Record<AnyNodeId, AnyNode>
+  nodes = houseInHill()
   useScene.setState({ nodes } as never)
   for (const node of Object.values(nodes)) {
     if (node.type === 'site') mount(node)
