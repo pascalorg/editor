@@ -1,13 +1,10 @@
 import { useSyncExternalStore } from 'react'
+import { onWalkthroughEvents } from '../../lib/walkthrough-events'
 
-function subscribe(changed: () => void) {
-  document.addEventListener('pointerlockchange', changed)
-  return () => document.removeEventListener('pointerlockchange', changed)
-}
-
+/** Whether the pointer is locked, as told by the walkthrough's controller. */
 export const usePointerLocked = () =>
   useSyncExternalStore(
-    subscribe,
+    (changed) => onWalkthroughEvents({ pointerlockchange: changed }),
     () => !!document.pointerLockElement,
     () => false,
   )

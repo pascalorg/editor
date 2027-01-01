@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { enterWalkthroughFullscreen } from '../../../lib/fullscreen'
 import useViewer from '../../../store/use-viewer'
+import { listenToWalkthroughPage } from '../live-walkthrough-controller'
 import { createDriverPointer } from './driver-pointer'
 
 const KEYS = ['document', 'window'] as const
@@ -10,6 +11,7 @@ const originals = KEYS.map(
 type Page = EventTarget & { pointerLockElement: unknown; exitPointerLock: () => void }
 let page: Page
 let canvas: HTMLCanvasElement
+let stopPage = () => {}
 let refused: boolean
 let asked: number
 let [covered, stays] = [false, false]
@@ -55,12 +57,14 @@ beforeEach(() => {
     },
   }) as never
   Object.assign(globalThis, { document: page, window: new EventTarget() })
+  stopPage = listenToWalkthroughPage()
   ;[refused, asked, covered, stays, log, turned] = [false, 0, false, false, [], []]
   useViewer.getState().setWalkthroughInputMode('desktop')
   useViewer.getState().enterWalkthrough('drive')
 })
 
 afterEach(() => {
+  stopPage()
   useViewer.getState().setWalkthroughInputMode('desktop')
   useViewer.getState().setWalkthroughMode(false)
   for (const [key, descriptor] of originals) {

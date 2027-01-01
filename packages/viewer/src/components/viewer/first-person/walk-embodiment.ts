@@ -22,6 +22,7 @@ import {
 import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import { setSurfaceRaycastLayers } from '../../../lib/layers'
 import { isTypingTarget } from '../../../lib/typing-target'
+import { registerWalkthroughKeys } from '../../../lib/walkthrough-keys'
 import useViewer, { type WalkthroughSpawnPose } from '../../../store/use-viewer'
 import { characterStatus } from '../bvh-ecctrl'
 import { isEffectivelyVisible } from './collider-nodes'
@@ -421,19 +422,18 @@ export function useWalkSize(options: SizeOptions) {
   }, 2.4)
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyH' || event.repeat || event.isComposing) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    const stop = registerWalkthroughKeys((event) => {
+      if (event.code !== 'KeyH' || event.repeat || event.isComposing) return false
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
       const viewer = useViewer.getState()
-      if (viewer.walkthroughMovement !== 'walk' || viewer.walkthroughInputMode === 'touch') return
-      if (isTypingTarget(event.target) || !latest.current.free()) return
-      event.preventDefault()
-      event.stopPropagation()
+      if (viewer.walkthroughMovement !== 'walk' || viewer.walkthroughInputMode === 'touch')
+        return false
+      if (isTypingTarget(event.target) || !latest.current.free()) return false
       viewer.cycleWalkthroughScale()
-    }
-    document.addEventListener('keydown', onKeyDown, true)
+      return true
+    })
     return () => {
-      document.removeEventListener('keydown', onKeyDown, true)
+      stop()
       useViewer.getState().setWalkthroughScaleWaiting(false)
     }
   }, [])

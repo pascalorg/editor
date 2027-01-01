@@ -1,3 +1,5 @@
+import { onWalkthroughEvents } from '../../../lib/walkthrough-events'
+
 /** Pixels a press may travel and still be a click. */
 const CLICK_SLOP = 5
 
@@ -55,12 +57,5 @@ export function listenToPointerLook({ canvas, still, covered, turn, press }: Poi
     canvas.requestPointerLock?.()?.catch?.(() => {})
   }
 
-  document.addEventListener('mousemove', onMouseMove)
-  document.addEventListener('click', onClick)
-  document.addEventListener('mousedown', onMouseDown, true)
-  return () => {
-    document.removeEventListener('mousemove', onMouseMove)
-    document.removeEventListener('click', onClick)
-    document.removeEventListener('mousedown', onMouseDown, true)
-  }
+  return onWalkthroughEvents({ mousemove: onMouseMove, click: onClick, mousedown: onMouseDown })
 }

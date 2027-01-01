@@ -29,6 +29,7 @@ import {
 import { turnFirstPersonLook } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
+import { passWalkthroughEvent } from '../../lib/walkthrough-events'
 import { consumeWalkthroughFrame } from '../../lib/walkthrough-input'
 import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import {
@@ -441,7 +442,8 @@ export function GlbWalkthroughController({
     const onBlur = () => {
       if (!suspendRef.current) crouchKeyRef.current = false
     }
-    const onPointerLockChange = () => {
+    const onPointerLockChange = (event: Event) => {
+      passWalkthroughEvent('pointerlockchange')(event)
       if (document.pointerLockElement === canvas) {
         wasLocked = true
         suspendRef.current = false

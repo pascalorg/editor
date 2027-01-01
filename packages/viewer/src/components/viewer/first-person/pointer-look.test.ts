@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
+import { listenToWalkthroughPage } from '../live-walkthrough-controller'
 import { listenToPointerLook } from './pointer-look'
 
 const KEYS = ['window', 'document', 'HTMLElement'] as const
@@ -21,7 +22,8 @@ beforeEach(() => {
   ;[turned, asked, locked, covered] = [[0, 0], 0, null, false]
   Object.defineProperty(globalThis.document, 'pointerLockElement', { get: () => locked })
   canvas.requestPointerLock = async () => void asked++
-  stop = listenToPointerLook({
+  const stopPage = listenToWalkthroughPage()
+  const stopLook = listenToPointerLook({
     canvas,
     still: () => false,
     covered: () => covered,
@@ -30,6 +32,10 @@ beforeEach(() => {
     },
     press: () => false,
   })
+  stop = () => {
+    stopLook()
+    stopPage()
+  }
 })
 afterEach(() => {
   stop()

@@ -1,3 +1,4 @@
+import { onWalkthroughEvents } from '../../../lib/walkthrough-events'
 import useViewer from '../../../store/use-viewer'
 import { listenToPointerLook } from './pointer-look'
 
@@ -72,7 +73,7 @@ export function createDriverPointer(options: DriverPointerOptions) {
   const stopLooking = touch
     ? () => {}
     : listenToPointerLook({ canvas, still: covered, covered, turn, press: () => false })
-  document.addEventListener('pointerlockchange', onChange)
+  const stopWatching = onWalkthroughEvents({ pointerlockchange: onChange })
   lock()
 
   return {
@@ -90,7 +91,7 @@ export function createDriverPointer(options: DriverPointerOptions) {
     yield: () => locked() && pause(),
     dispose() {
       stopLooking()
-      document.removeEventListener('pointerlockchange', onChange)
+      stopWatching()
       const viewer = useViewer.getState()
       viewer.setWalkthroughSuspended(false)
       // The walk that follows keeps the pointer: to free it now would cost its driver a click.

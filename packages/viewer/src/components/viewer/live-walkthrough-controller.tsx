@@ -51,7 +51,7 @@ import {
 } from '@pascal-app/core/procedural-items'
 import { KeyboardControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Box3,
   Euler,
@@ -89,6 +89,11 @@ import {
   WalkthroughAudio,
   type WalkthroughAudioFrame,
 } from '../../lib/walkthrough-audio'
+import {
+  endWalkthroughEvents,
+  onWalkthroughEvents,
+  passWalkthroughEvent,
+} from '../../lib/walkthrough-events'
 import {
   consumeWalkthroughClose,
   consumeWalkthroughFrame,
@@ -656,12 +661,33 @@ export type LiveWalkthroughControllerProps = {
   onExit?: () => void
 }
 
+/** The one place where a walkthrough listens to the page. From the walk to the car it goes on. */
+export function listenToWalkthroughPage() {
+  const listeners = new AbortController()
+  const { signal } = listeners
+  const first = { capture: true, signal }
+  document.addEventListener('keydown', passWalkthroughEvent('keydown'), first)
+  document.addEventListener('keyup', passWalkthroughEvent('keyup'), first)
+  document.addEventListener('mousedown', passWalkthroughEvent('mousedown'), first)
+  document.addEventListener('click', passWalkthroughEvent('click'), first)
+  document.addEventListener('mousemove', passWalkthroughEvent('mousemove'), { signal })
+  document.addEventListener('pointerlockchange', passWalkthroughEvent('pointerlockchange'), {
+    signal,
+  })
+  return () => {
+    listeners.abort()
+    endWalkthroughEvents()
+  }
+}
+
 /** Live scene walking, collision and interaction. Mount inside Viewer; useViewer owns activation. */
 const noExternalFov = () => false
 
 export function LiveWalkthroughController(props: LiveWalkthroughControllerProps) {
   const active = useViewer((state) => state.walkthroughMode)
   const driving = useViewer((state) => state.walkthroughMovement === 'drive')
+  // Before the effects of what it holds: one of them takes the pointer.
+  useLayoutEffect(() => (active ? listenToWalkthroughPage() : undefined), [active])
   if (!active) return null
   // One owner of the camera at a time: at the wheel the walk is unmounted.
   return driving ? <WalkthroughDrive {...props} /> : <LiveWalkthroughSession {...props} />
@@ -2476,11 +2502,11 @@ function LiveWalkthroughSession({
     }
 
     handlePointerLockChange()
-    document.addEventListener('pointerlockchange', handlePointerLockChange)
+    const stopWatching = onWalkthroughEvents({ pointerlockchange: handlePointerLockChange })
 
     return () => {
       stopLooking()
-      document.removeEventListener('pointerlockchange', handlePointerLockChange)
+      stopWatching()
       const { setWalkthroughSuspended, walkthroughMovement } = useViewer.getState()
       setWalkthroughSuspended(false)
       // The drive that takes over keeps the pointer.
@@ -2637,12 +2663,10 @@ function LiveWalkthroughSession({
       Object.assign(movementInputRef.current, inactiveMovementInput)
     }
 
-    document.addEventListener('keydown', handleKeyDown, true)
-    document.addEventListener('keyup', handleKeyUp, true)
+    const stopKeys = onWalkthroughEvents({ keydown: handleKeyDown, keyup: handleKeyUp })
     window.addEventListener('blur', handleBlur)
     return () => {
-      document.removeEventListener('keydown', handleKeyDown, true)
-      document.removeEventListener('keyup', handleKeyUp, true)
+      stopKeys()
       window.removeEventListener('blur', handleBlur)
     }
   }, [
@@ -2972,7 +2996,7 @@ function LiveWalkthroughSession({
         if (event.type === 'click' && useAudioSettings.getState().muted) void audio.setEnabled(true)
         return
       }
-      if (event.type === 'click' || walkthroughAudio || audio.enabled || !audio.masterVolume) return
+      if (walkthroughAudio || audio.enabled || !audio.masterVolume) return
       if (event.type === 'keydown') {
         const key = event as KeyboardEvent
         if (
@@ -2987,16 +3011,12 @@ function LiveWalkthroughSession({
       }
       void audio.setEnabled(true)
     }
-    document.addEventListener('click', activate, true)
-    document.addEventListener('keydown', activate, true)
-    document.addEventListener('pointerdown', activate, true)
+    const stopGestures = onWalkthroughEvents({ click: activate, keydown: activate })
     document.addEventListener('touchend', activate, true)
     return () => {
       mix.current = undefined
       unsubscribe()
-      document.removeEventListener('click', activate, true)
-      document.removeEventListener('keydown', activate, true)
-      document.removeEventListener('pointerdown', activate, true)
+      stopGestures()
       document.removeEventListener('touchend', activate, true)
       if (walkthroughAudio) {
         void audio.setEnabled(false)

@@ -1,3 +1,4 @@
+import { onWalkthroughEvents } from '../../../lib/walkthrough-events'
 import type { MovementInput } from '../bvh-ecctrl'
 
 type MovementKeyName = Exclude<keyof MovementInput, 'joystick'>
@@ -20,7 +21,7 @@ export function getMovementInputForKey(code: string, active: boolean): MovementI
 }
 
 let held = new Set<string>()
-let listeners: AbortController | undefined
+let stopWatching = () => {}
 
 /**
  * The driver gets out with these keys down. The browser repeats only the last of them, or none, so
@@ -28,13 +29,16 @@ let listeners: AbortController | undefined
  * nothing else listens must not keep the walker going. The handbrake is no jump.
  */
 export function carryKeys(keys: Iterable<string>) {
-  listeners?.abort()
+  stopWatching()
   held = new Set([...keys].filter((code) => code !== 'Space'))
   if (!held.size) return
-  listeners = new AbortController()
-  const { signal } = listeners
-  document.addEventListener('keyup', ({ code }) => held.delete(code), { capture: true, signal })
-  window.addEventListener('blur', () => held.clear(), { signal })
+  const letGo = () => held.clear()
+  const stop = onWalkthroughEvents({ keyup: ({ code }) => held.delete(code), end: letGo })
+  window.addEventListener('blur', letGo)
+  stopWatching = () => {
+    stop()
+    window.removeEventListener('blur', letGo)
+  }
 }
 
 /** What of them is still down. */

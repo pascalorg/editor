@@ -4,6 +4,7 @@ import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import useViewer from '../../store/use-viewer'
+import { listenAsViewer } from '../__tests__/viewer-page.fixture'
 import { ViewerSceneHeader } from './viewer-scene-header'
 
 async function mountHeader(count: number, check: (container: HTMLElement) => Promise<void>) {
@@ -140,4 +141,41 @@ test('29 levels share a bounded list with rooms and scroll back to the active fl
     await act(async () => button('Expand levels').click())
     expect(header.querySelector('[aria-current]')?.textContent).toBe('01 • Lobby')
     expect(header.querySelector('[data-viewer-section="rooms"]')).not.toBeNull()
+  }))
+
+test('in the filter Enter goes to the first floor found, Escape clears it, and no shortcut hears them', () =>
+  mountHeader(29, async (header) => {
+    document.body.append(header)
+    const stopListening = listenAsViewer()
+    const heard: string[] = []
+    window.addEventListener('keydown', (event) => heard.push(event.key))
+    const input = () => header.querySelector<HTMLInputElement>('input[type="search"]')!
+    const type = (value: string) =>
+      act(async () => {
+        input().value = value
+        input().dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+    const press = (key: string, target: HTMLElement = input(), init = {}) =>
+      act(
+        async () =>
+          void target.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+          ),
+      )
+    try {
+      await type('al muntaha')
+      await press('Enter', input(), { isComposing: true })
+      await press('Enter', document.body)
+      expect(useViewer.getState().selection.levelId).toBe('level_1')
+      expect(heard).toEqual(['Enter', 'Enter'])
+      await press('Enter')
+      expect(useViewer.getState().selection.levelId).toBe('level_26')
+      expect(input().value).toBe('')
+      await type('roof')
+      await press('Escape')
+      expect(input().value).toBe('')
+      expect(heard).toHaveLength(2)
+    } finally {
+      stopListening()
+    }
   }))

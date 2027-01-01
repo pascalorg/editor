@@ -15,6 +15,7 @@ import {
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
 import { isTypingTarget } from '../../lib/typing-target'
+import { passWalkthroughEvent } from '../../lib/walkthrough-events'
 import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { WALKTHROUGH_FOV } from './glb-walkthrough-controller'
@@ -206,7 +207,8 @@ export function DroneController({ paused = false, onExit }: DroneControllerProps
       heldKeys.delete(event.code)
     }
     const onBlur = () => heldKeys.clear()
-    const onPointerLockChange = () => {
+    const onPointerLockChange = (event: Event) => {
+      passWalkthroughEvent('pointerlockchange')(event)
       if (document.pointerLockElement === canvas) {
         wasLocked = true
         suspendRef.current = false

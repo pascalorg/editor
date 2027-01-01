@@ -11,7 +11,7 @@ import {
   Vector3,
 } from 'three'
 import useViewer, { type WalkthroughSpawnPose } from '../../../store/use-viewer'
-import { LiveWalkthroughController } from '../live-walkthrough-controller'
+import { LiveWalkthroughController, listenToWalkthroughPage } from '../live-walkthrough-controller'
 import { createDriversHead } from './drivers-head'
 import { STANDING_EYE_HEIGHT, useDrivingHudStore } from './driving-physics'
 import {
@@ -245,6 +245,7 @@ const originals = KEYS.map(
   (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
 )
 let documentEvents: EventTarget
+let stopPage = () => {}
 let renderer: Awaited<ReturnType<typeof create>> | undefined
 
 beforeEach(() => {
@@ -272,6 +273,8 @@ beforeEach(() => {
 afterEach(async () => {
   await renderer?.unmount()
   renderer = undefined
+  stopPage()
+  stopPage = () => {}
   sceneRegistry.clear()
   useScene.setState({ nodes: {}, rootNodeIds: [], dirtyNodes: new Set() })
   useViewer.getState().setWalkthroughMode(false)
@@ -410,6 +413,8 @@ test('a key that is held while getting out walks on, until it comes up', async (
   park()
   useViewer.getState().setWalkthroughSpawnPose({ ...AT_THE_GATE, position: [-5, 1.592, 20] })
   useViewer.getState().enterWalkthrough('walk')
+  // The controller holds the drive too, and listens from one to the other.
+  stopPage = listenToWalkthroughPage()
   carryKeys(['KeyW', 'KeyD', 'Space'])
   const up = (code: string) =>
     documentEvents.dispatchEvent(Object.assign(new Event('keyup'), { code }))

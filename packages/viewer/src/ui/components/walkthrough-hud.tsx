@@ -193,7 +193,6 @@ function FirstPersonHud({
         setMuted(!muted)
       }}
       onMouseDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
       title={audioLabel}
       type="button"
     >
@@ -224,7 +223,6 @@ function FirstPersonHud({
         useViewer.getState().cycleWalkthroughScale()
       }}
       onMouseDown={keepFocus}
-      onPointerDown={(event) => event.stopPropagation()}
       title={
         waiting
           ? i18n._({

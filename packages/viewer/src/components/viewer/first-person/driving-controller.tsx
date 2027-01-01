@@ -11,6 +11,7 @@ import { toggleWalkthroughFullscreen } from '../../../lib/fullscreen'
 import { requestShadowUpdate } from '../../../lib/shadow-cache'
 import { applyShadowOnly, clearShadowOnly } from '../../../lib/shadow-only'
 import { isTypingTarget } from '../../../lib/typing-target'
+import { onWalkthroughEvents } from '../../../lib/walkthrough-events'
 import { worldBounds } from '../../../lib/world-bounds'
 import useViewer from '../../../store/use-viewer'
 import { useDroneHandoff } from '../drone-controller'
@@ -480,8 +481,10 @@ function createDrivingSession({
   }
   const listeners = new AbortController()
   const { signal } = listeners
-  document.addEventListener('keydown', onKeyDown, { capture: true, signal })
-  document.addEventListener('keyup', ({ code }) => keys.delete(code), { capture: true, signal })
+  const stopKeys = onWalkthroughEvents({
+    keydown: onKeyDown,
+    keyup: ({ code }) => keys.delete(code),
+  })
   window.addEventListener('blur', () => keys.clear(), { signal })
   document.addEventListener('visibilitychange', () => document.hidden && audio.hush(), { signal })
   const pointer = createDriverPointer({
@@ -511,6 +514,7 @@ function createDrivingSession({
     walk?.release()
     prewarm.release()
     pointer.dispose()
+    stopKeys()
     listeners.abort()
     const object = car && objectOf(car.node.id)
     if (object) clearShadowOnly(object)

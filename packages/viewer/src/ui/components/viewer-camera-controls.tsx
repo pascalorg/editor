@@ -11,6 +11,7 @@ import { CameraControls, CameraControlsImpl } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { type TapOptions, trackPointerGestures } from '../../lib/pointer-gesture'
+import { isTypingTarget } from '../../lib/typing-target'
 import useViewer from '../../store/use-viewer'
 import {
   type CameraMouseButtons,
@@ -213,6 +214,7 @@ export const ViewerCameraControls = ({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || !controls.current?.enabled) return
+      if (isTypingTarget(event.target)) return
       keyState.space = true
       document.body.style.cursor = 'grab'
       updateConfig()

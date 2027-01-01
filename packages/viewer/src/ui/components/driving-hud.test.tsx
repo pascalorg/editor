@@ -9,6 +9,7 @@ import {
 } from '../../components/viewer/first-person/driving-physics'
 import useViewer from '../../store/use-viewer'
 import { useDriveShortcut, ViewerControlsBar, WalkthroughHud } from '../../ui'
+import { listenAsViewer } from '../__tests__/viewer-page.fixture'
 
 const KEYS = ['window', 'document', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT']
 const originals = KEYS.map(
@@ -17,6 +18,7 @@ const originals = KEYS.map(
 let container: HTMLElement
 let root: Root
 let dom: Window
+let stopListening = () => {}
 
 beforeEach(() => {
   dom = new Window()
@@ -30,10 +32,12 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
+  stopListening = listenAsViewer()
 })
 
 afterEach(async () => {
   await act(async () => root.unmount())
+  stopListening()
   useViewer.getState().setWalkthroughMode(false)
   useDrivingHudStore.setState(useDrivingHudStore.getInitialState(), true)
   useScene.setState({ nodes: {} })

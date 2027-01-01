@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { markPerfAction } from '../../lib/perf-actions'
+import { registerViewerKeys } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { cn } from '../lib/cn'
 import { FLOATING_ACTIVE, FLOATING_SURFACE } from '../lib/floating'
@@ -154,6 +155,18 @@ export const ViewerSceneHeader = ({
     selectViewerLevel(level.id, source)
     setFilter('')
   }
+
+  const filterInput = useRef<HTMLInputElement>(null)
+  const takeFilterKey = useRef<(event: KeyboardEvent) => boolean>(() => false)
+  takeFilterKey.current = (event) => {
+    if (!filterInput.current || event.target !== filterInput.current) return false
+    if (event.key === 'Escape') setFilter('')
+    else if (event.key === 'Enter' && !event.isComposing && query && visibleLevels[0])
+      selectLevel(visibleLevels[0])
+    else return false
+    return true
+  }
+  useEffect(() => registerViewerKeys((event) => takeFilterKey.current(event)), [])
 
   const activeRow = useRef<HTMLButtonElement>(null)
   // A selection from the canvas or breadcrumb can land outside the current filter.
@@ -350,20 +363,8 @@ export const ViewerSceneHeader = ({
                 aria-label={filterLabel}
                 className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground"
                 onInput={(event) => setFilter(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  event.stopPropagation()
-                  if (event.key === 'Escape') setFilter('')
-                  if (
-                    event.key === 'Enter' &&
-                    !event.nativeEvent.isComposing &&
-                    query &&
-                    visibleLevels[0]
-                  ) {
-                    event.preventDefault()
-                    selectLevel(visibleLevels[0])
-                  }
-                }}
                 placeholder={filterLabel}
+                ref={filterInput}
                 type="search"
                 value={filter}
               />
