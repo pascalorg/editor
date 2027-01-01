@@ -28,31 +28,42 @@ function affectedAutomaticDownspoutIds(
   automaticIds: ReadonlySet<AnyNodeId>,
 ): Set<AnyNodeId> {
   const affected = new Set<AnyNodeId>()
+  const segments = new Set<AnyNodeId>()
+  const roofs = new Set<AnyNodeId>()
   for (const id of changedIds) {
-    const current = nodes[id]
-    const prior = previous[id]
-    if (current?.type === 'downspout' && usesAutomaticDownspoutLength(current)) affected.add(id)
-    if (prior?.type === 'downspout') affected.add(id)
-    const candidate = current ?? prior
+    if (automaticIds.has(id)) affected.add(id)
+    const candidate = nodes[id] ?? previous[id]
     if (!candidate) continue
     if (BROAD_AUTOMATIC_LENGTH_DEPENDENCY_TYPES.has(candidate.type)) {
-      for (const automaticId of automaticIds) affected.add(automaticId)
-      continue
+      return new Set(automaticIds)
     }
-    if (candidate.type === 'gutter' || candidate.type === 'roof-segment') {
+    if (candidate.type !== 'gutter' && candidate.type !== 'roof-segment') continue
+    // Joining or breaking a run can move the outlet on another segment.
+    // Include both roofs on reparenting and visit each at most once per batch.
+    for (const snapshot of [nodes, previous]) {
+      const changed = snapshot[id]
       const segmentId =
-        candidate.type === 'roof-segment'
-          ? candidate.id
-          : (candidate.parentId ?? candidate.roofSegmentId)
-      const segment = segmentId
-        ? ((nodes[segmentId as AnyNodeId] ?? previous[segmentId as AnyNodeId]) as
-            | RoofSegmentNode
-            | undefined)
-        : undefined
-      for (const childId of segment?.children ?? []) {
-        const child = nodes[childId as AnyNodeId] ?? previous[childId as AnyNodeId]
-        if (child?.type === 'downspout') affected.add(child.id as AnyNodeId)
-      }
+        changed?.type === 'gutter'
+          ? (changed.roofSegmentId ?? changed.parentId)
+          : changed?.type === 'roof-segment'
+            ? changed.id
+            : undefined
+      if (!segmentId) continue
+      segments.add(segmentId as AnyNodeId)
+      const segment = snapshot[segmentId as AnyNodeId]
+      if (segment?.parentId) roofs.add(segment.parentId as AnyNodeId)
+    }
+  }
+  for (const roofId of roofs) {
+    const roof = nodes[roofId]
+    if (roof?.type !== 'roof') continue
+    for (const childId of roof.children ?? []) segments.add(childId as AnyNodeId)
+  }
+  for (const segmentId of segments) {
+    const segment = nodes[segmentId]
+    if (segment?.type !== 'roof-segment') continue
+    for (const childId of segment.children ?? []) {
+      if (automaticIds.has(childId as AnyNodeId)) affected.add(childId as AnyNodeId)
     }
   }
   return affected
@@ -113,6 +124,7 @@ export function initializeAutomaticDownspoutSync(sceneApi: SceneApi) {
       if (node?.type === 'downspout' && usesAutomaticDownspoutLength(node)) automaticIds.add(id)
       else if (previous[id]?.type === 'downspout') automaticIds.delete(id)
     }
+    if (!automaticIds.size) return
     const affected = affectedAutomaticDownspoutIds(nodes, previous, changedIds, automaticIds)
     if (affected.size > 0) apply(nodes as Record<AnyNodeId, AnyNode>, affected)
   })

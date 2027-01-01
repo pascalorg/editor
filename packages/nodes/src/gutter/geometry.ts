@@ -1,5 +1,7 @@
 import type { GutterNode } from '@pascal-app/core'
 import {
+  type GutterMitres,
+  NO_GUTTER_MITRES as NO_MITRES,
   OUTLET_STUB_LENGTH,
   OUTLET_WALL_THICKNESS,
   type OutletDims,
@@ -22,7 +24,6 @@ import {
   applyPlanarWorldUvs,
   copyUvToSecondaryChannel,
 } from '../shared/primitive-uv'
-import { type GutterMitres, NO_MITRES } from './corner-mitre'
 
 /**
  * Pure builder for the gutter mesh. The gutter is a hollow trough that

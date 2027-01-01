@@ -1470,6 +1470,19 @@ export {
   planAutomaticDownspouts,
   resolveAutomaticDownspoutLength,
 } from './systems/roof/automatic-downspout'
+export {
+  computeGutterMitres,
+  type GutterMitres,
+  NO_MITRES as NO_GUTTER_MITRES,
+  prescribedLeanToMitres,
+} from './systems/roof/gutter-mitres'
+export {
+  computeSharedEaveY,
+  type GutterWithSegment,
+  gutterRunNodes,
+  gutterSiblings,
+  resolveGutterFrameEaveY,
+} from './systems/roof/gutter-run'
 export * from './systems/roof/outlet-lookup'
 export * from './systems/roof/profile-geometry'
 export {
