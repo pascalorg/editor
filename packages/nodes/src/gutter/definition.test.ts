@@ -6,6 +6,7 @@ import {
   downspoutLink,
   type GeometryContext,
   GutterNode,
+  LeanToExtensionNode,
   outletLink,
   RoofNode,
   RoofSegmentNode,
@@ -19,6 +20,10 @@ import { createElement } from 'react'
 import { downspoutDefinition } from '../downspout/definition'
 import { initializeAutomaticDownspoutSync } from '../downspout/system'
 import { createBuiltinGeometryBuilder } from '../geometry'
+import {
+  buildPlainLeanToExtensionGeometry,
+  type LeanToExtensionGeometryDeps,
+} from '../lean-to-extension/plain-geometry'
 import { gutterDefinition } from './definition'
 import { computeEaveY } from './eave-snap'
 import { buildGutterFloorplan } from './floorplan'
@@ -64,7 +69,7 @@ function connectedRun() {
   lower.children = [a.id, downspout.id]
   higher.children = [b.id]
   const nodes = Object.fromEntries([roof, lower, higher, a, b, downspout].map((n) => [n.id, n]))
-  return { nodes, lower, higher, a, b, downspout }
+  return { nodes, roof, lower, higher, a, b, downspout }
 }
 
 test('gutter and downspout frames and exported geometry follow the highest connected eave', () => {
@@ -82,6 +87,31 @@ test('gutter and downspout frames and exported geometry follow the highest conne
   expectRunHeight(computeEaveY(higher) + higher.position[1] - lower.position[1])
   higher.position = [5, 0.5, 0]
   expectRunHeight(computeEaveY(lower))
+})
+
+test('partial canopy drainage meets a saved neighbour without drawing saved parts again', () => {
+  const { roof, lower, higher, a, b, downspout } = connectedRun()
+  const node = LeanToExtensionNode.parse({})
+  const deps = {
+    effectiveLeanTo: node,
+    persistedRoof: { ...roof, children: [higher.id] },
+    persistedSegments: [higher],
+    persistedGutters: [b],
+    segments: [{ ...lower, children: [] }],
+    gutters: [a],
+    downspouts: [downspout],
+  } as unknown as LeanToExtensionGeometryDeps
+  const { parts } = buildPlainLeanToExtensionGeometry({
+    node,
+    deps,
+    detail: 'high',
+    depsVersion: 'partial',
+  })
+  const height = (name: string) => parts.find((p) => p.partId.startsWith(name))?.localMatrix?.[13]
+  const eave = computeEaveY(higher) + higher.position[1]
+  expect(height('gutter-0:')).toBeCloseTo(eave, 8)
+  expect(height('downspout-0:')).toBeCloseTo(eave + resolveGutterOutletById(a, 'outlet_a')!.y, 8)
+  expect(parts.some((p) => p.partId.startsWith('gutter-1:'))).toBe(false)
 })
 
 test('a parent segment still hosts a gutter when the optional explicit link is absent', () => {

@@ -259,9 +259,10 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
   const roofShellBase = roof ?? persistedRoof
   if (roofShellBase && (segments.length > 0 || gutters.length > 0 || downspouts.length > 0)) {
     const roofMatrix = roofLocalMatrix(roofShellBase)
+    // Drainage needs the full roof graph, but the mesh below owns only missing planes.
     const synthRoof: RoofNode = {
       ...roofShellBase,
-      children: segments.map((seg) => seg.id),
+      children: [...persistedSegments, ...segments].map((seg) => seg.id),
     }
     const synthNodes: Record<string, AnyNode> = {
       [effectiveLeanTo.id]: effectiveLeanTo,
@@ -270,12 +271,18 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
     for (const seg of persistedSegments) synthNodes[seg.id] = seg
     for (const seg of segments) synthNodes[seg.id] = seg
     for (const gutter of persistedGutters) synthNodes[gutter.id] = gutter
-    for (const gutter of gutters) synthNodes[gutter.id] = gutter
+    for (const gutter of gutters) {
+      synthNodes[gutter.id] = gutter
+      const host = gutterSegment(gutter, synthNodes)
+      if (host && !host.children.includes(gutter.id)) {
+        synthNodes[host.id] = { ...host, children: [...host.children, gutter.id] }
+      }
+    }
     for (const downspout of downspouts) synthNodes[downspout.id] = downspout
 
     if (segments.length > 0) {
       const roofResult = buildPlainRoofGeometry({
-        node: synthRoof,
+        node: { ...synthRoof, children: segments.map((seg) => seg.id) },
         deps: {
           nodes: synthNodes as unknown as Record<string, JsonValue>,
           cuts: {},
