@@ -31,8 +31,8 @@ import { doorwayRing } from './openings'
 import {
   bottlenecksSteps,
   pathTo,
+  reachableSteps,
   refinePassage,
-  travelSteps,
   type WindowCache,
   widestPathSteps,
 } from './path'
@@ -498,7 +498,7 @@ export function* measureUsageSteps(
       ? exteriorHere.flatMap((id) => doorCells(nodes, body, id))
       : [...arrivalCells]
     for (const c of exitCells) pass[c] = body.F[c]! > 0 ? 1 : 0
-    const reach = yield* travelSteps(grid, pass, exitCells)
+    const reach = yield* reachableSteps(grid, pass, exitCells)
 
     const windows: WindowCache = new Map()
     const rooms: RoomMeasure[] = []
@@ -579,7 +579,7 @@ export function* measureUsageSteps(
       for (const c of room.cells) {
         if (!pass[c]) continue
         free++
-        if (!Number.isFinite(reach[c]!)) {
+        if (!reach[c]) {
           isolated++
           sx += cellX(grid, c % grid.W)
           sz += cellZ(grid, (c / grid.W) | 0)
