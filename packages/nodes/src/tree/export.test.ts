@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { crc32, deflateSync, inflateSync } from 'node:zlib'
-import { nodeRegistry, registerNode, sceneRegistry, TreeNode } from '@pascal-app/core'
+import { nodeRegistry, registerNode, sceneRegistry, TREE_FORMS, TreeNode } from '@pascal-app/core'
 import { exportSceneToGlb, exportSceneToUsdz } from '@pascal-app/editor'
 import {
   BoxGeometry,
@@ -345,7 +345,7 @@ async function withUsdzFixture(
   }
 }
 
-for (const form of ['round', 'spreading', 'upright', 'conifer', 'weeping', 'multistem'] as const) {
+for (const form of TREE_FORMS) {
   for (const density of [0, 0.85]) {
     for (const besideBuilding of [false, true]) {
       test(`a ${form} tree at density ${density} exports to USDZ ${besideBuilding ? 'beside a building' : 'alone'}`, async () => {
@@ -411,11 +411,11 @@ for (const form of ['round', 'spreading', 'upright', 'conifer', 'weeping', 'mult
             expect(tint.g).toBeGreaterThan(tint.r)
             expect(tint.g).toBeGreaterThan(tint.b)
             const row =
-              form === 'conifer'
+              form === 'conifer' || form === 'cypress' || form === 'umbrella'
                 ? 3
                 : form === 'weeping'
                   ? 2
-                  : form === 'upright' || form === 'multistem'
+                  : form === 'upright' || form === 'multistem' || form === 'olive'
                     ? 1
                     : 0
             const exported = leafColor(image, row, scale, cutoff)

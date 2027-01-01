@@ -127,15 +127,12 @@ describe('raycastTerrain — misses and edges', () => {
   })
 
   test('a horizontal ray inside the field terminates', () => {
-    // Worst case for the march: never descends, must exit via the XZ clip.
     const field = createTerrainField({ cols: 129, rows: 129, spacing: 0.5 })
     const hit = raycastTerrain(field, [1, 5, 1], [1, 0, 0])
     expect(hit).toBeNull()
   })
 
   test('a ray fired upward from underground finds the surface above it', () => {
-    // The march tracks a sign change, not "starts above", so a basement-level
-    // ray still resolves the ground it exits through.
     const field = ramp(0.4, 33, 33, 1)
     const hit = raycastTerrain(field, [10, -2, 10], [0, 1, 0])
     expect(hit).not.toBeNull()
@@ -179,5 +176,100 @@ describe('raycastTerrain — consistency with the write path', () => {
     const hitAfter = raycastTerrain(after, [11, 20, 11], [0, -1, 0])
     expect(hitBefore?.y).toBeCloseTo(5.5, 5)
     expect(hitAfter?.y).toBeCloseTo(3, 5)
+  })
+})
+
+describe('raycastTerrain — first contact on the rendered triangles', () => {
+  const ridge = createTerrainField({ cols: 33, rows: 33, spacing: 1, step: 0.01 })
+  ridge.heights[16 * 33 + 16] = 100
+
+  test('finds the rising face even when both crossings fit between half-cell probes', () => {
+    // At z = 15.95 the section rises from x = 15.05 to 16, stays at
+    // 0.95 to x = 16.05 and falls to zero at 17. At y = 0.90 the two
+    // roots are 0.70 and 0.85. Both probes at 0.50 and 1.00 are above it.
+    for (let cm = 31; cm <= 94; cm++) {
+      const y = cm / 100
+      const hit = raycastTerrain(ridge, [15.25, y, 15.95], [1, 0, 0])
+      expect(hit?.t).toBeCloseTo(y - 0.2, 9)
+      expect(hit?.x).toBeCloseTo(15.05 + y, 9)
+    }
+  })
+
+  test('keeps the ray parameter for reverse, grazing, inside and scaled rays', () => {
+    expect(raycastTerrain(ridge, [15.25, 0.9, 15.95], [2, 0, 0])?.t).toBeCloseTo(0.35, 10)
+    expect(raycastTerrain(ridge, [16, 0.9, 15.95], [1, 0, 0])?.t).toBeCloseTo(0.1, 10)
+    expect(raycastTerrain(ridge, [17, 0.95, 15.95], [-1, 0, 0])?.t).toBeCloseTo(0.95, 10)
+    expect(raycastTerrain(ridge, [15, 0.951, 15.95], [1, 0, 0])).toBeNull()
+    expect(raycastTerrain(ridge, [17, 1, 17], [-1, 0, -1])?.t).toBe(1)
+  })
+
+  test('crosses the diagonal twice within one cell and follows a shared edge', () => {
+    const field = createTerrainField({ cols: 2, rows: 2, spacing: 1, step: 0.01 })
+    field.heights.set([-10, 10, 10, -10])
+    expect(raycastTerrain(field, [0, 0.09, 0], [1, 0, 1])?.t).toBeCloseTo(0.475, 10)
+    expect(raycastTerrain(field, [1, 0.09, 1], [-1, 0, -1])?.t).toBeCloseTo(0.475, 10)
+    expect(raycastTerrain(field, [-1, 0.1, 2], [1, 0, -1])?.t).toBe(1)
+  })
+
+  test('uses the current step even if the sample buffer is shared', () => {
+    const field = createTerrainField({ cols: 3, rows: 2, spacing: 0.25, step: 0.003 })
+    field.heights.set([0, 100, 0, 0, 100, 0])
+    expect(raycastTerrain(field, [0, 0.9, 0], [1, 0, 0])).toBeNull()
+    const rescaled = { ...field, step: 0.01 }
+    expect(raycastTerrain(rescaled, [0, 0.9, 0], [1, 0, 0])?.t).toBeCloseTo(0.225, 10)
+  })
+
+  test('distinguishes a nearly parallel hit from a coplanar start', () => {
+    const flat = createTerrainField({ cols: 8, rows: 2, spacing: 1 })
+    expect(raycastTerrain(flat, [0, 1e-12, 0], [1, -2e-13, 0])?.t).toBeCloseTo(5, 9)
+    expect(raycastTerrain(flat, [0, 1e-12, 0], [1, 0, 0])).toBeNull()
+  })
+
+  test('crosses a long strip beyond the old step limit and rejects incomplete grids', () => {
+    const field = createTerrainField({ cols: 5001, rows: 2, spacing: 0.25, step: 0.003 })
+    field.heights[5000] = 2
+    expect(raycastTerrain(field, [0, 0.003, 0], [1, 0, 0])?.t).toBeCloseTo(1249.875, 9)
+    expect(
+      raycastTerrain(
+        { ...field, rows: 1, heights: field.heights.slice(0, 5001) },
+        [1, 1, 0],
+        [0, -1, 0],
+      ),
+    ).toBeNull()
+    expect(raycastTerrain(field, [0, 1, 0], [Number.NaN, -1, 0])).toBeNull()
+  })
+
+  test('touches a zero-height diagonal between two negative triangles', () => {
+    const field = createTerrainField({ cols: 2, rows: 2, spacing: 1, step: 0.01 })
+    field.heights.set([-1, 0, 0, -1])
+    expect(raycastTerrain(field, [0, 0, 0.25], [1, 0, 0])?.t).toBe(0.75)
+    expect(raycastTerrain(field, [1, 0, 0.25], [-1, 0, 0])?.t).toBe(0.25)
+    expect(raycastTerrain(field, [0, 1e-12, 0.25], [1, 0, 0])).toBeNull()
+    // The two endpoints have opposite signs and cancel exactly in sample units.
+    const sloped = { ...field, heights: new Int16Array([-10, 3, -5, -10]) }
+    expect(raycastTerrain(sloped, [0, 0, 0.375], [1, 0, 0])?.t).toBe(0.625)
+  })
+
+  test('hits a shared vertex when the two edge times differ by roundoff', () => {
+    const field = createTerrainField({ cols: 33, rows: 33, spacing: 0.75, step: 0.01 })
+    field.heights.fill(-10)
+    field.heights[16 * 33 + 16] = 0
+    expect(raycastTerrain(field, [11, 0, 13], [1, 0, -1])?.t).toBeCloseTo(1, 12)
+    expect(raycastTerrain(field, [11, 0, 13.000001], [1, 0, -1])).toBeNull()
+  })
+
+  test('recognizes a vertex at entry even when spacing does not divide back exactly', () => {
+    for (const offset of [0, 1_000_000]) {
+      const field = createTerrainField({ origin: [offset, offset], cols: 9, rows: 9, spacing: 0.1 })
+      field.heights.fill(-100)
+      field.heights[3 * field.cols + 3] = 0
+      field.heights[3] = 0
+      const p = offset + 3 * field.spacing
+      expect(heightAt(field, p, p)).toBe(0)
+      expect(raycastTerrain(field, [p, 0, p], [1, 0, 0])?.t).toBe(0)
+      expect(raycastTerrain(field, [p, 0, p], [0, 1, 0])?.t).toBe(0)
+      expect(raycastTerrain(field, [p, 0, offset - 1], [0, 0, 1])?.t).toBe(1)
+      expect(raycastTerrain(field, [p + 1e-6, 0, p], [1, 0, 0])).toBeNull()
+    }
   })
 })

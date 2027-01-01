@@ -191,6 +191,8 @@ export function updateDoorMesh(
     mesh.userData.__doorHitboxKey = hitboxKey
   }
   mesh.material = hitboxMaterial
+  mesh.castShadow = mesh.receiveShadow = false
+  mesh.userData.shadowBoundsSource = false
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
@@ -293,6 +295,7 @@ function syncDoorCutout(node: DoorNode, mesh: THREE.Mesh) {
   if (!cutout) {
     cutout = new THREE.Mesh()
     cutout.name = 'cutout'
+    cutout.userData.shadowBoundsSource = false
     // The cutout (invisible) is proud of the wall on both faces, so it wins the
     // scene raycast over the wall in front of the recessed door body — making it
     // the selection AND paint hit target for the whole opening. The paint

@@ -1,42 +1,19 @@
 import type { Object3D } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { type PerfCounterBucket, subscribePerfSamples } from '../lib/perf-tracks'
+import { advanceSceneCensus, requireSceneCensus } from '../lib/scene-census'
+import { reconcileTextureMemory } from './gpu-texture-memory'
 import type { EngineFrameDemandState, EnginePerfCounters, EnginePerfTrackLine } from './types'
 
 const SAMPLE_INTERVAL_SECONDS = 0.5
-const CENSUS_EVERY_TICKS = 4
 const MAX_TRACK_LINES = 8
 const RENDER_TRACKS = new Set(['gpu-render', 'gpu-queue', 'render-encode', 'frame-cpu'])
-
-type Census = { meshes: number; lines: number; sprites: number; lights: number }
 
 type RendererInfoLike = {
   autoReset?: boolean
   render?: { drawCalls?: number; triangles?: number }
   memory?: { geometries?: number; textures?: number; total?: number }
   reset?: () => void
-}
-
-/** Recurses only visible subtrees, matching `PerfMonitor`'s census rule. */
-function countVisible(object: Object3D, out: Census): void {
-  if (object.visible === false) return
-  const candidate = object as Object3D & {
-    isMesh?: boolean
-    isLine?: boolean
-    isLineSegments?: boolean
-    isLineLoop?: boolean
-    isSprite?: boolean
-    isLight?: boolean
-  }
-  if (candidate.isMesh) out.meshes++
-  else if (candidate.isLine || candidate.isLineSegments || candidate.isLineLoop) out.lines++
-  else if (candidate.isSprite) out.sprites++
-  else if (candidate.isLight) out.lights++
-
-  const children = object.children
-  for (let i = 0; i < children.length; i++) {
-    countVisible(children[i]!, out)
-  }
 }
 
 function readRendererInfo(renderer: WebGPURenderer | null): RendererInfoLike | undefined {
@@ -67,7 +44,6 @@ export class EnginePerfCollector {
   private windowFrames = 0
   private windowElapsed = 0
   private tickCount = 0
-  private hasCensus = false
 
   private windowDrawCalls = 0
   private windowTriangles = 0
@@ -93,8 +69,9 @@ export class EnginePerfCollector {
   private lastEncode = { ms: 0, max: 0 }
   private lastGpu = { ms: 0, max: 0, seen: false }
   private lastQueue = { ms: 0, max: 0 }
-  private lastCensus: Census = { meshes: 0, lines: 0, sprites: 0, lights: 0 }
   private lastTracks: EnginePerfTrackLine[] = []
+
+  private textureMemoryReadAt = Number.NEGATIVE_INFINITY
 
   private readonly trackBuckets = new Map<string, PerfCounterBucket>()
   private readonly unsubscribeSamples: () => void
@@ -208,6 +185,14 @@ export class EnginePerfCollector {
   afterRender(renderer: WebGPURenderer | null, encodeMs: number): void {
     this.cancelRender()
     const info = readRendererInfo(renderer)
+    // The HUD takes over the reset for as long as it is shown, and reads `info.memory` itself.
+    if (info?.autoReset === false && renderer) {
+      const now = performance.now()
+      if (now - this.textureMemoryReadAt >= SAMPLE_INTERVAL_SECONDS * 1000) {
+        this.textureMemoryReadAt = now
+        reconcileTextureMemory(renderer)
+      }
+    }
     const render = info?.render
     const afterDraws = render?.drawCalls ?? 0
     const afterTriangles = render?.triangles ?? 0
@@ -238,6 +223,7 @@ export class EnginePerfCollector {
   }
 
   recordFrame(dt: number, frameMs: number, scene: Object3D): void {
+    advanceSceneCensus(scene)
     this.totalFrames++
     this.windowFrames++
     this.windowElapsed += dt
@@ -251,7 +237,7 @@ export class EnginePerfCollector {
     }
 
     if (this.windowElapsed >= SAMPLE_INTERVAL_SECONDS) {
-      this.flushWindow(scene)
+      this.flushWindow()
     }
   }
 
@@ -260,9 +246,8 @@ export class EnginePerfCollector {
     scene: Object3D,
     frameDemand: EngineFrameDemandState,
   ): EnginePerfCounters {
-    if (!this.hasCensus) {
-      this.refreshCensus(scene)
-    }
+    const census = requireSceneCensus(scene)
+    if (renderer) reconcileTextureMemory(renderer)
     const info = readRendererInfo(renderer)
     const memory = info?.memory ?? {}
     const heapBytes =
@@ -315,10 +300,10 @@ export class EnginePerfCollector {
       textures: memory.textures ?? 0,
       gpuBytes: memory.total ?? 0,
       heapBytes,
-      meshes: this.lastCensus.meshes,
-      lines: this.lastCensus.lines,
-      sprites: this.lastCensus.sprites,
-      lights: this.lastCensus.lights,
+      meshes: census.meshes,
+      lines: census.lines,
+      sprites: census.sprites,
+      lights: census.lights,
       tracks,
       frameDemand,
     }
@@ -328,13 +313,6 @@ export class EnginePerfCollector {
     this.cancelRender()
     this.unsubscribeSamples()
     this.trackBuckets.clear()
-  }
-
-  private refreshCensus(scene: Object3D): void {
-    const census: Census = { meshes: 0, lines: 0, sprites: 0, lights: 0 }
-    countVisible(scene, census)
-    this.lastCensus = census
-    this.hasCensus = true
   }
 
   private readTracks(): EnginePerfTrackLine[] {
@@ -350,7 +328,7 @@ export class EnginePerfCollector {
       .slice(0, MAX_TRACK_LINES)
   }
 
-  private flushWindow(scene: Object3D): void {
+  private flushWindow(): void {
     this.tickCount++
     const count = Math.max(1, this.windowFrames)
     this.lastFps = Math.round(this.windowFrames / this.windowElapsed)
@@ -375,9 +353,6 @@ export class EnginePerfCollector {
       }
     }
 
-    if (this.tickCount % CENSUS_EVERY_TICKS === 1) {
-      this.refreshCensus(scene)
-    }
     this.lastTracks = this.readTracks()
     this.trackBuckets.clear()
 

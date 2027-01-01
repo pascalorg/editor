@@ -13,7 +13,12 @@ import {
   type WallFaceRegion,
   type WallNode,
 } from '@pascal-app/core'
-import { getWallFaceBaseAt, getWallFinishData, useViewer } from '@pascal-app/viewer'
+import {
+  getWallFaceBaseAt,
+  getWallFinishData,
+  STATIC_RENDER_LIVE_USER_DATA,
+  useViewer,
+} from '@pascal-app/viewer'
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -216,6 +221,7 @@ function WallRegionHandlesForWall({ wall }: { wall: WallNode }) {
     <group
       position={[effectiveWall.start[0], frame.baseElevation, effectiveWall.start[1]]}
       rotation={[0, -frame.angle, 0]}
+      userData={STATIC_RENDER_LIVE_USER_DATA}
     >
       <FaceRegionHandles face="a" frame={frame} />
       <FaceRegionHandles face="b" frame={frame} />

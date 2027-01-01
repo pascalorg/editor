@@ -3,7 +3,7 @@ import { plantingArea, plantingSimple } from '../../lib/planting-outline'
 import { BaseNode, nodeType, objectId } from '../base'
 import { LAWN_LIMITS, LAWN_STROKE_BUDGET_MESSAGE, lawnStrokePointCount } from './lawn-limits'
 
-export { LAWN_LIMITS } from './lawn-limits'
+export { LAWN_LIMITS, LAWN_TINT } from './lawn-limits'
 
 const coordinate = z
   .number()
@@ -71,7 +71,7 @@ export const LawnNode = BaseNode.extend({
       ctx.addIssue({
         code: 'custom',
         path: ['outline'],
-        message: 'A lawn must cover 0.25 to 2,500 square metres.',
+        message: `A lawn must cover ${LAWN_LIMITS.minArea} to ${LAWN_LIMITS.maxArea.toLocaleString('en-US')} square metres.`,
       })
   })
   .describe(

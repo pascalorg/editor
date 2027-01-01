@@ -779,6 +779,123 @@ describe('prepareSceneForExport', () => {
     expect(textureDef.extras?.pascalTextureRef).toEqual(imageDef.extras?.pascalTextureRef)
   })
 
+  test('preserves matching query strings on sibling composed metallicRoughness ref and strips refs from distinct project PNG MR pairs', () => {
+    const root = new THREE.Group()
+
+    const rKtx = new THREE.CompressedTexture([], 4, 4)
+    rKtx.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_1/brass_roughness_512.ktx2?v=2`,
+      map: 'roughness',
+      colorSpace: 'linear',
+    }
+    const mKtx = new THREE.CompressedTexture([], 4, 4)
+    mKtx.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_1/brass_metalness_512.ktx2?v=2`,
+      map: 'metalness',
+      colorSpace: 'linear',
+    }
+
+    const rPng = new THREE.DataTexture(new Uint8Array([200, 200, 200, 255]), 1, 1)
+    rPng.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'project-asset',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/project-assets/p1/rough.png`,
+      map: 'roughness',
+      colorSpace: 'linear',
+    }
+    const mPng = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+    mPng.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'project-asset',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/project-assets/p1/metal.png`,
+      map: 'metalness',
+      colorSpace: 'linear',
+    }
+
+    root.add(
+      meshWithNodeMaterial(nodeMaterial({ roughnessMap: rKtx, metalnessMap: mKtx })),
+      meshWithNodeMaterial(nodeMaterial({ roughnessMap: rPng, metalnessMap: mPng })),
+    )
+
+    const { scene } = prepareSceneForExport(root, {}, { textures: 'reference' })
+
+    const siblingMat = (scene.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(siblingMat.roughnessMap?.userData.pascalTextureRef).toEqual({
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_1/brass_metallicRoughness_512.ktx2?v=2`,
+      map: 'metallicRoughness',
+      colorSpace: 'linear',
+    })
+    expect(siblingMat.metalnessMap).toBe(siblingMat.roughnessMap)
+
+    const projectMat = (scene.children[1] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(projectMat.roughnessMap).not.toBe(rPng)
+    expect(projectMat.metalnessMap).not.toBe(mPng)
+    expect(projectMat.roughnessMap?.userData.pascalTextureRef).toBeUndefined()
+    expect(projectMat.metalnessMap?.userData.pascalTextureRef).toBeUndefined()
+    // Caller's original textures remain untouched
+    expect(rPng.userData.pascalTextureRef).toBeDefined()
+    expect(mPng.userData.pascalTextureRef).toBeDefined()
+  })
+
+  test('strips single-channel metalness ref and non-dielectric roughness-only ref during reference export', () => {
+    const root = new THREE.Group()
+    const metalOnly = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    metalOnly.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_2/metal_metalness_512.ktx2`,
+      map: 'metalness',
+      colorSpace: 'linear',
+    }
+    const roughWithScalarMetal = new THREE.DataTexture(new Uint8Array([180, 180, 180, 255]), 1, 1)
+    roughWithScalarMetal.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_3/brass_roughness_512.ktx2`,
+      map: 'roughness',
+      colorSpace: 'linear',
+    }
+    const roughDielectric = new THREE.DataTexture(new Uint8Array([210, 210, 210, 255]), 1, 1)
+    roughDielectric.userData.pascalTextureRef = {
+      v: 1,
+      kind: 'library-material',
+      src: `${STORAGE_ORIGIN}/storage/v1/object/public/materials/user/mtl_4/stone_roughness_512.ktx2`,
+      map: 'roughness',
+      colorSpace: 'linear',
+    }
+
+    root.add(
+      meshWithNodeMaterial(nodeMaterial({ metalnessMap: metalOnly, metalness: 1, roughness: 0.4 })),
+      meshWithNodeMaterial(
+        nodeMaterial({ roughnessMap: roughWithScalarMetal, metalness: 1, roughness: 1 }),
+      ),
+      meshWithNodeMaterial(
+        nodeMaterial({ roughnessMap: roughDielectric, metalness: 0, roughness: 1 }),
+      ),
+    )
+
+    const { scene } = prepareSceneForExport(root, {}, { textures: 'reference' })
+
+    const metalOnlyMat = (scene.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(metalOnlyMat.metalnessMap?.userData.pascalTextureRef).toBeUndefined()
+    expect(metalOnly.userData.pascalTextureRef).toBeDefined()
+
+    const roughMetalMat = (scene.children[1] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(roughMetalMat.roughnessMap?.userData.pascalTextureRef).toBeUndefined()
+    expect(roughWithScalarMetal.userData.pascalTextureRef).toBeDefined()
+
+    const dielectricMat = (scene.children[2] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(dielectricMat.roughnessMap?.userData.pascalTextureRef?.src).toContain(
+      'stone_roughness_512.ktx2',
+    )
+  })
+
   test('strips editor overlays that live off the scene layer', () => {
     const root = new THREE.Group()
     const realMesh = meshWithNodeMaterial(nodeMaterial())

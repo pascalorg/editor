@@ -1,4 +1,4 @@
-import type { LawnNode } from '@pascal-app/core'
+import { LAWN_TINT, type LawnNode } from '@pascal-app/core'
 import { Color, FrontSide, MeshStandardMaterial } from 'three'
 import {
   cutoutAlpha,
@@ -27,6 +27,9 @@ function toneRange(traits: Float32Array): Tones {
   return { minimum, range: maximum - minimum }
 }
 
+const grass = (channel: 0 | 1 | 2, ripe: number) =>
+  LAWN_TINT.blade[channel] * (1 - ripe) + LAWN_TINT.ripe[channel] * ripe
+
 function paintPage(node: LawnNode, tones: Tones, source: ArrayLike<number>, page: number) {
   const tint = new Color(node.color)
   const pixels = new Uint8Array(SIZE * SIZE * 4)
@@ -44,9 +47,9 @@ function paintPage(node: LawnNode, tones: Tones, source: ArrayLike<number>, page
           const input = ((Math.floor(patch / 2) * TILE + y) * 256 + (patch % 2) * TILE + x) * 2
           const output = ((bottom + y) * SIZE + left + x) * 4
           const shade = tone * ((Number(source[input]) / 255) * 1.48 + 0.22)
-          pixels[output] = srgbByte(tint.r * (0.64 + 0.48 * ripe) * shade)
-          pixels[output + 1] = srgbByte(tint.g * (0.81 + 0.17 * ripe) * shade)
-          pixels[output + 2] = srgbByte(tint.b * (1.22 - 0.14 * ripe) * shade)
+          pixels[output] = srgbByte(tint.r * grass(0, ripe) * shade)
+          pixels[output + 1] = srgbByte(tint.g * grass(1, ripe) * shade)
+          pixels[output + 2] = srgbByte(tint.b * grass(2, ripe) * shade)
           pixels[output + 3] = cutoutAlpha(Number(source[input + 1]) / 255)
         }
       }

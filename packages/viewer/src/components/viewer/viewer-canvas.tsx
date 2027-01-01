@@ -23,8 +23,13 @@ import {
 } from 'react'
 import type { ShadowMapType } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
-import { type EngineBackend, type EngineRenderMode, ViewerEngine } from '../../engine'
-import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import {
+  type EngineBackend,
+  type EngineBackendPreference,
+  type EngineDeviceLossInfo,
+  type EngineRenderMode,
+  ViewerEngine,
+} from '../../engine'
 import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
 import { inspectionDpr } from './inspection-resolution'
@@ -50,7 +55,7 @@ export type ViewerCanvasProps = {
   canvasRef?: (canvas: HTMLCanvasElement | null) => (() => void) | undefined
   events: (store: RootStore) => EventManager<HTMLElement>
   /** `webgl` for an immersive session, which needs WebXR. */
-  backend: 'auto' | 'webgl'
+  backend: EngineBackendPreference
   maxDpr: number
   sharpen?: boolean
   shadows: { type: ShadowMapType; enabled: boolean }
@@ -67,6 +72,7 @@ export type ViewerCanvasProps = {
   /** The renderer is initialized; runs before the first frame. */
   onRendererReady?: (renderer: WebGPURenderer, backend: EngineBackend) => void
   onRendererFailed?: (cause: unknown) => void
+  onRendererLost?: (backend: EngineBackend, info: EngineDeviceLossInfo) => void
 }
 
 class IslandErrorBoundary extends Component<{
@@ -143,17 +149,58 @@ function useCanvasSize(container: HTMLElement | null): CanvasSize {
 }
 
 /**
+ * Events that name their element from the first render. R3F names it once the island mounted: a
+ * label that mounts with the island hangs on the canvas first, then builds its DOM root again on
+ * the host element, inside the host's own commit, which React reports as an error.
+ */
+export function connectedTo(
+  element: HTMLElement | null,
+  manager: EventManager<HTMLElement>,
+): EventManager<HTMLElement> {
+  return element ? { ...manager, connected: element } : manager
+}
+
+/**
  * The viewer's canvas. A `ViewerEngine` owns the renderer, scene, camera,
  * frame loop and frame demand; the react-three-fiber tree mounts into it as an
  * island (`createRoot(canvas).configure({ gl, scene, frameloop: 'never' })`,
  * with the renderer caller-owned), with the host's React contexts bridged in.
  */
 export function ViewerCanvas(props: ViewerCanvasProps) {
+  // The document and viewer stores live above this boundary. A new key releases
+  // the dead engine and island and gives Three a fresh canvas and GPU resources.
+  const [attempt, setAttempt] = useState({ backend: props.backend, retries: 0 })
+  const onLost = (backend: EngineBackend, info: EngineDeviceLossInfo) => {
+    const next = recoveryBackend(attempt.backend, backend, attempt.retries)
+    if (!next) {
+      props.onRendererFailed?.(new Error(`Lost ${backend} after recovery`, { cause: info }))
+      return
+    }
+    console.warn('[viewer] Recreating canvas after renderer loss', { backend, next, info })
+    setAttempt({ backend: next, retries: attempt.retries + 1 })
+    props.onRendererLost?.(backend, info)
+  }
   return (
     <FiberProvider>
-      <ViewerCanvasHost {...props} />
+      <ViewerCanvasHost
+        {...props}
+        key={attempt.retries}
+        backend={attempt.backend}
+        onLost={onLost}
+      />
     </FiberProvider>
   )
+}
+
+// Retry once. Only an automatic viewer that loses WebGPU twice gets a final
+// WebGL2 attempt. Never promote a fallback context or change a forced backend.
+export function recoveryBackend(
+  preference: EngineBackendPreference,
+  lost: EngineBackend,
+  retries: number,
+) {
+  if (retries === 0) return lost === 'webgl' ? 'webgl' : preference
+  return retries === 1 && preference === 'auto' && lost === 'webgpu' ? 'webgl' : null
 }
 
 function ViewerCanvasHost({
@@ -167,6 +214,7 @@ function ViewerCanvasHost({
   maxFps,
   mountHidden = false,
   onFrameError,
+  onLost,
   onRendererFailed,
   onRendererReady,
   paused,
@@ -175,7 +223,7 @@ function ViewerCanvasHost({
   shadows,
   style,
   telemetry,
-}: ViewerCanvasProps) {
+}: ViewerCanvasProps & { onLost: (backend: EngineBackend, info: EngineDeviceLossInfo) => void }) {
   const ContextBridge = useContextBridge()
   // A hidden <Activity> above the canvas hides the island too, which stops its frames.
   const ActivityBridge = useActivityBridge()
@@ -192,8 +240,8 @@ function ViewerCanvasHost({
   const [block, setBlock] = useState<Promise<never> | false>(false)
   const [error, setError] = useState<unknown>(null)
 
-  const latest = useRef({ onFrameError, onRendererFailed, onRendererReady, pendingWork })
-  latest.current = { onFrameError, onRendererFailed, onRendererReady, pendingWork }
+  const latest = useRef({ onFrameError, onLost, onRendererFailed, onRendererReady, pendingWork })
+  latest.current = { onFrameError, onLost, onRendererFailed, onRendererReady, pendingWork }
 
   // Fully covered canvas (e.g. the studio gallery) stops advancing frames too.
   const storePaused = useViewer((state) => state.renderPaused)
@@ -250,7 +298,10 @@ function ViewerCanvasHost({
       powerPreference: 'high-performance',
       shadows: shadows.enabled,
       toneMappingExposure: useViewer.getState().sceneAppearance.toneMappingExposure,
-      trackTimestamp: PERF_OVERLAY_ENABLED,
+      onDeviceLost: (info) => {
+        const active = engineRef.current
+        if (active) latest.current.onLost(active.backend ?? 'webgpu', info)
+      },
       onFrameError: (cause) => {
         const handler = latest.current.onFrameError
         if (handler) handler(cause)
@@ -260,7 +311,7 @@ function ViewerCanvasHost({
     engineRef.current = engine
     engine.ready.then(
       () => {
-        if (engineRef.current !== engine) return
+        if (engineRef.current !== engine || engine.isDeviceLost) return
         latest.current.onRendererReady?.(engine.renderer, engine.backend ?? 'webgpu')
         setReadyEngine(engine)
       },
@@ -293,7 +344,7 @@ function ViewerCanvasHost({
         gl: engine.renderer,
         scene: engine.scene,
         camera: DEFAULT_CAMERA,
-        events,
+        events: (store) => connectedTo(divRef.current, events(store)),
         frameloop: 'never',
         dpr: [1, maxDpr],
         size,

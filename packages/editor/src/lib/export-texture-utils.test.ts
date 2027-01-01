@@ -16,6 +16,8 @@ function fakeRenderer(): FakeRenderer {
   const calls = { render: 0, dispose: 0, destroy: 0, sizes: [] as [number, number][] }
   const domElement = { kind: 'renderer-canvas' }
   const renderer = {
+    isWebGPURenderer: true,
+    hasFeature: () => false,
     domElement,
     outputColorSpace: THREE.SRGBColorSpace,
     backend: {

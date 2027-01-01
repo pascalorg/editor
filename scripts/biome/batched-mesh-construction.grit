@@ -1,0 +1,12 @@
+// WebGPU has no multi-draw: for one BatchedMesh, three r187 loops over its slots on the CPU and
+// records a draw call for each run of equal ranges, every frame. Scoped to the production code of
+// `nodes` and `viewer` by the override in biome.jsonc, which names the few owners and their reasons.
+language js
+
+JsNewExpression(callee = r"^(?:THREE\.)?BatchedMesh$") as $site where {
+  register_diagnostic(
+    span = $site,
+    message = "On WebGPU a BatchedMesh costs one draw call for each run of slots. Merge the parts into one geometry, or repeat one shape with an InstancedMesh.",
+    severity = "error"
+  )
+}

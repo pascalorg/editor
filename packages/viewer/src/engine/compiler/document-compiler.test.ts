@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, ElementNode, isElementNode } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, ElementNode, isElementNode } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
 import { type CompilerBuild, DocumentCompiler, HAND_STEP_MS } from './document-compiler'
@@ -33,6 +33,7 @@ function fixture() {
   const built: string[] = []
   let cost: (node: AnyNode) => number | undefined = () => 1
   let preview: (node: AnyNode) => Matrix4 | null = () => null
+  let order: (ids: Iterable<AnyNodeId>) => AnyNodeId[] | undefined = () => undefined
   const adapter = new DocumentCompiler(compiler, doc, {
     owns: (node) => isElementNode(node) && !compiler.islandNodes.has(node.id),
     preview: (node) => preview(node),
@@ -41,6 +42,7 @@ function fixture() {
     },
     changed: () => {},
     cost: (node) => cost(node),
+    order: (ids) => order(ids),
     build: (node, rows, _inputs, atOnce) => {
       builds++
       hands.push(atOnce)
@@ -99,6 +101,9 @@ function fixture() {
     },
     costs: (of: typeof cost) => {
       cost = of
+    },
+    order: (of: typeof order) => {
+      order = of
     },
     resets: () => resets,
     fail: () => {
@@ -856,4 +861,224 @@ test('what hangs on a part built anew is shown with it, not ahead of it', async 
   await f.adapter.settle()
   expect(f.built.toSorted()).toEqual([f.node.id, hung.id].toSorted())
   expect(at()).toBeUndefined()
+})
+
+test('queued worker expansion belongs to its revision and an explicit settle drains without a frame', async () => {
+  const doc = new SceneDocument()
+  const queued: (() => void)[] = []
+  const compiler = new DocumentCompiler(new RenderCompiler(new Group()), doc, {
+    owns: () => false,
+    preview: () => null,
+    build: () => ({ primitives: [], dependencies: [] }),
+    changed: () => {},
+    enqueueResult: (_, run) => queued.push(run),
+  })
+  let expansions = 0
+  const expand = () => ++expansions
+  try {
+    const stale = compiler.admitResult(expand)
+    expect(compiler.census().scheduled).toBe(true)
+    doc.transact(meta, (tx) =>
+      tx.createNodes([
+        {
+          node: ElementNode.parse({
+            id: 'element_result',
+            containedIn: null,
+            bimClass: 'building-element-proxy',
+            shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+          }),
+        },
+      ]),
+    )
+    await expect(stale).rejects.toMatchObject({ name: 'StaleWorkerResultError' })
+    const current = compiler.admitResult(expand)
+    await compiler.settle()
+    expect(await current).toBe(1)
+    for (const late of queued) late()
+    expect(expansions).toBe(1)
+    expect(compiler.census().scheduled).toBe(false)
+  } finally {
+    compiler.dispose()
+  }
+  await expect(compiler.admitResult(expand)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(expansions).toBe(1)
+})
+
+test('plugin installation skips full invalidation for zero-node-kind plugins and only dirties changed ownership', async () => {
+  const f = fixture()
+  try {
+    await f.adapter.settle()
+    const buildsAfterSettle = f.builds()
+    const dirtyCalls: string[] = []
+    const origDirty = (f.adapter as unknown as { dirty: (id: string, rows?: Set<number>) => void })
+      .dirty
+    ;(f.adapter as unknown as { dirty: (id: string, rows?: Set<number>) => void }).dirty =
+      function (id: string, rows?: Set<number>) {
+        dirtyCalls.push(id)
+        return origDirty.call(this, id as never, rows)
+      }
+
+    f.doc.transact(meta, (tx) => tx.setInstalledPlugins(['pascal:fpv'], { explicit: true }))
+    expect(dirtyCalls).toEqual([])
+    expect(f.adapter.census().pending).toBe(0)
+    await f.adapter.settle()
+    expect(f.builds()).toBe(buildsAfterSettle)
+    expect(f.resets()).toBe(0)
+
+    const pluginOwnedNode = ElementNode.parse({
+      id: 'element_plugin_toggle',
+      containedIn: null,
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+    })
+    f.doc.transact(meta, (tx) => tx.createNodes([{ node: pluginOwnedNode }]))
+    await f.adapter.settle()
+    dirtyCalls.length = 0
+
+    // Simulate ownership depending on installed plugin without clearing unrelated compiled nodes.
+    const adapterAny = f.adapter as unknown as {
+      adapter: { owns: (node: { id: string }) => boolean }
+    }
+    const prevOwns = adapterAny.adapter.owns
+    let customEnabled = false
+    adapterAny.adapter.owns = (node) =>
+      node.id === 'element_plugin_toggle' ? customEnabled : prevOwns(node as never)
+
+    customEnabled = true
+    f.doc.transact(meta, (tx) =>
+      tx.setInstalledPlugins(['pascal:fpv', 'pascal:custom-toggle'], { explicit: true }),
+    )
+    expect(dirtyCalls).toEqual(['element_plugin_toggle'])
+
+    // Enabling ownership via plugin state while updating row 0 in the same commit must rebuild all rows.
+    const twoRow = ElementNode.parse({
+      id: 'element_mixed_plugin_row',
+      containedIn: null,
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      placements: {
+        generator: { kind: 'explicit' },
+        rows: [
+          { placementId: 'p0', pose: [0, 0, 0, 0, 0, 0] },
+          { placementId: 'p1', pose: [6, 0, 0, 0, 0, 0] },
+        ],
+      },
+    })
+    let mixedEnabled = false
+    adapterAny.adapter.owns = (node) =>
+      node.id === 'element_mixed_plugin_row' ? mixedEnabled : prevOwns(node as never)
+    f.doc.transact(meta, (tx) => tx.createNodes([{ node: twoRow }]))
+    await f.adapter.settle()
+    expect(f.compiler.identity.nodes.has('element_mixed_plugin_row')).toBe(false)
+
+    mixedEnabled = true
+    f.doc.transact(meta, (tx) => {
+      tx.updateNode('element_mixed_plugin_row', {
+        'placements.rows.0': { placementId: 'p0', pose: [1, 0, 0, 0, 0, 0] },
+      })
+      tx.setInstalledPlugins(['pascal:fpv', 'pascal:custom-toggle', 'pascal:mixed'], {
+        explicit: true,
+      })
+    })
+    await f.adapter.settle()
+    expect(f.compiler.identity.placements.has('element_mixed_plugin_row#p0')).toBe(true)
+    expect(f.compiler.identity.placements.has('element_mixed_plugin_row#p1')).toBe(true)
+  } finally {
+    f.adapter.dispose()
+    f.doc.dispose()
+  }
+})
+
+test('builds start in the order the host gives, and a node added later still builds', () => {
+  const doc = new SceneDocument()
+  const nodes = ['a', 'b', 'c', 'd'].map((name) =>
+    ElementNode.parse({
+      id: `element_${name}`,
+      containedIn: null,
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+    }),
+  )
+  doc.transact(meta, (tx) => tx.createNodes(nodes.slice(0, 3).map((node) => ({ node }))))
+  const compiler = new RenderCompiler(new Group())
+  const built: string[] = []
+  const revisions: number[] = []
+  let order: string[] | undefined = ['element_c', 'element_gone', 'element_a']
+  const documentCompiler = new DocumentCompiler(compiler, doc, {
+    owns: isElementNode,
+    preview: () => null,
+    changed: () => {},
+    order: (ids, revision) => {
+      revisions.push(revision)
+      expect([...ids].length).toBeGreaterThan(1)
+      return order as never
+    },
+    build: (node) => {
+      built.push(node.id)
+      return { primitives: [], dependencies: [] }
+    },
+  })
+  try {
+    documentCompiler.flush()
+    // What the order leaves out keeps its place ahead of nothing: it still builds.
+    expect(built).toEqual(['element_b', 'element_c', 'element_a'])
+    built.length = 0
+    order = undefined
+    doc.transact(meta, (tx) => tx.createNodes([{ node: nodes[3]! }]))
+    documentCompiler.invalidateNode('element_a' as never)
+    documentCompiler.flush()
+    expect(built).toEqual(['element_d', 'element_a'])
+    expect(revisions.at(-1)).toBeGreaterThan(revisions[0]!)
+  } finally {
+    documentCompiler.dispose()
+    doc.dispose()
+  }
+})
+
+test('a step of a drag builds what takes longest first, whatever the camera looks at', async () => {
+  const f = fixture()
+  const more = ['element_b', 'element_c'].map((id) => ({ ...f.node, id }) as typeof f.node)
+  f.doc.transact(meta, (tx) => tx.createNodes(more.map((node) => ({ node }))))
+  await f.adapter.settle()
+  let asked = 0
+  f.order((ids) => {
+    asked++
+    return [...ids].sort()
+  })
+  const cost: Record<string, number> = { [f.node.id]: 1, element_b: 2, element_c: 3 }
+  f.costs(({ id }) => cost[id])
+  f.built.length = 0
+  f.doc.transient.publish('hand', {
+    overrides: Object.fromEntries(Object.keys(cost).map((id) => [id, { name: 'Held' }])),
+  })
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  expect(f.built).toEqual(['element_c', 'element_b', f.node.id])
+  expect(asked).toBe(0)
+  // Let go: the edit it leaves is built in the order the camera gives.
+  f.built.length = 0
+  f.doc.transact(meta, (tx) => {
+    for (const id of Object.keys(cost)) tx.updateNode(id as never, { name: 'Let go' })
+  })
+  f.doc.transient.clear('hand')
+  await f.adapter.settle()
+  expect(asked).toBeGreaterThan(0)
+  expect(f.built.slice(0, 3)).toEqual(['element_b', 'element_c', f.node.id])
+})
+
+test('what a drag rebuilds is pending, and told apart from the rest of the work', async () => {
+  const f = fixture()
+  const other = { ...f.node, id: 'element_b' } as typeof f.node
+  f.doc.transact(meta, (tx) => tx.createNodes([{ node: other }]))
+  await f.adapter.settle()
+  const counts = () => [f.adapter.pendingCount, f.adapter.pendingBesideDrag]
+  f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name: 'Held' } } })
+  expect(counts()).toEqual([1, 0])
+  f.doc.transact(meta, (tx) => tx.updateNode(other.id, { name: 'Someone else' }))
+  expect(counts()).toEqual([2, 1])
+  f.doc.transient.clear('hand')
+  await f.adapter.settle()
+  expect(counts()).toEqual([0, 0])
+  // Let go, the same node is work like any other.
+  f.doc.transact(meta, (tx) => tx.updateNode(f.node.id, { name: 'Edited' }))
+  expect(counts()).toEqual([1, 1])
 })

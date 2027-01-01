@@ -17,6 +17,7 @@ import {
 import { type BuiltInKind, FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import { builtinPlugin } from '@pascal-app/nodes'
 import { renderPlugin } from '@pascal-app/nodes/render'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import { FloorplanPreview } from '@pascal-app/viewer/ui'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -299,9 +300,23 @@ test.each([
       await loadPlugin(plugin)
       for (const [kind, definition] of nodeRegistry.entries()) {
         expect(expected.has(kind) || excluded.has(kind)).toBe(true)
-        expect(definition.extensions?.['pascal:viewer']).toEqual({
-          family: expected.get(kind) ?? null,
-        })
+        const viewer = definition.extensions?.['pascal:viewer'] as ViewerContribution | undefined
+        const { family, ...more } = viewer ?? {}
+        expect(family).toBe(expected.get(kind) ?? null)
+        for (const key of Object.keys(more))
+          expect([
+            'opens',
+            'rainShelter',
+            'rainCover',
+            'solidPlate',
+            'solidMeshes',
+            'furniture',
+            'lot',
+            'waterBodies',
+            'albedoSide',
+            'thingLabels',
+            'framing',
+          ]).toContain(key)
         expect(familyForNode({ type: kind } as never)).toBe(expected.get(kind))
       }
     } finally {

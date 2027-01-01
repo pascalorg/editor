@@ -14,6 +14,8 @@ export type LightSource = PooledLight & {
   nodeId: AnyNodeId
   getIntensity: () => number
   isEligible: () => boolean
+  /** Optional scene-graph visibility check for harvested lights not backed by `sceneRegistry.nodes.get(nodeId)`. */
+  isObjectRendered?: () => boolean
 }
 
 const _quaternion = new Quaternion()
@@ -81,6 +83,7 @@ type ItemLightPoolStore = {
   setBakedCanvas: (scene: Object3D, active: boolean) => void
   register: (source: LightSource) => void
   unregister: (key: string) => void
+  syncRegistrations: (toAdd: readonly LightSource[], toRemove: readonly string[]) => void
 }
 
 export const useItemLightPool = create<ItemLightPoolStore>((set) => ({
@@ -100,5 +103,22 @@ export const useItemLightPool = create<ItemLightPoolStore>((set) => ({
       const registrations = new Map(state.registrations)
       registrations.delete(key)
       return { registrations }
+    }),
+  syncRegistrations: (toAdd, toRemove) =>
+    set((state) => {
+      if (toAdd.length === 0 && toRemove.length === 0) return state
+      let next: Map<string, LightSource> | null = null
+      const ensureNext = () => (next ??= new Map(state.registrations))
+      for (const key of toRemove) {
+        if ((next ?? state.registrations).has(key)) {
+          ensureNext().delete(key)
+        }
+      }
+      for (const source of toAdd) {
+        if ((next ?? state.registrations).get(source.key) !== source) {
+          ensureNext().set(source.key, source)
+        }
+      }
+      return next ? { registrations: next } : state
     }),
 }))

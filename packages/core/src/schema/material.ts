@@ -15,7 +15,42 @@ export const MaterialPreset = z.enum([
 ])
 export type MaterialPreset = z.infer<typeof MaterialPreset>
 
+// Shared by inline paint and library presets. Absence preserves legacy Standard materials.
+const physicalProperties = {
+  clearcoat: z.number().min(0).max(1).optional(),
+  clearcoatRoughness: z.number().min(0).max(1).optional(),
+  iridescence: z.number().min(0).max(1).optional(),
+  iridescenceIOR: z.number().min(1).max(2.333).optional(),
+  iridescenceThicknessMinimum: z.number().min(0).max(1400).optional(),
+  iridescenceThicknessMaximum: z.number().min(0).max(1400).optional(),
+  anisotropy: z.number().min(0).max(1).optional(),
+  anisotropyRotation: z.number().optional(),
+  sheen: z.number().min(0).max(1).optional(),
+  sheenRoughness: z.number().min(0).max(1).optional(),
+  sheenColor: z.string().optional(),
+  ior: z.number().min(1).max(2.333).optional(),
+  specularIntensity: z.number().min(0).max(1).optional(),
+  specularColor: z.string().optional(),
+  transmission: z.number().min(0).max(1).optional(),
+  thickness: z.number().min(0).max(10).optional(),
+  attenuationColor: z.string().optional(),
+  attenuationDistance: z.number().optional(),
+  dispersion: z.number().min(0).max(5).optional(),
+}
+
+const physicalMaps = {
+  clearcoatMap: AssetUrl.optional(),
+  clearcoatRoughnessMap: AssetUrl.optional(),
+  iridescenceMap: AssetUrl.optional(),
+  iridescenceThicknessMap: AssetUrl.optional(),
+  anisotropyMap: AssetUrl.optional(),
+  sheenColorMap: AssetUrl.optional(),
+  sheenRoughnessMap: AssetUrl.optional(),
+  thicknessMap: AssetUrl.optional(),
+}
+
 export const MaterialProperties = z.object({
+  ...physicalProperties,
   color: z.string().default('#ffffff'),
   roughness: z.number().min(0).max(1).default(0.5),
   metalness: z.number().min(0).max(1).default(0),
@@ -32,6 +67,7 @@ export const MaterialSchema = z.object({
   properties: MaterialProperties.optional(),
   texture: z
     .object({
+      ...physicalMaps,
       url: AssetUrl,
       repeat: z.tuple([z.number(), z.number()]).optional(),
       scale: z.number().optional(),
@@ -49,6 +85,8 @@ export const MaterialSchema = z.object({
       aoMap: AssetUrl.optional(),
       aoMapIntensity: z.number().optional(),
       aoMapChannel: z.union([z.literal(0), z.literal(2)]).optional(),
+      displacementMap: AssetUrl.optional(),
+      displacementScale: z.number().optional(),
     })
     .optional(),
 })
@@ -104,11 +142,14 @@ export const TextureWrapMode = z.enum(['Repeat', 'ClampToEdge', 'MirroredRepeat'
 export type TextureWrapMode = z.infer<typeof TextureWrapMode>
 
 export const MaterialMapsSchema = z.object({
+  ...physicalMaps,
   albedoMap: AssetUrl.optional(),
   metalnessMap: AssetUrl.optional(),
   roughnessMap: AssetUrl.optional(),
+  metallicRoughnessMap: AssetUrl.optional(),
   normalMap: AssetUrl.optional(),
   displacementMap: AssetUrl.optional(),
+  pomHeightMap: AssetUrl.optional(),
   aoMap: AssetUrl.optional(),
   emissiveMap: AssetUrl.optional(),
   bumpMap: AssetUrl.optional(),
@@ -118,6 +159,7 @@ export const MaterialMapsSchema = z.object({
 export type MaterialMaps = z.infer<typeof MaterialMapsSchema>
 
 export const MaterialMapPropertiesSchema = z.object({
+  ...physicalProperties,
   color: z.string().default('#ffffff'),
   roughness: z.number().min(0).max(1).default(0.5),
   metalness: z.number().min(0).max(1).default(0),
@@ -129,7 +171,7 @@ export const MaterialMapPropertiesSchema = z.object({
   normalScaleX: z.number().default(1),
   normalScaleY: z.number().default(1),
   emissiveIntensity: z.number().default(1),
-  displacementScale: z.number().default(0.02),
+  displacementScale: z.number().default(0),
   transparent: z.boolean().default(false),
   flipY: z.boolean().default(true),
   bumpScale: z.number().default(1),
@@ -143,9 +185,42 @@ export const MaterialMapPropertiesSchema = z.object({
 })
 export type MaterialMapProperties = z.infer<typeof MaterialMapPropertiesSchema>
 
+export const MaterialManifestRegionSchema = z.object({
+  name: z.string().min(1).max(80),
+  u0: z.number().min(0).max(1),
+  v0: z.number().min(0).max(1),
+  u1: z.number().min(0).max(1),
+  v1: z.number().min(0).max(1),
+  gutterPx: z.number().int().min(0).default(0),
+  repeatAxis: z.enum(['none', 'x', 'y', 'xy']).default('none'),
+  maxSafeLod: z.number().int().min(0).optional(),
+})
+export type MaterialManifestRegion = z.infer<typeof MaterialManifestRegionSchema>
+
+export const MaterialManifestSchema = z.object({
+  version: z.literal(1),
+  kind: z.enum(['seamless', 'panel', 'trimSheet']),
+  sourceWidth: z.number().int().positive(),
+  sourceHeight: z.number().int().positive(),
+  physicalWidthM: z.number().positive(),
+  physicalHeightM: z.number().positive(),
+  uvOrigin: z.enum(['bottom-left', 'top-left']).default('bottom-left'),
+  normalConvention: z.literal('opengl').default('opengl'),
+  regions: z.array(MaterialManifestRegionSchema).optional(),
+  pomRecommendedScale: z.number().min(0).max(0.1).optional(),
+  hashes: z
+    .object({
+      raw: z.record(z.string(), z.string()),
+      repaired: z.record(z.string(), z.string()),
+    })
+    .optional(),
+})
+export type MaterialManifest = z.infer<typeof MaterialManifestSchema>
+
 export const MaterialPresetPayloadSchema = z.object({
   maps: MaterialMapsSchema,
   mapProperties: MaterialMapPropertiesSchema,
+  manifest: MaterialManifestSchema.optional(),
 })
 export type MaterialPresetPayload = z.infer<typeof MaterialPresetPayloadSchema>
 

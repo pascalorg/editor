@@ -30,3 +30,9 @@ export {
   opticalPreset,
 } from './optical-presets'
 export { moduleKey, transformModule } from './transform'
+export {
+  applyHardSurfaceWeathering,
+  HARD_SURFACE_WEATHERING_PRESETS,
+  type HardSurfaceWeathering,
+  type HardSurfaceWeatheringPresetId,
+} from './weathering-bake'

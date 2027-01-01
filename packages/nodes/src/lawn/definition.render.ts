@@ -76,6 +76,6 @@ export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kin
   },
   mcp: {
     description:
-      'A seeded Site lawn with an exact outline, ground-following blades, optional daisy, clover and yarrow flowers, and ordered vector brush strokes. Keeps buildings, paving and planting beds clear. Geometry is derived; no Environment plugin is required.',
+      'A seeded Site lawn with an exact outline, ground-following blades, optional daisy, clover and yarrow flowers, and ordered vector brush strokes. Keeps paving, planting beds and buildings clear, and runs over a building the ground covers. Geometry is derived; no Environment plugin is required.',
   },
 }

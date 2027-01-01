@@ -7,7 +7,14 @@ export type RendererPowerPreference = 'high-performance' | 'low-power'
 
 type RendererGpuAdapter = {
   features?: Iterable<string>
-  requestDevice(descriptor?: { requiredFeatures?: string[] }): Promise<unknown>
+  limits?: {
+    maxSampledTexturesPerShaderStage?: number
+    maxSamplersPerShaderStage?: number
+  }
+  requestDevice(descriptor?: {
+    requiredFeatures?: string[]
+    requiredLimits?: Record<string, number>
+  }): Promise<unknown>
 }
 
 type RendererGpu = {
@@ -50,7 +57,36 @@ export type RendererInitializationResult<Renderer> =
   | { backend: 'webgpu' | 'webgl'; renderer: Renderer; status: 'ready' }
   | { error?: unknown; status: 'unsupported' }
 
-const WEBGPU_INITIALIZATION_TIMEOUT_MS = 4000
+const WEBGPU_INITIALIZATION_TIMEOUT_MS = 10_000
+
+// Keep in sync with Three's GPUFeatureName. Browsers can expose experimental
+// features on an adapter that they reject in a device descriptor.
+const standardFeatures = new Set([
+  'core-features-and-limits',
+  'depth-clip-control',
+  'depth32float-stencil8',
+  'texture-compression-bc',
+  'texture-compression-bc-sliced-3d',
+  'texture-compression-etc2',
+  'texture-compression-astc',
+  'texture-compression-astc-sliced-3d',
+  'timestamp-query',
+  'indirect-first-instance',
+  'shader-f16',
+  'rg11b10ufloat-renderable',
+  'bgra8unorm-storage',
+  'float32-filterable',
+  'float32-blendable',
+  'clip-distances',
+  'dual-source-blending',
+  'subgroups',
+  'texture-formats-tier1',
+  'texture-formats-tier2',
+])
+
+function warnFallback(reason: unknown) {
+  console.warn('[viewer] WebGPU unavailable, falling back to WebGL2:', reason)
+}
 
 function browserGpu(): RendererGpu | null {
   if (typeof navigator === 'undefined') return null
@@ -93,24 +129,53 @@ async function requestWebGpuDevice(gpu: RendererGpu, powerPreference?: RendererP
   })
   if (!adapter) return null
 
-  const requiredFeatures = adapter.features ? Array.from(adapter.features) : undefined
-  return adapter.requestDevice(requiredFeatures?.length ? { requiredFeatures } : undefined)
+  const features = Array.from(adapter.features ?? []).filter((name) => standardFeatures.has(name))
+  const requiredLimits: Record<string, number> = {}
+  const maxSampledTextures = adapter.limits?.maxSampledTexturesPerShaderStage
+  if (typeof maxSampledTextures === 'number' && maxSampledTextures > 16) {
+    requiredLimits.maxSampledTexturesPerShaderStage = Math.min(32, maxSampledTextures)
+  }
+  const maxSamplers = adapter.limits?.maxSamplersPerShaderStage
+  if (typeof maxSamplers === 'number' && maxSamplers > 16) {
+    requiredLimits.maxSamplersPerShaderStage = Math.min(32, maxSamplers)
+  }
+  const limits = Object.keys(requiredLimits).length ? { requiredLimits } : undefined
+  // Preserve core features as long as possible. Without them r187 disables MSAA.
+  const core = features.filter((name) => name === 'core-features-and-limits')
+  for (const requiredFeatures of [features, core]) {
+    if (!requiredFeatures.length) continue
+    try {
+      return await adapter.requestDevice({ ...limits, requiredFeatures })
+    } catch {
+      // A rejected optional feature need not cost the whole backend.
+    }
+  }
+  if (limits) {
+    try {
+      return await adapter.requestDevice(limits)
+    } catch {
+      // The advertised adapter limits may exceed the device's usable limits.
+    }
+  }
+  return adapter.requestDevice(undefined)
 }
 
 export async function detectRendererCapability({
   canvas = browserCanvas(),
+  forceWebGL = false,
   gpu = browserGpu(),
   powerPreference,
   webgpuTimeoutMs = WEBGPU_INITIALIZATION_TIMEOUT_MS,
 }: {
   canvas?: RendererCapabilityCanvas | null
+  forceWebGL?: boolean
   gpu?: RendererGpu | null
   powerPreference?: RendererPowerPreference
   webgpuTimeoutMs?: number
 } = {}): Promise<RendererCapability> {
   let capabilityError: unknown
 
-  if (gpu) {
+  if (gpu && !forceWebGL) {
     const pending = requestWebGpuDevice(gpu, powerPreference)
     try {
       const device = await withTimeout(pending, webgpuTimeoutMs, 'WebGPU adapter/device request')
@@ -127,7 +192,14 @@ export async function detectRendererCapability({
   if (canvas) {
     try {
       const context = canvas.getContext('webgl2')
-      if (context) return { backend: 'webgl', status: 'supported' }
+      if (context) {
+        if (!forceWebGL) {
+          warnFallback(
+            capabilityError ?? (gpu ? 'No WebGPU adapter or device' : 'navigator.gpu unavailable'),
+          )
+        }
+        return { backend: 'webgl', status: 'supported' }
+      }
     } catch (error) {
       capabilityError ??= error
     }
@@ -154,8 +226,9 @@ export async function initializeGpuRenderer<Renderer extends InitializableRender
   webgpuTimeoutMs?: number
 }): Promise<RendererInitializationResult<Renderer>> {
   const capability = await detectRendererCapability({
-    canvas: probeCanvas,
-    gpu: forceWebGL ? null : gpu,
+    canvas: allowWebGLFallback || forceWebGL ? probeCanvas : null,
+    forceWebGL,
+    gpu,
     powerPreference,
     webgpuTimeoutMs,
   })
@@ -199,6 +272,7 @@ export async function initializeGpuRenderer<Renderer extends InitializableRender
           status: 'unsupported',
         }
       }
+      warnFallback('Three.js initialized its WebGL backend')
     }
     return { backend: actualBackend, renderer, status: 'ready' }
   } catch (error) {
@@ -225,6 +299,7 @@ export async function initializeGpuRenderer<Renderer extends InitializableRender
     releaseDevice(capability.device)
     if (!allowWebGLFallback) return { error, status: 'unsupported' }
 
+    warnFallback(error)
     renderer = undefined
     try {
       renderer = createRenderer({ forceWebGL: true })

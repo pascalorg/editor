@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { ElementNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { ElementNode, emitter, sceneRegistry, useScene } from '@pascal-app/core'
 import * as viewer from '@pascal-app/viewer'
 import { RenderCompiler } from '@pascal-app/viewer/engine'
 import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Scene } from 'three'
@@ -144,3 +144,143 @@ function mockCompilation(frames: { pending(): number; sync(): void; settle(): Pr
     settle.mockRestore()
   }
 }
+
+test.each(['glb', 'usdz'] as const)(
+  '%s snapshots the committed LOD0 after a pending upload',
+  async (format) => {
+    const parent = new Group(),
+      mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    mesh.name = 'far'
+    parent.add(mesh)
+    const gate = Promise.withResolvers<void>()
+    const remove = viewer.registerVisualOwner(async () => {
+      await gate.promise
+      mesh.name = 'near'
+    })
+    try {
+      const snapshot = preparePortableSceneFromViewer(parent, {}, {}, format)
+      expect(viewer.lod0Locked()).toBe(true)
+      gate.resolve()
+      const result = await snapshot
+      try {
+        expect(result.scene.getObjectByName('near')).toBeDefined()
+        expect(result.scene.getObjectByName('far')).toBeUndefined()
+      } finally {
+        result.dispose()
+      }
+      expect(viewer.lod0Locked()).toBe(false)
+    } finally {
+      remove()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)
+
+test.each(['glb', 'usdz'] as const)(
+  '%s ends its capture and its lock when a capture listener throws, and exports cleanly after',
+  async (format) => {
+    const parent = new Group(),
+      mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    parent.add(mesh)
+    // A capture counted the way the batch and instance owners count theirs.
+    let captures = 0
+    const count = () => {
+      captures++
+    }
+    const uncount = () => {
+      captures--
+    }
+    const failure = new Error('capture listener failed')
+    const thrower = () => {
+      throw failure
+    }
+    emitter.on('thumbnail:before-capture', count)
+    emitter.on('thumbnail:before-capture', thrower)
+    emitter.on('thumbnail:after-capture', uncount)
+    try {
+      let thrown: unknown
+      try {
+        await preparePortableSceneFromViewer(parent, {}, {}, format)
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBe(failure)
+      expect(captures).toBe(0)
+      expect(viewer.lod0Locked()).toBe(false)
+
+      emitter.off('thumbnail:before-capture', thrower)
+      const result = await preparePortableSceneFromViewer(parent, {}, {}, format)
+      try {
+        expect(result.scene.children).toHaveLength(1)
+      } finally {
+        result.dispose()
+      }
+      expect(captures).toBe(0)
+      expect(viewer.lod0Locked()).toBe(false)
+    } finally {
+      emitter.off('thumbnail:before-capture', count)
+      emitter.off('thumbnail:before-capture', thrower)
+      emitter.off('thumbnail:after-capture', uncount)
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)
+
+test.each(['glb', 'usdz'] as const)(
+  '%s ends its capture and its lock when restoring levels throws, and exports cleanly after',
+  async (format) => {
+    const parent = new Group(),
+      mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    parent.add(mesh)
+    let before = 0
+    let after = 0
+    // Settling syncs before the capture opens: inside it, the snap syncs first and the restore second.
+    let syncs = 0
+    const failure = new Error('level restore failed')
+    const open = () => {
+      before++
+      syncs = 0
+    }
+    const close = () => {
+      after++
+    }
+    const stop = viewer.registerCompiledFrameSync({
+      pending: () => 0,
+      settle: async () => {},
+      sync() {
+        if (++syncs === 2) throw failure
+      },
+    })
+    emitter.on('thumbnail:before-capture', open)
+    emitter.on('thumbnail:after-capture', close)
+    try {
+      let thrown: unknown
+      try {
+        await preparePortableSceneFromViewer(parent, {}, {}, format)
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBe(failure)
+      expect([before, after]).toEqual([1, 1])
+      expect(viewer.lod0Locked()).toBe(false)
+
+      stop()
+      const result = await preparePortableSceneFromViewer(parent, {}, {}, format)
+      try {
+        expect(result.scene.children).toHaveLength(1)
+      } finally {
+        result.dispose()
+      }
+      expect([before, after]).toEqual([2, 2])
+      expect(viewer.lod0Locked()).toBe(false)
+    } finally {
+      stop()
+      emitter.off('thumbnail:before-capture', open)
+      emitter.off('thumbnail:after-capture', close)
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)

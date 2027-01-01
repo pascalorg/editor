@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { OPTICAL_PBR_PRESET_IDS } from '@pascal-app/core'
+import { OPTICAL_PBR_PRESET_IDS, resolveOpticalMaterialProperties } from '@pascal-app/core'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { compileGeometryScript, finishBuild } from './compile'
@@ -8,6 +8,7 @@ import { createOpticalMaterial, opticalPreset } from './optical-presets'
 test('opticalPreset resolves plain properties and createOpticalMaterial binds script overrides', () => {
   const overrides = { color: '#264c67', roughness: 0.79, side: 'double' } as const
   const props = opticalPreset('velvet', overrides)
+  expect(props).toEqual(resolveOpticalMaterialProperties('velvet', overrides))
   const velvet = createOpticalMaterial(THREE, 'velvet', { slot: 'seat', ...overrides })
   expect(velvet).toBeInstanceOf(THREE.MeshPhysicalMaterial)
   expect(velvet.name).toBe('slot_seat')

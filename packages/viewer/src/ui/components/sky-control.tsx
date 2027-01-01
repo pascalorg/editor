@@ -1,18 +1,7 @@
 'use client'
 
 import { type PascalI18n, usePascalI18n } from '@pascal-app/core'
-import {
-  Cloud,
-  CloudSun,
-  Cloudy,
-  LocateFixed,
-  Moon,
-  RotateCcw,
-  Sun,
-  Sunrise,
-  Sunset,
-  X,
-} from 'lucide-react'
+import { LocateFixed, Moon, RotateCcw, Sun, Sunrise, Sunset, X } from 'lucide-react'
 import {
   type CSSProperties,
   type PointerEvent,
@@ -24,7 +13,7 @@ import {
 } from 'react'
 import { create } from 'zustand'
 import { requestDeviceLocation } from '../../lib/daylight/location'
-import { WEATHER_COVER, type Weather } from '../../lib/daylight/sky'
+import { WEATHER_COVER } from '../../lib/daylight/sky'
 import {
   presetInstant,
   type SkyPhase,
@@ -37,15 +26,17 @@ import {
 } from '../../lib/daylight/solar'
 import { cancelTimeTransition, transitionTimeOfDay } from '../../lib/daylight/time-transition'
 import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
-import useViewer from '../../store/use-viewer'
+import useViewer, { WEATHERS } from '../../store/use-viewer'
 import { cn } from '../lib/cn'
 import { FLOATING_SURFACE } from '../lib/floating'
+import { cycleWeather, nextWeather, WEATHER_ICON, weatherName } from '../lib/weather'
 import { Popover, PopoverAnchor, PopoverContent } from '../primitives/popover'
 import { Switch } from '../primitives/switch'
+import { DayNightToggle } from './day-night-toggle'
 
 /**
  * The sky (time of day and weather) as a chip beside the compass, opening a panel: the sun's
- * arc to drag through the day, the presets, the live clock, and the cloud cover. While a chip is
+ * arc to drag through the day, the presets, the live clock, and the weather. While a chip is
  * mounted the display menus point here instead of carrying their own time and weather menus.
  */
 export const useSkyPanel = create<{ open: boolean; hosts: number }>(() => ({
@@ -72,17 +63,6 @@ const PRESETS: readonly { id: TimeOfDay; icon: typeof Sun }[] = [
   { id: 'blue', icon: Sunrise },
   { id: 'night', icon: Moon },
 ]
-
-const WEATHERS: readonly { id: Weather; icon: typeof Sun }[] = [
-  { id: 'clear', icon: Sun },
-  { id: 'fair', icon: CloudSun },
-  { id: 'cloudy', icon: Cloudy },
-  { id: 'overcast', icon: Cloud },
-]
-
-export function weatherIcon(weather: Weather) {
-  return WEATHERS.find((option) => option.id === weather)?.icon ?? CloudSun
-}
 
 function presetName(i18n: PascalI18n, id: TimeOfDay) {
   switch (id) {
@@ -115,19 +95,6 @@ function phaseName(i18n: PascalI18n, phase: SkyPhase) {
       return i18n._({ id: 'viewer.daylight.phase.morning', message: 'Morning' })
     case 'afternoon':
       return i18n._({ id: 'viewer.daylight.phase.afternoon', message: 'Afternoon' })
-  }
-}
-
-export function weatherName(i18n: PascalI18n, id: Weather) {
-  switch (id) {
-    case 'clear':
-      return i18n._({ id: 'viewer.daylight.weather.clear', message: 'Clear' })
-    case 'fair':
-      return i18n._({ id: 'viewer.daylight.weather.fair', message: 'Fair' })
-    case 'cloudy':
-      return i18n._({ id: 'viewer.daylight.weather.cloudy', message: 'Cloudy' })
-    case 'overcast':
-      return i18n._({ id: 'viewer.daylight.weather.overcast', message: 'Overcast' })
   }
 }
 
@@ -224,9 +191,7 @@ export function SkyControl({
   const i18n = usePascalI18n()
   const open = useSkyPanel((s) => s.open)
   const sky = useSky()
-  const WeatherIcon = weatherIcon(sky.weather)
-  const nextWeather =
-    WEATHERS[(WEATHERS.findIndex((w) => w.id === sky.weather) + 1) % WEATHERS.length]!
+  const WeatherIcon = WEATHER_ICON[sky.weather]
   const chip = useRef<HTMLDivElement | null>(null)
   const crowded = useClearOfDock(chip)
   const compact = alwaysCompact || crowded
@@ -274,23 +239,25 @@ export function SkyControl({
           <button
             aria-label={i18n._({
               id: 'viewer.daylight.sky.cycleWeather',
-              message: 'Cloud cover: {current}. Change to {next}',
+              message: 'Weather: {current}. Change to {next}',
               values: {
                 current: weatherName(i18n, sky.weather),
-                next: weatherName(i18n, nextWeather.id),
+                next: weatherName(i18n, nextWeather(sky.weather)),
               },
             })}
             className="flex items-center gap-1.5 rounded-full px-2.5 text-[12.5px] transition-colors hover:bg-accent"
-            onClick={() => useViewer.getState().setWeather(nextWeather.id)}
+            onClick={cycleWeather}
             title={i18n._({
               id: 'viewer.daylight.sky.cycleWeatherTip',
-              message: 'Cycle cloud cover',
+              message: 'Cycle weather',
             })}
             type="button"
           >
             <WeatherIcon aria-hidden="true" className="size-4 text-muted-foreground" />
             {compact ? null : <span>{weatherName(i18n, sky.weather)}</span>}
           </button>
+          <span aria-hidden="true" className="mx-0.5 my-auto h-4 w-px bg-border" />
+          <DayNightToggle />
         </div>
       </PopoverAnchor>
       <PopoverContent
@@ -335,7 +302,7 @@ function useClearOfDock(chip: { current: HTMLDivElement | null }): boolean {
       if (overlaps !== compact) setCompact(overlaps)
     }
     check()
-    const observer = new ResizeObserver(check)
+    const observer = new window.ResizeObserver(check)
     observer.observe(element)
     if (element.offsetParent) observer.observe(element.offsetParent)
     window.addEventListener('resize', check)
@@ -423,6 +390,8 @@ export function SkyPanel({ sky }: { sky: ReturnType<typeof useSky> }) {
 
       <SunArc sky={sky} />
 
+      <DayNightToggle className="h-8 justify-center border border-border text-xs" labelled />
+
       <div className="-mt-1 flex justify-between text-muted-foreground text-xs">
         <span className="flex items-center gap-1">
           <Sunrise className="h-3.5 w-3.5" />
@@ -494,19 +463,19 @@ export function SkyPanel({ sky }: { sky: ReturnType<typeof useSky> }) {
 
       <div className="flex items-center">
         <span className="flex-1 font-medium text-[11px] text-muted-foreground uppercase tracking-wide">
-          {i18n._({ id: 'viewer.daylight.sky.cloudCover', message: 'Cloud cover' })}
+          {i18n._({ id: 'viewer.daylight.weather.title', message: 'Weather' })}
         </span>
         <span className="text-foreground text-sm">{weatherName(i18n, sky.weather)}</span>
       </div>
-      <div className="grid grid-cols-4 gap-2">
-        {WEATHERS.map((option) => (
+      <div className="grid grid-cols-3 gap-2">
+        {WEATHERS.map((id) => (
           <OptionCard
-            active={sky.weather === option.id}
-            detail={`${Math.round(WEATHER_COVER[option.id] * 100)}%`}
-            icon={option.icon}
-            key={option.id}
-            name={weatherName(i18n, option.id)}
-            onSelect={() => viewer().setWeather(option.id)}
+            active={sky.weather === id}
+            detail={`${Math.round(WEATHER_COVER[id] * 100)}%`}
+            icon={WEATHER_ICON[id]}
+            key={id}
+            name={weatherName(i18n, id)}
+            onSelect={() => viewer().setWeather(id)}
           />
         ))}
       </div>

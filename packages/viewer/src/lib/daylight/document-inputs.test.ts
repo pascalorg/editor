@@ -37,7 +37,8 @@ import { daylightParity, parityScene, wallCorpusScene } from './__tests__/parity
 import { reuseRoomInputRevisions, snapshotRoomInput } from './build-input'
 import { documentRoomMatrix, documentRoomOpening } from './document-openings'
 import { documentWallBlocks } from './document-walls'
-import { liveRoomScene, liveRoomSceneSteps, restRoomOpenings } from './room-scene'
+import { lampFeeds, liveRoomScene, liveRoomSceneSteps, restRoomOpenings } from './room-scene'
+import { RoomLighting } from './rooms'
 import { affectedRoomBounds, roomGeometryBusy } from './scene-changes'
 
 function rooms(yaw: number, curved: boolean) {
@@ -1063,5 +1064,97 @@ test('compiled cover snapshots keep unchanged revisions and detect both pose and
     sceneRegistry.byType.zone!.delete('zone_daylight')
     sceneRegistry.nodes.delete('zone_daylight')
     useScene.document.load(previous)
+  }
+})
+
+test('linked storeys share opening and lamp controls with distinct mirrored world-space ray inputs', () => {
+  const nodes = rooms(0.37, false)
+  const building = nodes.building_daylight as BuildingNode
+  const master = nodes.level_daylight as LevelNode
+  const linked = LevelNode.parse({
+    id: 'level_link',
+    parentId: building.id,
+    level: 1,
+    instanceOf: { prototypeLevelId: master.id, rotationDeg: 90, mirrorAxis: 'x' },
+  })
+  nodes[linked.id] = linked
+  building.children.push(linked.id)
+  const zone = nodes.zone_daylight as ZoneNode
+  const hole: [number, number][] = [
+    [3, 2],
+    [5, 2],
+    [5, 4],
+    [3, 4],
+  ]
+  zone.holes = [hole]
+  const slab = SlabNode.parse({
+    id: 'slab_daylight',
+    parentId: master.id,
+    polygon: zone.polygon,
+    holes: [hole],
+  })
+  nodes[slab.id] = slab
+  master.children.push(slab.id)
+  const scene = parityScene(
+    nodes,
+    createBuiltinGeometryBuilder(nodes),
+    undefined,
+    builtinPlugin.nodes,
+  )
+  const world = (x: number, y: number, z: number) =>
+    scene.objects.get(master.id)!.localToWorld(new Vector3(x, y, z))
+  // Rotate 90° around Y after mirroring X. The composed plan transform swaps x and z.
+  const placed = (x: number, y: number, z: number) =>
+    scene.objects.get(linked.id)!.localToWorld(new Vector3(z, y, x))
+  const feed = {
+    lights: () => [
+      {
+        key: 'master-light',
+        nodeId: zone.id,
+        distance: 5,
+        color: '#fff',
+        getWorldPosition: (out: Vector3) => {
+          out.copy(world(2, 2, 1))
+          return true
+        },
+        spot: { direction: [1, 0, 0] as const },
+      },
+    ],
+    intensity: () => 1,
+  }
+  lampFeeds.add(feed)
+  const lighting = new RoomLighting()
+  try {
+    const input = liveRoomScene(true)!
+    expect(input.zones).toHaveLength(2)
+    expect(input.zones[1]!.id).not.toBe(zone.id)
+    expect(input.levels[1]!.y).toBeGreaterThan(input.levels[0]!.y)
+    expect(input.covers.filter((c) => c.kind === 'slab')).toHaveLength(2)
+    const cut = placed(3, 0, 2)
+    const linkedSlab = input.covers.find((c) => c.kind === 'slab' && c.levelIndex === 1)!
+    expect(linkedSlab.holes![0]![0]![0]).toBeCloseTo(cut.x)
+    expect(linkedSlab.holes![0]![0]![1]).toBeCloseTo(cut.z)
+    expect(input.verticalOpenings?.some((o) => o.levelIndex === 1 && o.direction === -1)).toBe(true)
+    expect(input.openings.filter((o) => o.instance)).toHaveLength(2)
+    const walls = input.documentWalls!.filter((w) => w.levelIndex === 1)
+    expect(walls.length).toBeGreaterThan(0)
+    const original = input.documentWalls!.find((w) => w.levelIndex === 0)!
+    expect(walls[0]!.bottom - original.bottom).toBeCloseTo(input.levels[1]!.y - input.levels[0]!.y)
+    expect(input.lamps[1]!.position.distanceTo(placed(2, 2, 1))).toBeLessThan(1e-6)
+    expect(input.lamps[1]!.spot!.direction.length()).toBeCloseTo(1)
+    lighting.build(input)
+    expect(lighting.rooms.map((r) => r.enclosed)).toEqual([true, true])
+    expect(lighting.rooms[1]!.ceilingY - lighting.rooms[0]!.ceilingY).toBeCloseTo(
+      input.levels[1]!.y - input.levels[0]!.y,
+      1,
+    )
+    expect(lighting.roomAt(placed(4, 1, 3))).toBe(-1)
+    expect(lighting.roomAt(placed(2, 1, 1))).toBe(1)
+    expect(lighting.rooms[1]!.portals.some((p) => p.kind === 0)).toBe(true)
+    expect(lighting.rooms[1]!.lamps.map((l) => l.itemId)).toEqual(['master-light'])
+  } finally {
+    lampFeeds.delete(feed)
+    lighting.dispose()
+    scene.dispose()
   }
 })

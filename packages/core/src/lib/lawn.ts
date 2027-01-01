@@ -3,6 +3,7 @@ import { LAWN_LIMITS, LawnNode } from '../schema/nodes/lawn'
 import { type LawnCoverage, lawnCoverage } from './lawn-coverage'
 import { lawnFlowerProbes, lawnFlowers } from './lawn-flowers'
 import {
+  assertLawnTerrainBudget,
   type LawnGroundAxes,
   type LawnGroundMemo,
   type LawnGroundTriangle,
@@ -111,8 +112,10 @@ export function planLawn(input: LawnNode, nodes: Nodes, memo?: LawnPlanMemo): La
     )
   const strokePoints = node.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0)
   assertLawnStrokeWork(candidates.count * strokePoints)
-  const site = node.parentId ? nodes[node.parentId] : undefined
-  const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const site = parent?.type === 'site' ? parent : undefined
+  if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
+  const field = site ? persistedTerrainFieldOf(site) : null
   const groundHeight = field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y
   const coverage = memo?.coverage ?? lawnCoverage(retained.polygons)
   if (memo) {
@@ -292,7 +295,7 @@ export function buildLawn(node: LawnNode, nodes: Nodes): LawnBuild {
   }
   return {
     polygons: plan.polygons,
-    base: lawnGroundMesh(plan.triangles, plan.node),
+    base: lawnGroundMesh(plan.triangles, plan.node, plan.coverage),
     blades,
     flowers: flowers.mesh,
     facts,
@@ -325,15 +328,18 @@ export type LawnChunkBuild = {
 export function lawnChunkContext(input: LawnNode, nodes: Nodes): LawnChunkContext {
   const node = LawnNode.parse(input)
   const { polygons } = retainedLawn(node, nodes)
-  const site = node.parentId ? nodes[node.parentId] : undefined
-  const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+  const candidates = candidateBounds(polygons)
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const site = parent?.type === 'site' ? parent : undefined
+  if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
+  const field = site ? persistedTerrainFieldOf(site) : null
   return {
     polygons,
     coverage: lawnCoverage(polygons),
     groundHeight: field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y,
     field,
     axes: lawnGroundAxes(polygons, field),
-    cells: candidateBounds(polygons),
+    cells: candidates,
   }
 }
 
@@ -465,6 +471,7 @@ export function buildLawnChunk(
         bounds,
       ),
       node,
+      context.coverage,
     ),
   }
 }

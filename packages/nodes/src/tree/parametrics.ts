@@ -3,6 +3,7 @@ import {
   resolveTreeParameters,
   TREE_BARKS,
   TREE_FORMS,
+  TREE_HABITS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
   TREE_SEASONS,
@@ -18,7 +19,7 @@ import { TreeSpreadControl } from './spread-control'
 export const treeParametrics: ParametricDescriptor<TreeNode> = {
   // Picking a season also sets the foliage to that season's colour, so the colour picker
   // always shows what the leaves are drawn in and tunes them from there. Switching between
-  // broadleaf and conifer does the same, unless the owner picked a colour of their own.
+  // broadleaf and evergreen does the same, unless the owner picked a colour of their own.
   derive: (next, patch, previous) => {
     if ('foliage' in patch) return {}
     const { form, season } = resolveTreeParameters(next)
@@ -28,7 +29,7 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
     if (
       'form' in patch &&
       before &&
-      (before.form === 'conifer') !== (form === 'conifer') &&
+      TREE_HABITS[before.form].evergreen !== TREE_HABITS[form].evergreen &&
       treeFoliage(before).toLowerCase() === seasonFoliage(before.form, before.season)
     )
       return { foliage: seasonFoliage(form, season) }

@@ -1,0 +1,93 @@
+import { type AnyNode, nodeRegistry } from '@pascal-app/core'
+import type { Box3, Mesh, Object3D } from 'three'
+
+type Point2 = readonly [number, number]
+type Point3 = readonly [number, number, number]
+type Nodes = Readonly<Record<string, AnyNode | undefined>>
+
+/** A flat piece that keeps the rain off what is under it, in the metres of its level. */
+export type RainPlate = {
+  outline: readonly Point2[]
+  holes?: readonly (readonly Point2[])[]
+  low: number
+  high: number
+  /** It is walked on: the one of the lowest storey has nothing indoors under it. */
+  floor?: boolean
+}
+
+/** A flat solid of the house, in the metres of its level: what light does not go through. */
+export type SolidPlate = {
+  outline: readonly Point2[]
+  holes?: readonly (readonly Point2[])[]
+  low: number
+  high: number
+  /** The side that is looked at. A plate too thin to be sampled is thickened away from it. */
+  face: 'top' | 'bottom'
+  /** It is walked on: the stairs and lifts that go through it are cut out of it. */
+  floor?: boolean
+  /** There is water over it. */
+  pool?: boolean
+}
+
+/** A piece of furniture seen from across a street. */
+export type FurnitureProxy = {
+  /** Width, height and depth, in metres. */
+  size: readonly [number, number, number]
+  /** Its finish until its model is there to be read. */
+  color?: string
+}
+
+/** What tells of a thing whether it is a plant: what it is called, filed under and made of. */
+export type ThingLabels = {
+  names: readonly (string | undefined)[]
+  category?: string
+  tags?: readonly string[]
+  parts?: readonly { id: string; label: string }[]
+}
+
+/** What a kind tells the viewer of itself, as `extensions['pascal:viewer']` of its definition. */
+export type ViewerContribution = {
+  /** One of `VIEWER_FAMILIES`. Null leaves the kind out of them. */
+  family?: string | null
+  /** A visitor opens and closes it: its solid and its pipelines change while the house stands. */
+  opens?: true
+  /** What it keeps the rain off: a plate, or what the triangles of its model cover. */
+  rainShelter?: 'model' | ((node: AnyNode, nodes: Nodes) => RainPlate | null)
+  /**
+   * The triangles that keep the rain off, for a kind whose model comes frames after the document:
+   * their corners, three by three, in the metres of the level.
+   */
+  rainCover?: (node: AnyNode, nodes: Nodes) => readonly Point3[]
+  /** The solid that a node is to the distance field. */
+  solidPlate?: (node: AnyNode, nodes: Nodes) => SolidPlate | null
+  /** Its meshes are its solid in the distance field, where the document gives it none. */
+  solidMeshes?: true
+  /** What it is in a room behind a far pane. Null for what is no furniture. */
+  furniture?: (node: AnyNode) => FurnitureProxy | null
+  /** The line past which its ground is not drawn, in the plan of the node. */
+  lot?: (node: AnyNode) => readonly Point2[]
+  /** Water sheets owned by a mounted node for underwater detection (`open` = sea/pond, else basin). */
+  waterBodies?: (
+    node: AnyNode,
+    object: Object3D,
+  ) => readonly { mesh: Mesh; open: boolean; bedY?: (surfaceY: number) => number }[]
+  /** Preferred face side when sampling multi-part albedo for GI (`-1`, `0`, `1`). */
+  albedoSide?: (node: AnyNode) => number | undefined
+  /** A node of it may be a plant, whose box is mostly air. */
+  thingLabels?: (node: AnyNode) => ThingLabels
+  /** How a camera frames it, for a kind that draws more than what it is. */
+  framing?: {
+    /** Whether it is worth a look by itself. Every node is, without this. */
+    stands?: (node: AnyNode) => boolean
+    expand: (bounds: Box3, object: Object3D) => void
+  }
+}
+
+const read = (definition: { extensions?: Readonly<Record<string, unknown>> } | undefined) =>
+  definition?.extensions?.['pascal:viewer'] as ViewerContribution | undefined
+
+/** What the kind of a node tells the viewer. Undefined where no definition is registered. */
+export const viewerContribution = (node: AnyNode) => read(nodeRegistry.forNode(node))
+
+/** The same for a kind by its name, as a published scene has it. */
+export const viewerContributionOfKind = (kind: string) => read(nodeRegistry.get(kind))

@@ -1,9 +1,9 @@
 'use client'
 
 import type { GeometryContext, LawnNode } from '@pascal-app/core'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
-import { Group } from 'three'
+import { Group, type Scene } from 'three'
 import { buildLawnGeometry, disposeLawnGeometry } from './geometry'
 import { updateLawnLOD } from './lod'
 
@@ -17,6 +17,8 @@ export function buildLawnReplacementGeometry(
   return group
 }
 
+const staticGroups = new WeakMap<Scene, Set<Group>>()
+
 export default function LawnStaticRenderer({
   nodes,
   resolve,
@@ -25,9 +27,19 @@ export default function LawnStaticRenderer({
   resolve?: GeometryContext['resolve']
 }) {
   const group = useMemo(() => buildLawnReplacementGeometry(nodes, resolve), [nodes, resolve])
+  const scene = useThree((state) => state.scene)
+  useEffect(() => {
+    const groups = staticGroups.get(scene) ?? new Set<Group>()
+    groups.add(group)
+    staticGroups.set(scene, groups)
+    return () => {
+      groups.delete(group)
+    }
+  }, [group, scene])
   useEffect(() => () => disposeLawnGeometry(group), [group])
   useFrame(({ scene, camera, size }) => {
-    updateLawnLOD(scene, camera, size.height)
+    if (staticGroups.get(scene)?.values().next().value === group)
+      updateLawnLOD(scene, camera, size.height)
   })
   return <primitive object={group} />
 }

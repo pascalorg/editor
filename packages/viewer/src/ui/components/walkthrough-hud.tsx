@@ -6,6 +6,7 @@ import type { WalkthroughInteract, WalkthroughSeenInteract } from '../../store/u
 import useViewer from '../../store/use-viewer'
 import { cn } from '../lib/cn'
 import { displayRoomName } from '../lib/room-name-messages'
+import { WalkthroughSky } from './walkthrough-sky'
 
 /** A control shown in the HUD's key strip: its keys (as printed on the keycaps) and what they do. */
 export type WalkthroughHint = {
@@ -73,6 +74,7 @@ export function WalkthroughHud({
   children,
 }: WalkthroughHudProps) {
   const touch = useViewer((state) => state.walkthroughInputMode === 'touch')
+  const colored = useViewer((state) => state.textures)
   const kbdClass = 'rounded border border-border/60 bg-white/10 px-1.5 py-0.5 font-mono text-[10px]'
   const pillClass =
     'flex items-center gap-1.5 rounded-full border border-border/40 bg-background/70 px-3 py-1 text-muted-foreground text-xs backdrop-blur-xl'
@@ -159,6 +161,7 @@ export function WalkthroughHud({
 
       {!hideCrosshair && <WalkthroughCrosshair interact={interact} />}
 
+      {colored && !hideBottomHints && <WalkthroughSky suspended={suspended} touch={touch} />}
       {!touch && !hideBottomHints && (
         <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2">
           {suspended ? (

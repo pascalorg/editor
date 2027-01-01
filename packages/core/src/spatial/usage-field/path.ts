@@ -480,17 +480,25 @@ export function shortestRoute(
   to: number,
 ): number[] | null {
   if (!pass[from] || !pass[to]) return null
-  const cost = new Float64Array(g.W * g.H).fill(Number.POSITIVE_INFINITY)
-  const parent = new Int32Array(g.W * g.H).fill(-1)
+  const count = g.W * g.H
+  const cost = new Float64Array(count)
+  const parent = new Int32Array(count)
+  const state = new Uint8Array(count) // 0 unseen, 1 queued, 2 expanded at its current cost
+  const diagonal = Math.hypot(1, 1)
   const tx = to % g.W
   const tz = (to / g.W) | 0
   const heuristic = (c: number) => Math.hypot((c % g.W) - tx, ((c / g.W) | 0) - tz)
   const heap = new Heap()
-  cost[from] = 0
+  state[from] = 1
+  parent[from] = -1
   heap.push(heuristic(from), from)
   while (heap.size) {
     const c = heap.pop()
     if (c === to) break
+    // Duplicate heap entries can only repeat the same relaxations until
+    // a strictly cheaper path (even by one ulp) reopens this cell.
+    if (state[c] === 2) continue
+    state[c] = 2
     const i = c % g.W
     const j = (c / g.W) | 0
     for (const [di, dj] of EIGHT) {
@@ -500,15 +508,16 @@ export function shortestRoute(
       const n = jj * g.W + ii
       if (!pass[n]) continue
       if (di !== 0 && dj !== 0 && !(pass[j * g.W + ii] && pass[jj * g.W + i])) continue
-      const next = cost[c]! + Math.hypot(di, dj)
-      if (next < cost[n]!) {
+      const next = cost[c]! + (di && dj ? diagonal : 1)
+      if (state[n] === 0 || next < cost[n]!) {
+        state[n] = 1
         cost[n] = next
         parent[n] = c
         heap.push(next + heuristic(n), n)
       }
     }
   }
-  if (parent[to]! < 0 && from !== to) return null
+  if (state[to] === 0) return null
   const route: number[] = []
   for (let c = to; c >= 0; c = parent[c]!) route.push(c)
   return route.reverse()
