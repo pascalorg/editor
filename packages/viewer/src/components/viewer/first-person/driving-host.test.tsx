@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three'
+import { clearSharedImages } from '../../../lib/shared-texture-images'
 import { registerWalkthroughKeys } from '../../../lib/walkthrough-keys'
 import useViewer from '../../../store/use-viewer'
 import { useSkyPanel } from '../../../ui/components/sky-control'
@@ -61,6 +62,8 @@ async function drive(solids: Mesh[] = [], props: LiveWalkthroughControllerProps 
   afterUnmount(() => {
     releaseDrivenCar()
     useSkyPanel.setState({ open: false })
+    // Images that never come would be waited for by every later test of the process.
+    clearSharedImages()
   })
   const ground = [box([40, 0.2, 120], [0, -0.1, 0]), ...solids]
   const camera = await render(host(props, ground, car), new PerspectiveCamera(47))
