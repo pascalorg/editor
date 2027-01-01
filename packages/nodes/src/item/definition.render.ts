@@ -10,8 +10,10 @@ import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { itemFurnishes } from './furnishes'
 import { itemFurniture } from './furniture'
+import { itemInteractBounds } from './interact-bounds'
 import { itemLabels } from './labels'
 import { ItemNode } from './schema'
+import { itemVehicle } from './vehicle'
 import { itemLoadSphere, itemTiers } from './visual-tiers'
 
 export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kind: 'item' } = {
@@ -61,6 +63,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
       thingLabels: itemLabels,
       furniture: itemFurniture,
       solidMeshes: true,
+      vehicle: itemVehicle,
+      interactBounds: itemInteractBounds,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['item'],

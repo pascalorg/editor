@@ -1,6 +1,8 @@
+import type { AnyNodeId } from '@pascal-app/core'
 import { create } from 'zustand'
 
-export type WalkthroughInteract = { label: string; verb: string } | null
+/** `prompt` is a whole action of its own, shown in place of "or click to verb label". */
+export type WalkthroughInteract = { label: string; verb: string; prompt?: string } | null
 
 /** A visible target beyond activation reach. Distance is camera-to-hit metres. */
 export type WalkthroughSeenInteract = {
@@ -9,6 +11,28 @@ export type WalkthroughSeenInteract = {
   verb: string
   distance: number
 } | null
+
+export type WalkthroughElevatorFloorEntry = {
+  id: AnyNodeId
+  label: string
+  name: string
+  baseY: number
+  isCurrent: boolean
+  disabled: boolean
+  serviceOnly: boolean
+}
+
+export type WalkthroughElevatorPickerState = {
+  elevatorId: AnyNodeId
+  elevatorName: string
+  currentLevelId: AnyNodeId | null
+  floors: WalkthroughElevatorFloorEntry[]
+}
+
+export type WalkthroughElevatorTeleportRequest = {
+  elevatorId: AnyNodeId
+  levelId: AnyNodeId
+}
 
 export type FirstPersonHudState = {
   floorLabel: string | null
@@ -19,6 +43,8 @@ export type FirstPersonHudState = {
   shuttersInView: boolean
   /** The controller supports explicitly closing the current target. */
   canClose: boolean
+  elevatorPicker: WalkthroughElevatorPickerState | null
+  pendingElevatorTeleport: WalkthroughElevatorTeleportRequest | null
   setHud: (
     hud: Partial<
       Pick<
@@ -27,6 +53,10 @@ export type FirstPersonHudState = {
       >
     >,
   ) => void
+  openElevatorPicker: (picker: WalkthroughElevatorPickerState) => void
+  closeElevatorPicker: () => void
+  requestElevatorTeleport: (elevatorId: AnyNodeId, levelId: AnyNodeId) => void
+  clearElevatorTeleport: () => void
   reset: () => void
 }
 
@@ -37,6 +67,8 @@ export const useFirstPersonHud = create<FirstPersonHudState>((set) => ({
   seenInteract: null,
   shuttersInView: false,
   canClose: false,
+  elevatorPicker: null,
+  pendingElevatorTeleport: null,
   setHud: (hud) =>
     set((state) => {
       const floorLabel = hud.floorLabel === undefined ? state.floorLabel : hud.floorLabel
@@ -55,16 +87,37 @@ export const useFirstPersonHud = create<FirstPersonHudState>((set) => ({
         zoneLabel === state.zoneLabel &&
         interact?.label === state.interact?.label &&
         interact?.verb === state.interact?.verb &&
+        interact?.prompt === state.interact?.prompt &&
         seenInteract?.kind === state.seenInteract?.kind &&
         seenInteract?.label === state.seenInteract?.label &&
         seenInteract?.verb === state.seenInteract?.verb &&
-        seenInteract?.distance === state.seenInteract?.distance
+        Math.round((seenInteract?.distance ?? 0) * 10) ===
+          Math.round((state.seenInteract?.distance ?? 0) * 10)
       ) {
         return state
       }
 
       return { floorLabel, zoneLabel, interact, seenInteract, shuttersInView, canClose }
     }),
+  openElevatorPicker: (picker) =>
+    set({
+      elevatorPicker: picker,
+      interact: null,
+      seenInteract: null,
+      canClose: false,
+      shuttersInView: false,
+    }),
+  closeElevatorPicker: () =>
+    set((state) => (state.elevatorPicker === null ? state : { elevatorPicker: null })),
+  requestElevatorTeleport: (elevatorId, levelId) =>
+    set({
+      elevatorPicker: null,
+      pendingElevatorTeleport: { elevatorId, levelId },
+    }),
+  clearElevatorTeleport: () =>
+    set((state) =>
+      state.pendingElevatorTeleport === null ? state : { pendingElevatorTeleport: null },
+    ),
   reset: () =>
     set((state) =>
       state.floorLabel === null &&
@@ -72,7 +125,9 @@ export const useFirstPersonHud = create<FirstPersonHudState>((set) => ({
       state.interact === null &&
       state.seenInteract === null &&
       !state.shuttersInView &&
-      !state.canClose
+      !state.canClose &&
+      state.elevatorPicker === null &&
+      state.pendingElevatorTeleport === null
         ? state
         : {
             floorLabel: null,
@@ -81,6 +136,8 @@ export const useFirstPersonHud = create<FirstPersonHudState>((set) => ({
             seenInteract: null,
             shuttersInView: false,
             canClose: false,
+            elevatorPicker: null,
+            pendingElevatorTeleport: null,
           },
     ),
 }))

@@ -19,6 +19,7 @@ export {
   type GeometryScriptMount,
   inspectGeometryUvs,
 } from './compile'
+export { compileDeferredLods } from './deferred-lods'
 export {
   collectSceneEmbeddedTextureStats,
   inspectGlbEmbeddedTextures,

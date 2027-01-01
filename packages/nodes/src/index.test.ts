@@ -315,6 +315,15 @@ test.each([
             'waterBodies',
             'albedoSide',
             'thingLabels',
+            'walkObstacles',
+            'excludedColliderMeshes',
+            'groundOpenings',
+            'walkFloor',
+            'vehicle',
+            'carArrival',
+            'garage',
+            'interactBounds',
+            'drivenThrough',
             'framing',
           ]).toContain(key)
         expect(familyForNode({ type: kind } as never)).toBe(expected.get(kind))

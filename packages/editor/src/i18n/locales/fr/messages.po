@@ -41749,6 +41749,16 @@ msgstr "Fenêtre fixe"
 msgid "viewer.callout.window.hopper"
 msgstr "Fenêtre à soufflet"
 
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slatted louver"
+#: packages/viewer/src/systems/interactive/callout-actions.ts
+#, fuzzy
+msgid "viewer.callout.window.louver"
+msgstr "Claustra à lames"
+
 # Source-Hash: 7e9cc44d46e0a73e
 # Review: required
 # AI-Provider: claude-code
@@ -42353,6 +42363,116 @@ msgstr "Ombres"
 msgid "viewer.display.title"
 msgstr "Paramètres d’affichage"
 
+# Source-Hash: d176a7ddc0b09cbf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Drive: {state}"
+#: packages/viewer/src/ui/components/viewer-controls-bar.tsx
+#, fuzzy
+msgid "viewer.drive.label"
+msgstr "Conduite : {state}"
+
+# Source-Hash: 440415487ffe093a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto-arrive"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.autoArrive"
+msgstr "Arrivée auto"
+
+# Source-Hash: 9dc43936e5e7686f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cam"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.camera"
+msgstr "Cam"
+
+# Source-Hash: ed9140d42148c99b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Enter"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.enter"
+msgstr "Entrer"
+
+# Source-Hash: 491d63216a41ce27
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit car"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.exitCar"
+msgstr "Sortir de la voiture"
+
+# Source-Hash: bdf4318a23288c58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Free cursor"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.freeCursor"
+msgstr "Libérer le curseur"
+
+# Source-Hash: 7fdf475de4e8a9c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Fullscreen"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.fullscreen"
+msgstr "Plein écran"
+
+# Source-Hash: 9477f663422698ae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Leave"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.leave"
+msgstr "Quitter"
+
+# Source-Hash: 4caee706a0273b76
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lights"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.lights"
+msgstr "Phares"
+
+# Source-Hash: 15e0c1a75df0e805
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "or click to look around"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.lookAround"
+msgstr "ou cliquez pour regarder autour"
+
+# Source-Hash: a64e1e34566992eb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Wipers"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.wipers"
+msgstr "Essuie-glaces"
+
 # Source-Hash: 793135ea48128fa7
 # Review: required
 # AI-Provider: claude-code
@@ -42426,12 +42546,72 @@ msgstr "Zoom arrière"
 msgid "viewer.header.back"
 msgstr "Retour"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Collapse levels"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.collapseLevels"
+msgstr "Replier les niveaux"
+
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Expand levels"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.expandLevels"
+msgstr "Déplier les niveaux"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Filter floors…"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.filterFloors"
+msgstr "Filtrer les étages…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor above"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.floorAbove"
+msgstr "Étage supérieur"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor below"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.floorBelow"
+msgstr "Étage inférieur"
+
 # Source-Hash: cc3d601d59e2e26c
 # Review: human
 # English: "Levels"
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.levels"
 msgstr "Niveaux"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No matching floors"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.noMatchingFloors"
+msgstr "Aucun étage correspondant"
 
 # Source-Hash: 3e7408ed44676176
 # Review: human
@@ -42627,6 +42807,166 @@ msgstr "Visite : {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Volets"
 
+# Source-Hash: 956d2aaf6c9cd24a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Call elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.callElevator"
+msgstr "Appeler l’ascenseur"
+
+# Source-Hash: 6133f07ec95471ab
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Change eye height (H): person, small, tall"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.changeEyeHeight"
+msgstr "Changer la hauteur des yeux (H) : personne, petit, grand"
+
+# Source-Hash: 57f7e8e0a1a2bc2e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Choose floor"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.chooseFloor"
+msgstr "Choisir l’étage"
+
+# Source-Hash: d7cf5045c01b2eb9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Close"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.close"
+msgstr "Fermer"
+
+# Source-Hash: 1b30913e64cfae07
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Current"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.current"
+msgstr "Actuel"
+
+# Source-Hash: 3bff69bd74544339
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Disabled"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.disabled"
+msgstr "Désactivé"
+
+# Source-Hash: 07c125d5618cbbfb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.elevator"
+msgstr "ascenseur"
+
+# Source-Hash: c098699e9ce83b60
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Walker eye height {height}"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.eyeHeight"
+msgstr "Hauteur des yeux du visiteur : {height}"
+
+# Source-Hash: 47dcbc3528866c2b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Not enough headroom here: you will grow where there is"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.eyeHeightWaiting"
+msgstr "Pas assez de hauteur ici : vous grandirez là où il y en a"
+
+# Source-Hash: 2cefc9db69f83c46
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "floor"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.floor"
+msgstr "étage"
+
+# Source-Hash: eb966a2ddb194ce1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Go to {floor}"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.goToFloor"
+msgstr "Aller à {floor}"
+
+# Source-Hash: 439db26dee596393
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Click to lock mouse"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.lockMouse"
+msgstr "Cliquez pour capturer la souris"
+
+# Source-Hash: efa3f845fb3780af
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mute walkthrough audio"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.mute"
+msgstr "Couper le son de la visite"
+
+# Source-Hash: 85211c80d15a8603
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Open elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.openElevator"
+msgstr "Ouvrir l’ascenseur"
+
+# Source-Hash: 6b72c01a50bc886d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Select Floor"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.selectFloor"
+msgstr "Sélectionner l’étage"
+
+# Source-Hash: aa7b49b13f96057f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Service"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.service"
+msgstr "Service"
+
 # Source-Hash: a547e001ef36edea
 # Review: required
 # AI-Provider: claude-code
@@ -42646,6 +42986,16 @@ msgstr "jour et nuit"
 #, fuzzy
 msgid "viewer.walkthroughHud.sky.weather"
 msgstr "météo"
+
+# Source-Hash: 681145df358ab539
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Unmute walkthrough audio"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.unmute"
+msgstr "Rétablir le son de la visite"
 
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required

@@ -67,6 +67,9 @@ export type GeometryScriptCompileInput = {
   code: string
   lodPolicy?: AssetCompilerPipelineOptions['lodPolicy']
   repeatCount?: number
+  /** `AssetCompilerPipelineOptions`' `lodBudgetMs` and `deferLod`. */
+  lodBudgetMs?: number
+  deferLod?: boolean
   pipeline?: AssetCompilerPipelineOptions
   params?: Record<string, GeometryScriptParamValue>
   /**
@@ -87,6 +90,8 @@ type CompiledManifest = GeometryArtifactManifest & { uv?: GeometryUvReport }
 export type GeometryScriptCompileOutput = CompiledGeometryScript & {
   glb: ArrayBuffer
   sidecars?: Record<string, ArrayBuffer>
+  /** The automatic tiers ran past `lodBudgetMs`: `manifest.lods` reuses the LOD0 until `compileDeferredLods` makes them. */
+  lodDeferred?: true
   geometry?: PlainGeometryResult
   manifest: CompiledManifest
   diagnostics?: (UvDiagnostic | AssetCompilerDiagnostic)[]
@@ -264,7 +269,7 @@ function unmeasurable(root: THREE.Object3D): Error {
 }
 
 /** Bounds of the visible geometry: helpers (cutout, collider) and lights do not count. */
-function visibleBounds(root: THREE.Object3D): THREE.Box3 {
+export function visibleBounds(root: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3()
   const meshBox = new THREE.Box3()
   root.updateWorldMatrix(true, true)
@@ -796,7 +801,7 @@ function unmirrorWinding(geometry: THREE.BufferGeometry) {
  * groups keep names and extras. Leaf labels have already supplied manifest bounds. Helpers and
  * multi-material meshes stay as authored.
  */
-function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+export function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
   root.updateWorldMatrix(true, true)
   const buckets = new Map<
     string,
@@ -1262,7 +1267,8 @@ export async function finishBuild({
   }
   return {
     ...(visual && { sidecars: visual.sidecars }),
-    diagnostics: [...diagnostics, ...passes.diagnostics(conventions.drawnTriangles, visual?.lods)],
+    ...(visual?.lodDeferred && { lodDeferred: true as const }),
+    diagnostics: [...diagnostics, ...passes.diagnostics(conventions.drawnTriangles, visual)],
     glb,
     geometry: plainGeometry,
     sha256,

@@ -1,32 +1,22 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
-import type { CompilerStandIn } from '../../../engine/compiler/stand-in'
+import { computeBoundsTree, disposeBoundsTree, MeshBVH, type SerializedBVH } from 'three-mesh-bvh'
+import { walkColliderRaycast } from './collision-index'
 
-const SKIPPED_MESH_NAMES = new Set(['cutout', 'collision-mesh'])
-const COLLIDER_MATERIAL = new THREE.MeshBasicMaterial()
+export const COLLIDER_MATERIAL = new THREE.MeshBasicMaterial()
+const COLLIDER_USER_DATA = {
+  type: 'STATIC',
+  friction: 0.8,
+  restitution: 0.05,
+  excludeFloatHit: false,
+  excludeCollisionCheck: false,
+}
 
-function isMesh(object: THREE.Object3D): object is THREE.Mesh {
+export function isMesh(object: THREE.Object3D): object is THREE.Mesh {
   return 'isMesh' in object && (object as THREE.Mesh).isMesh
 }
 
-// Renderer-effective visibility: an invisible ancestor hides the whole
-// subtree at render time even when the object's own flag is true. The
-// collider world must match what's rendered — the roof keeps stale,
-// UNCUT per-segment CSG inside its hidden `segments-wrapper` (full-edit
-// exit hides the wrapper without stripping geometry), and cloning those
-// meshes would block the walkthrough player at openings the visible
-// merged shell has cut through.
-export function isEffectivelyVisible(object: THREE.Object3D) {
-  let current: THREE.Object3D | null = object
-  while (current) {
-    if (!current.visible) return false
-    current = current.parent
-  }
-  return true
-}
-
-function isColliderMaterialVisible(material: THREE.Material | THREE.Material[]) {
+export function isColliderMaterialVisible(material: THREE.Material | THREE.Material[]) {
   return Array.isArray(material) ? material.some((entry) => entry.visible) : material.visible
 }
 
@@ -57,8 +47,40 @@ function toFloat32Attribute(source: THREE.BufferAttribute | THREE.InterleavedBuf
   return new THREE.BufferAttribute(array, itemSize)
 }
 
-function cloneWorldGeometry(mesh: Pick<THREE.Mesh, 'geometry' | 'matrixWorld'>) {
+export function applyWorldMatrixPreservingWinding(
+  geometry: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+) {
+  geometry.applyMatrix4(matrix)
+  if (matrix.determinant() < 0) {
+    const index = geometry.getIndex()
+    if (index) {
+      for (let i = 0; i + 2 < index.count; i += 3) {
+        const b = index.getX(i + 1)
+        index.setX(i + 1, index.getX(i + 2))
+        index.setX(i + 2, b)
+      }
+      index.needsUpdate = true
+    } else {
+      const pos = geometry.getAttribute('position')
+      if (pos) {
+        for (let i = 0; i + 2 < pos.count; i += 3) {
+          const bx = pos.getX(i + 1)
+          const by = pos.getY(i + 1)
+          const bz = pos.getZ(i + 1)
+          pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2))
+          pos.setXYZ(i + 2, bx, by, bz)
+        }
+        pos.needsUpdate = true
+      }
+    }
+    geometry.computeVertexNormals()
+  }
+}
+
+export function cloneWorldGeometry(mesh: THREE.Mesh) {
   const sourceGeometry = mesh.geometry
+  if (sourceGeometry.userData?.placeholder) return null
   const position = sourceGeometry.getAttribute('position')
   if (!position || position.count < 3) return null
 
@@ -78,7 +100,7 @@ function cloneWorldGeometry(mesh: Pick<THREE.Mesh, 'geometry' | 'matrixWorld'>) 
     cleanGeometry.computeVertexNormals()
   }
 
-  cleanGeometry.applyMatrix4(mesh.matrixWorld)
+  applyWorldMatrixPreservingWinding(cleanGeometry, mesh.matrixWorld)
   workingGeometry.dispose()
 
   const worldPosition = cleanGeometry.getAttribute('position')
@@ -87,116 +109,143 @@ function cloneWorldGeometry(mesh: Pick<THREE.Mesh, 'geometry' | 'matrixWorld'>) 
     return null
   }
 
+  cleanGeometry.computeBoundingBox()
+  const bounds = cleanGeometry.boundingBox
+  if (!bounds || bounds.isEmpty() || bounds.min.distanceToSquared(bounds.max) <= 1e-12) {
+    cleanGeometry.dispose()
+    return null
+  }
+
   return cleanGeometry
 }
 
-export function collectColliderGeometriesFromNode(
-  root: THREE.Object3D,
-  rootNodeId: string,
-  visitedMeshes: WeakSet<THREE.Object3D>,
-  registeredObjectIds: Map<THREE.Object3D, string>,
-  registeredColliderNodeIds: Set<string>,
-): THREE.BufferGeometry[] {
-  const geometries: THREE.BufferGeometry[] = []
-
-  const visit = (object: THREE.Object3D) => {
-    if (visitedMeshes.has(object)) return
-    visitedMeshes.add(object)
-
-    // Prune hidden subtrees — children of an invisible group never render,
-    // so they must not collide either (see isEffectivelyVisible). An idle joint
-    // tree draws a merged rest pose that includes its moving parts; its hidden
-    // split group holds the same static parts apart from them.
-    if (object.userData.pascalProceduralRest) return
-    if (!object.visible && !object.userData.pascalProceduralSplit) return
-    if (object.userData.proceduralMotion) return
-
-    if (
-      isMesh(object) &&
-      isColliderMaterialVisible(object.material) &&
-      !SKIPPED_MESH_NAMES.has(object.name)
-    ) {
-      const geometry = cloneWorldGeometry(object)
-      if (geometry) {
-        geometries.push(geometry)
-      }
+export function mergeColliderGeometries(
+  geometries: THREE.BufferGeometry[],
+): THREE.BufferGeometry | null {
+  const normalized: THREE.BufferGeometry[] = []
+  let totalVertices = 0
+  for (const geometry of geometries) {
+    const part = geometry.index ? geometry.toNonIndexed() : geometry
+    const pos = part.getAttribute('position')
+    if (!pos || pos.count < 3) {
+      if (part !== geometry) part.dispose()
+      continue
     }
-
-    for (const child of object.children) {
-      const childNodeId = registeredObjectIds.get(child)
-      if (childNodeId && childNodeId !== rootNodeId && registeredColliderNodeIds.has(childNodeId)) {
-        continue
-      }
-
-      visit(child)
-    }
+    normalized.push(part)
+    totalVertices += pos.count
   }
 
-  visit(root)
-
-  return geometries
-}
-
-/** The solid parts of a node the compiler draws, where it draws them now. */
-export function collectCompiledColliderGeometries(
-  frame: CompilerStandIn,
-  nodeId: string,
-): THREE.BufferGeometry[] {
-  const geometries: THREE.BufferGeometry[] = []
-  frame.compiler.forEachGeometry(nodeId, (geometry, matrixWorld, part, material) => {
-    if (
-      !material.visible ||
-      SKIPPED_MESH_NAMES.has(part.name ?? '') ||
-      part.metadata?.proceduralMotion
-    )
-      return
-    const clone = cloneWorldGeometry({ geometry, matrixWorld })
-    if (clone) geometries.push(clone)
-  })
-  return geometries
-}
-
-/** Merges `geometries` (and disposes them) into one with a BVH; null when nothing is left of them. */
-function mergeSolid(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
-  if (geometries.length === 0) return null
-  const merged = mergeGeometries(geometries, false)
-  for (const geometry of geometries) geometry.dispose()
-  if (!merged?.getAttribute('position')) {
-    merged?.dispose()
+  if (normalized.length === 0) {
+    for (const geometry of geometries) geometry.dispose()
     return null
   }
-  computeBoundsTree.call(merged, { targetLeafSize: 12, strategy: 0 } as never)
-  merged.computeBoundingBox()
-  return merged
-}
 
-function disposeSolid(geometry: THREE.BufferGeometry): void {
-  disposeBoundsTree.call(geometry)
-  geometry.dispose()
-}
-
-/** Has `mesh` stand for `geometries`, or for nothing. */
-export function fillColliderMesh(mesh: THREE.Mesh, geometries: THREE.BufferGeometry[]): void {
-  disposeSolid(mesh.geometry)
-  const solid = mergeSolid(geometries)
-  mesh.geometry = solid ?? new THREE.BufferGeometry()
-  mesh.visible = solid !== null
-}
-
-export function createColliderMesh(): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), COLLIDER_MATERIAL)
-  mesh.raycast = acceleratedRaycast
-  mesh.visible = false
-  mesh.userData = {
-    type: 'STATIC',
-    friction: 0.8,
-    restitution: 0.05,
-    excludeFloatHit: false,
-    excludeCollisionCheck: false,
+  const vertexSourceGroups = new Int32Array(totalVertices)
+  let vertexOffset = 0
+  for (let groupIndex = 0; groupIndex < normalized.length; groupIndex += 1) {
+    const count = normalized[groupIndex]!.getAttribute('position').count
+    vertexSourceGroups.fill(groupIndex, vertexOffset, vertexOffset + count)
+    vertexOffset += count
   }
+
+  const mergedGeometry = mergeGeometries(normalized, false)
+  for (const geometry of new Set([...normalized, ...geometries])) geometry.dispose()
+
+  if (!mergedGeometry || mergedGeometry.getAttribute('position') == null) {
+    mergedGeometry?.dispose()
+    return null
+  }
+
+  mergedGeometry.userData.colliderVertexSourceGroups = vertexSourceGroups
+  return mergedGeometry
+}
+
+export const VERTICES_PER_SLICE = 1536
+
+/** Read only collision attributes. Expanding one dense indexed mesh with
+ * toNonIndexed() also copies all of its UV, tangent, skin and color channels. */
+export function* extractTriangles(source: THREE.BufferGeometry, matrix: THREE.Matrix4) {
+  const position = source.getAttribute('position')
+  const index = source.index
+  const count = index?.count ?? position.count
+  const points = new Float32Array(count * 3)
+  const normals = new Float32Array(count * 3)
+  const bounds = new THREE.Box3()
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  const normal = new THREE.Vector3()
+  const reverse = matrix.determinant() < 0
+  const read = (point: THREE.Vector3, i: number) => {
+    point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(matrix)
+    bounds.expandByPoint(point)
+  }
+  for (let i = 0; i + 2 < count; i += 3) {
+    if (i % VERTICES_PER_SLICE === 0) yield true
+    read(a, i)
+    read(b, i + (reverse ? 2 : 1))
+    read(c, i + (reverse ? 1 : 2))
+    a.toArray(points, i * 3)
+    b.toArray(points, i * 3 + 3)
+    c.toArray(points, i * 3 + 6)
+    THREE.Triangle.getNormal(a, b, c, normal)
+    normal.toArray(normals, i * 3)
+    normal.toArray(normals, i * 3 + 3)
+    normal.toArray(normals, i * 3 + 6)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(points, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  geometry.boundingBox = bounds
+  geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
+  return geometry
+}
+
+export function createColliderMesh(geometry: THREE.BufferGeometry, serialized?: SerializedBVH) {
+  const bvhGeometry = geometry as THREE.BufferGeometry & {
+    computeBoundsTree?: typeof computeBoundsTree
+    disposeBoundsTree?: typeof disposeBoundsTree
+  }
+
+  ;(bvhGeometry as any).computeBoundsTree = computeBoundsTree
+  ;(bvhGeometry as any).disposeBoundsTree = disposeBoundsTree
+  if (serialized)
+    bvhGeometry.boundsTree = MeshBVH.deserialize(serialized, geometry, { setIndex: false })
+  else
+    bvhGeometry.computeBoundsTree?.({
+      targetLeafSize: 12,
+      strategy: 0,
+    } as never)
+  if (!bvhGeometry.boundingBox) bvhGeometry.computeBoundingBox()
+
+  const mesh = new THREE.Mesh(bvhGeometry, COLLIDER_MATERIAL)
+  mesh.raycast = walkColliderRaycast
+  mesh.visible = true
+  mesh.userData = { ...COLLIDER_USER_DATA }
+  mesh.updateMatrixWorld(true)
+
   return mesh
 }
 
-export function disposeColliderMesh(mesh: THREE.Mesh): void {
-  disposeSolid(mesh.geometry)
+export function disposeColliderMesh(mesh: THREE.Mesh) {
+  disposeBoundsTree.call(mesh.geometry)
+  mesh.geometry.dispose()
+}
+
+/** A collider that stands for nothing until it is filled. */
+export function createEmptyColliderMesh() {
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), COLLIDER_MATERIAL)
+  mesh.raycast = walkColliderRaycast
+  mesh.userData = { ...COLLIDER_USER_DATA }
+  mesh.visible = false
+  return mesh
+}
+
+/** Has `mesh` stand for `geometries` (and disposes them), or for nothing. */
+export function fillColliderMesh(mesh: THREE.Mesh, geometries: THREE.BufferGeometry[]) {
+  disposeColliderMesh(mesh)
+  const merged = geometries.length > 0 ? mergeColliderGeometries(geometries) : null
+  const solid = merged && createColliderMesh(merged)
+  mesh.geometry = solid?.geometry ?? new THREE.BufferGeometry()
+  mesh.visible = solid !== null
 }

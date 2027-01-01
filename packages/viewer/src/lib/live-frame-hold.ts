@@ -11,15 +11,19 @@
  */
 
 let holds = 0
+let captureHolds = 0
 
-export function holdLiveFrame(maxMs = 60_000): () => void {
+export function holdLiveFrame(maxMs = 60_000, options?: { firstDraw?: boolean }): () => void {
+  const isCapture = !options?.firstDraw
   holds += 1
+  if (isCapture) captureHolds += 1
   let released = false
   const release = () => {
     if (released) return
     released = true
     clearTimeout(expiry)
     holds -= 1
+    if (isCapture) captureHolds -= 1
   }
   const expiry = setTimeout(release, maxMs)
   return release
@@ -27,4 +31,9 @@ export function holdLiveFrame(maxMs = 60_000): () => void {
 
 export function isLiveFrameHeld(): boolean {
   return holds > 0
+}
+
+/** True when a capture holds the live frame (as opposed to an opaque loading-screen first-draw hold). */
+export function isCaptureHoldActive(): boolean {
+  return captureHolds > 0
 }

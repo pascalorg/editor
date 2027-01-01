@@ -8,7 +8,7 @@ import { lawnGeometryKey } from './stroke-rebuild'
 
 export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kind: 'lawn' } = {
   kind: 'lawn',
-  extensions: { 'pascal:viewer': { family: 'site' } },
+  extensions: { 'pascal:viewer': { family: 'site', drivenThrough: true } },
   schemaVersion: FAMILY_VERSIONS['lawn'],
   schema: LawnNode,
   frame: storedPlacementFrame,

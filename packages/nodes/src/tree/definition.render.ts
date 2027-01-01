@@ -1,13 +1,21 @@
 import { coreDefinitions, storedPlacementFrame, TreeNode } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeGeometry } from './geometry'
 import { isTreePositionAllowed } from './movement'
+import { treeWalkObstacles } from './walk-obstacles'
 
 export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kind: 'tree' } = {
   kind: 'tree',
-  extensions: { 'pascal:viewer': { family: 'site' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'site',
+      drivenThrough: true,
+      walkObstacles: (node, context) => treeWalkObstacles(node as TreeNode, context),
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['tree'],
   schema: TreeNode,
   frame: storedPlacementFrame,

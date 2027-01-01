@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -438,6 +438,9 @@ describe('LinkedLevelSystem', () => {
 
 test('linked physical storeys keep their visual owners and share master geometry across tier changes', async () => {
   const setup = setupLinkedTower()
+  // Without a viewer the clock tells the frames apart, and a copy that is moved away from waits for
+  // the camera to rest: a tick between the two syncs would leave it its tier.
+  const now = spyOn(performance, 'now').mockReturnValue(1000)
   const state = createLinkedLevelSyncState()
   const holder = setup.chairMesh.parent!
   const geometry = [
@@ -485,6 +488,7 @@ test('linked physical storeys keep their visual owners and share master geometry
     expect(get(setup.link1Obj)).toBe(near)
     expect(get(setup.link2Obj)).toBe(far)
   } finally {
+    now.mockRestore()
     sceneRegistry.clear()
     syncLinkedLevels(state, camera, 720)
     linkedVisualSources.delete(holder)

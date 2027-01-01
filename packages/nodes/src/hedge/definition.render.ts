@@ -1,8 +1,10 @@
 import { coreDefinitions, HedgeNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildHedgeFloorplan } from './floorplan'
 import { buildHedgeGeometry } from './geometry'
+import { hedgeWalkObstacles } from './walk-obstacles'
 
 /**
  * Hedge: a planted run along a line on the Site's ground. Its form is derived from its line, its
@@ -10,7 +12,12 @@ import { buildHedgeGeometry } from './geometry'
  */
 export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { kind: 'hedge' } = {
   kind: 'hedge',
-  extensions: { 'pascal:viewer': { family: 'site' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'site',
+      walkObstacles: (node, context) => hedgeWalkObstacles(node as HedgeNode, context),
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['hedge'],
   schema: HedgeNode,
   frame: storedPlacementFrame,

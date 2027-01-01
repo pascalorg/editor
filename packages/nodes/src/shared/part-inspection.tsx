@@ -196,11 +196,15 @@ export function PartOverlay({
     body.current.updateWorldMatrix(true, false)
     const inverse = new Matrix4().copy(body.current.matrixWorld).invert()
     for (const { source, copy } of moving.current) {
+      // A lift that stops at another landing swaps the closed doors' geometry on the same mesh.
+      copy.geometry = source.geometry
+      copy.visible = source.visible
       source.updateWorldMatrix(true, false)
       copy.matrix.multiplyMatrices(inverse, source.matrixWorld)
       copy.matrixWorldNeedsUpdate = true
     }
-  })
+    // After the lift has placed its cab (2.6).
+  }, 2.7)
   return (
     <group
       name="part-inspection"

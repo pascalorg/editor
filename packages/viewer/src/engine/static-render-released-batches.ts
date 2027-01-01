@@ -20,7 +20,7 @@ const liveSubtrees = new WeakMap<BakedSlice, ReadonlySet<Object3D>>()
  * The objects that `slice` draws with everything under them, whether natively, pooled or merged.
  * An entry that stands in for its source draws only that mesh.
  */
-function liveSubtreesOf(slice: BakedSlice): ReadonlySet<Object3D> {
+export function liveSubtreesOf(slice: BakedSlice): ReadonlySet<Object3D> {
   let subtrees = liveSubtrees.get(slice)
   if (!subtrees) {
     const whole = slice.liveObjects.filter(({ object, source }) => object === source)

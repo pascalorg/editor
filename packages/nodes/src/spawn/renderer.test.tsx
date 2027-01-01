@@ -71,6 +71,8 @@ test('the viewer hides the editing marker but walkthrough still starts at its re
     const object = sceneRegistry.nodes.get(spawn.id)!
     expect(object).toBeDefined()
     expect(object.visible).toBe(false)
+    // The static scene does not look at the visibility of what it has baked.
+    expect(object.userData.dynamicPart).toBe(true)
     expect(object.getWorldPosition(new Vector3()).toArray()).toEqual([13, 2, -4])
     await act(async () => useViewer.getState().setWalkthroughMode(true))
     // The ground under the walker is built in slices of a few milliseconds per frame, so a cold

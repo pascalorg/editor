@@ -252,6 +252,28 @@ describe('room-pbr-checks', () => {
     expect(audit(props)).toEqual([])
   })
 
+  test('the script textiles alone are checked when only they are asked for', () => {
+    const s = makeCleanScene()
+    const table = s.nodes.item_table
+    table.source.manifest.slots = [{ id: 'field' }]
+    table.slots = { field: 'scene:mat_field' }
+    table.name = 'Eight-point carpet'
+    s.materials.mat_field = SceneMaterial.parse({
+      id: 'mat_field',
+      name: 'Sienna',
+      material: { properties: { color: '#b18873', roughness: 0.9 } },
+    })
+    delete s.nodes.item_lamp
+    const types = (scope?: 'script-textiles') =>
+      roomPbrCheckIssues(s.nodes, { materials: s.materials, scope }).map(({ type }) => type)
+    expect(types().length).toBeGreaterThan(1)
+    expect(types('script-textiles')).toEqual(['script_textile_missing_sheen'])
+    s.materials.mat_field.material.properties.sheen = 0.8
+    s.materials.mat_field.material.properties.sheenRoughness = 0.65
+    s.materials.mat_field.material.properties.sheenColor = '#c59182'
+    expect(types('script-textiles')).toEqual([])
+  })
+
   test('single-slot rugs and scene textile names count, opaque refs and unrelated words do not', () => {
     const s = makeCleanScene()
     const table = s.nodes.item_table

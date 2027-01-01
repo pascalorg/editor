@@ -27,6 +27,7 @@ import {
 } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import type useViewer from '../../store/use-viewer'
+import { pushCapturePresentation } from './capture-presentation-stack'
 import { shadowOnlyLevels } from './shadow-only-levels'
 import {
   type Storey,
@@ -665,8 +666,7 @@ export function snapLevelsToTruePositions({
   const restoreMasks = readOnly ? shadowOnly.map(({ obj }) => temporarilyShowShadowOnly(obj)) : []
   if (!readOnly) for (const { obj } of shadowOnly) clearShadowOnly(obj)
 
-  syncCompiledFrames()
-  return () => {
+  const restoreState = (sync: boolean) => {
     for (const { levelId, obj } of entries) {
       const saved = snapshot.get(levelId)
       if (saved !== undefined) {
@@ -681,8 +681,21 @@ export function snapLevelsToTruePositions({
     }
     if (readOnly) for (const restore of restoreMasks.reverse()) restore()
     else for (const { obj } of shadowOnly) applyShadowOnly(obj)
-    syncCompiledFrames()
+    if (sync) syncCompiledFrames()
   }
+
+  try {
+    syncCompiledFrames()
+  } catch (error) {
+    restoreState(false)
+    try {
+      syncCompiledFrames()
+    } catch {
+      // Preserve the original failure if resynchronization throws again.
+    }
+    throw error
+  }
+  return () => restoreState(true)
 }
 
 /** The viewer's settled level presentation for one render, without changing saved preferences. */
@@ -694,72 +707,88 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     (!sceneRegistry.nodes.has(selected.id) || !sceneRegistry.byType.level?.has(selected.id))
   )
     throw new Error('The level to capture is not ready in this renderer. Try again.')
-  const restores = [snapLevelsToTruePositions({ readOnly: true })]
-  for (const levelId of sceneRegistry.byType.level ?? []) {
-    const obj = sceneRegistry.nodes.get(levelId)
-    const level = nodes[levelId as LevelNode['id']]
-    if (!obj || level?.type !== 'level') continue
-    obj.position.y = getLevelPresentationY(levelId, nodes, presentation.mode)
-    const { visible, shadowOnly } = resolveLevelVisibility({
+  const restores: Array<() => void> = []
+  const unwind = (sync: boolean) => {
+    for (const restore of restores.reverse()) restore()
+    if (sync) syncCompiledFrames()
+  }
+  // Reserve the LIFO stack slot before any scene mutation or sync callback so a reentrant release
+  // of an outer capture during setup marks the outer frame instead of draining underneath us.
+  const release = pushCapturePresentation(() => unwind(true))
+  try {
+    restores.push(snapLevelsToTruePositions({ readOnly: true }))
+    for (const levelId of sceneRegistry.byType.level ?? []) {
+      const obj = sceneRegistry.nodes.get(levelId)
+      const level = nodes[levelId as LevelNode['id']]
+      if (!obj || level?.type !== 'level') continue
+      obj.position.y = getLevelPresentationY(levelId, nodes, presentation.mode)
+      const { visible, shadowOnly } = resolveLevelVisibility({
+        levelMode: presentation.mode,
+        hideAbove: false,
+        hasSelectedLevel: Boolean(selected),
+        isSelected: level.id === selected?.id,
+        index: level.level,
+        selectedIndex: selected?.type === 'level' ? selected.level : undefined,
+        nodeVisible: level.visible !== false,
+        revealing: false,
+      })
+      obj.visible = visible
+      restores.push(
+        level.id === selected?.id
+          ? temporarilyShowPresentation(obj)
+          : temporarilyShowShadowOnly(obj),
+      )
+      if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
+    }
+    const levelPresentation = {
       levelMode: presentation.mode,
       hideAbove: false,
-      hasSelectedLevel: Boolean(selected),
-      isSelected: level.id === selected?.id,
-      index: level.level,
-      selectedIndex: selected?.type === 'level' ? selected.level : undefined,
-      nodeVisible: level.visible !== false,
-      revealing: false,
-    })
-    obj.visible = visible
-    restores.push(
-      level.id === selected?.id ? temporarilyShowPresentation(obj) : temporarilyShowShadowOnly(obj),
-    )
-    if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
-  }
-  const levelPresentation = {
-    levelMode: presentation.mode,
-    hideAbove: false,
-    selectedLevelId: selected?.id ?? null,
-  }
-  if (presentation.mode !== 'stacked') {
-    const slices = new StoreyPresentation()
-    slices.update(nodes, getLevelElevations(nodes), levelPresentation, [], true)
-    restores.push(() => slices.dispose())
-  }
-  for (const itemId of transversalIds()) {
-    const item = nodes[itemId as AnyNodeId]
-    if (!item) continue
-    const span = transversalSpanOf(item, nodes)
-    if (!span) continue
-    const obj = sceneRegistry.nodes.get(itemId)
-    if (!obj || mountedDisplays.has(obj)) continue
-    const clipGroup = transversalClipGroup(obj)
-    if (!clipGroup) {
-      if (levelPresentation.levelMode === 'exploded') {
-        obj.visible = item.visible !== false && span.exploded === 'whole'
+      selectedLevelId: selected?.id ?? null,
+    }
+    if (presentation.mode !== 'stacked') {
+      const slices = new StoreyPresentation()
+      slices.update(nodes, getLevelElevations(nodes), levelPresentation, [], true)
+      restores.push(() => slices.dispose())
+    }
+    for (const itemId of transversalIds()) {
+      const item = nodes[itemId as AnyNodeId]
+      if (!item) continue
+      const span = transversalSpanOf(item, nodes)
+      if (!span) continue
+      const obj = sceneRegistry.nodes.get(itemId)
+      if (!obj || mountedDisplays.has(obj)) continue
+      const clipGroup = transversalClipGroup(obj)
+      if (!clipGroup) {
+        if (levelPresentation.levelMode === 'exploded') {
+          obj.visible = item.visible !== false && span.exploded === 'whole'
+          continue
+        }
+        if (!span.unclippedRole) continue
+        const hidden = isUnclippedTransversalHidden(
+          span.unclippedRole,
+          item.parentId,
+          span.bottomY,
+          span.topY,
+          nodes,
+          levelPresentation,
+        )
+        obj.visible = item.visible !== false && !hidden
         continue
       }
-      if (!span.unclippedRole) continue
-      const hidden = isUnclippedTransversalHidden(
-        span.unclippedRole,
-        item.parentId,
-        span.bottomY,
-        span.topY,
-        nodes,
-        levelPresentation,
-      )
-      obj.visible = item.visible !== false && !hidden
-      continue
+      const pres = resolveTransversalPresentation(item, nodes, levelPresentation)
+      const prevClip = readClipState(clipGroup)
+      restores.push(() => writeClipState(clipGroup, prevClip))
+      obj.visible = item.visible !== false && pres.visible
+      writeClipState(clipGroup, transversalClipState(pres))
     }
-    const pres = resolveTransversalPresentation(item, nodes, levelPresentation)
-    const prevClip = readClipState(clipGroup)
-    restores.push(() => writeClipState(clipGroup, prevClip))
-    obj.visible = item.visible !== false && pres.visible
-    writeClipState(clipGroup, transversalClipState(pres))
-  }
-  syncCompiledFrames()
-  return () => {
-    for (const restore of restores.reverse()) restore()
     syncCompiledFrames()
+  } catch (error) {
+    try {
+      release()
+    } catch {
+      // Preserve the original setup failure.
+    }
+    throw error
   }
+  return release
 }

@@ -13,10 +13,11 @@ import {
   useViewer,
   walkerStatus,
 } from '@pascal-app/viewer'
-import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
+import { DroneHud, useDriveShortcut, WalkthroughHud } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
+import { startArrivalDrive } from '../../lib/arrival-drive'
 import { isHouseLightsKey, toggleHouseLights } from '../../lib/house-lights'
 import { enterPointMode } from '../../lib/point-ask/session'
 import {
@@ -38,6 +39,7 @@ const selectPointAskEngaged = (state: ReturnType<typeof usePointAsk.getState>) =
 
 export function FirstPersonControls() {
   const capture = useEditor((state) => state.isCaptureMode)
+  const isPreviewMode = useEditor((state) => state.isPreviewMode)
   const paused = useEditor((state) => state.captureShutterHold)
   const pointAskEngaged = usePointAsk(selectPointAskEngaged)
   // Read at walkthrough start and end, as the capture rig may own the FOV by then.
@@ -66,9 +68,21 @@ export function FirstPersonControls() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  useDriveShortcut(() => isPreviewMode && !capture && startArrivalDrive())
+  // Getting into the car, or out of it, is decided in the viewer.
+  useEffect(
+    () =>
+      useViewer.subscribe(({ walkthroughMode, walkthroughMovement }, before) => {
+        if (!walkthroughMode || walkthroughMovement === before.walkthroughMovement) return
+        useEditor.getState().setFirstPersonMovementMode(walkthroughMovement)
+      }),
+    [],
+  )
+
   return (
     <>
       <LiveWalkthroughController
+        embodied={!capture}
         externalFov={captureOwnsFov}
         externalOverlayActive={pointAskEngaged}
         onExit={onExit}

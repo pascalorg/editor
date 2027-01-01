@@ -7,7 +7,7 @@
  * the stair met it at grade and could go no deeper. Cutting the collider by the same rings the
  * ground is drawn open over lets the player follow the building's floors and stairs there.
  *
- * Every triangle that reaches a hole is cut against it in plan; the pieces keep the source
+ * Every triangle that reaches the edge of a hole is cut against it in plan; the pieces keep the source
  * triangle's plane (height and normal interpolated from its corners) and its facing, so the cut
  * surface is exactly the one the uncut triangle was.
  */
@@ -37,12 +37,18 @@ export function cutGroundCollider(
   if (holes.length === 0) return geometry
   const cutouts = union(holes)
   if (cutouts.length === 0) return geometry
-  const boxes = cutouts.map(({ outer }) => ({
-    minX: Math.min(...outer.map(([x]) => x)),
-    maxX: Math.max(...outer.map(([x]) => x)),
-    minZ: Math.min(...outer.map(([, z]) => z)),
-    maxZ: Math.max(...outer.map(([, z]) => z)),
-  }))
+  const edges = cutouts.flatMap(({ outer, holes }) =>
+    [outer, ...holes].flatMap((ring) =>
+      ring.map((p, i) => [p, ring[(i + 1) % ring.length]!] as const),
+    ),
+  )
+  /** Of a place that no edge comes near: an odd number of them to one side of it. */
+  const isOpen = (x: number, z: number) =>
+    edges.filter(
+      ([p, q]) => p[1] > z !== q[1] > z && x < ((q[0] - p[0]) * (z - p[1])) / (q[1] - p[1]) + p[0],
+    ).length %
+      2 ===
+    1
 
   const position = geometry.getAttribute('position')
   const normal = geometry.getAttribute('normal')
@@ -67,8 +73,12 @@ export function cutGroundCollider(
     const maxX = Math.max(a.x, b.x, c.x)
     const minZ = Math.min(a.z, b.z, c.z)
     const maxZ = Math.max(a.z, b.z, c.z)
-    const reached = boxes.some(
-      (box) => box.maxX > minX && box.minX < maxX && box.maxZ > minZ && box.minZ < maxZ,
+    const reached = edges.some(
+      ([p, q]) =>
+        (p[0] > minX || q[0] > minX) &&
+        (p[0] < maxX || q[0] < maxX) &&
+        (p[1] > minZ || q[1] > minZ) &&
+        (p[1] < maxZ || q[1] < maxZ),
     )
     const plan: [[number, number], [number, number], [number, number]] = [
       [a.x, a.z],
@@ -76,8 +86,12 @@ export function cutGroundCollider(
       [c.x, c.z],
     ]
     const determinant = orient(plan[0], plan[1], plan[2])
-    if (!reached || Math.abs(determinant) < MIN_PLAN_AREA) {
+    if (Math.abs(determinant) < MIN_PLAN_AREA) {
       corners.forEach(push)
+      continue
+    }
+    if (!reached) {
+      if (!isOpen((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3)) corners.forEach(push)
       continue
     }
 

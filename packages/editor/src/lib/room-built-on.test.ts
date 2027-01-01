@@ -7,6 +7,7 @@ import {
   createZone,
   generateId,
   initSpaceDetectionSync,
+  isNativeWall,
   LevelNode,
   roomFloorElevation,
   SlabNode,
@@ -25,7 +26,7 @@ import {
   setRoomRelativeFloorHeight,
   stepRoomFloorElevation,
 } from './room-construction-commands'
-import { commitRoomElevation, ownFloorElevationBounds } from './room-handle-drag'
+import { commitRoomElevation, ownFloorElevationBounds, planRoomElevation } from './room-handle-drag'
 import { applyRoomPlan } from './room-structure-commands'
 import { showRoomNotice, useRoomTransform } from './room-transform-session'
 
@@ -259,6 +260,19 @@ describe('Built on: moving between floors, through core', () => {
   afterEach(() => {
     stop()
     stop = () => {}
+  })
+
+  test('a room elevation plan stores the walking surface it was asked for on lifted walls', () => {
+    useScene
+      .getState()
+      .updateNodes(
+        Object.values(live()).flatMap((node) =>
+          isNativeWall(node) ? [{ id: node.id, data: { supportOffset: 0.4 } }] : [],
+        ),
+      )
+    expect(applyRoomPlan(planRoomElevation(live(), houseRoom, 0.65))).toBe(true)
+    expect((live()[houseRoom] as ZoneNodeType).floor?.elevation).toBeCloseTo(0.65)
+    expect(roomFloorElevation(live(), houseRoom)).toBeCloseTo(0.65)
   })
 
   test('New floor detaches in one undo step, keeps the height, and reads against the shared floor', () => {

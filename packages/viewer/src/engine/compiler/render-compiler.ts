@@ -1376,7 +1376,7 @@ export class RenderCompiler implements CompiledParts {
     }
   }
 
-  pick(raycaster: Raycaster, kinds?: ReadonlySet<string>): Intersection[] {
+  pick(raycaster: Raycaster, kinds?: ReadonlySet<string>, nodes?: ReadonlySet<string>) {
     const hits: Intersection[] = []
     // Update only the storey frames needed for the cell tests.
     // Force frozen frames too: updating a parent alone consumes its dirty flag.
@@ -1403,7 +1403,8 @@ export class RenderCompiler implements CompiledParts {
         )
           continue
         for (const entry of page.entries.values()) {
-          if (kinds && !kinds.has(entry.nodeType ?? '')) continue
+          if (kinds?.has(entry.nodeType ?? '') === false || nodes?.has(entry.nodeId) === false)
+            continue
           this.raycastPart(entry, cell.group.parent!, raycaster, hits)
         }
       }

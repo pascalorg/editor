@@ -16768,6 +16768,10 @@ msgid "viewer.callout.window.hopper"
 msgstr "Hopper window"
 
 #: packages/viewer/src/systems/interactive/callout-actions.ts
+msgid "viewer.callout.window.louver"
+msgstr "Slatted louver"
+
+#: packages/viewer/src/systems/interactive/callout-actions.ts
 msgid "viewer.callout.window.louvered"
 msgstr "Louvered window"
 
@@ -17034,6 +17038,50 @@ msgid "viewer.display.title"
 msgstr "Display settings"
 
 #: packages/viewer/src/ui/components/viewer-controls-bar.tsx
+msgid "viewer.drive.label"
+msgstr "Drive: {state}"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.autoArrive"
+msgstr "Auto-arrive"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.camera"
+msgstr "Cam"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.enter"
+msgstr "Enter"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.exitCar"
+msgstr "Exit car"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.freeCursor"
+msgstr "Free cursor"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.fullscreen"
+msgstr "Fullscreen"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.leave"
+msgstr "Leave"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.lights"
+msgstr "Lights"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.lookAround"
+msgstr "or click to look around"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.wipers"
+msgstr "Wipers"
+
+#: packages/viewer/src/ui/components/viewer-controls-bar.tsx
 msgid "viewer.drone.label"
 msgstr "Drone: {state}"
 
@@ -17074,8 +17122,32 @@ msgid "viewer.header.back"
 msgstr "Back"
 
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.collapseLevels"
+msgstr "Collapse levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.expandLevels"
+msgstr "Expand levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.filterFloors"
+msgstr "Filter floors…"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.floorAbove"
+msgstr "Floor above"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.floorBelow"
+msgstr "Floor below"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.levels"
 msgstr "Levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.noMatchingFloors"
+msgstr "No matching floors"
 
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.rooms"
@@ -17187,6 +17259,70 @@ msgstr "Walkthrough: {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Shutters"
 
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.callElevator"
+msgstr "Call elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.changeEyeHeight"
+msgstr "Change eye height (H): person, small, tall"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.chooseFloor"
+msgstr "Choose floor"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.close"
+msgstr "Close"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.current"
+msgstr "Current"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.disabled"
+msgstr "Disabled"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.elevator"
+msgstr "elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.eyeHeight"
+msgstr "Walker eye height {height}"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.eyeHeightWaiting"
+msgstr "Not enough headroom here: you will grow where there is"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.floor"
+msgstr "floor"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.goToFloor"
+msgstr "Go to {floor}"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.lockMouse"
+msgstr "Click to lock mouse"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.mute"
+msgstr "Mute walkthrough audio"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.openElevator"
+msgstr "Open elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.selectFloor"
+msgstr "Select Floor"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.service"
+msgstr "Service"
+
 #: packages/viewer/src/ui/components/walkthrough-sky.tsx
 msgid "viewer.walkthroughHud.sky.cycle"
 msgstr "day and night"
@@ -17194,6 +17330,10 @@ msgstr "day and night"
 #: packages/viewer/src/ui/components/walkthrough-sky.tsx
 msgid "viewer.walkthroughHud.sky.weather"
 msgstr "weather"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.unmute"
+msgstr "Unmute walkthrough audio"
 
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 msgid "viewer.walkthroughTouch.close"

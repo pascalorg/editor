@@ -1472,7 +1472,7 @@ test('controller-only Walk and Drone handoffs publish no static shadow mark, inc
     await draw()
     resetShadowCacheStatsForTests()
     for (const movement of ['walk', 'drone', 'walk', 'drone'] as const) {
-      useViewer.setState({ walkthroughMode: true, walkthroughMovement: movement })
+      useViewer.getState().enterWalkthrough(movement)
       setInteriorHold(door, true)
       expect(await draw()).toBe(false)
       expect(door.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(true)

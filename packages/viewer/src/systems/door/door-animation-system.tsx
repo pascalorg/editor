@@ -8,18 +8,28 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
+import { useRef } from 'react'
 import { applySwingLeafPose, canPoseInPlace, poseDoorMovingParts } from './door-system'
 import { poseOpening } from './opening-motion'
 
 const easeDoorAnimation = (value: number) => value * value * (3 - 2 * value)
 
+/** The most of one frame that a door moves for, as for the car that a garage opens to. */
+const LONGEST_DOOR_STEP_MS = 100
+
 export const DoorAnimationSystem = () => {
+  // Doors have a clock of their own, that a stalled frame hardly moves. On the clock of the wall, a
+  // bake or a compile longer than the swing would show the door shut, then open, and nothing between.
+  const time = useRef({ last: 0, now: 0 })
   useFrame(({ clock }) => {
+    const elapsed = clock.getElapsedTime() * 1000
+    const step = Math.min(Math.max(0, elapsed - time.current.last), LONGEST_DOOR_STEP_MS)
+    const now = time.current.now + step
+    time.current = { last: elapsed, now }
+
     const interactive = useInteractive.getState()
     const entries = Object.entries(interactive.doorAnimations)
     if (entries.length === 0) return
-
-    const now = clock.getElapsedTime() * 1000
 
     for (const [doorId, animation] of entries) {
       const typedDoorId = doorId as AnyNodeId

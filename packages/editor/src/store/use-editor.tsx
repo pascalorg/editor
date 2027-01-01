@@ -158,7 +158,7 @@ export type CaptureMode =
  * with no gravity or collision, offered by the snapshot capture overlay so a
  * shot can be framed from anywhere in the scene.
  */
-export type FirstPersonMovementMode = 'walk' | 'drone'
+export type FirstPersonMovementMode = 'walk' | 'drone' | 'drive'
 
 /** Degrees. Range of the capture-mode field-of-view control. */
 export const CAPTURE_FOV_MIN = 15

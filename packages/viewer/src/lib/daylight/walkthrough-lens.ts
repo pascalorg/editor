@@ -22,11 +22,11 @@ type LensState = Pick<
   'walkthroughMode' | 'walkthroughMovement' | 'renderQuality' | 'transparentBackground' | 'debugAov'
 >
 
-/** The perspective picture of High and Ultra, on foot: the drone is a walkthrough of the store too. */
+/** The perspective picture of High and Ultra, on foot or at the wheel: the drone is a walkthrough of the store too. */
 function wearsLens(state: LensState, camera: Camera) {
   return (
     state.walkthroughMode &&
-    state.walkthroughMovement === 'walk' &&
+    (state.walkthroughMovement === 'walk' || state.walkthroughMovement === 'drive') &&
     tierCapabilities(state.renderQuality).walkthroughLens &&
     !state.transparentBackground &&
     state.debugAov === 'beauty' &&
@@ -51,7 +51,7 @@ export function lensShift(uv: Node<'vec2'>, strength: Node<'float'>): Node<'vec2
   return ray.mul(bent.div(k1.add(k2).oneMinus()))
 }
 
-/** The curve of a real wide angle, over the walk alone. It outlives pipelines. */
+/** The curve of a real wide angle, over the walk and the drive alone. It outlives pipelines. */
 export class WalkthroughLens {
   /** 0 to 1, and exactly 0 when the picture must reach the screen untouched. */
   readonly strength = uniform(0)

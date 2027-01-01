@@ -14,6 +14,7 @@ import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildWindowFloorplan } from './floorplan'
+import { windowInteractBounds } from './interact-bounds'
 import { windowMechanism } from './mechanism'
 import {
   buildPlainWindowGeometry,
@@ -71,7 +72,11 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
 } = {
   kind: 'window',
   extensions: {
-    'pascal:viewer': { family: 'openings', opens: true } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'openings',
+      opens: true,
+      interactBounds: windowInteractBounds,
+    } satisfies ViewerContribution,
   },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['window'],

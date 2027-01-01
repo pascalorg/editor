@@ -501,7 +501,7 @@ export function SceneReadyTracker({
     // settling frames after publication and bound the hold for stalled workers.
     if (deferInitialDraw && pendingCompiledFrameCount() > 0 && withinWait) {
       if (!releaseDraw.current) {
-        const releases = [holdLiveFrame(), engine?.holdFirstDraw()]
+        const releases = [holdLiveFrame(60_000, { firstDraw: true }), engine?.holdFirstDraw()]
         releaseDraw.current = () => {
           for (const release of releases) release?.()
         }

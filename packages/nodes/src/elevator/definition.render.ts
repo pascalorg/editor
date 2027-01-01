@@ -13,8 +13,10 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildElevatorFloorplan } from './floorplan'
+import { elevatorInteractBounds } from './interact-bounds'
 import { ElevatorNode } from './schema'
 
 export function elevatorOuterHalfExtents(n: ElevatorNodeType): { halfX: number; halfZ: number } {
@@ -31,7 +33,12 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
   kind: 'elevator'
 } = {
   kind: 'elevator',
-  extensions: { 'pascal:viewer': { family: 'circulation' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'circulation',
+      interactBounds: elevatorInteractBounds,
+    } satisfies ViewerContribution,
+  },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['elevator'],
   schema: ElevatorNode,

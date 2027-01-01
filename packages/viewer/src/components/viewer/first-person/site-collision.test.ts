@@ -1,0 +1,261 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  applyHeightPatch,
+  createTerrainField,
+  encodeTerrainField,
+  flattenPatch,
+  heightAt,
+  LevelNode,
+  nodeRegistry,
+  SiteNode,
+  SlabNode,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
+import {
+  BoxGeometry,
+  type BufferGeometry,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  Vector3,
+} from 'three'
+import {
+  floorUnder,
+  mount,
+  register,
+  releaseWorlds,
+  setNodes,
+  square,
+  streamed,
+  walk,
+  worlds,
+} from './__tests__/walk-world.fixture'
+import { siteObstacles } from './site-obstacles'
+import { createTileColliderGeometry, terrainColliderTiles } from './terrain-collider-tiles'
+
+const restoreRegistry = nodeRegistry._snapshot()
+
+afterEach(() => {
+  releaseWorlds()
+  sceneRegistry.clear()
+  restoreRegistry()
+  useScene.setState({ nodes: {}, rootNodeIds: [] } as never)
+})
+
+const mesh = (name: string, geometry: BufferGeometry, x: number, y: number, z: number) => {
+  const part = new Mesh(geometry, new MeshBasicMaterial())
+  part.name = name
+  part.position.set(x, y, z)
+  return part
+}
+
+describe('an island over a sea bed, on the largest field a site holds', () => {
+  const SEA = -6
+  const SHORE = 20
+  const REACH = 128
+
+  function island(...extra: AnyNode[]) {
+    const bed = createTerrainField({ cols: 257, rows: 257, spacing: 1, origin: [-REACH, -REACH] })
+    const all = { minX: -REACH, minZ: -REACH, maxX: REACH, maxZ: REACH }
+    const land = { minX: -SHORE, minZ: -SHORE, maxX: SHORE, maxZ: SHORE }
+    const sunk = applyHeightPatch(bed, flattenPatch(bed, all, SEA)!)
+    const field = applyHeightPatch(sunk, flattenPatch(sunk, land, 0)!)
+    const site = SiteNode.parse({ id: 'site_a', terrain: encodeTerrainField(field) })
+    setNodes(site, ...extra)
+    mount(site)
+    return field
+  }
+
+  test('the ground holds level up to the shore and falls there, as it is drawn', () => {
+    const field = island()
+    const world = streamed(0, 1.65, 18)
+    for (let z = 14; z <= 26; z += 0.05) {
+      const authored = heightAt(field, 0.1, z)
+      if (z < SHORE) expect(authored).toBeCloseTo(0, 6)
+      if (z > SHORE + 1) expect(authored).toBeCloseTo(SEA, 6)
+      expect(floorUnder(world, 0.1, z), `z ${z.toFixed(2)}`).toBeCloseTo(authored, 3)
+    }
+  })
+
+  test('the apron slab carries the walker to its edge, with no slope of ground through it', () => {
+    register('slab', 'structure', SlabNode)
+    const apron = SlabNode.parse({ id: 'slab_apron', polygon: square(18), elevation: 0.05 })
+    island(apron)
+    mount(apron, mesh('slab', new BoxGeometry(36, 0.12, 36), 0, 0.05 - 0.06, 0))
+    const world = streamed(0, 1.65, 17)
+    for (const z of [15, 17, 17.9]) expect(floorUnder(world, 0, z)).toBeCloseTo(0.05, 4)
+    for (const z of [18.1, 19, 19.9]) expect(floorUnder(world, 0, z)).toBeCloseTo(0, 4)
+  })
+
+  test('tiles cover the field once and stay small enough to publish without a worker', () => {
+    const field = island()
+    const sizeAt = (x: number, z: number) => {
+      const at = new Vector3(x, 0, z)
+      const tile = [...terrainColliderTiles(field)].find(({ bounds }) => bounds.containsPoint(at))!
+      return createTileColliderGeometry(field, tile).getAttribute('position').count
+    }
+    let cells = 0
+    for (const { cols, rows, bounds } of terrainColliderTiles(field)) {
+      const inside = (line: number[]) => line.filter((at) => Math.abs(at) <= REACH).length - 1
+      cells += inside(cols.at) * inside(rows.at)
+      expect(bounds.min.y).toBe(bounds.max.y)
+    }
+    expect(cells).toBe((field.cols - 1) * (field.rows - 1))
+    const shore = sizeAt(0.5, SHORE + 0.5)
+    expect(shore).toBeGreaterThan(6)
+    expect(shore).toBeLessThanOrEqual(6144)
+    // Level ground away from the shore is one quad, not two thousand triangles.
+    expect(sizeAt(100.5, 100.5)).toBe(6)
+  })
+})
+
+describe('a kind that is dug into the ground and has water in it', () => {
+  const HALF = 3
+  const DEPTH = 1.35
+
+  function basin(options: { base?: number; sculpted?: boolean } = {}) {
+    const { base = 0, sculpted = false } = options
+    register('acme:basin', 'furnish', undefined, {
+      excludedColliderMeshes: (name) => name.startsWith('surface-of-'),
+      groundOpenings: (node, { bottomOf }) => {
+        const floor = bottomOf(node.id)
+        return floor === null ? [] : [{ outline: square(HALF), floor }]
+      },
+    })
+    const site = SiteNode.parse({
+      id: 'site_a',
+      children: ['building_a'],
+      ...(sculpted
+        ? {
+            terrain: encodeTerrainField(
+              createTerrainField({ cols: 41, rows: 41, spacing: 1, origin: [-20, -20] }),
+            ),
+          }
+        : {}),
+    })
+    const level = LevelNode.parse({ id: 'level_g', level: 0, baseElevation: base })
+    const node = { id: 'basin_a', type: 'acme:basin', visible: true, parentId: level.id } as never
+    setNodes(site, level, node)
+    mount(site)
+    const wall = (x: number, z: number, along: boolean) =>
+      mesh(
+        'walls',
+        new BoxGeometry(along ? 2 * HALF + 0.4 : 0.2, DEPTH, along ? 0.2 : 2 * HALF),
+        x,
+        base - DEPTH / 2,
+        z,
+      )
+    const surface = (name: string, y: number) =>
+      mesh(name, new PlaneGeometry(2 * HALF, 2 * HALF).rotateX(-Math.PI / 2), 0, y, 0)
+    mount(
+      node,
+      surface('floor', base - DEPTH),
+      wall(0, HALF + 0.1, true),
+      wall(0, -HALF - 0.1, true),
+      wall(HALF + 0.1, 0, false),
+      wall(-HALF - 0.1, 0, false),
+      surface('surface-of-water', base - 0.1),
+    )
+  }
+
+  for (const [name, build] of worlds) {
+    test(`${name}: a walker stands on the basin floor, not on the water or the ground over it`, () => {
+      basin()
+      const world = build()
+      expect(floorUnder(world, 0, 0)).toBeCloseTo(-DEPTH, 4)
+      expect(floorUnder(world, 2.5, -2.5)).toBeCloseTo(-DEPTH, 4)
+      expect(floorUnder(world, HALF + 1, 0)).toBeCloseTo(0, 4)
+    })
+
+    test(`${name}: the same basin dug into sculpted ground is open`, () => {
+      basin({ sculpted: true })
+      const world = build()
+      expect(floorUnder(world, 0.3, 0.4)).toBeCloseTo(-DEPTH, 4)
+      expect(floorUnder(world, HALF + 1, 0)).toBeCloseTo(0, 4)
+    })
+  }
+
+  test('the basin walls hold a walker in from the floor', () => {
+    basin()
+    const end = walk(streamed(0, 0, 0), [0, 0], [6, 0], -DEPTH)
+    expect(end.x).toBeCloseTo(HALF - 0.25, 1)
+  })
+
+  test('an opening with no floor in it never drops a walker through the ground', () => {
+    basin()
+    sceneRegistry.nodes.delete('basin_a')
+    expect(floorUnder(streamed(0, 1, 0), 0.3, 0.4)).toBeCloseTo(0, 4)
+  })
+
+  test('only its own meshes are left out: one of the same name is solid in another kind', () => {
+    register('acme:table', 'furnish', undefined)
+    const table = { id: 'table_a', type: 'acme:table', visible: true, parentId: null } as never
+    const site = SiteNode.parse({ id: 'site_a' })
+    setNodes(site, table)
+    mount(site)
+    mount(table, mesh('surface-of-table', new BoxGeometry(2, 0.1, 2), 0, 0.75, 0))
+    for (const [, build] of worlds) expect(floorUnder(build(), 0, 0)).toBeCloseTo(0.8, 4)
+  })
+
+  test('ground far under one on a podium stays closed', () => {
+    basin({ base: 6 })
+    const world = streamed(0, 5, 0)
+    expect(floorUnder(world, 0, 0, 3)).toBeCloseTo(0, 4)
+  })
+})
+
+describe('a kind that tells what of it stops a walker', () => {
+  const asked: unknown[] = []
+  beforeEach(() => {
+    asked.length = 0
+    register('test:post', 'site', undefined, {
+      walkObstacles: (node, { ground }) => {
+        asked.push(node.id)
+        const [x, z] = (node as unknown as { at: [number, number] }).at
+        const y = ground.heightAt(x, z)
+        const box = new BoxGeometry(0.4, 3, 0.4).toNonIndexed().translate(x, y + 1.5, z)
+        box.deleteAttribute('uv')
+        box.computeBoundingBox()
+        return [
+          {
+            surface: false,
+            bounds: box.boundingBox!.clone(),
+            *extract() {
+              yield true
+              return box
+            },
+          },
+        ]
+      },
+    })
+    register('test:sign', 'site', undefined)
+  })
+
+  function stand(...children: object[]) {
+    const site = SiteNode.parse({ id: 'site_a' })
+    setNodes(site, ...(children as AnyNode[]))
+    mount(site)
+  }
+  const post = { id: 'post_a', type: 'test:post', parentId: 'site_a', visible: true, at: [0, 0] }
+
+  for (const [name, build] of worlds)
+    test(`${name}: it stops the walker there, and nowhere else`, () => {
+      stand(post)
+      const world = build()
+      expect(walk(world, [-4, 0], [4, 0]).x).toBeCloseTo(-0.45, 1)
+      expect(walk(world, [-4, 1.2], [4, 1.2]).x).toBeCloseTo(4, 1)
+    })
+
+  test('only the kinds that tell are asked, and only what stands on that site', () => {
+    stand(
+      post,
+      { ...post, id: 'post_b', parentId: 'site_b' },
+      { ...post, id: 'sign_a', type: 'test:sign' },
+    )
+    const found = [...siteObstacles('site_a', useScene.getState().nodes)]
+    expect(found.map(({ node }) => node.id)).toEqual(['post_a'] as never)
+    expect(asked).toEqual(['post_a'])
+  })
+})
