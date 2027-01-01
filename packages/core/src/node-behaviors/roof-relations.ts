@@ -51,21 +51,80 @@ export function drainageFeature(segment: RoofSegmentNode, gutter?: GutterNode) {
   return feature
 }
 
-function drainageHost(parent: AnyNode | undefined, run?: GutterNode) {
-  if (!hasNativeTrait(parent, 'roofSurface')) return undefined
+/** A sibling gutter paired with its FULL host segment (needs the eave-Y inputs). */
+export type GutterWithSegment = {
+  gutter: GutterNode
+  segment: RoofSegmentNode
+}
+
+type Nodes = Readonly<Record<string, AnyNode | undefined>>
+
+function drainageSurface(node: AnyNode | undefined) {
+  return hasNativeTrait(node, 'roofSurface') ? node : undefined
+}
+
+function outletRun(node: AnyNode | undefined) {
+  return hasNativeTrait(node, 'outlets') ? node : undefined
+}
+
+/** Older scenes can mount the gutter with just the parent link. */
+export function gutterSegment(gutter: GutterNode | undefined, nodes: Nodes) {
+  const id = gutter?.roofSegmentId ?? gutter?.parentId
+  return id ? drainageSurface(nodes[id]) : undefined
+}
+
+/** Only a common roof gives endpoints a common frame. Lean-to assemblies
+ * prescribe their cross-roof joints using the wall transforms at assembly time.
+ * Preserve object identities so live views can shallow-compare the members. */
+export function gutterRunNodes(node: GutterNode, segment: RoofSegmentNode, nodes: Nodes) {
+  const roof = segment.parentId ? nodes[segment.parentId] : undefined
+  const members: (GutterNode | RoofSegmentNode)[] = []
+  if (!hasNativeTrait(roof, 'canopy')) return members
+  for (const sid of roof.children) {
+    const surface = drainageSurface(nodes[sid])
+    if (!surface) continue
+    members.push(surface)
+    for (const id of surface.children) {
+      const run = outletRun(nodes[id])
+      if (run && run.id !== node.id) members.push(run)
+    }
+  }
+  return members
+}
+
+export function gutterSiblings(members: readonly (GutterNode | RoofSegmentNode)[]) {
+  const segments = new Map<string, RoofSegmentNode>()
+  const runs: GutterNode[] = []
+  for (const member of members) {
+    if (hasNativeTrait(member, 'outlets')) runs.push(member)
+    else segments.set(member.id, member)
+  }
+  const siblings: GutterWithSegment[] = []
+  for (const gutter of runs) {
+    const id = gutter.roofSegmentId ?? gutter.parentId
+    const segment = id ? segments.get(id) : undefined
+    if (segment) siblings.push({ gutter, segment })
+  }
+  return siblings
+}
+
+function drainageHost(host: AnyNode | undefined, run?: GutterNode) {
+  const parent = drainageSurface(host)
+  if (!parent) return undefined
   return { hostId: parent.id, surfaceId: drainageFeature(parent, run), cutMode: 'none' }
 }
 
 function mountedGutter(drop: DownspoutNode, get: Read) {
   const { gutterId, outletId } = downspoutMount(drop)
   const run = gutterId ? get(gutterId) : undefined
-  return { run: hasNativeTrait(run, 'outlets') ? run : undefined, outletId }
+  return { run: outletRun(run), outletId }
 }
 
 export function validateDrainage(node: Drain, get: Read) {
-  const host = node.parentId ? get(node.parentId) : undefined
-  if (hasNativeTrait(host, 'roofSurface')) {
-    const run = hasNativeTrait(node, 'outlets') ? node : mountedGutter(node, get).run
+  const host = node.parentId ? drainageSurface(get(node.parentId)) : undefined
+  const onRun = hasNativeTrait(node, 'outlets')
+  if (host) {
+    const run = onRun ? node : mountedGutter(node, get).run
     if (
       node.hostedBy?.hostId !== host.id ||
       node.hostedBy.cutMode !== 'none' ||
@@ -74,10 +133,7 @@ export function validateDrainage(node: Drain, get: Read) {
       throw Error('Contradictory drainage host')
   } else if (node.hostedBy) throw Error('Invalid drainage host')
   if ('gutterId' in node || 'outletId' in node) throw Error('Obsolete drainage reference')
-  if (
-    hasNativeTrait(node, 'outlets') &&
-    new Set(node.outlets.map((o) => o.id)).size !== node.outlets.length
-  )
+  if (onRun && new Set(node.outlets.map((o) => o.id)).size !== node.outlets.length)
     throw Error('Duplicate gutter outlet')
   const occupied = new Set<string>()
   for (const link of node.links ?? []) {
@@ -87,7 +143,7 @@ export function validateDrainage(node: Drain, get: Read) {
       peer.type !== DRAINAGE_PEERS[node.type] ||
       link.mode !== 'linked' ||
       occupied.has(link.port) ||
-      !hasNativeTrait(host, 'roofSurface') ||
+      !host ||
       node.parentId !== peer.parentId ||
       !peer.links.some(
         (l) =>
@@ -99,7 +155,6 @@ export function validateDrainage(node: Drain, get: Read) {
     )
       throw Error('Invalid or occupied drainage connection')
     occupied.add(link.port)
-    const onRun = hasNativeTrait(node, 'outlets')
     const run = onRun ? node : peer
     const outlet = onRun ? link.port : link.targetPort
     const top = onRun ? link.targetPort : link.port

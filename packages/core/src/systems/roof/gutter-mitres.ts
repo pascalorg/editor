@@ -1,4 +1,5 @@
-import type { GutterNode, RoofSegmentNode } from '@pascal-app/core'
+import type { GutterNode } from '../../schema/nodes/gutter'
+import type { RoofSegmentNode } from '../../schema/nodes/roof-segment'
 
 /**
  * Auto-mitre detector for two gutters meeting at a roof corner.
@@ -45,7 +46,7 @@ export type GutterMitres = {
 
 export const NO_MITRES: GutterMitres = { left: 0, right: 0 }
 
-function prescribedLeanToMitres(gutter: GutterNode): GutterMitres {
+export function prescribedLeanToMitres(gutter: GutterNode): GutterMitres {
   const metadata = gutter.metadata
   if (!(metadata && typeof metadata === 'object' && !Array.isArray(metadata))) return NO_MITRES
   const value = (metadata as Record<string, unknown>).leanToGutterMitres
@@ -297,5 +298,5 @@ export function computeGutterMitres(
     if (leftMitre !== 0 && rightMitre !== 0) break
   }
 
-  return { left: leftMitre, right: rightMitre }
+  return { left: prescribed.left || leftMitre, right: prescribed.right || rightMitre }
 }

@@ -18,6 +18,7 @@ import {
 import { isFurnishing, isProceduralItem, resolveLocalPose } from './node-frames'
 import { type Evaluation, evaluateRecipe, type Surface, type Vec3 } from './recipe'
 import { boundsOf, boxCorners, composeFrames, frame, transformPoint } from './spatial'
+import { checkWallOccupancy, wallBounds } from './wall-bounds'
 import { nodeLevelFrame } from './world-pose'
 
 export type QueryNodes = Readonly<Record<string, AnyNode | ProceduralItemNode>>
@@ -96,11 +97,11 @@ export function previewParameterPatch(
   try {
     const { node: candidate, evaluation } = checked
     const nodes = readNodes()
-    checkRelations(candidate, nodes, evaluation)
+    checkRelations(candidate, nodes, evaluation, true)
     const snapped = snapParameters(candidate.recipe, candidate.parameters)
     if (Object.keys(snapped).some((key) => !Object.is(snapped[key], candidate.parameters[key]))) {
       const settled = { ...candidate, parameters: snapped }
-      checkRelations(settled, nodes, checkedEvaluation(settled))
+      checkRelations(settled, nodes, checkedEvaluation(settled), true)
     }
     return { parameters: candidate.parameters }
   } catch {
@@ -115,12 +116,6 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
 // overrides, so merely opening or validating a stored scene must not enforce it.
 export function validateProceduralPlacement(node: ProceduralItemNode, nodes: QueryNodes) {
   checkRelations(node, nodes, evaluateRecipe(node.recipe, node.parameters), true)
-}
-
-function wallBounds(node: ProceduralItemNode, nodes: QueryNodes, evaluation: Evaluation) {
-  const pose = resolveLocalPose(node, nodes, evaluation)
-  const basis = frame(pose.position, pose.rotation)
-  return boundsOf(boxCorners(evaluation.min, evaluation.max).map((p) => transformPoint(basis, p)))
 }
 
 function checkRelations(
@@ -200,18 +195,8 @@ function checkRelations(
     )
       throw new Error('The mounted item must fit on the wall')
     if (placing) {
-      for (const other of queryNodes(nodes, { parentId: wall.id })) {
-        if (
-          !isProceduralItem(other) ||
-          other.id === node.id ||
-          other.wallId !== wall.id ||
-          (other.side ?? 'front') !== (node.side ?? 'front')
-        )
-          continue
-        const box = wallBounds(other, nodes, evaluateRecipe(other.recipe, other.parameters))
-        if (b.min.every((v, i) => v < box.max[i]! - 1e-6 && b.max[i]! > box.min[i]! + 1e-6))
-          throw new Error('Another design occupies this part of the wall')
-      }
+      const designs = queryNodes(nodes, { parentId: wall.id }).filter(isProceduralItem)
+      checkWallOccupancy(node, nodes, b, designs)
     }
   } else if (
     node.wallId ||

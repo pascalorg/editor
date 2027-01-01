@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { readOnlyNodeRecord } from '../runtime/node-queries'
 import { CeilingNode } from '../schema/nodes/ceiling'
 import { LevelNode } from '../schema/nodes/level'
 import { SlabNode } from '../schema/nodes/slab'
@@ -14,7 +15,15 @@ import {
   type DesignPlacementRequest,
   planDesignPlacement,
 } from './design-placement'
-import { type QueryNodes, validateProceduralPlacement, validateProceduralRelations } from './query'
+import { radiatorRecipe } from './fixtures'
+import { prepareProceduralPlacement } from './integration'
+import { resolveProceduralWallPlacement } from './placement'
+import {
+  previewParameterPatch,
+  type QueryNodes,
+  validateProceduralPlacement,
+  validateProceduralRelations,
+} from './query'
 
 const square = (a: number, b: number): [number, number][] => [
   [a, a],
@@ -122,9 +131,67 @@ describe('planDesignPlacement', () => {
     const occupied = commit(scene, first)
     const other = planDesignPlacement(scene, request).node
     expect(() => validateProceduralPlacement(first.node, occupied)).not.toThrow()
-    expect(() => validateProceduralPlacement(other, occupied)).toThrow('occupies')
-    expect(() => validateProceduralPlacement({ ...other, side: 'back' }, occupied)).not.toThrow()
+    expect(refusal(occupied, request)).toMatchObject({
+      code: 'does_not_fit',
+      message: expect.stringContaining('occupies'),
+    })
+    expect(planDesignPlacement(occupied, { ...request, side: 'back' }).node.side).toBe('back')
+    expect(() =>
+      prepareProceduralPlacement(first.node.recipe, occupied, {
+        parentId: wall.id,
+        position: request.position,
+      }),
+    ).toThrow('occupies')
+    expect(resolveProceduralWallPlacement(other, wall, 2, 1.5, 'front', occupied)).toBeNull()
     expect(() => validateProceduralRelations(other, occupied)).not.toThrow()
+  })
+
+  test('an overridden overlap can be reduced or kept but cannot deepen or transfer', () => {
+    const mount = (x: number) =>
+      planDesignPlacement(scene, {
+        design: radiatorRecipe,
+        hostId: wall.id,
+        position: [x, 1.5, 0],
+      })
+    const first = mount(1)
+    const nodes = commit(commit(scene, first), mount(1.5))
+    const move = (x: number) =>
+      validateProceduralPlacement({ ...first.node, position: [x, 1.5, 0] }, nodes)
+    expect(() => move(0.99)).not.toThrow()
+    expect(() => move(1.01)).toThrow('occupies')
+    const resize = (width: number) => previewParameterPatch(first.node, 'width', width, () => nodes)
+    expect(resize(0.6)).not.toBeNull()
+    expect(resize(1.25)).toBeNull()
+    expect(previewParameterPatch(first.node, 'fins', 10, () => nodes)).not.toBeNull()
+    expect(() => validateProceduralPlacement(mount(1).node, nodes)).toThrow('occupies')
+  })
+
+  test('a clear resize can snap into a neighbour on the same face', () => {
+    const mount = (x: number) =>
+      planDesignPlacement(scene, {
+        design: radiatorRecipe,
+        hostId: wall.id,
+        position: [x, 1.5, 0],
+      })
+    const first = mount(1)
+    const second = mount(2.3)
+    const nodes = commit(commit(scene, first), second)
+    const resize = (at: QueryNodes) => previewParameterPatch(first.node, 'width', 1.23, () => at)
+    const occupied = readOnlyNodeRecord(nodes)
+    // The valve extends another 80 mm. Only the 1.25 m release overlaps, by 5 mm.
+    expect(() =>
+      validateProceduralPlacement({ ...first.node, parameters: { width: 1.23 } }, occupied),
+    ).not.toThrow()
+    expect(resize(occupied)).toBeNull()
+    const moved = {
+      ...nodes,
+      [second.node.id]: { ...second.node, position: [2.4, 1.5, 0] as [number, number, number] },
+    }
+    expect(resize(readOnlyNodeRecord(moved))).toEqual({ parameters: { width: 1.23 } })
+    expect(resize(occupied)).toBeNull()
+    expect(resize(moved)).not.toBeNull()
+    moved[second.node.id] = second.node
+    expect(resize(moved)).toBeNull()
   })
 
   test('says where a wall design fits when it does not', () => {

@@ -1,12 +1,18 @@
-import type { GutterNode, RoofSegmentNode } from '@pascal-app/core'
-import { CORNER_EPSILON_SQ, gutterEndpointsInFrame, planDistSq } from './corner-mitre'
-import { computeEaveY } from './eave-snap'
+import {
+  type GutterWithSegment,
+  gutterRunNodes,
+  gutterSiblings,
+} from '../../node-behaviors/roof-relations'
+import { computeGutterEaveY, type GutterNode } from '../../schema/nodes/gutter'
+import type { RoofSegmentNode } from '../../schema/nodes/roof-segment'
+import type { AnyNode } from '../../schema/types'
+import { CORNER_EPSILON_SQ, gutterEndpointsInFrame, planDistSq } from './gutter-mitres'
 
 /**
  * Shared eave-Y for a connected run of gutters.
  *
  * Each gutter normally derives its mount height independently from its
- * own host segment via `computeEaveY` (wallHeight − overhang·tan(pitch)
+ * own host segment via `computeGutterEaveY` (wallHeight − overhang·tan(pitch)
  * + tuck, or wallHeight on a flat deck). Two segments that read as the
  * same height in the inspector can still land at different eave Ys when
  * their pitch / overhang / roofType differ — so gutters that meet at a
@@ -28,13 +34,7 @@ import { computeEaveY } from './eave-snap'
  * Pure: no React, no scene access, no store mutation.
  */
 
-/** A sibling gutter paired with its FULL host segment (needs the eave-Y inputs). */
-export type GutterWithSegment = {
-  gutter: GutterNode
-  segment: RoofSegmentNode
-}
-
-function prescribedLeanToEaveY(gutter: GutterNode): number | null {
+export function prescribedLeanToEaveY(gutter: GutterNode): number | null {
   const metadata = gutter.metadata
   if (!(metadata && typeof metadata === 'object' && !Array.isArray(metadata))) return null
   const value = (metadata as Record<string, unknown>).leanToGutterEaveY
@@ -42,13 +42,9 @@ function prescribedLeanToEaveY(gutter: GutterNode): number | null {
 }
 
 function guttersMeet(
-  a: GutterNode,
-  aSeg: RoofSegmentNode,
-  b: GutterNode,
-  bSeg: RoofSegmentNode,
+  ea: ReturnType<typeof gutterEndpointsInFrame>,
+  eb: ReturnType<typeof gutterEndpointsInFrame>,
 ): boolean {
-  const ea = gutterEndpointsInFrame(a, aSeg)
-  const eb = gutterEndpointsInFrame(b, bSeg)
   return (
     planDistSq(ea.minus.pos, eb.plus.pos) <= CORNER_EPSILON_SQ ||
     planDistSq(ea.minus.pos, eb.minus.pos) <= CORNER_EPSILON_SQ ||
@@ -57,13 +53,13 @@ function guttersMeet(
   )
 }
 
-// Each gutter mounts at `segment.position[1] + computeEaveY(segment)` in
+// Each gutter mounts at `segment.position[1] + computeGutterEaveY(segment)` in
 // the roof frame (the renderer adds the segment-local eave Y under the
 // segment's group). Segments can sit at different Y offsets, so the run
 // has to be compared — and the answer returned — in the SHARED roof
 // frame, not raw segment-local eave Ys.
 function worldEaveY(segment: RoofSegmentNode): number {
-  return (segment.position?.[1] ?? 0) + computeEaveY(segment)
+  return (segment.position?.[1] ?? 0) + computeGutterEaveY(segment)
 }
 
 export function computeSharedEaveY(
@@ -74,11 +70,12 @@ export function computeSharedEaveY(
   const prescribed = prescribedLeanToEaveY(subject)
   if (prescribed !== null) return prescribed
   const subjectBaseY = subjectSegment.position?.[1] ?? 0
-  if (siblings.length === 0) return computeEaveY(subjectSegment)
+  if (siblings.length === 0) return computeGutterEaveY(subjectSegment)
 
-  // Index 0 is the subject; the rest are candidates. BFS the corner
+  // Index 0 is the subject; the rest are candidates. Walk the corner
   // graph from the subject and keep the tallest eave in its component.
   const nodes: GutterWithSegment[] = [{ gutter: subject, segment: subjectSegment }, ...siblings]
+  const ends = nodes.map(({ gutter, segment }) => gutterEndpointsInFrame(gutter, segment))
   const visited = new Array<boolean>(nodes.length).fill(false)
   visited[0] = true
   const queue = [0]
@@ -86,11 +83,10 @@ export function computeSharedEaveY(
 
   while (queue.length > 0) {
     const i = queue.pop()!
-    const cur = nodes[i]!
     for (let j = 0; j < nodes.length; j++) {
       if (visited[j]) continue
       const other = nodes[j]!
-      if (guttersMeet(cur.gutter, cur.segment, other.gutter, other.segment)) {
+      if (guttersMeet(ends[i]!, ends[j]!)) {
         visited[j] = true
         queue.push(j)
         const eaveY = worldEaveY(other.segment)
@@ -103,4 +99,18 @@ export function computeSharedEaveY(
   // returned value under the subject segment's group, which already adds
   // `subjectBaseY`.
   return maxWorldEaveY - subjectBaseY
+}
+
+type Nodes = Readonly<Record<string, AnyNode | undefined>>
+
+/** Read only the height for a frame. A prescribed joint needs no scene-wide mitre search. */
+export function resolveGutterFrameEaveY(
+  node: GutterNode,
+  segment: RoofSegmentNode,
+  nodes: Nodes,
+): number {
+  return (
+    prescribedLeanToEaveY(node) ??
+    computeSharedEaveY(node, segment, gutterSiblings(gutterRunNodes(node, segment, nodes)))
+  )
 }

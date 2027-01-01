@@ -62,7 +62,7 @@ worldPose(id) = worldPose(parent) ∘ frame(node)
 ## Known limits
 
 - Roof-surface accessories (box vent, cupola, eyebrow vent, turbine vent, solar panel, skylight): the renderer tilts them onto the roof surface (and a solar panel about X); the frame has the yaw only. Solar panels and skylights sit on the structural surface, not the finished one (deck and shingles).
-- Gutters, downspouts and ridge vents: the renderer derives their pose (eave, outlet, ridge); the frame is the stored placement.
+- With the Nodes definitions registered, gutters follow the highest eave in the connected run or the height prescribed by a lean-to joint. Downspouts follow the outlet at that shared height. Ridge vents follow the ridge. Core alone uses stored placements for these kinds.
 - Fences and railings: rendered on their slab or the ground; the frame is on the level plane.
 - Guide: its renderer applies only `rotation[1]`; the frame applies the whole tuple.
 - Building: its renderer applies the whole tuple, but the site plan helpers (`siteFrame`, `levelFrame` in `lib/building-footprint.ts`) use only the yaw.
