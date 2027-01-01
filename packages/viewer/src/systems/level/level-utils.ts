@@ -688,6 +688,11 @@ export function snapLevelsToTruePositions({
     syncCompiledFrames()
   } catch (error) {
     restoreState(false)
+    try {
+      syncCompiledFrames()
+    } catch {
+      // Preserve the original failure if resynchronization throws again.
+    }
     throw error
   }
   return () => restoreState(true)
@@ -774,7 +779,12 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     }
     syncCompiledFrames()
   } catch (error) {
-    unwind(false)
+    try {
+      unwind(false)
+      syncCompiledFrames()
+    } catch {
+      // Preserve the original setup failure.
+    }
     throw error
   }
   return pushCapturePresentation(() => unwind(true))

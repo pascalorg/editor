@@ -257,11 +257,21 @@ test('nested capture presentations restore cleanly in both LIFO and out-of-order
   }
 })
 
-test('an initial compiled-frame sync failure in nested presentLevelsForCapture rolls back outer presentation', () => {
-  const { lvl1Group } = mountTwoStoreyScene()
+test('an initial compiled-frame sync failure in nested presentLevelsForCapture rolls back outer presentation and resyncs compiled frames', () => {
+  const { bldgGroup, lvl1Group } = mountTwoStoreyScene()
+  let syncedLevel1Y = lvl1Group.position.y
+  const stopMirrorSync = registerCompiledFrameSync({
+    sync() {
+      bldgGroup.updateMatrixWorld(true)
+      syncedLevel1Y = lvl1Group.position.y
+    },
+    settle: async () => {},
+    pending: () => 0,
+  })
   const restoreOuter = presentLevelsForCapture({ mode: 'exploded' })
   const outerY = lvl1Group.position.y
   expect(outerY).toBeGreaterThan(5)
+  expect(syncedLevel1Y).toBe(outerY)
 
   let failNextSync = true
   const stopThrowingSync = registerCompiledFrameSync({
@@ -276,13 +286,80 @@ test('an initial compiled-frame sync failure in nested presentLevelsForCapture r
   })
   try {
     expect(() => presentLevelsForCapture({ mode: 'exploded' })).toThrow('injected sync failure')
-    // Outer presentation stayed intact at its exploded Y, and the stack still tracks only outer.
+    // Outer presentation stayed intact at its exploded Y, and compiled-frame listeners resynced back to outerY.
     expect(lvl1Group.position.y).toBe(outerY)
+    expect(syncedLevel1Y).toBe(outerY)
     expect(hasActiveCapturePresentation()).toBe(true)
   } finally {
     stopThrowingSync()
     restoreOuter()
+    stopMirrorSync()
   }
   expect(lvl1Group.position.y).toBe(3)
+  expect(syncedLevel1Y).toBe(3)
   expect(hasActiveCapturePresentation()).toBe(false)
+})
+
+test('reentrant middle release during inner restoration unwinds in LIFO order without dropping an active outer capture', async () => {
+  const { bldgGroup, lvl1Group } = mountTwoStoreyScene()
+  const releaseCapture = holdLiveFrame(25)
+  const restoreOuter = presentLevelsForCapture({ mode: 'exploded' })
+  const explodedY = lvl1Group.position.y
+  expect(explodedY).toBeGreaterThan(5)
+  const restoreMiddle = presentLevelsForCapture({ mode: 'stacked' })
+  const restoreInner = presentLevelsForCapture({ mode: 'exploded' })
+  bldgGroup.updateMatrixWorld(true)
+
+  let triggerReentrantRelease = false
+  let reentrantCalls = 0
+  const stopSync = registerCompiledFrameSync({
+    sync() {
+      if (triggerReentrantRelease) {
+        triggerReentrantRelease = false
+        reentrantCalls += 1
+        // Release middle while inner's unwind is still running!
+        restoreMiddle()
+      }
+    },
+    settle: async () => {},
+    pending: () => 0,
+  })
+
+  const { ground, pass, unmount } = await mountWalk()
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await pass(2)
+    expect(ground().world()).toBeNull()
+
+    triggerReentrantRelease = true
+    restoreInner()
+    expect(reentrantCalls).toBe(1)
+    // Outer capture is STILL active: level stays at outer's explodedY and collider gate stays closed!
+    expect(hasActiveCapturePresentation()).toBe(true)
+    expect(lvl1Group.position.y).toBe(explodedY)
+    await pass(2)
+    expect(ground().world()).toBeNull()
+    expect(ground().canStep(0.25)).toBe(false)
+
+    // Releasing outer now restores true Y = 3 and installs correct colliders at Y = 4.
+    restoreOuter()
+    bldgGroup.updateMatrixWorld(true)
+    releaseCapture()
+    await pass(4)
+
+    expect(hasActiveCapturePresentation()).toBe(false)
+    expect(lvl1Group.position.y).toBe(3)
+    expect(ground().world()).not.toBeNull()
+    expect(ground().isStale()).toBe(false)
+    expect(ground().canStep(0.25)).toBe(true)
+    expect(hitAtY(ground(), 4)).toBe(true)
+    expect(hitAtY(ground(), explodedY + 1)).toBe(false)
+  } finally {
+    stopSync()
+    restoreInner()
+    restoreMiddle()
+    restoreOuter()
+    releaseCapture()
+    await unmount()
+  }
 })
