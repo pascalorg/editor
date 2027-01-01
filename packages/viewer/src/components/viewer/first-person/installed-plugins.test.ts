@@ -101,6 +101,23 @@ test.each(worlds)('a plugin that is not installed leaves nothing in the way: %s'
   expect([tops(), obstacles()]).toEqual([[0, 0], 0])
 })
 
+test.each(worlds)('nor does it through the solid that it hangs on: %s', (_, world) => {
+  const { nodes } = useScene.getState()
+  const crate = node('crate_a', 'host:crate')
+  setNodes(...Object.values(nodes), crate)
+  mount(crate, new Mesh(block(2).translate(9, 0, 0))).add(sceneRegistry.nodes.get('bench_a')!)
+  const tops = () => {
+    const floors = [5, 9].map((x) => Math.abs(Math.round(floorUnder(world(), x, 0) ?? Number.NaN)))
+    releaseWorlds()
+    return floors
+  }
+  expect(tops()).toEqual([0, 2])
+  install(PLUGIN)
+  expect(tops()).toEqual([1, 2])
+  install('acme:other')
+  expect(tops()).toEqual([0, 2])
+})
+
 test('the cells of a walk are taken again when a plugin comes or goes, and only then', () => {
   const told: unknown[] = []
   const stop = subscribeFirstPersonColliderInvalidation((...news) => told.push(news))

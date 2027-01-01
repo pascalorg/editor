@@ -73,6 +73,14 @@ export function hasDedicatedCollider(node: AnyNode) {
   )
 }
 
+/**
+ * Whether the meshes of a node stay out of the solid that it hangs on, and are none of their own: it
+ * is hidden, has colliders elsewhere, or is what is left of a plugin that the scene no longer has.
+ */
+export function isApartFromHost(node: AnyNode) {
+  return node.visible === false || hasDedicatedCollider(node) || !isKindInstalled(node.type)
+}
+
 export function isGenericColliderNode(node: AnyNode) {
   if (node.visible === false || !isKindInstalled(node.type)) return false
   if (hasDedicatedCollider(node)) return false
