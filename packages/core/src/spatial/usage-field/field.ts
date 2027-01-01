@@ -115,19 +115,54 @@ function aabbDistance(x0: number, z0: number, x1: number, z1: number, a: Aabb): 
  * Bakes the clearance field in tiles: a tile tests only the obstacles that can still win in it
  * (those within the tile's reach of the nearest one), which is exact, not an approximation. The
  * result is the signed distance to the nearest obstacle at every cell centre, negative inside one.
+ * When `activeMask` is given, only tiles containing or adjacent to an active cell are evaluated.
  */
-export function bakeGrid(g: Grid, obstacles: Obstacle[]): Float32Array {
-  return inOneGo(bakeGridSteps(g, obstacles))
+export function bakeGrid(g: Grid, obstacles: Obstacle[], activeMask?: Uint8Array): Float32Array {
+  return inOneGo(bakeGridSteps(g, obstacles, activeMask))
 }
 
 /** `bakeGrid`, a step for each row of tiles. */
-export function* bakeGridSteps(g: Grid, obstacles: Obstacle[]): Steps<Float32Array> {
+export function* bakeGridSteps(
+  g: Grid,
+  obstacles: Obstacle[],
+  activeMask?: Uint8Array,
+): Steps<Float32Array> {
   const F = new Float32Array(g.W * g.H).fill(Number.POSITIVE_INFINITY)
   if (obstacles.length === 0) return F
   const TW = Math.ceil(g.W / TILE)
   const TH = Math.ceil(g.H / TILE)
+  let activeTiles: Uint8Array | null = null
+  if (activeMask) {
+    activeTiles = new Uint8Array(TW * TH)
+    for (let tj = 0; tj < TH; tj++) {
+      for (let ti = 0; ti < TW; ti++) {
+        const i0 = ti * TILE
+        const j0 = tj * TILE
+        const i1 = Math.min(g.W, i0 + TILE) - 1
+        const j1 = Math.min(g.H, j0 + TILE) - 1
+        let any = false
+        for (let j = j0; j <= j1 && !any; j++) {
+          const row = j * g.W
+          for (let i = i0; i <= i1; i++) {
+            if (activeMask[row + i]) {
+              any = true
+              break
+            }
+          }
+        }
+        if (any) {
+          for (let dj = Math.max(0, tj - 1); dj <= Math.min(TH - 1, tj + 1); dj++) {
+            for (let di = Math.max(0, ti - 1); di <= Math.min(TW - 1, ti + 1); di++) {
+              activeTiles[dj * TW + di] = 1
+            }
+          }
+        }
+      }
+    }
+  }
   for (let tj = 0; tj < TH; tj++) {
     for (let ti = 0; ti < TW; ti++) {
+      if (activeTiles && !activeTiles[tj * TW + ti]) continue
       const i0 = ti * TILE
       const j0 = tj * TILE
       const i1 = Math.min(g.W, i0 + TILE) - 1

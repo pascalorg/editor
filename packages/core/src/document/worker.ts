@@ -47,7 +47,7 @@ export class StaleWorkerResultError extends Error {
 
 /**
  * A worker whose script fails to evaluate may never report an `error` event (a bundler can run
- * the entry inside a promise), so a pool that hears no `hello` in time uses the main thread.
+ * the entry inside a promise). After seeding, two unanswered probes allow main-thread fallback.
  */
 export const DOCUMENT_WORKER_HANDSHAKE_MS = 10_000
 
@@ -168,6 +168,7 @@ type Job<I, O> = {
   resolve: (output: O) => void
   reject: (error: Error) => void
   posted: number
+  bytes: number
 }
 
 /**
@@ -179,12 +180,35 @@ const WORKER_PIPELINE = 16
 /** Main-thread time a snapshot stream may take before yielding. */
 const SEED_TASK_MS = 4
 
+// Independent builder factories share the same document. Limit outstanding
+// structured-clone buffers across their ports, counting aliased views once.
+const MAX_POSTED_JOBS = 64
+const MAX_POSTED_BYTES = 32 * 1024 * 1024
+type Pressure = { jobs: number; bytes: number; waiting: Set<() => void> }
+const pressureByDocument = new WeakMap<SceneDocument, Pressure>()
+
+function inputBytes(input: unknown): number {
+  const seen = new Set<object>()
+  let total = 0
+  function visit(value: unknown) {
+    if (!value || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    if (ArrayBuffer.isView(value)) visit(value.buffer)
+    else if (value instanceof ArrayBuffer) total += value.byteLength
+    else for (const child of Object.values(value)) visit(child)
+  }
+  visit(input)
+  return total
+}
+
 export class DocumentWorkerPool<I, O> {
   private readonly slots: {
     port: DocumentWorkerPort
     jobs: Map<number, Job<I, O>>
     ready?: boolean
   }[] = []
+  private readonly pressure: Pressure
+  private readonly resume = () => this.pump()
   private readonly queue: Job<I, O>[] = []
   private nextId = 0
   private generation = 0
@@ -199,6 +223,8 @@ export class DocumentWorkerPool<I, O> {
   private lastEdit = 0
   readonly stats = {
     postedPatches: 0,
+    postedBytes: 0,
+    peakPostedBytes: 0,
     rejectedResults: 0,
     failedJobs: 0,
     completedJobs: 0,
@@ -216,6 +242,8 @@ export class DocumentWorkerPool<I, O> {
     private readonly yieldTask = nextTask,
     private readonly handshakeMs = DOCUMENT_WORKER_HANDSHAKE_MS,
   ) {
+    this.pressure = pressureByDocument.get(document) ?? { jobs: 0, bytes: 0, waiting: new Set() }
+    pressureByDocument.set(document, this.pressure)
     this.stop = document.subscribe((commit) => {
       // A later packet of a load keeps its epoch: it adds records and rewrites nothing derived.
       const load = commit.kind === 'load'
@@ -275,6 +303,7 @@ export class DocumentWorkerPool<I, O> {
           const job = slot.jobs.get(result.id)
           if (!job) return
           slot.jobs.delete(result.id)
+          this.releaseJob(job)
           this.finish(job, result)
           this.pump()
         })
@@ -285,11 +314,6 @@ export class DocumentWorkerPool<I, O> {
         slot.port.addEventListener('messageerror', fail)
         slot.port.postMessage({ kind: 'hello' } satisfies DocumentWorkerMessage<I>)
       }
-      // Silence is permanent (the same script fails again), so a missed handshake does not restart.
-      this.handshake = setTimeout(
-        () => this.fail(new Error('Document worker did not answer'), false),
-        this.handshakeMs,
-      )
       void this.seed()
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
@@ -324,6 +348,28 @@ export class DocumentWorkerPool<I, O> {
     }
   }
 
+  private armHandshake(confirmingSilence = false): void {
+    clearTimeout(this.handshake)
+    if (this.slots.every((slot) => slot.ready)) return
+    const deadline = performance.now() + this.handshakeMs
+    this.handshake = setTimeout(() => {
+      // A delayed timer and a queued hello can become runnable together after a long task.
+      // Give unanswered ports a fresh round trip on a responsive event loop before failing.
+      if (confirmingSilence && performance.now() - deadline < this.handshakeMs) {
+        this.fail(new Error('Document worker did not answer'), false)
+        return
+      }
+      try {
+        for (const slot of this.slots)
+          if (!slot.ready)
+            slot.port.postMessage({ kind: 'hello' } satisfies DocumentWorkerMessage<I>)
+        this.armHandshake(true)
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)))
+      }
+    }, this.handshakeMs)
+  }
+
   private broadcast(message: DocumentWorkerMessage<I>): void {
     const start = performance.now()
     for (const { port } of this.slots) port.postMessage(message)
@@ -343,10 +389,12 @@ export class DocumentWorkerPool<I, O> {
 
   private async seed(): Promise<void> {
     if (!this.available) return
+    clearTimeout(this.handshake)
     const generation = ++this.generation
     this.seeded = false
     for (const slot of this.slots) {
       for (const job of slot.jobs.values()) {
+        this.releaseJob(job)
         this.stats.rejectedResults++
         job.reject(new StaleWorkerResultError())
       }
@@ -399,6 +447,7 @@ export class DocumentWorkerPool<I, O> {
       for (const commit of this.commits) this.patch(commit)
       this.commits.length = 0
       this.seeded = true
+      this.armHandshake()
       this.pump()
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
@@ -425,6 +474,7 @@ export class DocumentWorkerPool<I, O> {
         resolve,
         reject,
         posted: 0,
+        bytes: inputBytes(input),
       })
       this.pump()
     })
@@ -437,6 +487,14 @@ export class DocumentWorkerPool<I, O> {
           revision.sequence >= this.lastEdit &&
           revision.sequence <= current.sequence
       : sameRevision(revision, current)
+  }
+
+  private releaseJob(job: Job<I, O>): void {
+    this.pressure.jobs--
+    this.pressure.bytes -= job.bytes
+    this.stats.postedBytes -= job.bytes
+    for (const resume of this.pressure.waiting) queueMicrotask(resume)
+    this.pressure.waiting.clear()
   }
 
   private pump(): void {
@@ -452,6 +510,18 @@ export class DocumentWorkerPool<I, O> {
           job = this.queue.shift()
         }
         if (!job) return
+        if (
+          this.pressure.jobs >= MAX_POSTED_JOBS ||
+          (this.pressure.jobs && this.pressure.bytes + job.bytes > MAX_POSTED_BYTES)
+        ) {
+          this.queue.unshift(job)
+          this.pressure.waiting.add(this.resume)
+          return
+        }
+        this.pressure.jobs++
+        this.pressure.bytes += job.bytes
+        this.stats.postedBytes += job.bytes
+        this.stats.peakPostedBytes = Math.max(this.stats.peakPostedBytes, this.stats.postedBytes)
         slot.jobs.set(job.id, job)
         job.posted = performance.now()
         job.postedAt = this.document.revision()
@@ -476,8 +546,12 @@ export class DocumentWorkerPool<I, O> {
     this.seeded = false
     this.generation++
     this.commits.length = 0
+    this.pressure.waiting.delete(this.resume)
     for (const slot of this.slots) {
-      for (const job of slot.jobs.values()) job.reject(error)
+      for (const job of slot.jobs.values()) {
+        this.releaseJob(job)
+        job.reject(error)
+      }
       slot.jobs.clear()
       slot.port.terminate()
     }

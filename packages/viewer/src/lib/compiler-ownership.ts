@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   getDrawnNode,
   isNodeKindEnabled,
   nodeRegistry,
@@ -12,7 +13,10 @@ import type { ViewerEngine } from '../engine'
  * The node as it is drawn now and what draws it. Both come from the same node: a preview may give
  * it another construction, and with it another builder. A worker is sent this node too.
  */
-export function drawnNode(stored: AnyNode) {
+export function drawnNode(stored: AnyNode): {
+  node: AnyNode
+  definition: AnyNodeDefinition | undefined
+} {
   const node = getDrawnNode(stored)
   return { node, definition: nodeRegistry.forNode(node) }
 }

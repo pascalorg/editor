@@ -122,12 +122,18 @@ export type {
   ZoneEvent,
 } from './events/bus'
 export { emitter, eventSuffixes } from './events/bus'
-export { isCaptureSessionOn, subscribeCaptureSessions } from './events/capture-sessions'
+export {
+  isCaptureSessionOn,
+  subscribeCaptureSessions,
+} from './events/capture-sessions'
 export {
   hiddenWallPointerEventsHeld,
   holdHiddenWallPointerEvents,
 } from './events/hidden-wall-pointer-hold'
-export { type ItemClipEntry, itemClipRegistry } from './hooks/scene-registry/item-clip-registry'
+export {
+  type ItemClipEntry,
+  itemClipRegistry,
+} from './hooks/scene-registry/item-clip-registry'
 export { sceneRegistry } from './hooks/scene-registry/scene-registry'
 export {
   nearestSoundEmitter,
@@ -153,6 +159,7 @@ export {
 } from './hooks/spatial-grid/floor-placed-elevation'
 export {
   activeSpatialGrid,
+  createSceneSpatialGrid,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
   getWallTopLineForNodes,
@@ -218,7 +225,6 @@ export {
 } from './lib/asset-storage'
 export {
   BEAM_MATERIAL_LABELS,
-  BEAM_MATERIAL_LIBRARY_REFS,
   BEAM_TOP_REFERENCE_LABELS,
   BEAM_TOP_REFERENCES,
   type BeamInput,
@@ -250,6 +256,8 @@ export {
   GROUND_PIT_FLOOR_DROP,
   GROUND_PIT_PLATE_CLEARANCE,
   groundPitFloorY,
+  type TerrainOverFloorCut,
+  terrainOverFloorCuts,
   terrainOverFloors,
 } from './lib/below-grade-footprints'
 export * from './lib/build-mode'
@@ -288,14 +296,32 @@ export {
   type RunSpan,
 } from './lib/cabinet-spans'
 export {
+  CEILING_ORNAMENT_DEFAULT_COLOR,
+  pointInCeiling,
+  resolveMedallionCenter,
+} from './lib/ceiling-ornament-plan'
+export {
+  CEILING_SCRIPT_DROP,
   CEILING_SURFACE_ROLE,
+  type CeilingOrnaments,
+  type CeilingScriptPaintRefusal,
   type CeilingSurfaceCell,
+  type CeilingVaultShape,
+  ceilingOrnaments,
   ceilingPaintRegions,
   ceilingRegionRole,
   ceilingRegionsOwner,
+  ceilingScriptInputs,
+  ceilingScriptInputsKey,
+  ceilingScriptPaintRefusal,
+  ceilingSurfaceHeightAt,
+  ceilingSurfaceScript,
   ceilingSurfaceSignature,
+  ceilingVaultOffsetAt,
   computeCeilingSurfaceCells,
+  findRoomCeiling,
   parseCeilingRegionRole,
+  resolveCeilingVault,
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
 export { cornerPair, fusesAtCorner, windowNearCornerEnd } from './lib/corner-pair'
@@ -384,6 +410,21 @@ export {
   slidingTrackZ,
 } from './lib/door-sliding'
 export { doorWallOpening } from './lib/door-wall-opening'
+export { getDormerFacesClearOfCovering, getDormerWindowExposure } from './lib/dormer-exposure'
+export {
+  type DormerCreationOptions,
+  type DormerCreationPlan,
+  type DormerCreationResult,
+  type DormerPlacement,
+  type DormerPlacementFailure,
+  type DormerPlacementResult,
+  planDormerCreation,
+  validateDormerPlacement,
+} from './lib/dormer-placement'
+export type {
+  DormerExposureContext,
+  DormerWindowExposure,
+} from './lib/dormer-roof-context'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
@@ -528,6 +569,7 @@ export {
   groundSeat,
 } from './lib/ground-seat'
 export {
+  atGradeBuildingGroundBox,
   buildingGroundBox,
   type GroundBox,
   levelGroundBox,
@@ -600,6 +642,18 @@ export {
   plateFootprint,
   roomClearPolygon,
 } from './lib/level-footprints'
+export {
+  composeLevelInstanceTransform,
+  findSurvivingLinkedDependents,
+  inspectLinkedLevelPrototype,
+  type LevelMirrorAxis,
+  type LinkedPrototypeFailure,
+  type LinkedPrototypeLookup,
+  normalizeAngleDeg,
+  type ResolvedLinkedLevelPrototype,
+  resolveLinkedLevelPrototype,
+  transformLinkedLevelPoint,
+} from './lib/level-instance'
 export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
 export { collectLocalAssetUrls } from './lib/local-asset-lifecycle'
 export {
@@ -663,7 +717,11 @@ export {
   resolveOpeningCasingHost,
 } from './lib/opening-casing'
 export { movedOpeningCasingFaces } from './lib/opening-casing-move'
-export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from './lib/opening-cutout'
+export {
+  getOpeningCutoutBottomPadding,
+  hasFlatOpeningCutoutBottom,
+  isCircularOpening,
+} from './lib/opening-cutout'
 export { openingExteriorFace } from './lib/opening-exterior-face'
 export {
   getOpeningFloorDatum,
@@ -713,6 +771,14 @@ export {
   sideMiddle,
 } from './lib/outline-sides'
 export { PlanBoundsIndex, polygonBounds } from './lib/plan-bounds-index'
+export { normalizeAngleRad } from './lib/plan-node-rotation'
+export {
+  type PlanTransformOp,
+  transformClonedNodes,
+  transformPlanPoint,
+  transformPlanVector,
+  transformPlanYaw,
+} from './lib/plan-node-transform'
 export {
   type BodyCount,
   estimatePlanting,
@@ -831,6 +897,7 @@ export {
   porchFramingSettings,
 } from './lib/porch-framing'
 export { type PorchPartMetadata, porchPartOf } from './lib/porch-framing-sync'
+export { publishVisualLods } from './lib/publish-visual-lods'
 export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'
 export { rockHolesIn, rockSlabHoles, rocksOf } from './lib/rock-cuts'
@@ -875,6 +942,17 @@ export {
   SOFFIT_THICKNESS,
 } from './lib/roof-eave'
 export {
+  getRoofSegmentDownSlopeYaw,
+  getRoofSegmentSurfaceNormal,
+} from './lib/roof-element-orientation'
+export { roofSegmentFrame } from './lib/roof-frame'
+export {
+  clipRoofTrianglesByTrim,
+  getRoofSegmentTrimCuts,
+  ROOF_TRIM_CUT_EPSILON,
+  type RoofTrimCut,
+} from './lib/roof-outline'
+export {
   compareRoofOverlapIdentity,
   getRoofPlanBounds,
   type RoofOverlapEntry,
@@ -885,6 +963,43 @@ export {
   roofPlanBoundsOverlap,
   roofPlanOverlapEntryOwns,
 } from './lib/roof-overlap'
+export { type RidgeSnap, resolveRidgeSnap } from './lib/roof-ridge-snap'
+export {
+  getShedBandFacetCount,
+  getShedFootprintPieces,
+  getShedRenderOutlines,
+  getShedRenderPieces,
+  type ShedPlanPolygon,
+  type ShedRenderPiece,
+  sanitizeRoofPlanPolygon,
+} from './lib/roof-shed-pieces'
+export {
+  bendShedBandPoint,
+  getShedEdgeSibling,
+  getShedPieceSurface,
+  getShedSiblingTopY,
+} from './lib/roof-shed-surface'
+export {
+  getRoofSegmentCoveringSeat,
+  getRoofSegmentShellSeat,
+  getRoofSegmentShellSupport,
+  pickRoofCoveringSeat,
+  type RoofShellSupport,
+  type RoofSurfaceResult,
+  type RoofSurfaceSeat,
+} from './lib/roof-surface'
+export {
+  buildRoofSegmentCoveringTriangles,
+  buildRoofSegmentShellTriangles,
+  getRoofShingleModules,
+  type RoofModuleInput,
+  type RoofSurfaceTriangle,
+} from './lib/roof-surface-geometry'
+export {
+  getDutchRakeBoardTops,
+  getRoofFasciaBoardFaces,
+  wearsRoofFascia,
+} from './lib/roof-trim-faces'
 export { isRoomZone, type RoomCounts, roomCounts } from './lib/room-counts'
 export { type RoomDrawnFloor, roomDrawnFloor } from './lib/room-drawn-floor'
 export { type RoomFloorChoice, roomFloorChoices } from './lib/room-floor-choices'
@@ -1089,6 +1204,7 @@ export {
   SITE_DATUM_Y,
   terrainSupportLift,
 } from './lib/terrain-support'
+export { levelLocalToWorldXZ } from './lib/terrain-support-query'
 export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
@@ -1195,6 +1311,7 @@ export {
   gutterSiblings,
 } from './node-behaviors/roof-relations'
 export * from './node-slots'
+export * from './optical-presets'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
 export {
@@ -1220,6 +1337,7 @@ export { useRegistryVersion } from './registry/use-registry-version'
 export {
   hasNodeQueries,
   indexedNodeRecord,
+  isImmutableNodeRecord,
   nodeQueryOrder,
   queryNodes,
   queryWalls,
@@ -1315,6 +1433,7 @@ export {
   withSceneNodeBuildImages,
   writeSceneNodeField,
 } from './store/scene-annotations'
+export { runAsHydrationNormalization } from './store/scene-hydration'
 export {
   beginScenePreview,
   endScenePreview,
@@ -1388,6 +1507,7 @@ export {
   useSceneNodeSelector,
 } from './store/use-scene-nodes'
 export { openingWithin, storeyOutline } from './systems/automatic-openings'
+export * from './systems/cabinet/run-coordinates'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,
@@ -1852,6 +1972,13 @@ export {
   wallTopPiece,
 } from './systems/wall/wall-top'
 export {
+  resolveWallTopProfile,
+  type WallTopProfile,
+  wallRunFootprint,
+  wallsBelow,
+  wallTopProfileIn,
+} from './systems/wall/wall-top-profile'
+export {
   findOpenWallEnds,
   openWallEnds,
   planJoinOpenWallEnd,
@@ -1866,7 +1993,14 @@ export {
   wallAttachmentSpan,
   wallSegmentsCoverSegment,
 } from './systems/wall/wall-topology'
-export { wallTrimPatch } from './systems/wall/wall-trim'
+export { subtractTrimSpans, wallTrimPatch, wallTrimRanges } from './systems/wall/wall-trim'
+export {
+  type LouverNode,
+  louverFrame,
+  louverLayout,
+  louverMemberWidth,
+  louverSpacing,
+} from './systems/window/louver-layout'
 export {
   isToolKey,
   keyLabel,
@@ -1886,7 +2020,13 @@ export {
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
-export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
+export {
+  computeSceneBounds3D,
+  computeSceneBoundsXZ,
+  type SceneBounds3D,
+  type SceneBoundsXZ,
+  sceneMaxOrbitDistance,
+} from './utils/scene-bounds'
 export { areSavedValuesEqual, areSemanticValuesEqual } from './utils/semantic-equal'
 export { isObject } from './utils/types'
 export {

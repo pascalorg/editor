@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { GeometryContext } from '../registry/types'
-import { BuildingNode, LevelNode, RockNode, SiteNode, SlabNode } from '../schema'
+import { type AnyNode, BuildingNode, LevelNode, RockNode, SiteNode, SlabNode } from '../schema'
 import useLiveNodeOverrides from '../store/use-live-node-overrides'
 import useLiveTransforms from '../store/use-live-transforms'
 import { cutterContextNodes, getEffectiveCutterNode, withHostedCutterHoles } from './object-cuts'
-import { area } from './polygon-boolean'
-import { rockSlabHoles } from './rock-cuts'
+import { area, intersection } from './polygon-boolean'
+import { rockHolesIn, rockSlabHoles } from './rock-cuts'
+import { rockSections } from './rock-form-builder'
+import { rockSpan } from './rock-ground'
 import { rockCentre } from './rock-outline'
+import { FLAT_GROUND_Y } from './site-ground-height'
+import { encodeTerrainField } from './terrain-codec'
+import { createTerrainField } from './terrain-field'
+import { persistedTerrainFieldOf } from './terrain-source-persisted'
 
 type Point = [number, number]
 
@@ -239,5 +245,79 @@ describe('a floor cut mid-gesture', () => {
 
     const built = withHostedCutterHoles(slab, cutterContextNodes(slab, contextOf(nodes, level.id)))
     expect(built.holes).toEqual([])
+  })
+})
+
+describe('a rock on sculpted ground cuts the floor at the height its mesh stands at', () => {
+  const square = (x: number, z: number, half: number): Point[] => [
+    [x - half, z - half],
+    [x + half, z - half],
+    [x + half, z + half],
+    [x - half, z + half],
+  ]
+
+  /** A lot sculpted to +5 m, a 2.4 m rock on it, and a floor at `slabTop`. */
+  function sculpted(slabTop: number) {
+    const field = createTerrainField({ cols: 65, rows: 65, spacing: 0.5 })
+    field.heights.fill(Math.round(5 / field.step))
+    const site = SiteNode.parse({
+      polygon: { type: 'polygon', points: square(16, 16, 16) },
+      terrain: encodeTerrainField(field),
+    })
+    const house = BuildingNode.parse({ parentId: site.id })
+    const level = LevelNode.parse({ parentId: house.id, level: 0 })
+    const rock = RockNode.parse({ parentId: site.id, polygon: square(8, 8, 2), height: 2.4 })
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      polygon: square(8, 8, 4),
+      elevation: slabTop,
+    })
+    const nodes: Record<string, AnyNode> = {
+      [site.id]: { ...site, children: [house.id, rock.id] } as AnyNode,
+      [house.id]: { ...house, children: [level.id] } as AnyNode,
+      [level.id]: { ...level, children: [slab.id] } as AnyNode,
+      [slab.id]: slab,
+      [rock.id]: rock,
+    }
+    // What the rock's renderer does: its span on the Site's field, and the
+    // section of that span at the floor's top, kept to the floor. No building offset or turn.
+    const span = rockSpan(rock, persistedTerrainFieldOf(site), FLAT_GROUND_Y)
+    const rendered =
+      slabTop < span.footY || slabTop > span.topY
+        ? []
+        : rockSections(rock, (slabTop - span.footY) / (span.topY - span.footY), span).flatMap(
+            (section) =>
+              intersection(section as Point[], slab.polygon).map(
+                (polygon) => polygon.outer as Point[],
+              ),
+          )
+    const viewport = {
+      parent: nodes[level.id],
+      children: [],
+      siblings: [],
+      resolve: (id: string) => nodes[id],
+    } as unknown as GeometryContext
+    return { nodes, slab, rock, span, rendered, viewport }
+  }
+
+  test('a floor 6 m up crosses the rock standing on the +5 m ground, exactly where its mesh is', () => {
+    const { nodes, slab, rock, span, rendered, viewport } = sculpted(6)
+    expect(span.footY).toBeCloseTo(4.7, 9)
+    expect(span.topY).toBeCloseTo(7.4, 9)
+    expect(rendered).toHaveLength(1)
+
+    expect(rockHolesIn(slab, rock, nodes)).toEqual(rendered)
+    expect(rockSlabHoles(slab, nodes)).toEqual(rendered)
+    // The live slab build reads only its neighbourhood: the ground must be in it.
+    expect(withHostedCutterHoles(slab, cutterContextNodes(slab, viewport)).holes).toEqual(rendered)
+  })
+
+  test('a floor at 1 m, inside the span the bare lot would give, is under the rock: no hole', () => {
+    const { nodes, slab, rock, rendered, viewport } = sculpted(1)
+    // On flat ground the rock would span -0.35 to 2.35 m and cut this floor.
+    expect(rendered).toEqual([])
+    expect(rockHolesIn(slab, rock, nodes)).toEqual([])
+    expect(rockSlabHoles(slab, nodes)).toEqual([])
+    expect(withHostedCutterHoles(slab, cutterContextNodes(slab, viewport))).toBe(slab)
   })
 })

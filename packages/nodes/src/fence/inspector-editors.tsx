@@ -24,6 +24,7 @@ import {
 } from '@pascal-app/core'
 import { SliderControl } from '@pascal-app/editor'
 import { useNodesFieldPreview } from '../shared/live-preview'
+import { resolveFenceSupportSlabId } from './lift'
 
 export function FencePatternInfo({ node }: { node: FenceNode }) {
   const i18n = usePascalI18n()
@@ -95,7 +96,7 @@ export function FenceSurfaceEditor({
       (isNativeSlab(candidate) || !!nodeRegistry.forNode(candidate)?.capabilities.surfaces?.top) &&
       findLevelAncestorId(candidate.id as AnyNodeId, nodes) === levelId,
   )
-  const selectedId = node.supportSurfaceNodeId ?? node.supportSlabId ?? ''
+  const selectedId = node.supportSurfaceNodeId ?? resolveFenceSupportSlabId(node) ?? ''
 
   return (
     <div className="space-y-2 text-xs">

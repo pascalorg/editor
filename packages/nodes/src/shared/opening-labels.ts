@@ -49,4 +49,5 @@ export const WINDOW_TYPE_MESSAGES: Record<WindowNode['windowType'], MessageDescr
   bay: /* i18n */ { id: 'node.window.type.bay', message: 'Bay' },
   bow: /* i18n */ { id: 'node.window.type.bow', message: 'Bow' },
   louvered: /* i18n */ { id: 'node.window.type.louvered', message: 'Louvered' },
+  louver: /* i18n */ { id: 'node.window.type.louver', message: 'Slatted louver' },
 }

@@ -8,16 +8,25 @@ import {
   getRenderableSlabPolygon,
   ItemNode,
   LevelNode,
+  levelLocalToWorldXZ,
   PlantingNode,
   planPlanting,
+  RockNode,
   resolvePlantingAccept,
   resolvePlantingGround,
   resolveSiteGround,
+  rockSlabHoles,
   SiteNode,
   SlabNode,
+  useScene,
   WallNode,
   withHostedCutterHoles,
 } from '../index'
+import { editRecord } from '../runtime/record-edits'
+import { pointInPolygon, pointOnPolygonBoundary } from '../systems/slab/slab-support'
+import { levelFrame } from './building-footprint'
+import { groundLevelOf } from './ground-level'
+import { resolveGroundSlab } from './ground-read'
 
 type Point = [number, number]
 const rectangle = (x0: number, z0: number, x1: number, z1: number): Point[] => [
@@ -307,5 +316,270 @@ describe('garden ground on main', () => {
       ])
       expect(plant.y - reference.y).toBeCloseTo(0.8, 9)
     })
+  })
+})
+
+describe('one ground read per committed scene', () => {
+  const sampleGrid = (ground: ReturnType<typeof resolveSiteGround>, from: number, to: number) => {
+    const samples: [number, number, number, string | undefined][] = []
+    for (let x = from; x <= to; x += 0.37)
+      for (let z = from; z <= to; z += 0.41)
+        samples.push([x, z, ground.heightAt(x, z), ground.regionAt?.(x, z)])
+    return samples
+  }
+
+  const rockyHouse = () => {
+    const building = BuildingNode.parse({
+      id: 'building_rocky',
+      parentId: site.id,
+      position: [3, 0, -2],
+      rotation: [0, 0.6, 0],
+    })
+    const level = LevelNode.parse({ id: 'level_rocky', parentId: building.id, level: 0 })
+    const floor = SlabNode.parse({
+      id: 'slab_rocky_floor',
+      parentId: level.id,
+      polygon: rectangle(-5, -4, 5, 4),
+      elevation: 0.3,
+      autoFromWalls: false,
+    })
+    const terrace = SlabNode.parse({
+      id: 'slab_rocky_terrace',
+      parentId: level.id,
+      polygon: rectangle(5, -2, 9, 2),
+      elevation: 0.15,
+      autoFromWalls: false,
+    })
+    const walls = [
+      WallNode.parse({ id: 'wall_rocky_a', parentId: level.id, start: [-5, -4], end: [5, -4] }),
+      WallNode.parse({
+        id: 'wall_rocky_b',
+        parentId: level.id,
+        start: [-5, -4],
+        end: [-5, 4],
+        thickness: 0.4,
+      }),
+    ]
+    const paving = SlabNode.parse({
+      id: 'slab_rocky_paving',
+      parentId: site.id,
+      polygon: rectangle(-14, -14, -8, -8),
+      elevation: 0.1,
+    })
+    const cutter = ItemNode.parse({
+      id: 'item_rocky_cut',
+      parentId: paving.id,
+      position: [-11, 0, -11],
+      asset: {
+        id: 'rocky-cut-fixture',
+        category: 'test',
+        name: 'Paving opening',
+        thumbnail: '',
+        src: 'https://example.invalid/rocky-cut.glb',
+        dimensions: [2, 2, 2],
+      },
+      source: {
+        kind: 'script',
+        script: 'a'.repeat(64),
+        artifact: 'b'.repeat(64),
+        manifest: {
+          bounds: { min: [-1, -1, -1], max: [1, 1, 1] },
+          triangles: 12,
+          cutters: [{ host: 'mounted', polygon: rectangle(-1, -1, 1, 1), minY: -1, maxY: 1 }],
+        },
+      },
+    })
+    // One rock through the floor, one beside the house, one far away.
+    const rocks = [
+      RockNode.parse({ id: 'rock_rocky_in', parentId: site.id, polygon: rectangle(2, -3, 5, 0) }),
+      RockNode.parse({
+        id: 'rock_rocky_edge',
+        parentId: site.id,
+        polygon: rectangle(8, 1, 10, 3),
+        rockType: 'granite',
+      }),
+      RockNode.parse({
+        id: 'rock_rocky_far',
+        parentId: site.id,
+        polygon: rectangle(40, 40, 43, 43),
+      }),
+    ]
+    return { building, level, floor, terrace, walls, paving, cutter, rocks }
+  }
+
+  test('resolving every slab in one pass reads what a slab-by-slab resolve reads', () => {
+    const { building, level, floor, terrace, walls, paving, cutter, rocks } = rockyHouse()
+    const nodes = scene(site, building, level, floor, terrace, ...walls, paving, cutter, ...rocks)
+    const ground = resolveSiteGround(site.id, nodes)
+
+    // The reference resolves each slab on its own, scanning the scene each time.
+    const supports = [
+      { slab: resolveGroundSlab(paving, nodes), top: 0, building: null as BuildingNode | null },
+      ...[floor, terrace].map((slab) => ({
+        slab: resolveGroundSlab(slab, nodes),
+        top: 0,
+        building: building as BuildingNode | null,
+      })),
+    ]
+      .map((support) => ({ ...support, top: support.slab.elevation }))
+      .sort((a, b) => b.top - a.top || a.slab.id.localeCompare(b.slab.id))
+    const inside = (ring: Point[], x: number, z: number) =>
+      pointInPolygon(x, z, ring) || pointOnPolygonBoundary(x, z, ring)
+    const reference = (x: number, z: number) => {
+      for (const support of supports) {
+        if (support.top <= -0.05) continue
+        const [localX, localZ] = levelFrame(support.building)(x, z)
+        if (
+          inside(support.slab.polygon as Point[], localX, localZ) &&
+          !support.slab.holes.some((hole) => inside(hole as Point[], localX, localZ))
+        )
+          return support.top
+      }
+      return -0.05
+    }
+    expect(supports.some((support) => support.slab.holes.length > 0)).toBe(true)
+    const heights = new Set<number>()
+    for (const [x, z, height] of sampleGrid(ground, -16, 16)) {
+      expect(height).toBe(reference(x, z))
+      heights.add(height)
+    }
+    // Site ground, the paving, the terrace and the floor are all met by the grid.
+    expect([...heights].sort()).toEqual([-0.05, 0.1, 0.15, 0.3])
+    // The rock leaves the floor open where it rises through it, in the building's frame.
+    expect(ground.heightAt(...levelLocalToWorldXZ(building, -3, 2))).toBe(0.3)
+    const through = rockSlabHoles(floor, nodes)
+    expect(through.length).toBeGreaterThan(0)
+    const [holeX, holeZ] = through[0]!.reduce<Point>(
+      (sum, [x, z]) => [sum[0] + x / through[0]!.length, sum[1] + z / through[0]!.length],
+      [0, 0],
+    )
+    expect(ground.heightAt(...levelLocalToWorldXZ(building, holeX, holeZ))).toBe(-0.05)
+  })
+
+  test('a committed record answers every asker with one read, and the next commit with its own', () => {
+    const { building, level, floor, terrace, walls, paving, cutter, rocks } = rockyHouse()
+    const all = [site, building, level, floor, terrace, ...walls, paving, cutter, ...rocks]
+    const before = useScene.getState()
+    try {
+      useScene.getState().setScene(scene(...all), [site.id])
+      const committed = useScene.getState().nodes
+      const plain = scene(...all)
+      const first = resolveSiteGround(site.id, committed)
+      expect(resolveSiteGround(site.id, committed)).toBe(first)
+      expect(sampleGrid(first, -16, 16)).toEqual(
+        sampleGrid(resolveSiteGround(site.id, plain), -16, 16),
+      )
+
+      // A committed edit is a new record: the read follows it, the old record keeps its own.
+      useScene.getState().updateNode(floor.id, { elevation: 0.6 })
+      const next = useScene.getState().nodes
+      expect(next).not.toBe(committed)
+      const [insideX, insideZ] = levelLocalToWorldXZ(building, -3, 2)
+      expect(resolveSiteGround(site.id, next)).not.toBe(first)
+      expect(resolveSiteGround(site.id, next).heightAt(insideX, insideZ)).toBe(0.6)
+      expect(resolveSiteGround(site.id, committed).heightAt(insideX, insideZ)).toBe(0.3)
+      expect(resolveSiteGround('site_missing', next)).toBe(FLAT_GROUND)
+    } finally {
+      useScene.setState(before, true)
+    }
+  })
+
+  test('a record its owner may still edit in place is read afresh each time', () => {
+    const { building, level, floor, terrace } = rockyHouse()
+    const draft = scene(site, building, level, floor, terrace)
+    const [insideX, insideZ] = levelLocalToWorldXZ(building, -3, 2)
+    const first = resolveSiteGround(site.id, draft)
+    expect(first.heightAt(insideX, insideZ)).toBe(0.3)
+
+    draft[floor.id] = { ...draft[floor.id], elevation: 0.9 } as AnyNode
+    expect(resolveSiteGround(site.id, draft)).not.toBe(first)
+    expect(resolveSiteGround(site.id, draft).heightAt(insideX, insideZ)).toBe(0.9)
+    ;(draft[floor.id] as SlabNode).elevation = 1.2
+    expect(resolveSiteGround(site.id, draft).heightAt(insideX, insideZ)).toBe(1.2)
+  })
+
+  test('a building told in place to stand on another storey is read on it at once', () => {
+    const building = BuildingNode.parse({ id: 'building_named_ground', parentId: site.id })
+    const lower = LevelNode.parse({ id: 'level_named_lower', parentId: building.id, level: 0 })
+    const upper = LevelNode.parse({ id: 'level_named_upper', parentId: building.id, level: 1 })
+    const floor = SlabNode.parse({
+      parentId: lower.id,
+      polygon: rectangle(-8, -8, 8, 8),
+      elevation: 0.6,
+    })
+    const deck = SlabNode.parse({
+      parentId: upper.id,
+      polygon: rectangle(-8, -8, 8, 8),
+      elevation: 1.6,
+    })
+    const draft = structuredClone(scene(site, building, lower, upper, floor, deck))
+    expect(groundLevelOf(draft, building.id)?.level.id).toBe(lower.id)
+    expect(resolveSiteGround(site.id, draft).heightAt(2, 2)).toBe(0.6)
+
+    // The record and the building are the same objects: no identity changes to key a cache on.
+    ;(draft[building.id] as BuildingNode).groundLevelId = upper.id
+    expect(groundLevelOf(draft, building.id)).toMatchObject({
+      explicit: true,
+      level: { id: upper.id },
+    })
+    // The upper storey's plane (2.5 m) plus its slab: the ground the building now names.
+    expect(resolveSiteGround(site.id, draft).heightAt(2, 2)).toBe(4.1)
+  })
+
+  test('a committed record still resolves each building’s ground storey once', () => {
+    const building = BuildingNode.parse({ id: 'building_memo_ground', parentId: site.id })
+    const level = LevelNode.parse({ id: 'level_memo_ground', parentId: building.id, level: 0 })
+    const before = useScene.getState()
+    try {
+      useScene.getState().setScene(scene(site, building, level), [site.id])
+      const committed = useScene.getState().nodes
+      const first = groundLevelOf(committed, building.id)
+      expect(first?.level.id).toBe(level.id)
+      expect(groundLevelOf(committed, building.id)).toBe(first)
+    } finally {
+      useScene.setState(before, true)
+    }
+  })
+
+  test('copy-on-write drafts never keep a stale groundLevelOf answer when an entry mutates in place', () => {
+    const building = BuildingNode.parse({ id: 'building_cow_ground', parentId: site.id })
+    const lower = LevelNode.parse({ id: 'level_cow_lower', parentId: building.id, level: 0 })
+    const upper = LevelNode.parse({
+      id: 'level_cow_upper',
+      parentId: building.id,
+      level: 1,
+      elevation: 2.5,
+    })
+    const floor = SlabNode.parse({
+      parentId: lower.id,
+      polygon: rectangle(-8, -8, 8, 8),
+      elevation: 0.6,
+    })
+    const deck = SlabNode.parse({
+      parentId: upper.id,
+      polygon: rectangle(-8, -8, 8, 8),
+      elevation: 1.6,
+    })
+    const before = useScene.getState()
+    try {
+      useScene.getState().setScene(scene(site, building, lower, upper, floor, deck), [site.id])
+      const committed = useScene.getState().nodes
+      const parentDraft = editRecord(committed)
+      const draftBuilding = { ...building, groundLevelId: upper.id }
+      parentDraft[building.id] = draftBuilding
+      expect(resolveSiteGround(site.id, parentDraft).heightAt(2, 2)).toBe(4.1)
+
+      const childDraft = editRecord(parentDraft)
+      expect(resolveSiteGround(site.id, childDraft).heightAt(2, 2)).toBe(4.1)
+
+      // Mutate the assigned draft entry in place without bumping any record key.
+      draftBuilding.groundLevelId = lower.id
+      expect(groundLevelOf(parentDraft, building.id)?.level.id).toBe(lower.id)
+      expect(resolveSiteGround(site.id, parentDraft).heightAt(2, 2)).toBe(0.6)
+      expect(groundLevelOf(childDraft, building.id)?.level.id).toBe(lower.id)
+      expect(resolveSiteGround(site.id, childDraft).heightAt(2, 2)).toBe(0.6)
+    } finally {
+      useScene.setState(before, true)
+    }
   })
 })

@@ -4,6 +4,7 @@ import {
   CeilingNode,
   ColumnNode,
   emitter,
+  GeometryArtifactManifest,
   ItemNode,
   LevelNode,
   registerNode,
@@ -131,11 +132,20 @@ test('slab, underside and column frames publish with scalar yaw and one lift, sw
     expect(frame(column.id).position.y).toBeCloseTo(0.6)
     expect(useScene.document.revision()).toBe(before)
     expect(frame(column.id).children.length).toBe(0)
+    const script = {
+      kind: 'script',
+      script: 'a'.repeat(64),
+      artifact: 'b'.repeat(64),
+      manifest: GeometryArtifactManifest.parse({
+        bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+        triangles: 2,
+      }),
+    }
     for (const [id, key] of [
       [column.id, 'source'],
       [slab.id, 'surfaceScript'],
     ] as const) {
-      await settle(() => useLiveNodeOverrides.getState().set(id, { [key]: { kind: 'script' } }))
+      await settle(() => useLiveNodeOverrides.getState().set(id, { [key]: script }))
       expect(compiler.identity.nodes.has(id)).toBe(false)
       expect(sceneRegistry.mounted.get(id)?.userData.fallback).toBe(true)
       await settle(() => useLiveNodeOverrides.getState().clear(id))

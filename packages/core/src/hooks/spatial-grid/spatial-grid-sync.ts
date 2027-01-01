@@ -298,7 +298,14 @@ export function initSpatialGridSync(): () => void {
       if (!prev || prev.type !== node.type) continue
 
       if (gridChanged(prev, node, 'placement')) {
-        spatialGridManager.handleNodeUpdated(node, resolveLevelId(node, state.nodes))
+        const levelId = resolveLevelId(node, state.nodes)
+        if (isNativeSlab(prev)) {
+          // Slabs are kept per level: one that changed level would go on supporting the old one.
+          const previousLevelId = resolveLevelId(prev, prevState.nodes)
+          if (previousLevelId !== levelId)
+            spatialGridManager.handleNodeDeleted(prev.id, prev.type, previousLevelId)
+        }
+        spatialGridManager.handleNodeUpdated(node, levelId)
         if ('scale' in node && 'scale' in prev && !arraysEqual(node.scale, prev.scale))
           markDirty(node.id)
       }

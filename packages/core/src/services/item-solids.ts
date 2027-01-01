@@ -115,7 +115,7 @@ export function manifestSolids(
 const planOf = (point: [number, number, number]): [number, number] => [point[0], point[2]]
 
 /** The least distance between two plan regions' outlines, 0 where they touch or cross. */
-function outlineDistance(a: MultiPolygon, b: MultiPolygon): number {
+export function outlineDistance(a: MultiPolygon, b: MultiPolygon): number {
   const rings = (region: MultiPolygon) => region.flatMap(({ outer, holes }) => [outer, ...holes])
   let least = Number.POSITIVE_INFINITY
   const against = (from: Ring[], to: Ring[]) => {

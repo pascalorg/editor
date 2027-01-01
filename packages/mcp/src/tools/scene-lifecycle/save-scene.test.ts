@@ -434,4 +434,27 @@ describe('save_scene', () => {
     const saved = parseToolText(result.content as StoredTextContent[])
     expect(saved).toMatchObject({ id: project.projectId, projectId: project.projectId, version: 2 })
   })
+
+  test('omits name when saving to the session-bound active scene', async () => {
+    const project = await store.createProject({ name: 'Bound Villa' })
+    const meta = await store.save({
+      id: project.projectId,
+      name: 'Bound Villa',
+      projectId: project.projectId,
+      graph: { nodes: bridge.getNodes(), rootNodeIds: bridge.getRootNodeIds() } as never,
+    })
+    bridge.setActiveScene(meta)
+    const result = await client.callTool({
+      name: 'save_scene',
+      arguments: { saveMode: 'checkpoint' },
+    })
+    expect(result.isError).toBeFalsy()
+    const saved = parseToolText(result.content as StoredTextContent[])
+    expect(saved).toMatchObject({
+      id: project.projectId,
+      name: 'Bound Villa',
+      projectId: project.projectId,
+      version: 2,
+    })
+  })
 })

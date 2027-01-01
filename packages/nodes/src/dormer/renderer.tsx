@@ -29,6 +29,7 @@ import {
   dormerMaterialSlots,
   dormerSegmentLocalPose,
 } from './plain-geometry'
+import { useDormerHostInputs } from './use-dormer-host-inputs'
 
 /** What a handle drags, for which the dormer is built again at each step. */
 const RESIZED = ['width', 'depth', 'height', 'roofHeight', 'wallSkirtHeight', 'position']
@@ -41,6 +42,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const liveOverrides = useDrawnOverrides((state) => state.get(storeNode.id as AnyNodeId))
   const isLiveDrag = RESIZED.some((field) => liveOverrides && field in liveOverrides)
   const [node, segment] = useRoofSeat(storeNode)
+  const hosts = useDormerHostInputs(node.roofSegmentId)
 
   const childNodes = useScene(
     useShallow((state) =>
@@ -76,7 +78,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const detail = isLiveDrag || hasLiveWindowPreview ? 'low' : 'high'
+  const detail = isLiveDrag || hasLiveWindowPreview || hosts.previewed ? 'low' : 'high'
   const trimKey = segmentTrimKey(segment)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
@@ -89,11 +91,13 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
       deps: {
         segment: segment as unknown as JsonValue,
         windows: hostedWindows as unknown as readonly JsonValue[],
+        hosts: hosts.nodes as unknown as readonly JsonValue[],
       },
     })
   }, [
     detail,
     segment,
+    hosts,
     node.id,
     node.roofType,
     node.shedHighSide,
@@ -106,6 +110,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
     node.position[1],
     node.position[2],
     node.rotation,
+    node.flashing,
     hostedWindows,
     trimKey,
   ])
@@ -123,6 +128,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
       node.sideMaterialPreset,
       node.wallMaterial,
       node.wallMaterialPreset,
+      node.flashing,
     ],
   )
   const material = usePlainSlotMaterials(materialSlots, {

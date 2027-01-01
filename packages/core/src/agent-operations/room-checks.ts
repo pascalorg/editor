@@ -1,6 +1,8 @@
 import { isSkirtedRoomUse, isWetRoomUse } from '../building/room-use'
 import type { SceneMaterial } from '../schema'
+import { unpopulatedRoomIssue } from './room-empty'
 import { type RoomReading, readRooms } from './room-readings'
+import { finishTiled, isCommunityFinish } from './room-tile'
 import { WET_TILED_TO_M } from './room-wet'
 import type { SceneNodes } from './types'
 import { registerSceneCheck } from './verify-scene'
@@ -8,7 +10,8 @@ import { type DefaultWallFace, readWallFaces, type WallFaceReading } from './wal
 
 /**
  * What the rooms of a scene owe, checked at the end of a turn: a wet room with no tile, rooms with no
- * skirting, a piece hung on the face of the wall that looks into another room than the one it names.
+ * skirting, a piece hung on the face of the wall that looks into another room than the one it names,
+ * a room left with nothing in it while others are furnished (`room-empty.ts`).
  * Like the coherence checks they guide and never forbid: each says what the scene shows and leaves
  * the maker to fix it or keep it. A finding fires only where the nodes can be read to the end (an
  * inline material, a script-built face or a scene ref with no scene materials is `unknown`, and
@@ -22,13 +25,15 @@ export const ROOM_CHECK_CODES = [
   'wall_faces_default',
   'rooms_floors_default',
   'room_no_floor',
+  'rooms_unpopulated',
 ] as const
 export type RoomCheckCode = (typeof ROOM_CHECK_CODES)[number]
 
 export type RoomCheckIssue = {
   type: RoomCheckCode
   message: string
-  severity: 'warning'
+  /** `info` where the check could not read enough to say: it is told, and no finding to close. */
+  severity: 'warning' | 'info'
   nodeIds: string[]
 }
 
@@ -48,12 +53,27 @@ const metres = (value: number) => `${value.toFixed(2)} m`
 /**
  * A wet room (bathroom, shower room, WC, laundry) whose walls are not tiled as a wet room is: to
  * `WET_TILED_TO_M` on the walls its fixtures stand against, and to the ceiling around its shower. A
- * tiled floor does not make up for walls that splash.
+ * tiled floor does not make up for walls that splash. Walls in a community material nothing says the
+ * make of are said to be unread, never passed as tiled.
  */
 export function wetRoomIssues(rooms: readonly RoomReading[]): RoomCheckIssue[] {
   return rooms.flatMap((room): RoomCheckIssue[] => {
     const wet = room.wet
-    if (wet?.verdict !== 'no' || !isWetRoomUse(room.use)) return []
+    if (!wet || wet.verdict === 'yes' || !isWetRoomUse(room.use)) return []
+    if (wet.verdict === 'unknown') {
+      const unread = room.walls.facts.filter(
+        (fact) => isCommunityFinish(fact) && finishTiled(fact) === 'unknown',
+      )
+      if (!unread.length) return []
+      return [
+        {
+          type: 'room_wet_untiled',
+          message: `${room.name} (${room.use}, ${room.levelName}): whether its walls are tiled cannot be read, as nothing here says what ${listed(unread.map((fact) => (fact.name === fact.ref ? fact.ref : `${fact.name} (${fact.ref})`)))} is made of. A wet room is usually tiled to ${metres(WET_TILED_TO_M)} on the walls its fixtures stand against and to the ceiling around its shower: keep it if it is a tile, a stone or another finish made for water, else tile those walls.`,
+          severity: 'info',
+          nodeIds: [room.id],
+        },
+      ]
+    }
     const where = wet.byFixtures ? 'the walls its fixtures stand against' : 'its walls'
     const bareShower = wet.showers.find((shower) => shower.full === 'no')
     const [lead, fix] =
@@ -248,6 +268,7 @@ export function roomCheckIssues(
   const partial = partialSkirtingIssue(rooms)
   const noFloor = noFloorIssue(rooms)
   const floors = floorDefaultIssue(rooms)
+  const unpopulated = unpopulatedRoomIssue(rooms, nodes)
   return [
     ...wetRoomIssues(rooms),
     ...(skirting ? [skirting] : []),
@@ -255,6 +276,7 @@ export function roomCheckIssues(
     ...(noFloor ? [noFloor] : []),
     ...(wallFaces ? [wallFaces] : []),
     ...(floors ? [floors] : []),
+    ...(unpopulated ? [unpopulated] : []),
   ]
 }
 

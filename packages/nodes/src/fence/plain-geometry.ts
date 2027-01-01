@@ -40,7 +40,7 @@ import {
   type FenceGateLeafGeometry,
   generateFenceSlotGeometries,
 } from './geometry-parts'
-import { resolveFenceLiftElevation } from './lift'
+import { resolveFenceLiftElevation, resolveFenceSupportSlabId } from './lift'
 
 export const FENCE_SLOT_ORDER: readonly FenceSlotId[] = ['posts', 'infill', 'base', 'rail']
 
@@ -146,8 +146,8 @@ function sanitizeLegacyFenceMaterial(
       color: '#ffffff',
       roughness: 0.9,
       metalness: 0,
-      side: 'front',
       ...material.properties,
+      side: 'front',
       opacity: 1,
       transparent: false,
     },
@@ -310,13 +310,14 @@ export function resolveFenceGeometryDependencies(
     : undefined
   const startSurface = surfaceAt?.(node.start[0], node.start[1]) ?? null
   const startBase = startSurface ?? startGround
+  const hostSlabId = resolveFenceSupportSlabId(node)
   const followsTerrain = (node.path?.length ?? 0) >= 2 || Math.abs(node.curveOffset ?? 0) > 1e-4
   const chosenHost =
     node.surfaceMode === 'selected'
       ? (node.supportSurfaceNodeId as AnyNodeId | undefined)
       : undefined
   const sampledSupport =
-    followsTerrain && !node.supportSlabId && ctx?.supportHeightAt
+    followsTerrain && !hostSlabId && ctx?.supportHeightAt
       ? (x: number, z: number) =>
           Math.max(
             ctx.supportHeightAt!(x, z, chosenHost),
@@ -341,7 +342,7 @@ export function resolveFenceGeometryDependencies(
     : 0
   const lift = supportAt
     ? sampledStart + (node.supportOffset ?? 0)
-    : startSurface !== null && !node.supportSlabId
+    : startSurface !== null && !hostSlabId
       ? startSurface + (node.supportOffset ?? 0)
       : baseLift
   const corners =

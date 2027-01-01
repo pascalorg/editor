@@ -9,6 +9,7 @@ import {
   CabinetNode,
   cloneNodesInto,
   collectSubtree,
+  DormerNode,
   ElementNode,
   ElementTypeNode,
   findLevelAncestorId,
@@ -29,6 +30,7 @@ import {
   WindowNode,
 } from '@pascal-app/core'
 import { z } from 'zod'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import {
   commitFreshPlacementSubtree,
   createFreshPlacementSubtree,
@@ -239,16 +241,19 @@ describe('commitFreshPlacementSubtree', () => {
 
   // A roof lives on the level above the walls that carry it: one dropped onto them (a duplicate
   // in hand) goes there in the placement's one step.
-  test('a roof dropped onto the walls that carry it lands on a new Roof level, in the one step', () => {
+  function roofInHand(above?: LevelNode) {
     const corners: [number, number][] = [
       [0, 0],
       [8, 0],
       [8, 6],
       [0, 6],
     ]
-    const walls = corners.map((start, i) =>
-      WallNode.parse({ parentId: LEVEL_ID, start, end: corners[(i + 1) % 4], height: 2.5 }),
-    )
+    const wallsOn = (parentId: AnyNodeId) =>
+      corners.map((start, i) =>
+        WallNode.parse({ parentId, start, end: corners[(i + 1) % 4], height: 2.5 }),
+      )
+    const walls = wallsOn(LEVEL_ID)
+    const upper = above ? wallsOn(above.id) : []
     const segment = RoofSegmentNode.parse({ width: 8, depth: 6, wallHeight: 0 })
     const draft = RoofNode.parse({
       parentId: LEVEL_ID,
@@ -256,7 +261,7 @@ describe('commitFreshPlacementSubtree', () => {
       metadata: { isNew: true },
       children: [segment.id],
     })
-    const building = BuildingNode.parse({ children: [LEVEL_ID] })
+    const building = BuildingNode.parse({ children: above ? [LEVEL_ID, above.id] : [LEVEL_ID] })
     useScene.setState({
       nodes: {
         [building.id]: building,
@@ -265,7 +270,10 @@ describe('commitFreshPlacementSubtree', () => {
           parentId: building.id,
           height: 2.5,
         },
-        ...Object.fromEntries(walls.map((wall) => [wall.id, wall])),
+        ...(above && {
+          [above.id]: { ...above, parentId: building.id, children: upper.map((wall) => wall.id) },
+        }),
+        ...Object.fromEntries([...walls, ...upper].map((wall) => [wall.id, wall])),
         [draft.id]: draft,
         [segment.id]: RoofSegmentNode.parse({
           ...segment,
@@ -278,11 +286,17 @@ describe('commitFreshPlacementSubtree', () => {
       dirtyNodes: new Set(),
     } as never)
     useScene.temporal.getState().clear()
+    const drop = () =>
+      commitFreshPlacementSubtree(draft.id, {
+        position: [4, 2.5, 3],
+        visible: true,
+      } as Partial<AnyNode>)
+    return { building, drop }
+  }
 
-    const committedId = commitFreshPlacementSubtree(draft.id, {
-      position: [4, 2.5, 3],
-      visible: true,
-    } as Partial<AnyNode>)!
+  test('a roof dropped onto the walls that carry it lands on a new Roof level, in the one step', () => {
+    const { building, drop } = roofInHand()
+    const committedId = drop()!
     const nodes = useScene.getState().nodes
     const roofLevel = nodes[nodes[committedId]!.parentId as AnyNodeId] as LevelNode
     expect(roofLevel).toMatchObject({ type: 'level', metadata: { role: 'roof' } })
@@ -293,6 +307,17 @@ describe('commitFreshPlacementSubtree', () => {
     useScene.temporal.getState().undo()
     expect(useScene.getState().nodes[committedId]).toBeUndefined()
     expect(useScene.getState().nodes[roofLevel.id]).toBeUndefined()
+  })
+
+  test('a roof dropped into a built storey stays in hand, and the person is told why', () => {
+    const { drop } = roofInHand(LevelNode.parse({ level: 1 }))
+    const before = useScene.getState().nodes
+    expect(drop()).toBeNull()
+    expect(useScene.getState().nodes).toBe(before)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    expect(useFloorplanMode.getState().notice?.message).toBe(
+      'A storey above is in the way of this roof, so nothing was changed.',
+    )
   })
 
   test('a window joined at a corner while in hand stays joined: its partner names the committed window', () => {
@@ -403,6 +428,121 @@ describe('commitFreshPlacementSubtree', () => {
     })
     expect((prepareFreshPlacementRootDuplicate(side) as WindowNode).corner).toBeUndefined()
     expect(side.corner?.partnerId).toBe('window_partner')
+  })
+
+  test('dormer draft and final subtree remap hosted children before publication, preserving history and external references', () => {
+    const roof = RoofNode.parse({
+      id: 'roof_dormer',
+      parentId: LEVEL_ID,
+      children: ['rseg_dormer'],
+    })
+    const segment = RoofSegmentNode.parse({
+      id: 'rseg_dormer',
+      parentId: roof.id,
+      children: ['dormer_source'],
+    })
+    const dormer = DormerNode.parse({
+      id: 'dormer_source',
+      parentId: segment.id,
+      roofSegmentId: segment.id,
+      position: [0, 4.123, 2],
+      rotation: 0.37,
+      children: ['window_source'],
+      metadata: { focusWindowId: 'window_source', externalRoofId: roof.id },
+      provenance: {
+        refs: [{ ns: 'fixture', id: 'dormer_source' }],
+        lineage: { op: 'duplicate', fromIds: ['dormer_source'] },
+      },
+    })
+    const window = WindowNode.parse({
+      id: 'window_source',
+      parentId: dormer.id,
+      containedIn: LEVEL_ID,
+      dormerId: dormer.id,
+      dormerFace: 'left',
+      position: [0.13, -0.2, 0.01],
+      width: 0.54,
+      height: 0.45,
+      metadata: { owner: dormer.id, externalRoofId: roof.id },
+      provenance: { refs: [{ ns: 'fixture', id: dormer.id }] },
+    })
+    useScene.setState({
+      nodes: {
+        [LEVEL_ID]: level([roof.id]),
+        [roof.id]: roof,
+        [segment.id]: segment,
+        [dormer.id]: dormer,
+        [window.id]: window,
+      },
+      rootNodeIds: [LEVEL_ID],
+      collections: {},
+      dirtyNodes: new Set(),
+    })
+    useScene.temporal.getState().clear()
+    const before = structuredClone(useScene.getState().nodes)
+    const pair = (nodes: Record<string, AnyNode>, rootId: AnyNodeId) => {
+      const root = nodes[rootId]
+      if (root?.type !== 'dormer') throw new Error('Expected copied dormer')
+      expect(root.children).toHaveLength(1)
+      const child = nodes[root.children[0]!]
+      if (child?.type !== 'window') throw new Error('Expected copied hosted window')
+      expect(child.id).not.toBe(window.id)
+      expect(child).toMatchObject({
+        parentId: root.id,
+        dormerId: root.id,
+        dormerFace: 'left',
+        position: [0.13, -0.2, 0.01],
+        width: 0.54,
+        height: 0.45,
+        metadata: { owner: root.id, externalRoofId: roof.id },
+      })
+      expect(root).toMatchObject({
+        parentId: segment.id,
+        roofSegmentId: segment.id,
+        rotation: 0.37,
+        metadata: { focusWindowId: child.id, externalRoofId: roof.id },
+      })
+      // Provenance IDs are historical identity, not live graph links.
+      expect(root.provenance).toEqual(dormer.provenance)
+      expect(child.provenance).toEqual(window.provenance)
+      expect(nodes[dormer.id]).toEqual(dormer)
+      expect(nodes[window.id]).toEqual(window)
+      return { root, child }
+    }
+    useScene.temporal.getState().pause()
+    try {
+      const draftId = createFreshPlacementSubtree(dormer.id)
+      if (!draftId) throw new Error('Expected real subtree draft')
+      const draft = pair(useScene.getState().nodes, draftId)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      const observed: Record<string, AnyNode>[] = []
+      const unsubscribe = subscribeSceneCommits((commit) => {
+        // Capture at publication: a later repair cannot make this observation green.
+        observed.push(structuredClone(commit.current.nodes))
+      })
+      let finalId: AnyNodeId | null
+      try {
+        finalId = commitFreshPlacementSubtree(draftId, { position: [3, 4.123, 2] })
+      } finally {
+        unsubscribe()
+      }
+      if (!finalId) throw new Error('Expected committed copied subtree')
+      expect(observed).toHaveLength(1)
+      const final = pair(observed[0]!, finalId)
+      expect(final.child.id).not.toBe(draft.child.id)
+      expect(final.root.position).toEqual([3, 4.123, 2])
+      expect(observed[0]![draftId]).toBeUndefined()
+      expect(observed[0]![draft.child.id]).toBeUndefined()
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      const after = structuredClone(useScene.getState().nodes)
+      useScene.temporal.getState().resume()
+      useScene.temporal.getState().undo()
+      expect(useScene.getState().nodes).toEqual(before)
+      useScene.temporal.getState().redo()
+      expect(useScene.getState().nodes).toEqual(after)
+    } finally {
+      useScene.temporal.getState().resume()
+    }
   })
 
   test('commits a duplicated cabinet draft without deleting the original modules', () => {

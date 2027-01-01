@@ -116,3 +116,41 @@ test('an island of lower ground inside the part is not cut out: the hole has rin
   expect(containsPoint(asMulti(part), [0, 0])).toBe(true)
   expect(area(asMulti(part))).toBeCloseTo(36, 6)
 })
+
+test('preserves floor cuts completely west of the field origin and avoids extreme-coordinate hangs', () => {
+  const flatHigh = createTerrainField({ cols: 5, rows: 5, spacing: 1, origin: [0, 0] })
+  flatHigh.heights.fill(200)
+  const westPlate = rect(-4, 0, -2, 2)
+  const eastPlate = rect(0, 0, 2, 2)
+  const westPart = groundOverPart(westPlate, flatHigh, 1)
+  const eastPart = groundOverPart(eastPlate, flatHigh, 1)
+  expect(area(asMulti(westPart))).toBeCloseTo(4, 6)
+  expect(area(asMulti(eastPart))).toBeCloseTo(4, 6)
+
+  const x0 = 2 ** 60
+  const extremePlate = rect(x0, 0, x0 + 256, 256)
+  expect(groundOverPart(extremePlate, flatHigh, 1)).toEqual([extremePlate])
+  const flatLow = createTerrainField({ cols: 5, rows: 5, spacing: 1, origin: [0, 0] })
+  expect(groundOverPart(extremePlate, flatLow, 1)).toEqual([])
+})
+
+test('preserves Z sub-cell sample alignment when only X origin overflows safe indices', () => {
+  const buildField = (originX: number): TerrainField => {
+    const base = createTerrainField({ cols: 5, rows: 5, spacing: 1, origin: [originX, 0.5] })
+    const ridge = new Int16Array(base.heights.length)
+    // Put a 10 m ridge along row 1 (z = 1.5).
+    for (let col = 0; col < base.cols; col += 1) {
+      ridge[1 * base.cols + col] = 1000
+    }
+    return {
+      ...base,
+      heights: ridge,
+    }
+  }
+  const plate = rect(0, 0, 4, 4)
+  const expectedArea = area(asMulti(groundOverPart(plate, buildField(0), 7)))
+  const overflowXParts = groundOverPart(plate, buildField(-(2 ** 60)), 7)
+  expect(expectedArea).toBeGreaterThan(0)
+  expect(overflowXParts.length).toBeGreaterThan(0)
+  expect(area(asMulti(overflowXParts))).toBeCloseTo(expectedArea, 4)
+})

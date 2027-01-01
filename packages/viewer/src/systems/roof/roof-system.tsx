@@ -616,7 +616,7 @@ function updateMergedRoofGeometry(
  * transforms (a segment's rotate or move handle), so the merged shell turns
  * with the segment instead of staying frozen under its accessories.
  */
-export function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
+export function effectiveRoofNodes(nodes: Record<string, AnyNode>): Record<string, AnyNode> {
   const overrides = useDrawnOverrides.getState().overrides
   const transforms = useDrawnTransforms.getState().transforms
   if (!overrides.size && !transforms.size) return nodes

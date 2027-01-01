@@ -741,20 +741,17 @@ guides at dormer front (2d plain): edge:0:-1 1.49, edge:0:1 6.23, edge:2:-1 2.02
 
 exports[`dormer: keys and guides 1`] = `
 "
-guides at roof slope (3d plain, 2d plain): edge:0:-1 4.835, edge:0:1 2.575, edge:2:-1 0.122, edge:2:1 1.179
-guides at roof eave (3d plain, 2d plain): edge:0:-1 4.835, edge:0:1 2.575, edge:2:-1 2.574, edge:2:1 0.273
+guides at roof slope (3d plain, 2d plain): edge:0:-1 4.835, edge:0:1 2.575, edge:2:-1 0.222, edge:2:1 1.279
 hidden walls take the pointer (3d plain, 2d plain): false
-pressed (3d nothing): ok +dormer{depth:2.55,height:0.154,parentId:rseg,position:[1,3.982,1.299],roofSegmentId:rseg,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0,pose:vertical},windowOffsetY:1.119} +window{casingFaceA:unset,casingFaceB:unset,columnDividerThickness:0.02,columnRatios:[1,1,1],containedIn:level,dormerFace:front,dormerId:new,frameDepth:0.06,frameThickness:0.05,height:0.68,hostedBy:{hostId:new,surfaceId:front,cutMode:through},parentId:new,position:[0.02,-0.246,0],rowDividerThickness:0.02,rowRatios:[1,1,1],side:front,sill:false,width:0.76}
-pressed (3d r, 2d r): ok +dormer{depth:3.75,height:0.28,rotation:0.785,surfaceRotation:0.785,windowOffsetY:1.245} +window{position:[0.02,-0.12,0]}
+pressed (3d nothing): ok +dormer{depth:2.55,flashing:true,height:0.154,parentId:rseg,position:[1,3.982,1.299],roofSegmentId:rseg,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0,pose:vertical},windowOffsetY:1.119} +window{casingFaceA:unset,casingFaceB:unset,columnDividerThickness:0.02,columnRatios:[1,1,1],containedIn:level,dormerFace:front,dormerId:new,frameDepth:0.06,frameThickness:0.05,height:0.68,hostedBy:{hostId:new,surfaceId:front,cutMode:through},parentId:new,position:[0.02,-0.246,0],rowDividerThickness:0.02,rowRatios:[1,1,1],side:front,sill:false,width:0.76}
+pressed (3d r, 2d r): ok +dormer{depth:2.35,height:0.565,rotation:0.785,surfaceRotation:0.785,windowOffsetY:1.53} +window{position:[0.02,0.165,0]}
 pressed (3d r r, 2d r r): ok +dormer{depth:1.55,height:1.109,rotation:1.571,surfaceRotation:1.571,windowOffsetY:2.074} +window{position:[0.02,0.709,0]}
-pressed (3d t, 2d t): ok +dormer{depth:3.75,height:0.28,rotation:-0.785,surfaceRotation:-0.785,windowOffsetY:1.245} +window{position:[0.02,-0.12,0]}
+pressed (3d t, 2d t): ok +dormer{depth:2.35,height:0.565,rotation:-0.785,surfaceRotation:-0.785,windowOffsetY:1.53} +window{position:[0.02,0.165,0]}
 pressed (3d t t, 2d t t): ok +dormer{depth:1.55,height:1.109,rotation:-1.571,surfaceRotation:-1.571,windowOffsetY:2.074} +window{position:[0.02,0.709,0]}
 pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
 pressed (2d nothing): ok +dormer +window
 Alt held still (3d plain, 2d plain): lets go of the grid
 after Escape (3d plain, 2d plain): no ghost
-guides at gable (2d plain): edge:0:-1 7.705, edge:0:1 0.295, edge:2:-1 0.625, edge:2:1 2.926
-guides at dormer front (2d plain): edge:0:-1 1.335, edge:0:1 6.075, edge:2:-1 1.852, edge:2:1 0.449
 "
 `;
 

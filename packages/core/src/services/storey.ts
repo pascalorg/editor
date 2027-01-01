@@ -4,6 +4,7 @@ import {
   levelConstructionDisplacements,
   upperStoreyFootprints,
 } from '../lib/floor-foundation-stack'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { area, intersection } from '../lib/polygon-boolean'
 import { isSiteFlatwork } from '../lib/site-flatwork'
 import { levelById, queryNodes } from '../runtime/node-queries'
@@ -178,11 +179,13 @@ export function getAuthoredLevelElevations(
 
   const entries: Array<{ baseElevation: number; levelId: string } & LevelElevation> = []
   for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    const linked = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+    const effectiveHeight = level.height ?? linked?.prototype.height ?? DEFAULT_LEVEL_HEIGHT
     entries.push({
       levelId: level.id,
       baseElevation: level.baseElevation ?? 0,
       baseY: 0,
-      height: getStoredLevelHeight(level),
+      height: effectiveHeight,
       buildingId: resolveLevelBuildingId(level.id, level.parentId, buildings),
       ordinal: level.level,
     })
@@ -802,9 +805,14 @@ export function getWallTopLine(
   return resolveWallTopLine(wall, plane, electedBase, authored, plane)
 }
 
+/** The storey height a level stores, null where it stores none (or is no level). */
+export const authoredStoreyHeight = (
+  levelId: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+): number | null => levelById(nodes, levelId)?.height ?? null
+
 function wallTopPlane(wall: WallNode, levelId: string, nodes: Record<AnyNodeId, AnyNode>) {
-  const level = levelById(nodes, levelId)
-  const authored = level?.height ?? null
+  const authored = authoredStoreyHeight(levelId, nodes)
   // A fixed body rises from its support. Only a bound top or a storey follower reads covers.
   const plane =
     wall.top || wallFollowsStorey(wall, authored)

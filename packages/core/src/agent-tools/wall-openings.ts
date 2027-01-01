@@ -38,12 +38,6 @@ const script = (kind: string) => ({
 })
 
 const outline = (archDefault: string) => ({
-  openingShape: z
-    .enum(['rectangle', 'rounded', 'arch'])
-    .optional()
-    .describe(
-      'Outline of the opening: rectangle (default), rounded top corners, or arch (round top).',
-    ),
   archHeight: measurement('length', 'm', {
     positive: true,
     description: `Rise of the arch above its straight sides, within height (arch only; default ${archDefault}).`,
@@ -121,11 +115,13 @@ export const doorDetailFields = {
     ),
 }
 
+const OUTLINES = 'Outline of the opening: rectangle (default), rounded top corners, '
+
 export const addDoorTool = {
   name: 'add_door',
   title: 'Add door',
   description:
-    'Add a door to an existing straight wall at t (0..1 along it), or a passage with no leaf (openingKind opening: a cased opening, an arch). The door slides to stay on the wall and reports clamped. On a railing (wallType railing) it is a gap in the guard as tall as the railing, with no leaf, casing or threshold. Refused with a code, as in the editor: curved walls, walls shorter than the door, a door taller than the wall top where it stands or anywhere along a sloped wall (wall_too_low), and overlapping another door, window or wall item unless force is set. Match the reference with the outline (rectangle, rounded, arch), doorType and style; what they cannot express (glass strips, a pattern of lites, carved panels) is written as a script in code, never left as not possible. Not available in run_batch: the host opening executor prepares scripted creation and rebuilds, which a batch does not prepare.',
+    'Add a door to an existing straight wall at t (0..1 along it), or a passage with no leaf (openingKind opening: a cased opening, an arch). The door slides to stay on the wall and reports clamped. On a railing (wallType railing) it is a gap in the guard as tall as the railing, with no leaf, casing or threshold. Refused with a code, as in the editor: curved walls, walls shorter than the door, a door taller than the wall top where it stands or anywhere along a sloped wall (wall_too_low), and overlapping another door, window or wall item unless force is set. Match the reference with the outline (rectangle, rounded, arch, circle), doorType and style; what they cannot express (glass strips, a pattern of lites, carved panels) is written as a script in code, never left as not possible. Native (non-scripted) creation is available in run_batch; scripted creation (code) and rebuilds (nodeId) must be called directly.',
   input: {
     wallId: NodeId.optional().describe('The wall to add the door to.'),
     nodeId: NodeId.optional().describe(
@@ -156,13 +152,21 @@ export const addDoorTool = {
       'Door handle: lever (default), lever-curved, knob, bar, or plate.',
     ),
     handleSide: z
-      .enum(['left', 'right'])
+      .enum(['left', 'right', 'center'])
       .optional()
-      .describe('Handle side (default: opposite the hinges).'),
+      .describe(
+        'Handle side (default: opposite the hinges); center puts it in the middle of the leaf, on a round door as a turned knob.',
+      ),
     swingDirection: z
       .enum(['inward', 'outward'])
       .optional()
       .describe('Which way the door opens (default inward).'),
+    openingShape: z
+      .enum(['rectangle', 'rounded', 'arch', 'circle'])
+      .optional()
+      .describe(
+        `${OUTLINES}arch (round top), or circle: a full round door or passage, the wall kept solid under its curve. A true circle has width equal to height (give one and the other follows; default 2.1 m). Hinged, double and french doors and openingKind opening only.`,
+      ),
     ...outline('0.45 m'),
     ...script('door'),
     doorType: DoorType.optional().describe(
@@ -285,7 +289,7 @@ export const addWindowTool = {
   name: 'add_window',
   title: 'Add window',
   description:
-    "Add a window to an existing straight wall at t (0..1 along it), centred vertically on the wall, or on sillHeight above the floor when given. It slides to stay on the wall and under the wall's ceiling, and reports clamped. Refused with a code, as in the editor: curved walls, railings (railing_window: a railing takes a door, a gap in its guard), walls shorter than the window, a window that fits nowhere under a sloped wall's top (wall_too_low), overlapping another door, window or wall item unless force is set, and a style on a window that is not Fixed (style_needs_fixed_window). Match the reference with the outline (rectangle, rounded, arch), windowType and panes (columns × rows, or a style); what they cannot express (glass strips, leaded lites, a feature frame) is written as a script in code, never left as not possible. Not available in run_batch: the host opening executor prepares scripted creation and rebuilds, which a batch does not prepare.",
+    "Add a window to an existing straight wall at t (0..1 along it), or a bare opening with no frame or glass (openingKind opening), centred vertically on the wall, or on sillHeight above the floor when given. It slides to stay on the wall and under the wall's ceiling, and reports clamped. Refused with a code, as in the editor: curved walls, railings (railing_window: a railing takes a door, a gap in its guard), walls shorter than the window, a window that fits nowhere under a sloped wall's top (wall_too_low), overlapping another door, window or wall item unless force is set, and a style on a window that is not Fixed (style_needs_fixed_window). Match the reference with the outline (rectangle, rounded, arch, circle: a full round on fixed, casement and awning windows, the awning an œil-de-bœuf turning about its middle), windowType and panes (columns × rows, or a style); what they cannot express (glass strips, leaded lites, a feature frame) is written as a script in code, never left as not possible. Native (non-scripted) creation is available in run_batch; scripted creation (code) and rebuilds (nodeId) must be called directly.",
   input: {
     wallId: NodeId.optional().describe('The wall to add the window to.'),
     nodeId: NodeId.optional().describe(
@@ -305,9 +309,34 @@ export const addWindowTool = {
       description:
         'Height from the floor to the bottom of the window (default: centred vertically on the wall).',
     }).optional(),
+    openingKind: z
+      .enum(['window', 'opening'])
+      .optional()
+      .describe(
+        'window (default), or opening: a hole through the wall, cased on both faces, with no frame or glass.',
+      ),
+    openingShape: z
+      .enum(['rectangle', 'rounded', 'arch', 'circle'])
+      .optional()
+      .describe(
+        `${OUTLINES}arch (round top), or circle: a full round window (a porthole, an oculus) or bare opening, without sill or shutters, its columns × rows of bars cut to the round. A true circle has width equal to height (give one and the other follows; default 1.5 m). windowType fixed, louver, casement (a round sash on side hinges), or awning or tilt-turn (an œil-de-bœuf: the sash turns on pins about its horizontal middle, bottom outward, top inward); other types build a rectangle.`,
+      ),
     ...outline('0.35 m'),
     ...script('window'),
-    windowType: WindowType.optional().describe('How it opens (default fixed).'),
+    windowType: WindowType.optional().describe(
+      'How it opens (default fixed). louver: fixed sloping slats in a frame, with no glass, for belfry abat-sons, slatted openings and vents; columns adds mullions, and the frame slot paints it all. louvered: a glass jalousie that opens.',
+    ),
+    louverAngleDeg: measurement('angle', 'deg', {
+      min: 0,
+      max: 80,
+      description:
+        'louver only: how far the slats fall toward the exterior, from horizontal (default 42).',
+    }).optional(),
+    louverPitch: measurement('length', 'm', {
+      positive: true,
+      description:
+        'louver only: vertical spacing of the slats (default from the height: 0.12 m on a house window, up to 0.55 m on a 15 m bay, closer in a thin wall). Always 6 to 32 slats.',
+    }).optional(),
     ...windowDetailFields,
     style: z
       .enum(WINDOW_STYLES)

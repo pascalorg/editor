@@ -1,11 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  CEILING_RIBS_ROLE,
+  CEILING_RIBS_SLOT_DEFAULT,
   CEILING_SLOT_DEFAULT_COLOR,
   CEILING_SURFACE_ROLE,
   type CeilingNode,
+  type CeilingScriptPaintRefusal,
   ceilingPaintRegions,
   ceilingRegionsOwner,
+  ceilingScriptPaintRefusal,
   type MaterialSchema,
   type PaintCapability,
   type PaintPatchArgs,
@@ -15,12 +19,17 @@ import {
   type SceneMaterialId,
   useScene,
 } from '@pascal-app/core'
-import { CEILING_REGION_MESH, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import type { Material, Mesh, Object3D } from 'three'
 import { createSlotPaintCapability, resolveSlotPaintMaterialRef } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
-import { getCeilingMaterials, resolveCeilingFinish } from './materials'
+import {
+  ceilingOrnamentMaterial,
+  getCeilingMaterials,
+  resolveCeilingFinish,
+  resolveCeilingOrnamentFinish,
+} from './materials'
 
 /**
  * Ceiling paint on the unified slot model. A ceiling's own finish is its
@@ -32,17 +41,33 @@ import { getCeilingMaterials, resolveCeilingFinish } from './materials'
  * mesh the click would change, so the hover matches the committed result.
  */
 
-function regionMesh(root: Object3D, role: string): Mesh | null {
+function paintedMesh(root: Object3D, role: string): Mesh | null {
   let found: Mesh | null = null
   root.traverse((object) => {
-    if (!found && object.name === CEILING_REGION_MESH && object.userData.paintRole === role)
-      found = object as Mesh
+    if (!found && object.userData.paintRole === role) found = object as Mesh
   })
   return found
 }
 
 function applyCeilingPreview({ node, role, material, materialPreset, root }: PaintPreviewArgs) {
   const shading = useViewer.getState().shading
+  if (role === CEILING_RIBS_ROLE) {
+    // Ribs face the room, unlike the back-drawn underside.
+    const shown = resolveCeilingOrnamentFinish(
+      materialPreset ?? material ?? CEILING_RIBS_SLOT_DEFAULT,
+      useScene.getState().materials,
+      shading,
+    )
+    if (root.userData.compilerStandIn) {
+      const frame = root as CompilerStandIn
+      return frame.compiler.previewMaterials(frame.nodeId, (part) =>
+        part.metadata?.paintRole === role ? shown : null,
+      )
+    }
+    const ribs = paintedMesh(root, role)
+    if (!ribs) return null
+    return shown ? swapPreviewMaterial(ribs, shown) : () => {}
+  }
   const finish = resolveCeilingFinish(
     materialPreset ?? material,
     useScene.getState().materials,
@@ -64,8 +89,20 @@ function applyCeilingPreview({ node, role, material, materialPreset, root }: Pai
               resolve(ceiling.material))) ??
           getCeilingMaterials(CEILING_SLOT_DEFAULT_COLOR, shading).bottomMaterial)
         : null)
+    // An ornament with no finish of its own follows the ceiling's.
+    const { materials } = useScene.getState()
+    const ornament =
+      role !== CEILING_SURFACE_ROLE
+        ? null
+        : erasing
+          ? ceilingOrnamentMaterial(undefined, {}, materials, shading)
+          : resolveCeilingOrnamentFinish(materialPreset ?? material, materials, shading)
     return frame.compiler.previewMaterials(frame.nodeId, (part) =>
-      part.metadata?.paintRole === role ? shown : null,
+      part.metadata?.paintRole === role
+        ? shown
+        : part.metadata?.wearsCeilingFinish
+          ? ornament
+          : null,
     )
   }
   const mesh = root as Mesh
@@ -78,7 +115,7 @@ function applyCeilingPreview({ node, role, material, materialPreset, root }: Pai
     if (!shown) return () => {}
     return swapPreviewMaterial(mesh, shown)
   }
-  const region = regionMesh(mesh, role)
+  const region = paintedMesh(mesh, role)
   if (!region) return null
   // An erased region shows the ceiling's own finish under it.
   const preview: Material | null = finish ? finish : erasing ? (mesh.material as Material) : null
@@ -136,10 +173,13 @@ function regionFinish(
 const base = createSlotPaintCapability({
   resolveRole: ({ hitObject }) => {
     const role = hitObject?.userData?.paintRole
-    return typeof role === 'string' && parseCeilingRegionRole(role) ? role : CEILING_SURFACE_ROLE
+    return typeof role === 'string' && (role === CEILING_RIBS_ROLE || parseCeilingRegionRole(role))
+      ? role
+      : CEILING_SURFACE_ROLE
   },
   applyPreview: applyCeilingPreview,
-  legacyEffective: (node: AnyNode) => {
+  legacyEffective: (node: AnyNode, role) => {
+    if (role !== CEILING_SURFACE_ROLE) return null
     const ceiling = node as CeilingNode
     if (ceiling.materialPreset || ceiling.material) {
       return { material: ceiling.material, materialPreset: ceiling.materialPreset }
@@ -148,14 +188,22 @@ const base = createSlotPaintCapability({
   },
 })
 
-export const ceilingPaint: PaintCapability = {
+export const ceilingPaint: PaintCapability & {
+  commit: (args: PaintPatchArgs) => undefined | CeilingScriptPaintRefusal
+} = {
   ...base,
-  roleLabel: (_node, role) => (parseCeilingRegionRole(role) ? 'Painted part' : null),
+  roleLabel: (_node, role) =>
+    role === CEILING_RIBS_ROLE ? 'Ribs' : parseCeilingRegionRole(role) ? 'Painted part' : null,
   buildPatch: (args: PaintPatchArgs) =>
     parseCeilingRegionRole(args.role) ? {} : base.buildPatch(args),
   commit: (args: PaintPatchArgs) => {
+    const refusal = ceilingScriptPaintRefusal(useScene.getState().nodes, args.node, args.role)
+    if (refusal) return refusal
     const regionId = parseCeilingRegionRole(args.role)
-    if (!regionId) return base.commit?.(args)
+    if (!regionId) {
+      base.commit?.(args)
+      return
+    }
     commitCeilingRegion(args.node as CeilingNode, regionId, args.material, args.materialPreset)
   },
   getEffectiveMaterial: (args) => {

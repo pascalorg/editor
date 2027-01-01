@@ -179,7 +179,7 @@ test.each([
   ['Sanitaire', 'bathroom'],
   ['Lavabo', 'bathroom'],
   ['Kitchen', 'kitchen'],
-  ['Pantry', 'kitchen'],
+  ['Pantry', 'other'],
   ['Cuisine', 'kitchen'],
   ['Garde-manger', 'kitchen'],
   ['Dining room', 'dining'],

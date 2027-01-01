@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { GeometryScriptSource } from '../geometry-source'
 import { Binding } from '../intent'
+import { CeilingFrameConfig, CeilingMedallionConfig } from './ceiling-ornament'
 import { SurfacePaintRegion } from './surface-paint-region'
 
 /**
@@ -68,11 +69,15 @@ export const ZoneNode = BaseNode.extend({
       direction: z.enum(['parallel', 'diagonal', 'perpendicular']).optional(),
     })
     .optional(),
-  // Painted parts of the room's ceiling. The automatic ceilings are rebuilt
-  // from the room, so what the user painted on them lives here.
+  // Painted parts, architectural ornaments and scripted relief of the room's
+  // ceiling. Automatic ceilings are rebuilt from the room, so room-level
+  // ceiling regions, medallions, moulded frames and finish scripts live here.
   ceiling: z
     .object({
       regions: z.array(SurfacePaintRegion).optional(),
+      medallion: CeilingMedallionConfig.optional(),
+      frame: CeilingFrameConfig.optional(),
+      script: ZoneFloorScript.optional(),
     })
     .optional(),
   floorStepFinish: z.string().optional(),

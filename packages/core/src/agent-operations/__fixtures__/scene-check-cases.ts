@@ -75,7 +75,30 @@ const finished = (tag: string, name: string, ring: Pt[] = ROOM) => [
     floor: { finish: 'library:wood-woodparquet14' },
     wallMaterial: 'library:preset-softwhite',
   }),
-  SlabNode.parse({ id: `slab_${tag}`, parentId: 'level_0', polygon: ring }),
+  SlabNode.parse({
+    id: `slab_${tag}`,
+    parentId: 'level_0',
+    polygon: ring,
+    slots: { surface: 'library:concrete-plate' },
+  }),
+  ItemNode.parse({
+    id: `item_lamp_${tag}`,
+    parentId: 'level_0',
+    position: [
+      ring.reduce((sum, p) => sum + p[0], 0) / ring.length,
+      2.3,
+      ring.reduce((sum, p) => sum + p[1], 0) / ring.length,
+    ],
+    asset: {
+      id: 'pendant',
+      name: 'Pendant',
+      category: 'lighting',
+      thumbnail: '',
+      src: '/items/pendant.glb',
+      dimensions: [0.2, 0.2, 0.2],
+      interactive: { effects: [{ kind: 'light', color: '#ffffff', intensityRange: [0, 5], distance: 6 }] },
+    },
+  }),
   CeilingNode.parse({
     id: `ceiling_${tag}`,
     parentId: 'level_0',

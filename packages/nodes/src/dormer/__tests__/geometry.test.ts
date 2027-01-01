@@ -3,6 +3,7 @@ import {
   getDormerDefaultWindowFace,
   getDormerExposedFaces,
   getRoofSegmentSurfaceY,
+  RoofNode,
   RoofSegmentNode,
   type RoofType,
   WindowNode,
@@ -320,6 +321,34 @@ describe('a new dormer', () => {
     const back = getRoofSegmentSurfaceY(host, 1, 1.5 - node.depth / 2) - node.position[1]
     expect(node.height + node.roofHeight).toBeLessThanOrEqual(back)
     expect(1.5 + node.depth / 2).toBeLessThanOrEqual(3)
+  })
+
+  test('stops running back where the ridge of the roof would cut it', () => {
+    const roof = RoofNode.parse({ parentId: 'level_fit', children: ['rseg_fit'] })
+    const host = RoofSegmentNode.parse({
+      id: 'rseg_fit',
+      parentId: roof.id,
+      width: 8,
+      depth: 6,
+      pitch: degrees(6),
+    })
+    const nodes = { [roof.id]: roof, [host.id]: host }
+    const at = (z: number) =>
+      planPlacedDormer(
+        DormerNode.parse({
+          parentId: host.id,
+          position: [1, getRoofSegmentSurfaceY(host, 1, z), z],
+        }),
+        nodes,
+      )
+    for (const z of [1.3, 1.2, 1]) {
+      const { node, refused } = at(z)
+      expect(refused).toBeUndefined()
+      expect(node.depth).toBeGreaterThanOrEqual(1.55)
+      expect(z - node.depth / 2).toBeGreaterThan(0)
+    }
+    // The standard size itself is over the ridge.
+    expect(at(0.5).refused).toBeDefined()
   })
 
   test('with a size of its own keeps it, and its window clears the roof', () => {

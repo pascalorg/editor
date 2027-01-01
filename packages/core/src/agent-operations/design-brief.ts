@@ -12,7 +12,12 @@ import {
   MASSING_FIELDS,
 } from '../agent-tools/design-brief'
 import { AgentRefusal, refuse } from '../agent-tools/refusal'
-import type { AssetInput } from '../schema'
+import {
+  type AssetInput,
+  TRANSVERSAL_KINDS,
+  type TransversalHost,
+  type TransversalKind,
+} from '../schema'
 import type { SessionRecord } from './scene-checkpoint'
 import type { AgentContext, AgentOperation } from './types'
 
@@ -355,8 +360,70 @@ export function placedAssets(tool: string, input: unknown): string[] {
   return [...new Set(named.filter((id): id is string => typeof id === 'string'))]
 }
 
-/** What the gate reads beyond the brief: the session's refusals, and the catalog's tags. */
-type BriefGateContext = Pick<AgentContext, 'session' | 'catalog'>
+/** What the gate reads beyond the brief: the session's refusals, catalog tags, the host's transversal permissions, and open-catalog permission. */
+type BriefGateContext = Pick<
+  AgentContext,
+  'session' | 'catalog' | 'allowedTransversals' | 'allowOpenCatalogFurniture'
+>
+
+const isTransversalKind = (value: unknown): value is TransversalKind =>
+  typeof value === 'string' && (TRANSVERSAL_KINDS as readonly string[]).includes(value)
+
+/**
+ * Checks whether creating a building- or site-hosted transversal object is allowed by the active
+ * host and declared in the turn's `design_brief.transversals`. Runs both before compilation
+ * (via `furnishingRefusal`) and inside `addObject` with the resolved host node.
+ */
+export function transversalBriefRefusal(
+  hostType: TransversalHost,
+  transversal: unknown,
+  brief: DesignBrief | null | undefined,
+  allowedTransversals?: AgentContext['allowedTransversals'],
+): AgentRefusal | null {
+  if (!isTransversalKind(transversal)) {
+    return new AgentRefusal(
+      'transversal_required',
+      `Hosting an object directly on a ${hostType} requires \`transversal: 'shaft' | 'structure' | 'envelope'\` and a matching entry in \`design_brief.transversals\`. Ordinary floor items belong on a levelId.`,
+      { hostType },
+    )
+  }
+  if (hostType === 'site' && transversal === 'shaft') {
+    return new AgentRefusal(
+      'transversal_wrong_host',
+      `A vertical 'shaft' (chimney flue, service chase, stair core) belongs on a buildingId, not on a siteId.`,
+      { hostType, transversal },
+    )
+  }
+  if (allowedTransversals !== undefined) {
+    const allowedKinds = allowedTransversals[hostType] ?? []
+    if (!allowedKinds.includes(transversal)) {
+      const permittedSummary = Object.entries(allowedTransversals)
+        .filter(([, kinds]) => kinds && kinds.length > 0)
+        .map(([h, kinds]) => `${h}: [${kinds!.join(', ')}]`)
+        .join('; ')
+      return new AgentRefusal(
+        'transversal_not_allowed_for_trade',
+        permittedSummary
+          ? `This session cannot place transversal '${transversal}' on a ${hostType} (permitted here: ${permittedSummary}). Place single-storey items on a levelId.`
+          : `This session keeps every item strictly inside its floor/wall/ceiling hierarchy and cannot host objects on a ${hostType}. Place it on a levelId, wallId, ceilingId or itemId.`,
+        { hostType, transversal },
+      )
+    }
+  }
+  if (brief !== undefined) {
+    if (!brief) return new AgentRefusal('design_brief_required', NO_BRIEF, { tool: 'add_object' })
+    const declared = brief.transversals ?? []
+    const matched = declared.some((entry) => entry.host === hostType && entry.kind === transversal)
+    if (!matched) {
+      return new AgentRefusal(
+        'transversal_not_in_brief',
+        `Building- and site-hosted transversals must be declared upfront in design_brief.transversals before add_object places them: no entry with { host: "${hostType}", kind: "${transversal}" } is in the brief. If this is a physically indivisible multi-storey or cross-building assembly, update design_brief with a transversals entry explaining what it spans and why; otherwise place it on a levelId.`,
+        { hostType, transversal },
+      )
+    }
+  }
+  return null
+}
 
 /**
  * Why a furnishing call may not run under this brief, or null. `brief` null is no brief yet. An
@@ -383,7 +450,19 @@ export function furnishingRefusal(
   if (!(isCatalogPlacement(tool) || isCreation(tool))) return null
   if (tool === 'add_object' && typeof args.nodeId === 'string') return null
   if (!brief) return new AgentRefusal('design_brief_required', NO_BRIEF, { tool })
+  if (tool === 'add_object') {
+    const parentId = typeof args.parentId === 'string' ? args.parentId : ''
+    const hostType: TransversalHost | null = parentId.startsWith('building_')
+      ? 'building'
+      : parentId.startsWith('site_')
+        ? 'site'
+        : null
+    if (hostType) {
+      return transversalBriefRefusal(hostType, args.transversal, brief, context.allowedTransversals)
+    }
+  }
   if (brief.source !== 'open' || isCreation(tool)) return null
+  if (context.allowOpenCatalogFurniture && tool !== 'furnish_room') return null
   const pieces = tool === 'furnish_room' ? [FURNISH_ROOM_PIECES] : placedAssets(tool, args)
   const refused = pieces.filter((piece) => !placeableFromCatalog(piece, context.catalog))
   return refused.length ? openSourceRefusal(tool, refused, context.session) : null
@@ -436,7 +515,10 @@ export function gatedByBrief<Input>(
 }
 
 /** What a brief opens and leaves closed, as facts. */
-export function briefUnlocks(brief: DesignBrief): { unlocks: string[]; closed: string[] } {
+export function briefUnlocks(
+  brief: DesignBrief,
+  options?: Pick<AgentContext, 'allowOpenCatalogFurniture'>,
+): { unlocks: string[]; closed: string[] } {
   if (brief.source !== 'open')
     return {
       unlocks: [
@@ -444,6 +526,14 @@ export function briefUnlocks(brief: DesignBrief): { unlocks: string[]; closed: s
         `${FURNISHING_CREATION_TOOLS.join(', ')} stay open for what the catalog lacks.`,
       ],
       closed: [],
+    }
+  if (options?.allowOpenCatalogFurniture)
+    return {
+      unlocks: [
+        'place_items, place_in_room and place_by_relation place curated catalog GLB furniture, technical equipment and plants.',
+        `${FURNISHING_CREATION_TOOLS.join(', ')} make bespoke built-ins and custom hero pieces.`,
+      ],
+      closed: ['furnish_room places a whole stock set.'],
     }
   return {
     unlocks: [
@@ -489,13 +579,14 @@ export const designBrief: AgentOperation<DesignBriefInput> = (_nodes, input, con
     vision: input.vision,
     beyond: input.beyond,
     ...(input.rooms?.length ? { rooms: input.rooms } : {}),
+    ...(input.transversals?.length ? { transversals: input.transversals } : {}),
   }
   return {
     result: {
       status: 'recorded',
       brief,
       dressing: dressingOf(input.beyond),
-      ...briefUnlocks(brief),
+      ...briefUnlocks(brief, { allowOpenCatalogFurniture: context.allowOpenCatalogFurniture }),
     },
     keep: { designBrief: brief },
   }

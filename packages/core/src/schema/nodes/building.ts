@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { FREE_ELEMENT_CLASSES } from '../element-class-names'
 import { ElevatorNode } from './elevator'
+import { ItemNode } from './item'
 import { LevelNode } from './level'
 import { StructuralGridNode } from './structural-grid'
 import { UnitNode } from './unit'
@@ -17,6 +18,7 @@ export const BuildingNode = BaseNode.extend({
         ElevatorNode.shape.id,
         StructuralGridNode.shape.id,
         UnitNode.shape.id,
+        ItemNode.shape.id,
         objectId('element'),
         z.templateLiteral([z.enum(FREE_ELEMENT_CLASSES), '_', z.string()]),
       ]),
@@ -31,7 +33,7 @@ export const BuildingNode = BaseNode.extend({
   - position: position in site coordinate system
   - rotation: rotation in site coordinate system
   - groundLevelId: the level standing at grade, the ground line of the stack; levels with a lower floor index are below grade. Absent: the lowest level whose floor is not under the ground
-  - children: array of levels, units referencing zones, and building-level systems such as elevators
+  - children: array of levels, units referencing zones, building-level systems such as elevators, and building-level transversal architectural items (shaft, structure, envelope)
   `,
 )
 

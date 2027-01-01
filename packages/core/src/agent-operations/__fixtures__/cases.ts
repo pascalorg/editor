@@ -24,10 +24,12 @@ import type { AssetViewFacts } from '../asset-views'
 import { ADD_STAIR_CASES } from './add-stair-cases'
 import { CREATE_ROOM_CASES, FURNISH_ROOM_CASES } from './build-room-cases'
 import { PLACE_ITEMS_CASES } from './place-items-cases'
+import { PLACE_ITEMS_HOST_CASES } from './place-items-host-cases'
 import { FIND_BY_TYPE_CASES } from './find-by-type-cases'
 import { FINISH_CASES } from './finish-cases'
 import { LOT_INFO_CASES } from './lot-info-cases'
 import { LAWN_CASES } from './lawn-cases'
+import { LIGHTING_FACTS_CASES } from './lighting-cases'
 import { CREATE_ROOF_CASES, MOVE_ROOFS_CASES } from './roof-cases'
 import { OUTDOOR_ROOM_READ_CASES, ROOM_CASES } from './room-cases'
 import { CHECK_ROOMS_CASES, VALIDATE_SCENE_CASES } from './scene-check-cases'
@@ -37,6 +39,7 @@ import { DESIGN_BRIEF_CASES } from './design-brief-cases'
 import { CORNER_WINDOW_CASES } from './corner-window-cases'
 import { REVIEW_OPENINGS_CASES } from './review-openings-cases'
 import { MERGE_WINDOWS_CASES } from './merge-windows-cases'
+import { NEW_OPERATION_CASES } from './new-operation-cases'
 import { DESCRIBE_NODE_CASES, FIND_NODES_CASES } from './node-read-cases'
 import {
   GET_SITE_CASES,
@@ -988,6 +991,7 @@ export const AGENT_TOOL_CASES: readonly AgentToolCase[] = [
   ...ADD_STAIR_CASES,
   ...FIT_STAIR_CASES,
   ...PLACE_ITEMS_CASES,
+  ...PLACE_ITEMS_HOST_CASES,
   ...FIND_BY_TYPE_CASES,
   ...FIND_NODES_CASES,
   ...DESCRIBE_NODE_CASES,
@@ -995,6 +999,7 @@ export const AGENT_TOOL_CASES: readonly AgentToolCase[] = [
   ...MERGE_WINDOWS_CASES,
   ...REVIEW_OPENINGS_CASES,
   ...GET_SITE_CASES,
+  ...LIGHTING_FACTS_CASES,
   ...LOT_INFO_CASES,
   ...LAWN_CASES,
   ...PLACE_BUILDING_CASES,
@@ -1002,4 +1007,5 @@ export const AGENT_TOOL_CASES: readonly AgentToolCase[] = [
   ...SITE_VERIFY_CASES,
   ...FINISH_CASES,
   ...UNIT_CASES,
+  ...NEW_OPERATION_CASES,
 ]

@@ -24,6 +24,7 @@ import {
   wallDoorStepRuns,
   wallFaceBaseOffset,
   wallFaceScriptSkirtingGap,
+  wallTrimRanges,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries as mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -595,7 +596,12 @@ export function buildTrimGeometry(
                 : (base.endElevation - base.elevation) / (to - from),
           }
         })
+  const bounds = wallTrimRanges(trim, side, wallLength)
   const runs = stretches.flatMap(({ from, to, bottom, slope }) => {
+    const bounded = bounds.flatMap(([a, b]): [number, number][] => {
+      const [start, end] = [Math.max(from, a), Math.min(to, b)]
+      return end - start > EPS ? [[start, end]] : []
+    })
     const openingRanges = [
       ...(kind === 'crown'
         ? trimOpeningRanges(node, face, childrenNodes, bottom - slope * from, height, slope, nodes)
@@ -615,7 +621,7 @@ export function buildTrimGeometry(
         )
       : null
     if (scripted) openingRanges.push(scripted)
-    return subtractOpeningRanges([[from, to]], openingRanges).map(([start, end]) => ({
+    return subtractOpeningRanges(bounded, openingRanges).map(([start, end]) => ({
       start,
       end,
       bottom,

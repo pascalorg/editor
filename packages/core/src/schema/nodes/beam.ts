@@ -175,6 +175,7 @@ export const LegacyBeamNode = BaseNode.extend({
   - topElevation: its top, level-local metres; absent = the level's ceiling plane over it (the
     top of the walls), a dropped beam hanging under it, a flush one in the ceiling framing
   - supportSlabId: the slab it belongs to, if any (a porch or a deck)
+  - slots: { body: material ref }, the finish paint gives it; material stays what it is made of
   `,
 )
 

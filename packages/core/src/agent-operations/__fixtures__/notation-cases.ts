@@ -351,6 +351,25 @@ export const NOTATION_CASES: NotationCase[] = [
       ['8 ft', 2.4384],
     ],
   },
+  {
+    tool: 'duplicate_level',
+    field: 'rotationStepDeg',
+    readings: [
+      [5, 5],
+      [-90, -90],
+      ['22.5°', 22.5],
+      ['0.5 rad', 28.64788975654116],
+    ],
+  },
+  {
+    tool: 'array_nodes',
+    field: 'angleStepDeg',
+    readings: [
+      [45, 45],
+      ['30 deg', 30],
+      ['1.5 rad', 85.94366926962348],
+    ],
+  },
 ]
 
 export const TREE_POINT_NOTATION_CASES: {
@@ -363,12 +382,13 @@ export const TREE_POINT_NOTATION_CASES: {
 ]
 
 /**
- * Every other number a shared tool takes by name, none of them a length or an angle. Numbers in
- * an array are coordinates (points, outlines, vectors) and whole numbers are counts, indices or
- * pixels, so neither is listed; a length or an angle added as a bare number fails the test.
+ * Every other number a shared tool takes by name, including the explicitly recorded notation
+ * debts below. Numbers in an array are coordinates (points, outlines, vectors) and whole numbers
+ * are counts, indices or pixels, so neither is listed; a new bare length or angle fails the test.
  */
 export const NOT_LENGTHS = new Set([
   'add_hedge.clip',
+  // Relative species weights.
   'add_planting.plants[].share',
   'add_rock.weathering',
   'add_rock.moss',
@@ -393,6 +413,8 @@ export const NOT_LENGTHS = new Set([
   'author_scene.payload.levels[].walls[].openings[].shutterOpen',
   'create_room.windows[].rollerShutterOpen',
   'create_room.windows[].shutterOpen',
+  'create_rooms.rooms[].windows[].rollerShutterOpen',
+  'create_rooms.rooms[].windows[].shutterOpen',
   'author_scene.payload.levels[].lights[].intensity',
   'author_scene.payload.levels[].lights[].softness',
   'author_scene.payload.levels[].lights[].glow.strength',
@@ -400,10 +422,14 @@ export const NOT_LENGTHS = new Set([
   // says; the one notation (N1) is still owed on them.
   'move_node.y',
   'move_node.rotation',
+  // The symmetry plane's coordinate, in level metres.
+  'mirror_nodes.axisCoord',
   // Coordinates, in level metres.
   'add_column.x',
   'add_column.y',
   'add_column.z',
+  'add_shelf.x',
+  'add_shelf.z',
   'create_stair.x',
   'create_stair.z',
   'place_items.items[].x',
@@ -424,11 +450,14 @@ export const NOT_LENGTHS = new Set([
   'add_window.position',
   'create_room.doors[].t',
   'create_room.windows[].t',
+  'create_rooms.rooms[].doors[].t',
+  'create_rooms.rooms[].windows[].t',
   // Ratios, a material's own properties, a duration.
   'view_scene.camera.aspect',
   'paint.material.properties.roughness',
   'paint.material.properties.metalness',
   'paint.material.properties.opacity',
+  'paint.material.texture.aoMapIntensity',
   'create_roof.glazing.glassOpacity',
   'create_roof.glazing.glassRoughness',
   'paint.material.texture.scale',

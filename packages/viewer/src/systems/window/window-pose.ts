@@ -1,4 +1,9 @@
-import { openingExteriorFace, openingHostFacing, type WindowNode } from '@pascal-app/core'
+import {
+  isCircularOpening,
+  openingExteriorFace,
+  openingHostFacing,
+  type WindowNode,
+} from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { liveFrameNodes } from '../../lib/element-group-transform'
 
@@ -33,6 +38,51 @@ export function windowExteriorSign(node: WindowNode, mesh?: Object3D): number {
   if (typeof mesh?.userData.windowExteriorSign === 'number') return mesh.userData.windowExteriorSign
   const face = openingExteriorFace(node, liveFrameNodes())
   return (face === 'a' ? 1 : -1) * openingHostFacing(node)
+}
+
+/** The way a casement or awning opens along local z; a saved window without the field keeps +z. */
+function openingSign(node: WindowNode, exterior: number): number {
+  return node.openingDirection === undefined
+    ? 1
+    : exterior * (node.openingDirection === 'inward' ? -1 : 1)
+}
+
+/** A half-open œil-de-bœuf: far enough to air the room, short of lying flat in the opening. */
+const CIRCULAR_PIVOT_ANGLE = (50 * Math.PI) / 180
+
+/**
+ * How a round window's sash moves, or null when it is fixed. On side hinges (`hinge` is their side)
+ * it swings through the `face` side of the wall; on pins (`hinge` 0) it turns about the horizontal
+ * axis through its middle, its bottom going out through `face` and its top through the other.
+ */
+export function circularSashMotion(node: WindowNode, exterior: number) {
+  const hinge = node.hingesSide === 'right' ? 1 : -1
+  const sided = (name: string, face: number) => ({
+    name,
+    hinge,
+    face,
+    axis: 'y' as const,
+    angle: (face * hinge * Math.PI) / 2,
+  })
+  const pinned = (name: string, face: number) => ({
+    name,
+    hinge: 0,
+    face,
+    axis: 'x' as const,
+    angle: -face * CIRCULAR_PIVOT_ANGLE,
+  })
+  if (node.windowType === 'casement')
+    return sided(CASEMENT_WINDOW_SASH_NAME, openingSign(node, exterior))
+  if (node.windowType === 'awning')
+    return pinned(
+      AWNING_WINDOW_SASH_NAME,
+      openingSign(node, exterior) * (node.awningDirection === 'down' ? -1 : 1),
+    )
+  if (node.windowType === 'tilt-turn')
+    return node.tiltTurnMode === 'turn'
+      ? sided(TILT_TURN_WINDOW_SASH_NAME, -exterior)
+      : pinned(TILT_TURN_WINDOW_SASH_NAME, exterior)
+  return null
 }
 
 /** Leaves start along the wall in local X; bifolds stack perpendicular to it when open. */
@@ -123,6 +173,14 @@ export function poseWindowMovingParts(
   }
 
   if (!mesh) return false
+  if (isCircularOpening(node)) {
+    const motion = circularSashMotion(node, windowExteriorSign(node, mesh))
+    const sash = motion && mesh.getObjectByName(motion.name)
+    if (!sash) return false
+    sash.rotation.set(0, 0, 0)
+    sash.rotation[motion.axis] = motion.angle * value
+    return true
+  }
   if (node.windowType === 'tilt-turn') {
     const sash = mesh.getObjectByName(TILT_TURN_WINDOW_SASH_NAME)
     if (!sash) return false
@@ -136,9 +194,7 @@ export function poseWindowMovingParts(
     return true
   }
   const getDirection = () =>
-    node.openingDirection === undefined
-      ? 1
-      : windowExteriorSign(node, mesh) * (node.openingDirection === 'inward' ? -1 : 1)
+    node.openingDirection === undefined ? 1 : openingSign(node, windowExteriorSign(node, mesh))
   if (node.windowType === 'casement') {
     if ((node.casementStyle ?? 'single') === 'french') {
       const leftSash = mesh.getObjectByName(FRENCH_CASEMENT_LEFT_SASH_NAME)

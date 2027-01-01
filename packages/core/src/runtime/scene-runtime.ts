@@ -349,6 +349,10 @@ export function createAgentHost(runtime: SceneRuntime): AgentHostRuntime {
           ),
         ),
       ),
+    atomically: (work) =>
+      runtime.run(() =>
+        runSettlingDocument(runtime.store, () => runAsSettledSceneStep(runtime.store, work)),
+      ),
   }
 }
 
@@ -493,6 +497,23 @@ export function openDetachedScene(
   }
   let settled = rawNodes()
 
+  const host = (): AgentHostRuntime => {
+    const lent = createAgentHost(scene)
+    return {
+      ...lent,
+      // What a refused call wrote is gone, and so is what was settled of it.
+      atomically: (work) => {
+        const standing = settled
+        try {
+          return lent.atomically!(work)
+        } catch (error) {
+          settled = standing
+          throw error
+        }
+      },
+    }
+  }
+
   const scene: DetachedScene = {
     base: options.base,
     context: options.context,
@@ -500,12 +521,10 @@ export function openDetachedScene(
     reader: () => reader,
     run,
     reconcile,
-    host: () => createAgentHost(scene),
+    host,
     execute: (operation, input, context) =>
       run(() =>
-        materialize(
-          applyAgentOutcome(operation(reader.nodes, input, context), createAgentHost(scene)),
-        ),
+        materialize(applyAgentOutcome(operation(reader.nodes, input, context), host(), context)),
       ),
     declare: (dependency) => {
       environment.assertActive()

@@ -24,10 +24,12 @@ import {
 } from '@pascal-app/core'
 import { remapNodeReferences } from '@pascal-app/core/clone-scene-graph'
 import { evaluateRecipe, isProceduralItem } from '@pascal-app/core/procedural-items'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
 import usePlacementPreview from '../store/use-placement-preview'
 import { nodeWith } from './node-with'
 import { getPlacementMetadataRecord, stripPlacementMetadataFlags } from './placement-metadata'
+import { roofRefusalWords } from './roof-refusal'
 import {
   surfaceAttachmentId,
   surfaceAttachmentUpdates,
@@ -95,7 +97,10 @@ function peerReferenceUpdates(
  * Create ops for a clone of scene nodes: each copy joins the collections its
  * source is in, whatever its kind.
  */
-export function copyCreateOps(cloned: CloneNodesIntoResult, parentId: AnyNodeId | undefined) {
+export function copyCreateOps(
+  cloned: CloneNodesIntoResult,
+  parentId: AnyNodeId | undefined,
+): { node: AnyNode; parentId?: AnyNodeId; collectionIds: ReturnType<typeof collectionIdsOf> }[] {
   const collections = useScene.getState().collections
   const sourceIds = new Map([...cloned.idMap].map(([source, copy]) => [copy, source]))
   return cloned.nodes.map((node, index) => ({
@@ -391,7 +396,12 @@ export function commitFreshPlacementSubtree(
     if (!updates.some((entry) => entry.id === update.id)) updates.push(update)
 
   // A roof dropped onto the walls that carry it goes to the level above them, in the same step.
-  const seated = seatRoofs(nodes, { create, update: updates, delete: [rootId] }).changes
+  const seat = seatRoofs(nodes, { create, update: updates, delete: [rootId] })
+  if ('kind' in seat) {
+    useFloorplanMode.getState().showNotice(roofRefusalWords(seat))
+    return null
+  }
+  const seated = seat.changes
 
   const scope = useInteractionScope.getState()
   const factoryCreated =

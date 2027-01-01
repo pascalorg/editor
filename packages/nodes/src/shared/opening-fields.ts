@@ -208,7 +208,9 @@ const SHAPE_LABELS = {
   rectangle: /* i18n */ { id: 'node.shared.openingShape.rect', message: 'Rect' },
   rounded: /* i18n */ { id: 'node.shared.openingShape.rounded', message: 'Rounded' },
   arch: /* i18n */ { id: 'node.shared.openingShape.arch', message: 'Arch' },
+  circle: /* i18n */ { id: 'node.shared.openingShape.circle', message: 'Circle' },
 }
+export type OpeningShape = keyof typeof SHAPE_LABELS
 const CORNER_LABELS: MessageDescriptor[] = [
   /* i18n */ { id: 'node.cornerRadius.topLeft', message: 'Top left' },
   /* i18n */ { id: 'node.cornerRadius.topRight', message: 'Top right' },
@@ -216,11 +218,12 @@ const CORNER_LABELS: MessageDescriptor[] = [
   /* i18n */ { id: 'node.cornerRadius.bottomLeft', message: 'Bottom left' },
 ]
 
-/** The opening's outline: its shape, then that shape's own sizes. */
+/** The opening's outline: one of `shapes`, then that shape's own sizes. */
 export function openingShapeFields(
   node: Opening,
   corners: 'openingTopRadii' | 'openingCornerRadii',
   maxRadius: number,
+  shapes = Object.keys(SHAPE_LABELS) as OpeningShape[],
 ): OpeningFields {
   const shape = node.openingShape ?? 'rectangle'
   const radius = { ...length(0.05), min: 0, max: Math.max(0.01, maxRadius) }
@@ -230,7 +233,7 @@ export function openingShapeFields(
       key: 'openingShape',
       kind: 'enum',
       display: 'segmented',
-      options: Object.keys(SHAPE_LABELS),
+      options: shapes,
       optionLabels: SHAPE_LABELS,
     },
     ...(shape === 'rounded'

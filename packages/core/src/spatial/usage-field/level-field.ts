@@ -129,8 +129,8 @@ export function* buildFieldSteps(
     skip,
   )
   const grid = makeGrid(group.domain, cell)
-  const F = yield* bakeGridSteps(grid, obstacles)
   const floor = maskOf(grid, group.regions)
+  const F = yield* bakeGridSteps(grid, obstacles, floor)
   const free = new Uint8Array(floor.length)
   for (let c = 0; c < free.length; c++) free[c] = floor[c] && F[c]! > 0 ? 1 : 0
   return {

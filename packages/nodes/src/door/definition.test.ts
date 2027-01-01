@@ -149,6 +149,46 @@ describe('door resize handles keep what laps the head under the wall top', () =>
   })
 })
 
+describe('door perfCost', () => {
+  const cost = (fields: Record<string, unknown>) =>
+    doorDefinition.perfCost?.(DoorNode.parse({ id: 'door_cost', ...fields }), { nodes: {} })
+
+  it('a modelled door draws its frame and leaf, plus glazed segments and its handle', () => {
+    const panel = [{ type: 'panel', heightRatio: 1 }]
+    expect(cost({ handle: false, segments: panel })).toEqual({
+      drawsEstimate: 2,
+      lights: 0,
+      shadowLights: 0,
+      waterSurfaces: 0,
+    })
+    expect(cost({ handle: true, segments: panel })?.drawsEstimate).toBe(3)
+    const glazed = [
+      { type: 'glass', heightRatio: 0.7 },
+      { type: 'panel', heightRatio: 0.3 },
+    ]
+    expect(cost({ handle: true, segments: glazed })?.drawsEstimate).toBe(4)
+  })
+
+  it('a scripted door reports its compiled parts when it has no mesh stats', () => {
+    const source = {
+      kind: 'script',
+      script: 'a'.repeat(64),
+      artifact: 'b'.repeat(64),
+      manifest: {
+        bounds: { min: [-0.45, 0, -0.05], max: [0.45, 2.1, 0.05] },
+        triangles: 200,
+        parts: [{ id: 'leaf' }, { id: 'frame' }, { id: 'handle' }],
+      },
+    }
+    expect(cost({ source })).toEqual({
+      drawsEstimate: 3,
+      lights: 0,
+      shadowLights: 0,
+      waterSurfaces: 0,
+    })
+  })
+})
+
 it('bounds horizontal door moves on a rotated wall and rejects tilted leaves and curved hosts', () => {
   const wall = WallNode.parse({
     id: 'wall_walk',

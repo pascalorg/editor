@@ -4,6 +4,7 @@ import {
   cornerPair,
   fusesAtCorner,
   getWallCurveLength,
+  isCircularOpening,
   isNativeWall,
   type MessageDescriptor,
   openingExteriorFace,
@@ -56,8 +57,10 @@ import {
   withShare,
 } from '../shared/opening-fields'
 import { WINDOW_STYLE_MESSAGES, WINDOW_TYPE_MESSAGES } from '../shared/opening-labels'
+import { louverFields, louverPitch } from './louver-fields'
 import type { WindowNode } from './schema'
-import { windowTypeOptions } from './type-options'
+import { drawnShape, roundShapeFor, sized, windowShapes } from './shape'
+import { inspectorWindowTypes } from './type-options'
 
 type Field = ParamField<ParamValues>
 type Fields = (Field | false)[]
@@ -122,7 +125,7 @@ function operationLabel(type: WindowType): string {
   if (TRACK_TYPES.has(type)) return 'Raise'
   if (type === 'tilt-turn') return 'Tilt and turn'
   if (type === 'casement') return 'Swing'
-  return type === 'louvered' ? 'Slats' : 'Tilt'
+  return type === 'louvered' || type === 'louver' ? 'Slats' : 'Tilt'
 }
 
 function gridFields(node: WindowNode, sashes: boolean): Fields {
@@ -172,7 +175,7 @@ function gridFields(node: WindowNode, sashes: boolean): Fields {
   ]
 }
 
-function operationFields(node: WindowNode, awning: boolean): Fields {
+function operationFields(node: WindowNode, awning: boolean, round: boolean): Fields {
   const type = node.windowType
   const operates = TRACK_TYPES.has(type) || SASH_HARDWARE_TYPES.has(type) || type === 'louvered'
   return [
@@ -186,16 +189,18 @@ function operationFields(node: WindowNode, awning: boolean): Fields {
         down: /* i18n */ { id: 'node.window.panel.down', message: 'Down' },
       },
     },
-    type === 'casement' && {
-      key: 'casementStyle',
-      kind: 'enum',
-      display: 'segmented',
-      options: ['single', 'french'],
-      optionLabels: {
-        single: /* i18n */ { id: 'node.window.panel.single', message: 'Single' },
-        french: /* i18n */ { id: 'node.window.panel.french', message: 'French' },
+    // A round casement is one sash: half rounds have no French form.
+    type === 'casement' &&
+      !round && {
+        key: 'casementStyle',
+        kind: 'enum',
+        display: 'segmented',
+        options: ['single', 'french'],
+        optionLabels: {
+          single: /* i18n */ { id: 'node.window.panel.single', message: 'Single' },
+          french: /* i18n */ { id: 'node.window.panel.french', message: 'French' },
+        },
       },
-    },
     type === 'tilt-turn' && {
       key: 'tiltTurnMode',
       kind: 'enum',
@@ -207,7 +212,7 @@ function operationFields(node: WindowNode, awning: boolean): Fields {
         turn: /* i18n */ { id: 'node.window.panel.tiltTurnTurn', message: 'Turn' },
       },
     },
-    ((type === 'casement' && (node.casementStyle ?? 'single') === 'single') ||
+    ((type === 'casement' && (round || (node.casementStyle ?? 'single') === 'single')) ||
       (type === 'tilt-turn' && node.tiltTurnMode === 'turn')) &&
       HINGES_SIDE,
     // A saved window without the field keeps the way it opens today.
@@ -406,21 +411,28 @@ function windowGroups(
   const opening = node.openingKind === 'opening'
   const limits = openingSizeLimits(node, nodes)
   const shaped = SHAPED_WINDOW_TYPES.has(type)
+  // A round window is a ring with a pane or a sash in it: it has no sill or shutters.
+  const round = isCircularOpening(node)
   const awning = type === 'awning' || type === 'hopper'
-  // Curved sashes take no grid: it is drawn in rectangular ones only.
+  // A sash's grid is cut to a rectangle or a round, not to a shaped top.
   const sashes =
-    !node.corner && SASH_GRID_TYPES.has(type) && (node.openingShape === 'rectangle' || !shaped)
+    !node.corner &&
+    SASH_GRID_TYPES.has(type) &&
+    (node.openingShape === 'rectangle' || round || !shaped)
   // Shutters hang where casing can: not on a curtain wall, a dormer or a script's unit; nor on a
   // roof's gable face or a corner window, where the second shutter has no wall beside it.
   const takesShutters =
     !opening &&
+    !round &&
     !node.roofSegmentId &&
     !node.corner &&
     resolveOpeningCasingHost(node, nodes) !== null
+  const shapes = windowShapes(node)
   const shape = openingShapeFields(
     node,
     'openingCornerRadii',
     Math.min(node.width, node.height) / 2,
+    shapes,
   )
 
   return [
@@ -440,10 +452,10 @@ function windowGroups(
       !opening && {
         key: 'windowType',
         kind: 'preset',
-        presets: windowTypeOptions.map(({ value }) => ({
-          id: value,
-          label: WINDOW_TYPE_MESSAGES[value],
-          patch: { windowType: value },
+        presets: inspectorWindowTypes.map((id) => ({
+          id,
+          label: WINDOW_TYPE_MESSAGES[id],
+          patch: { windowType: id },
         })),
       },
     ]),
@@ -483,9 +495,16 @@ function windowGroups(
       !opening && (type === 'fixed' || sashes) ? gridFields(node, type !== 'fixed') : [],
     ),
     ...corner,
-    ...openingGroup('Top shape', !opening && shaped ? shape : []),
+    ...openingGroup('Top shape', !opening && shapes.length > 1 ? shape : []),
     ...openingGroup('Opening shape', opening ? shape : []),
-    ...openingGroup(operationLabel(type), opening ? [] : operationFields(node, awning)),
+    ...openingGroup(
+      operationLabel(type),
+      opening
+        ? []
+        : type === 'louver'
+          ? louverFields(node, context)
+          : operationFields(node, awning, round),
+    ),
     ...openingGroup(
       'Frame',
       opening
@@ -495,7 +514,10 @@ function windowGroups(
             ...frameDepthFields(node, context, { min: 0 }),
           ],
     ),
-    ...openingGroup('Sill', !opening && !SILLLESS_WINDOW_TYPES.has(type) ? sillFields(node) : []),
+    ...openingGroup(
+      'Sill',
+      !opening && !round && !SILLLESS_WINDOW_TYPES.has(type) ? sillFields(node) : [],
+    ),
     ...casing,
     ...openingGroup('Shutters', takesShutters ? shutterFields(node, context) : []),
     ...openingGroup(
@@ -521,42 +543,6 @@ function windowGroups(
   ]
 }
 
-/** A new size with the outline's own sizes kept inside it. */
-function sized(node: WindowNode, data: Partial<WindowNode>): Partial<WindowNode> {
-  const width = Math.max(data.width ?? node.width, 0)
-  const height = Math.max(data.height ?? node.height, 0)
-  if (node.openingShape === 'arch')
-    return {
-      ...data,
-      archHeight: Math.min(Math.max(node.archHeight, 0.05), Math.max(height, 0.05)),
-    }
-  if (node.openingShape !== 'rounded') return data
-  if (node.openingRadiusMode !== 'individual')
-    return {
-      ...data,
-      cornerRadius: Math.min(Math.max(node.cornerRadius, 0), width / 2, height / 2),
-    }
-  const radii = node.openingCornerRadii.map((radius) => Math.max(radius, 0)) as [
-    number,
-    number,
-    number,
-    number,
-  ]
-  const [topLeft, topRight, bottomRight, bottomLeft] = radii
-  const fit = (room: number, taken: number) => room / Math.max(taken, 1e-6)
-  const scale = Math.min(
-    1,
-    fit(width, topLeft + topRight),
-    fit(width, bottomLeft + bottomRight),
-    fit(height, topLeft + bottomLeft),
-    fit(height, topRight + bottomRight),
-  )
-  return {
-    ...data,
-    openingCornerRadii: radii.map((radius) => radius * scale) as typeof radii,
-  }
-}
-
 /** The stored fields a row's value stands for. */
 function windowPatch(node: WindowNode, patch: ParamValues, nodes: Nodes): Partial<WindowNode> {
   const [key, value] = Object.entries(patch)[0] ?? []
@@ -569,6 +555,7 @@ function windowPatch(node: WindowNode, patch: ParamValues, nodes: Nodes): Partia
       const type = value as WindowType
       return {
         ...windowTypeChange(node, type),
+        ...roundShapeFor(node, type),
         ...(type === 'awning'
           ? {
               awningDirection:
@@ -619,6 +606,9 @@ function windowPatch(node: WindowNode, patch: ParamValues, nodes: Nodes): Partia
               cornerRadius: Math.min(node.cornerRadius, node.width / 2, node.height / 2),
               sill: false,
             }
+          : {}),
+        ...(value === 'circle' && node.openingKind !== 'opening'
+          ? { sill: false, casementStyle: 'single' as const }
           : {}),
       }
     default:
@@ -680,6 +670,10 @@ export const windowInspector: ParametricTarget<WindowNode> = {
         return node.hingesSide ?? 'left'
       case 'tiltTurnMode':
         return node.tiltTurnMode ?? 'tilt'
+      case 'openingShape':
+        return drawnShape(node)
+      case 'louverPitch':
+        return louverPitch(node, context)
       case 'openingDirection':
         return node.openingDirection ?? legacyOpeningDirection(node, nodes)
       case 'operationState':

@@ -1,4 +1,5 @@
 import {
+  type AnyNode,
   type AnyNodeId,
   floorConstructionLift,
   nodeRegistry,
@@ -15,7 +16,7 @@ export const drawingSurfaceId = (kind = useEditor.getState().tool) =>
   kind ? useEditor.getState().toolDefaults[kind]?.supportSurfaceNodeId : undefined
 
 export function drawingSurface(
-  nodes = useScene.getState().nodes,
+  nodes: Readonly<Record<string, AnyNode>> = useScene.getState().nodes,
   id: unknown = drawingSurfaceId(),
   levelId = useViewer.getState().selection.levelId,
   levelMode = useViewer.getState().levelMode,

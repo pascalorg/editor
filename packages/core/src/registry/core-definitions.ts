@@ -10,6 +10,7 @@ import {
   sanitizeShelfDimensions,
   yaw,
 } from '../hooks/spatial-grid/built-in-floor-placed'
+import { defaultTreeSpread } from '../lib/tree-form'
 import { blockSurfaceHost } from '../node-behaviors/block-surfaces'
 import { buildingSurfaceHost } from '../node-behaviors/building-surfaces'
 import { cabinetModuleSurfaceHost } from '../node-behaviors/cabinet-module-surfaces'
@@ -28,6 +29,7 @@ import { shelfSurfaceHost } from '../node-behaviors/shelf-surfaces'
 import { siteSurfaceHost } from '../node-behaviors/site-surfaces'
 import { slabSurfaceHost } from '../node-behaviors/slab-surfaces'
 import { wallSurfaceHost } from '../node-behaviors/wall-surfaces'
+import { beamSlots } from '../node-slots/beam'
 import { blockSlots } from '../node-slots/block'
 import { cabinetSlots } from '../node-slots/cabinet'
 import { ceilingSlots } from '../node-slots/ceiling'
@@ -55,20 +57,27 @@ import { proceduralFootprint } from '../procedural-items/footprint'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { frame } from '../procedural-items/spatial'
 import type {
+  BeamNode,
   BlockNode,
   CabinetModuleNode,
   CabinetNode,
+  CeilingNode,
   ColumnNode,
   DoorNode,
   DuctTerminalNode,
   ElevatorNode,
   FenceNode,
+  HedgeNode,
   HvacEquipmentNode,
   ItemNode,
+  LawnNode,
+  PlantingNode,
+  RockNode,
   RoofSegmentNode,
   ShelfNode,
   SlabNode,
   StairNode,
+  TreeNode,
   WallNode,
 } from '../schema'
 import { isGeneralElement } from '../schema/element-class-names'
@@ -110,7 +119,7 @@ const contributions: Record<string, Capabilities> = {
   'fence-gate': { bimClass: 'railing', levelCopy: structure },
   'fence-opening': { bimClass: 'railing', levelCopy: structure },
   'imported-mesh': { levelCopy: structure },
-  beam: { levelCopy: structure },
+  beam: { levelCopy: structure, slots: (node) => beamSlots(node as BeamNode) },
   'structural-grid': { levelCopy: structure },
   'roof-vent': {
     levelCopy: structure,
@@ -182,7 +191,7 @@ const contributions: Record<string, Capabilities> = {
       changes: { placement: ['parentId', 'height', 'polygon', 'holes'] },
       follows: ['covering', 'level'],
     },
-    slots: ceilingSlots,
+    slots: (node) => ceilingSlots(node as CeilingNode),
   },
   column: {
     surfaceHost: columnSurfaceHost,
@@ -262,6 +271,10 @@ const contributions: Record<string, Capabilities> = {
   },
   hedge: {
     duplicable: false,
+    sceneBounds(raw, y) {
+      const n = raw as HedgeNode
+      return extent(n.path, y, n.height, n.width / 2)
+    },
   },
   'hvac-equipment': {
     floorPlaced: {
@@ -282,12 +295,13 @@ const contributions: Record<string, Capabilities> = {
         const item = node as ItemNode
         return { dimensions: getScaledDimensions(item), rotation: item.rotation }
       },
-      applies: (node) => !(node as ItemNode).asset.attachTo,
+      applies: (node) => !(node as ItemNode).asset.attachTo && !(node as ItemNode).transversal,
       collides: true,
     },
   },
   lawn: {
     duplicable: false,
+    sceneBounds: (raw, y) => extent((raw as LawnNode).outline, y, 0.3),
   },
   'lean-to-extension': {
     surfaceHost: {
@@ -316,6 +330,13 @@ const contributions: Record<string, Capabilities> = {
   },
   planting: {
     duplicable: false,
+    sceneBounds(raw, y) {
+      const n = raw as PlantingNode
+      const tallest = Math.max(...n.plants.map((plant) => plant.height))
+      return n.outline
+        ? extent(n.outline, y, tallest)
+        : extent([n.center], y, tallest, Math.sqrt(n.area ?? 4) / 2)
+    },
   },
   'procedural-item': {
     bimClass: 'furnishing-element',
@@ -331,6 +352,7 @@ const contributions: Record<string, Capabilities> = {
   },
   rock: {
     duplicable: false,
+    sceneBounds: (raw, y) => extent((raw as RockNode).polygon, y, (raw as RockNode).height),
   },
   roof: {
     surfaceHost: roofSurfaceHost,
@@ -418,6 +440,11 @@ const contributions: Record<string, Capabilities> = {
   'stair-segment': { levelCopy: finish, slots: stairSegmentSlots, duplicable: false },
   tree: {
     duplicable: false,
+    sceneBounds(raw, y) {
+      const n = raw as TreeNode
+      const spread = n.spreadM ?? defaultTreeSpread(n.form, n.heightM)
+      return extent([[n.position[0], n.position[2]]], y, n.heightM, spread / 2)
+    },
   },
   unit: {
     duplicable: false,

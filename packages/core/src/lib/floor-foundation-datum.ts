@@ -8,13 +8,20 @@ import {
   isNativeSlab,
   isNativeWall,
 } from '../schema/element-base-kinds'
-import { DEFAULT_SLAB_ELEVATION, MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
+import {
+  DEFAULT_SLAB_ELEVATION,
+  DEFAULT_SLAB_THICKNESS,
+  MIN_SLAB_THICKNESS,
+} from '../schema/nodes/slab'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
 import { getWallArcData } from '../systems/wall/wall-curve'
 import { wallOpeningBand } from './floor-opening-footprints'
 import { area, containsPoint, difference, intersection, union } from './polygon-boolean'
 import { automaticRoomBaseElevations } from './room-floor-feasibility'
 import { isLevelAtSiteDatum } from './terrain-support-query'
+
+/** A level's automatic room floors, for a pass that lifts many plates and reads them once. */
+export type LevelPlacementsReader = (levelId: string) => ReadonlyMap<string, number>
 
 const heights = new WeakMap<
   object,
@@ -24,14 +31,28 @@ const heights = new WeakMap<
 export function automaticFloorHeight(
   nodes: Readonly<Record<string, AnyNode>>,
   plate: SlabNode,
+  placementsForLevel?: LevelPlacementsReader,
 ): number {
-  return plate.referenceFloorElevation ?? supportDerivedFloorHeight(nodes, plate)
+  return (
+    plate.referenceFloorElevation ?? supportDerivedFloorHeight(nodes, plate, placementsForLevel)
+  )
+}
+
+function highestPlacement(
+  zoneIds: readonly string[],
+  placements: ReadonlyMap<string, number>,
+): number {
+  return Math.max(...zoneIds.map((id) => placements.get(id) ?? DEFAULT_SLAB_ELEVATION))
 }
 
 export function supportDerivedFloorHeight(
   nodes: Readonly<Record<string, AnyNode>>,
   plate: SlabNode,
+  placementsForLevel?: LevelPlacementsReader,
 ): number {
+  if (!plate.zoneIds?.length) return DEFAULT_SLAB_ELEVATION
+  if (placementsForLevel && plate.parentId)
+    return highestPlacement(plate.zoneIds, placementsForLevel(plate.parentId))
   const version = nodeRecordVersion(nodes)
   const zoneIds = JSON.stringify(plate.zoneIds)
   let memo = heights.get(nodes)
@@ -59,9 +80,10 @@ export function supportDerivedFloorHeight(
     )
       return hit.height
   }
-  const placements = automaticRoomBaseElevations(nodes, plate.parentId!)
-  const values = (plate.zoneIds ?? []).map((id) => placements.get(id) ?? 0.05)
-  const height = values.length ? Math.max(...values) : 0.05
+  const height = highestPlacement(
+    plate.zoneIds,
+    automaticRoomBaseElevations(nodes, plate.parentId!),
+  )
   memo.set(
     plate.id,
     version !== undefined ? { version, zoneIds, height } : { sources, zoneIds, height },
@@ -149,12 +171,57 @@ export function floorPlateGestureMinimum(
   return upperFloorHeightControl(nodes, plate)?.minimumTop ?? Number.NEGATIVE_INFINITY
 }
 
-export function footprintLift(nodes: Readonly<Record<string, AnyNode>>, plate: SlabNode): number {
+export function footprintLift(
+  nodes: Readonly<Record<string, AnyNode>>,
+  plate: SlabNode,
+  placementsForLevel?: LevelPlacementsReader,
+): number {
+  if (plate.floorHeight !== undefined)
+    return plate.floorHeight - automaticFloorHeight(nodes, plate, placementsForLevel)
   return floorPlateHoldsUnderside(nodes, plate)
-    ? (plate.floorHeight ?? plate.elevation) - automaticFloorHeight(nodes, plate)
-    : plate.floorHeight !== undefined
-      ? plate.floorHeight - automaticFloorHeight(nodes, plate)
-      : 0
+    ? plate.elevation - automaticFloorHeight(nodes, plate, placementsForLevel)
+    : 0
+}
+
+/**
+ * A plate that holds its underside, given a new top: a thicker or a thinner floor. A top put under
+ * the underside leaves no floor to thin, so the plate moves whole, as thick as it was (a stored
+ * plate thinner than a slab can be takes a slab's thickness): no write stores a floor with no
+ * thickness.
+ */
+export function upperFloorTopWrite(
+  plate: Pick<SlabNode, 'elevation' | 'floorHeight' | 'thickness'>,
+  nextTop: number,
+): { elevation: number; thickness: number } {
+  const round = (value: number) => Math.round(value * 1e6) / 1e6
+  const thinned = round(plate.thickness + nextTop - (plate.floorHeight ?? plate.elevation))
+  const whole = plate.thickness >= MIN_SLAB_THICKNESS ? plate.thickness : DEFAULT_SLAB_THICKNESS
+  return { elevation: round(nextTop), thickness: thinned >= MIN_SLAB_THICKNESS ? thinned : whole }
+}
+
+/**
+ * A plate that holds its underside, given a new thickness: its top moves with it. A thickness under
+ * a slab's minimum is raised to that minimum, and the floor people walk on stays where it is.
+ */
+export function upperFloorThicknessWrite(
+  plate: Pick<SlabNode, 'elevation' | 'floorHeight' | 'thickness'>,
+  thickness: number,
+): { elevation: number; thickness: number } {
+  const top = plate.floorHeight ?? plate.elevation
+  // As asked, not as it is stored: 19.9999 mm stores as 20 mm and is still under the minimum.
+  if (thickness < MIN_SLAB_THICKNESS) return { elevation: top, thickness: MIN_SLAB_THICKNESS }
+  return upperFloorTopWrite(plate, top + thickness - plate.thickness)
+}
+
+/** Whether a top and a thickness are what one of the two writes above gives: safe to read again. */
+export function isUpperFloorWrite(
+  plate: Pick<SlabNode, 'elevation' | 'floorHeight' | 'thickness'>,
+  { elevation, thickness }: { elevation: number; thickness: number },
+): boolean {
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6
+  const raisedToMinimum =
+    same(elevation, plate.floorHeight ?? plate.elevation) && same(thickness, MIN_SLAB_THICKNESS)
+  return raisedToMinimum || same(thickness, upperFloorTopWrite(plate, elevation).thickness)
 }
 
 export function upperFloorHeightControl(
@@ -170,7 +237,9 @@ export function upperFloorHeightControl(
   if (!floorPlateHoldsUnderside(nodes, plate)) return null
   const currentTop = plate.floorHeight ?? plate.elevation
   const underside = currentTop - plate.thickness
-  const thickness = targetTop - underside
+  // A top on the lowest it may be is 20 mm over the underside: a subtraction's last digit does not
+  // make it less.
+  const thickness = Math.round((targetTop - underside) * 1e9) / 1e9
   const restingUnderside = automaticFloorHeight(nodes, plate) - DEFAULT_SLAB_ELEVATION
   return {
     currentTop,

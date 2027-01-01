@@ -3,8 +3,14 @@ import { z } from 'zod'
 import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
 import type { CollectionId } from '../collections'
-import { GeometryScriptSource, LightGlow, LightSpot } from '../geometry-source'
+import {
+  GeometryArtifactManifest,
+  GeometryScriptSource,
+  LightGlow,
+  LightSpot,
+} from '../geometry-source'
 import { SurfaceBinding } from '../intent'
+import { TRANSVERSAL_KINDS } from './transversal'
 
 // --- Control descriptors ---
 
@@ -93,6 +99,39 @@ export type LightEffect = z.infer<typeof lightEffectSchema>
 export type Effect = z.infer<typeof effectSchema>
 export type Interactive = z.infer<typeof interactiveSchema>
 
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const visualCost = {
+  triangles: z.number().int().positive(),
+  geometryBytes: z.number().int().positive().optional(),
+}
+const catalogTier = z
+  .object({
+    ...visualCost,
+    url: AssetUrl.optional(),
+    hash: digest.optional(),
+    slotIds: z.array(z.string()).optional(),
+    proxy: z.boolean().optional(),
+  })
+  .refine((tier) => !!tier.url || !!tier.hash, 'A visual tier needs a URL or artifact hash')
+
+// Pin sidecars to both the catalog URL and the exact bytes used for generation.
+// Bounds stay in the original GLB frame, before asset and placement transforms.
+const catalogVisualLods = z.object({
+  version: z.literal(1),
+  base: z
+    .object({ ...visualCost, url: AssetUrl, hash: digest })
+    .refine(
+      ({ url, hash }) => !url.startsWith('artifact://') || url === `artifact://${hash}`,
+      'Artifact URL must match the pinned base hash',
+    ),
+  bounds: GeometryArtifactManifest.shape.bounds.refine(({ min, max }) =>
+    min.every((value, axis) => value <= max[axis]!),
+  ),
+  mid: catalogTier.optional(),
+  far: catalogTier.optional(),
+  cullFar: z.boolean().optional(),
+})
+
 const assetSchema = z.object({
   id: z.string(),
   category: z.string(),
@@ -117,6 +156,7 @@ const assetSchema = z.object({
   // visible only under Mine.
   isDraft: z.boolean().optional(),
   src: AssetUrl,
+  visualLods: catalogVisualLods.optional(),
   dimensions: z.tuple([z.number(), z.number(), z.number()]).default([1, 1, 1]), // [w, h, d]
   attachTo: z.enum(['wall', 'wall-side', 'ceiling']).optional(),
   // Ceiling fixtures (e.g. recessed downlights) that embed *into* the ceiling
@@ -144,6 +184,13 @@ const assetSchema = z.object({
 export type AssetInput = z.input<typeof assetSchema>
 export type Asset = z.infer<typeof assetSchema>
 
+export {
+  TRANSVERSAL_HOSTS,
+  TRANSVERSAL_KINDS,
+  type TransversalHost,
+  type TransversalKind,
+} from './transversal'
+
 export const ItemNode = BaseNode.extend({
   id: objectId('item'),
   surfaceBinding: SurfaceBinding.optional(),
@@ -153,6 +200,8 @@ export const ItemNode = BaseNode.extend({
   rotation: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   scale: z.tuple([z.number(), z.number(), z.number()]).default([1, 1, 1]),
   side: z.enum(['front', 'back']).optional(),
+  /** Present only on building- or site-hosted transversal scripted assemblies (never floor items). */
+  transversal: z.enum(TRANSVERSAL_KINDS).optional(),
   children: z.array(z.string()).default([]),
 
   // Wall attachment properties (only used when asset.attachTo is "wall" or "wall-side")
@@ -224,19 +273,20 @@ export const LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT = 0.1
 export function isLowProfileItemSurface(item: ItemNode): boolean {
   if (item.asset.attachTo) return false
   const surfaceHeight = item.asset.surface
-    ? item.asset.surface.height * item.scale[1]
+    ? item.asset.surface.height * Math.abs(item.scale[1])
     : getScaledDimensions(item)[1]
   return surfaceHeight <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
 }
 
 /**
- * Returns the effective world-space dimensions of an item after applying its scale.
+ * Returns the effective world-space dimensions of an item after applying its scale
+ * (using magnitude so mirrored negative scale keeps positive bounding extents).
  * Use this everywhere item.asset.dimensions is used for spatial calculations.
  */
 export function getScaledDimensions(item: ItemNode): [number, number, number] {
   const [w, h, d] = item.asset.dimensions
   const [sx, sy, sz] = item.scale
-  return [w * sx, h * sy, d * sz]
+  return [w * Math.abs(sx), h * Math.abs(sy), d * Math.abs(sz)]
 }
 
 /** Let into the ceiling it hangs from, with no cutter of its own. */

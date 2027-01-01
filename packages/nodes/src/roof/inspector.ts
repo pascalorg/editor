@@ -26,9 +26,11 @@ import {
 import {
   nodeLabelDescriptor,
   parametricNodeUpdates,
+  roofRefusalWords,
   triggerSFX,
   turnActions,
   useEditor,
+  useFloorplanMode,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { isFittedPlane } from '../roof-segment/resize-limits'
@@ -214,6 +216,7 @@ function offStorey(roof: RoofNode, context: Context) {
   if (!isRoofOnStoreyWalls(nodes as Record<string, AnyNode>, roof.id)) return null
   const level = nodes[roof.parentId!] as LevelNode
   const above = roofLevelAbove(nodes as Record<string, AnyNode>, level.id)
+  if (above.kind === 'refuse') return null
   const count = level.children.filter((id) =>
     isRoofOnStoreyWalls(nodes as Record<string, AnyNode>, id),
   ).length
@@ -238,6 +241,10 @@ function moveOffStorey(roof: RoofNode, sceneApi: SceneApi) {
   if (!roof.parentId) return
   const move = planRoofsOffStorey(sceneApi.nodes(), roof.parentId)
   if (!move) return
+  if ('kind' in move) {
+    useFloorplanMode.getState().showNotice(roofRefusalWords(move))
+    return
+  }
   triggerSFX('sfx:item-place')
   sceneApi.applyChanges?.({
     create: move.changes.create.map(({ node, parentId }) => ({

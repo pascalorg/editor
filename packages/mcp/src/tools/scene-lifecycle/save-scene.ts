@@ -18,7 +18,14 @@ import { currentLevelContext, sceneMetaPayload } from './metadata'
 
 export const saveSceneInput = {
   id: z.string().min(1).max(64).optional(),
-  name: z.string().min(1).max(200),
+  name: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Scene name. Optional when saving to an already-loaded/created active scene (defaults to its existing name); required when saving a new scene.',
+    ),
   projectId: z.string().optional(),
   expectedVersion: z.number().int().positive().optional(),
   replace: z
@@ -187,6 +194,13 @@ export function registerSaveScene(server: McpServer, bridge: SceneOperations): v
         id = bound.id
         projectId = bound.projectId ?? undefined
       }
+      const resolvedName = name ?? bound?.name ?? bridge.getActiveScene()?.name
+      if (!resolvedName) {
+        throwMcpError(
+          ProtocolErrorCode.InvalidParams,
+          'name_required: pass `name` when saving a scene not yet bound to an active scene or project.',
+        )
+      }
       let sceneGraph: SceneGraph
       let notes: string[] = []
       if (includeCurrentScene && !replace) await requireSceneLoadedFrom(bridge, { id, projectId })
@@ -259,7 +273,7 @@ export function registerSaveScene(server: McpServer, bridge: SceneOperations): v
       try {
         const meta = await bridge.saveScene({
           ...(id !== undefined ? { id } : {}),
-          name,
+          name: resolvedName,
           ...(projectId !== undefined ? { projectId } : {}),
           graph: sceneGraph,
           ...(thumbnail !== undefined ? { thumbnailUrl: thumbnail } : {}),
