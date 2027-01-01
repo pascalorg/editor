@@ -3,9 +3,9 @@ import { Group } from 'three'
 import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import { getCabinetCountertopLayout } from '../countertop-layout'
 import { getRunSpans } from '../run-layout'
+import { addCountertop } from './countertop'
 import { buildFrontGeometry } from './fronts'
 import { addBox, getCabinetSlotMaterials } from './shared'
-import { cutSinkIntoCountertop } from './sink'
 
 export function getRunModules(ctx?: GeometryContext): CabinetModuleNode[] {
   return (ctx?.children ?? []).filter(
@@ -129,33 +129,7 @@ export function buildCabinetRunGeometry(
       }
     }
 
-    if (slab) {
-      const countertop = addBox(
-        group,
-        slab.size,
-        slab.position,
-        materials.countertop,
-        'cabinet-run-countertop',
-        'countertop',
-      )
-
-      if (sinkCuts.length > 0) {
-        group.remove(countertop)
-        let cut: Mesh = countertop
-        for (const sinkCut of sinkCuts) {
-          const next = cutSinkIntoCountertop(
-            cut,
-            sinkCut.bowls,
-            sinkCut.x,
-            sinkCut.z,
-            node.countertopThickness,
-          )
-          cut.geometry.dispose()
-          cut = next
-        }
-        group.add(cut)
-      }
-    }
+    if (slab) addCountertop(group, slab, materials.countertop, 'cabinet-run-countertop', sinkCuts)
   }
 
   return group
