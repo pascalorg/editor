@@ -118,19 +118,24 @@ export class ColliderEdits {
     this.openings = mountedOpenings(nodes)
   }
 
-  look(nodes: Nodes): { house: boolean; openings: boolean } {
+  lookOpenings(nodes: Nodes): boolean {
     const before = this.nodes
     const edited = nodes !== before
-    if (!edited && this.revision === sceneRegistry.revision)
-      return { house: false, openings: false }
+    if (!edited && this.revision === sceneRegistry.revision) return false
     const last = this.openings
     this.nodes = nodes
     this.revision = sceneRegistry.revision
     this.openings = mountedOpenings(nodes)
-    let openings = last.size !== this.openings.size
-    // An edited one is read again as well: it may have been posed.
+    if (last.size !== this.openings.size) return true
     for (const [id, object] of this.openings)
-      openings ||= last.get(id) !== object || before[id as AnyNodeId] !== nodes[id as AnyNodeId]
+      if (last.get(id) !== object || before[id as AnyNodeId] !== nodes[id as AnyNodeId]) return true
+    return false
+  }
+
+  look(nodes: Nodes): { house: boolean; openings: boolean } {
+    const before = this.nodes
+    const edited = nodes !== before
+    const openings = this.lookOpenings(nodes)
     return { house: edited && editsHouse(before, nodes), openings }
   }
 }
