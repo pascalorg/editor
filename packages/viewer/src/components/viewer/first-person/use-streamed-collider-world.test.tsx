@@ -286,7 +286,8 @@ test('a capture that holds the picture keeps the ground that is there, and nobod
 })
 
 test('B1: an unrelated empty support request while a replacement build is pending never releases the edit gate', async () => {
-  let resolveWorker: ((value: unknown) => void) | undefined
+  let workerStarts = 0
+  let rejectWorker: ((err: Error) => void) | undefined
   const fakeEngine = {
     compiler: {
       workers: undefined as { run: () => Promise<unknown>; dispose: () => void } | undefined,
@@ -295,7 +296,11 @@ test('B1: an unrelated empty support request while a replacement build is pendin
     onFrame: undefined,
     residency: undefined,
   }
-  const body = createRef<null>()
+  const bodyGroup = new Group()
+  bodyGroup.position.copy(FOCUS)
+  const body = { current: { group: bodyGroup, wake: () => {} } } as unknown as ReturnType<
+    typeof createRef<null>
+  >
   const nearby = createNearbyMechanisms()
   let now!: ReturnType<typeof useStreamedColliderWorld>
   function WalkWithWorker() {
@@ -328,16 +333,19 @@ test('B1: an unrelated empty support request while a replacement build is pendin
     expect(now.ground.isStale()).toBe(false)
     // Switch to a stalled worker for the replacement ground after an edit.
     fakeEngine.compiler.workers = {
-      run: () =>
-        new Promise((resolve) => {
-          resolveWorker = resolve
-        }),
+      run: () => {
+        workerStarts++
+        return new Promise((_resolve, reject) => {
+          rejectWorker = reject
+        })
+      },
       dispose: () => {},
     }
     show(door, { ...column, position: [5, 1, 0] } as AnyNode)
     flushAfterViewerFrame()
     flushAfterViewerFrame()
     await pass(2)
+    expect(workerStarts).toBeGreaterThan(0)
     expect(now.ground.isInstalled()).toBe(false)
     expect(now.ground.isStale()).toBe(true)
     // Issue an unrelated empty support request far away so `stream.building` drops to false.
@@ -348,7 +356,118 @@ test('B1: an unrelated empty support request while a replacement build is pendin
     expect(now.ground.isInstalled()).toBe(false)
     expect(now.ground.isStale()).toBe(true)
   } finally {
-    resolveWorker?.(null)
+    rejectWorker?.(new Error('teardown'))
+    await act(async () => renderer.unmount())
+  }
+})
+
+test('B3 (two-worker): older door-edit worker publishing after an unrelated column rebuild keeps gate closed until fresh worker publishes', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const pendingJobs: Array<() => void> = []
+  const fakeEngine = {
+    compiler: {
+      workers: undefined as
+        | { run: (req: unknown) => Promise<unknown>; dispose: () => void }
+        | undefined,
+    },
+    frameBudget: { tryStart: () => true, hasTime: () => true, remaining: () => 16 },
+    onFrame: undefined,
+    residency: undefined,
+  }
+  const bodyGroup = new Group()
+  bodyGroup.position.copy(FOCUS)
+  const body = { current: { group: bodyGroup, wake: () => {} } } as unknown as ReturnType<
+    typeof createRef<null>
+  >
+  const nearby = createNearbyMechanisms()
+  let now!: ReturnType<typeof useStreamedColliderWorld>
+  function WalkTwoWorkers() {
+    const { colliders } = useMechanismColliders({
+      active: true,
+      engine: null,
+      nearby,
+      body,
+      focus,
+    })
+    now = useStreamedColliderWorld({
+      active: true,
+      engine: fakeEngine as never,
+      body,
+      focus,
+      isUnplaced: () => false,
+      mechanisms: colliders,
+      onTimeout,
+    })
+    return null
+  }
+  let renderer!: Awaited<ReturnType<typeof create>>
+  await act(async () => {
+    renderer = await create(<WalkTwoWorkers />)
+  })
+  const pass = (count: number) => act(async () => renderer.advanceFrames(count, 0.016))
+  const hitAtColumn = () =>
+    new Raycaster(new Vector3(0, 1, -3), new Vector3(0, 0, 1)).intersectObjects(
+      now.ground.world()?.meshes ?? [],
+      false,
+    ).length
+  try {
+    // Initial ground: column is at x = 10, so forward ray at x = 0 sees 0 hits.
+    await pass(2)
+    expect(now.ground.isStale()).toBe(false)
+    expect(hitAtColumn()).toBe(0)
+
+    // Enable stalled worker that falls back to sync BVH once released.
+    fakeEngine.compiler.workers = {
+      run: () =>
+        new Promise((_resolve, reject) => {
+          pendingJobs.push(() => reject(new Error('fallback-sync')))
+        }),
+      dispose: () => {},
+    }
+
+    // Start a door edit and settle it so the older worker begins building without the new column.
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(2)
+    expect(pendingJobs.length).toBe(1)
+
+    // Now move the unrelated column into the forward lane (x = 0) and report its static rebuild!
+    const colObj = sceneRegistry.nodes.get(column.id)!
+    colObj.position.x = 0
+    colObj.updateMatrixWorld(true)
+    notifyNodeGeometryRebuilt(column.id)
+    await pass(2)
+    expect(now.ground.canStep(0.25)).toBe(false)
+
+    // Complete the OLDER worker (built before the column moved to x = 0).
+    await act(async () => {
+      pendingJobs.shift()!()
+      await Promise.resolve()
+    })
+    await pass(2)
+    // Even after the older worker publishes, the column is NOT in the installed world yet,
+    // so `canStep` MUST stay false and `isStale()` MUST stay true!
+    expect(hitAtColumn()).toBe(0)
+    expect(now.ground.isStale()).toBe(true)
+    expect(now.ground.canStep(0.25)).toBe(false)
+
+    // A fresh worker was queued for the updated static sources; complete it now.
+    expect(pendingJobs.length).toBeGreaterThan(0)
+    await act(async () => {
+      while (pendingJobs.length) pendingJobs.shift()!()
+      await Promise.resolve()
+    })
+    await pass(3)
+    // Fresh worker published: now the column IS in the collider world and stepping resumes!
+    expect(hitAtColumn()).toBeGreaterThan(0)
+    expect(now.ground.isStale()).toBe(false)
+    expect(now.ground.canStep(0.25)).toBe(true)
+  } finally {
+    while (pendingJobs.length) pendingJobs.shift()!()
     await act(async () => renderer.unmount())
   }
 })

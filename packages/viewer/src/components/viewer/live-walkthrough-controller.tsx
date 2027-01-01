@@ -332,16 +332,20 @@ function LiveWalkthroughSession({
     for (const mesh of mechanisms.elevators.meshes()) if (mesh.visible) rayMeshes.push(mesh)
     return rayMeshes
   }
+  const canAct = () =>
+    !(
+      hostRef.current.paused ||
+      hostRef.current.overlayActive ||
+      destination.current ||
+      isLiveFrameHeld()
+    )
   const [crouched, setCrouched] = useState(false)
   const { size, stance } = useWalkSize({
     body: controllerRef,
     eyeOffset: eyeOffsetRef,
     crouched,
     // The cab holds its rider by the feet, and a host its view.
-    free: () =>
-      !(hostRef.current.paused || hostRef.current.overlayActive || destination.current) &&
-      !rideLockedRef.current &&
-      !isLiveFrameHeld(),
+    free: () => canAct() && !rideLockedRef.current,
     colliders,
     shells: liveCeilings,
   })
@@ -809,9 +813,7 @@ function LiveWalkthroughSession({
 
   const enterCar = useWalkEmbodiment({
     enabled: embodied && !isDroneMode,
-    free: () =>
-      !(hostRef.current.paused || hostRef.current.overlayActive || destination.current) &&
-      !isLiveFrameHeld(),
+    free: canAct,
     body: controllerRef,
     pending: spawnPose,
     look: lookRef,

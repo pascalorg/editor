@@ -9,6 +9,8 @@ import { type WalkWorld, withinWalkCoverage } from './walk-world'
 type StreamEntry = {
   nodes: ReturnType<typeof useScene.getState>['nodes']
   sources: string
+  sourceRevision: number
+  registryRevision: number
   stream: ReturnType<typeof createColliderStream>
   users: number
   timer?: ReturnType<typeof setTimeout>
@@ -24,11 +26,22 @@ let streamEntry: StreamEntry | undefined
  */
 export function acquireWalkColliderCells(workers: RenderCompiler['workers'], grounded = true) {
   const { nodes } = useScene.getState()
-  const sources = `${sceneRegistry.revision}|${colliderSourceRevision}`
+  const sourceRevision = colliderSourceRevision
+  const registryRevision = sceneRegistry.revision
+  const sources = `${registryRevision}|${sourceRevision}`
   const known = streamEntry?.nodes === nodes ? streamEntry : undefined
   const behind = known?.sources !== sources
   const usable = known && (!behind || known.stream.building || (!grounded && known.stream.standing))
-  const entry = usable ? known : { nodes, sources, stream: createColliderStream(workers), users: 0 }
+  const entry = usable
+    ? known
+    : {
+        nodes,
+        sources,
+        sourceRevision,
+        registryRevision,
+        stream: createColliderStream(workers),
+        users: 0,
+      }
   streamEntry = entry
   clearTimeout(entry.timer)
   entry.users++
@@ -53,6 +66,9 @@ export function acquireWalkColliderCells(workers: RenderCompiler['workers'], gro
     },
     /** The document that its holder asked for. */
     revision: useScene.document.revision(),
+    /** Collider source and registry revisions captured when the underlying stream began. */
+    sourceRevision: entry.sourceRevision,
+    registryRevision: entry.registryRevision,
     behind: !!usable && behind,
     release,
     /** For cells that were built while their own floor was: nobody else gets them. */

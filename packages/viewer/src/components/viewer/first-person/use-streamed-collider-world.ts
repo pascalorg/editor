@@ -17,6 +17,7 @@ import type { BVHEcctrlApi } from '../bvh-ecctrl'
 import type { useViewerEngine } from '../viewer-island'
 import type { WalkWorld } from './build-collider-world'
 import {
+  colliderSourceRevision,
   subscribeFirstPersonColliderInvalidation,
   walkCellDependenciesReady,
 } from './collider-invalidation'
@@ -53,6 +54,8 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
   const installedLease = useRef<WalkCells | null>(null)
   const lastNodes = useRef(useScene.getState().nodes)
   const dirty = useRef(false)
+  const requiredSourceRev = useRef(0)
+  const requiredRegistryRev = useRef(0)
   const editGate = useEditGate()
   const [clearance] = useState(walkClearance)
 
@@ -61,16 +64,25 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     setWorld(next)
   }, [])
 
+  const leaseSatisfiesRequiredSources = useCallback(
+    (lease: WalkCells) =>
+      lease.sourceRevision >= requiredSourceRev.current &&
+      lease.registryRevision >= requiredRegistryRev.current,
+    [],
+  )
+
   /** The ground under the walker is of a scene that was edited since: no step, and nothing to use. */
   const isStale = useCallback(() => {
     if (isLiveFrameHeld() || !editGate.isCurrent()) return true
     const installed = installedLease.current
     if (!installed) return true
-    // Require publication of the replacement ground (non-empty or authoritative empty) into
-    // `installedLease` before releasing the edit gate; an unrelated support request on `leaseRef`
-    // must never release the gate early.
-    return installed.revision !== useScene.document.revision()
-  }, [editGate])
+    // Require publication of a replacement ground that reflects both the current document revision
+    // and any unrelated static collider invalidations that occurred while building.
+    return (
+      installed.revision !== useScene.document.revision() ||
+      !leaseSatisfiesRequiredSources(installed)
+    )
+  }, [editGate, leaseSatisfiesRequiredSources])
 
   /** A capture may have the scene dressed up: nothing is read for who already has their ground. */
   const isHeld = useCallback(() => !!worldRef.current && isLiveFrameHeld(), [])
@@ -122,7 +134,11 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
         installedLease.current?.release()
         installedLease.current = source
         // In one go with the ground: a step can come before the next render.
-        if (source.revision === useScene.document.revision()) clearance.clear()
+        if (
+          source.revision === useScene.document.revision() &&
+          leaseSatisfiesRequiredSources(source)
+        )
+          clearance.clear()
       }
       if (next !== worldRef.current) {
         install(next)
@@ -130,7 +146,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       }
     }
     if (lease.stream.pending) invalidate()
-  }, [body, clearance, focus, install, invalidate, isHeld])
+  }, [body, clearance, focus, install, invalidate, isHeld, leaseSatisfiesRequiredSources])
 
   const refreshWorld = useCallback(() => {
     if (isHeld() || !editGate.isCurrent() || !walkCellDependenciesReady(focus())) {
@@ -179,8 +195,21 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
           kind === 'node' && !!node && hasDedicatedCollider(node) && nodes === lastNodes.current
         if (!dedicatedOnly) {
           dirty.current = true
-          // Unrelated static geometry changes (e.g. a newly built column) invalidate active edit clearance.
-          if (!nodeId || !clearance.covers(nodeId)) clearance.invalidate()
+          // Unrelated static geometry changes (e.g. a newly built column) invalidate active edit
+          // clearance and keep the gate closed until a lease capturing those revisions publishes.
+          if (!nodeId || !clearance.covers(nodeId)) {
+            clearance.invalidate()
+            if (isStale()) {
+              requiredSourceRev.current = Math.max(
+                requiredSourceRev.current,
+                colliderSourceRevision,
+              )
+              requiredRegistryRev.current = Math.max(
+                requiredRegistryRev.current,
+                sceneRegistry.revision,
+              )
+            }
+          }
         }
         mechanisms.dirty = true
         mechanisms.openings.invalidate(nodeId, kind, node)
@@ -217,6 +246,8 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       editGate.close()
       unsubscribeColliderInvalidation()
       dirty.current = false
+      requiredSourceRev.current = 0
+      requiredRegistryRev.current = 0
       if (installedLease.current !== leaseRef.current) installedLease.current?.release()
       installedLease.current = null
       leaseRef.current?.release()
