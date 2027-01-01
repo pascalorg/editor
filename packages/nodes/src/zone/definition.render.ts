@@ -15,7 +15,7 @@ import { ZoneNode } from './schema'
 export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kind: 'zone' } = {
   kind: 'zone',
   intent: { top: zoneTopIntent },
-  extensions: { 'pascal:viewer': { family: null } },
+  extensions: { 'pascal:viewer': { family: null, drivenThrough: true } },
   schemaVersion: FAMILY_VERSIONS['zone'],
   schema: ZoneNode,
   frame: storedPlacementFrame,

@@ -20,6 +20,7 @@ import {
 import { treesHostPanel, treesPlugin } from '@pascal-app/plugin-trees'
 import { configureViewer, registerViewerPresentation } from '@pascal-app/viewer'
 import { webXRHostPanel, webXRPlugin } from '@webxr/plugin'
+import { withDrivenThrough } from './driven-through'
 
 configureViewer({
   sfxBaseUrl: '/audios/sfx',
@@ -106,9 +107,9 @@ export async function loadExternalPlugins(): Promise<void> {
 // Register the first-party example node plugin alongside any host-provided
 // discovery source instead of replacing it. Its Nature rail panel is host UI,
 // so it is registered separately from the core plugin manifest.
-extendPluginDiscovery(async () => [treesPlugin])
+extendPluginDiscovery(async () => [withDrivenThrough(treesPlugin)])
 registerEditorHostPanel(treesHostPanel)
-extendPluginDiscovery(async () => [environmentPlugin])
+extendPluginDiscovery(async () => [withDrivenThrough(environmentPlugin)])
 registerEditorHostPanel(environmentHostPanel)
 registerViewerPresentation(environmentPresentation)
 extendPluginDiscovery(async () => [bonesPlugin])
@@ -121,12 +122,12 @@ extendPluginDiscovery(async () => {
   const { poolHostPanel, poolPlugin } = await import('@pascal-app/plugin-pool')
   registerEditorHostPanel(poolHostPanel)
   const { withPoolWaterBodies } = await import('./pool-water')
-  return [withPoolWaterBodies(poolPlugin)]
+  return [withDrivenThrough(withPoolWaterBodies(poolPlugin))]
 })
 extendPluginDiscovery(async () => {
   const { landscapeHostPanel, landscapePlugin } = await import('@pascal-app/plugin-landscape')
   registerEditorHostPanel(landscapeHostPanel)
-  return [landscapePlugin]
+  return [withDrivenThrough(landscapePlugin)]
 })
 extendPluginDiscovery(async () => {
   const { bathSpaceHostPanel, bathSpacePlugin } = await import('@pascal-app/plugin-bath-space')

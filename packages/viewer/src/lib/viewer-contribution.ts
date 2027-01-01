@@ -42,7 +42,7 @@ export type WalkObstacle = {
   bounds: Box3
   /** An open sheet to walk on (a bed's soil), not a solid to be kept out of. */
   surface: boolean
-  /** Built once the walk comes near, a step at a time. */
+  /** Built once the walk comes near, a step at a time: positions and normals, with no index. */
   extract: () => Generator<true, BufferGeometry | null>
 }
 
@@ -90,6 +90,8 @@ export type ViewerContribution = {
   albedoSide?: (node: AnyNode) => number | undefined
   /** What of it stops a walker, where its drawn meshes do not say so: a trunk under its leaves. */
   walkObstacles?: (node: AnyNode, context: WalkObstacleContext) => Iterable<WalkObstacle>
+  /** A car neither stands on it nor stops at it: a lawn, a pond, the marks of a zone. */
+  drivenThrough?: true
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

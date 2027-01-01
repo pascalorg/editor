@@ -12,6 +12,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   extensions: {
     'pascal:viewer': {
       family: 'site',
+      drivenThrough: true,
       walkObstacles: (node, context) => treeWalkObstacles(node as TreeNode, context),
     } satisfies ViewerContribution,
   },

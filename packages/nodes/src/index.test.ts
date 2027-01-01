@@ -316,6 +316,7 @@ test.each([
             'albedoSide',
             'thingLabels',
             'walkObstacles',
+            'drivenThrough',
             'framing',
           ]).toContain(key)
         expect(familyForNode({ type: kind } as never)).toBe(expected.get(kind))

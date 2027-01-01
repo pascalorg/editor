@@ -5,13 +5,13 @@ import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { setSurfaceRaycastLayers } from '../../../lib/layers'
 import { heldReasons } from '../../../lib/scene-visibility'
+import { viewerContributionOfKind } from '../../../lib/viewer-contribution'
 import { openingHitMaterial } from '../../../systems/wall/opening-pick-volume'
 import * as Drive from './driving-physics'
 import { clearanceOf } from './way-ahead'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
-/** Kinds a car neither stands on nor stops at. */
-const SOFT_KIND = /lawn|grass|\btrees?\b|\bplants?\b|flower|shrub|water|pond|zone/i
+const isSoft = (kind = '') => viewerContributionOfKind(kind)?.drivenThrough === true
 /** Metres a wheel may stand above or below the middle of the car: a kerb, not a wall or a drop. */
 const MAX_SIDE_STEP = 0.3
 /** Metres around the car that its rays are tested in, and that it drives before they are listed anew. */
@@ -102,7 +102,7 @@ export function createProbe(
       sceneRegistry.nodes.get(carId() ?? ''),
     ])
     for (const kind of Object.keys(sceneRegistry.byType)) {
-      if (!SOFT_KIND.test(kind)) continue
+      if (!isSoft(kind)) continue
       for (const id of sceneRegistry.byType[kind]!) skip.add(sceneRegistry.nodes.get(id))
     }
     const walk = (object: THREE.Object3D) => {
@@ -163,7 +163,7 @@ export function createProbe(
       if (!face || distance >= nearest) continue
       // The pointer finds a door by all of its opening. The car meets only its leaves.
       if ((object as THREE.Mesh).material === openingHitMaterial) continue
-      if (SOFT_KIND.test(nodes[object.userData.nodeId as AnyNodeId]?.type ?? '')) continue
+      if (isSoft(nodes[object.userData.nodeId as AnyNodeId]?.type)) continue
       const up = Math.abs(V().copy(face.normal).transformDirection(object.matrixWorld).y)
       if (up > 0.55 === floor) nearest = distance
     }
