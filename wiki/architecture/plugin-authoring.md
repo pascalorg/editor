@@ -62,6 +62,42 @@ A kind whose top support has a data-defined footprint can implement
 support height at that point or `null` outside the footprint. Otherwise the host
 samples the registered rendered surface.
 
+## Repeated geometry and grid queries
+
+Use the same Core functions as the built-in tools. Neither requires a new manifest field.
+
+```ts
+import { linearRepeat } from '@pascal-app/core/procedural-items'
+import { reachableSteps } from '@pascal-app/core/usage-field'
+
+// In a repeated part, place each slat one pitch above the previous one.
+// Declare pitch in the recipe's parameters, in metres.
+const y = linearRepeat(0.12, 'pitch')
+
+// Row-major, 10 cm cells. Only the upper-left cell is reachable.
+const grid = { W: 2, H: 2, x0: 0, z0: 0, h: 0.1 }
+const search = reachableSteps(grid, Uint8Array.of(1, 0, 0, 1), [0])
+let step = search.next()
+while (!step.done) step = search.next()
+const mask = step.value // Uint8Array [1, 0, 0, 0]
+```
+
+`linearRepeat(origin, pitch, index)` expands to ordinary recipe arithmetic in the
+order `origin + index * pitch`. The third argument defaults to the current repeat
+index. The saved recipe remains editable with existing readers. Use
+`previewParameterPatch(node, id, value, readNodes)` for a resize that checks both
+the continuous preview and its snapped value. A null patch means the edit failed.
+Revalidate against the current scene at commit.
+
+For a large grid, yield to the host between steps. Keep the input mask unchanged
+and close a cancelled search with `search.return(new Uint8Array())`. Supply exactly
+`W * H` bytes, positive integer dimensions and finite positive spacing. Use at most 2,147,483,647 cells and budget five bytes
+per cell for ordinary grids in addition to the input. At extreme spacing where a
+path could overflow, the weighted solver checks for finite travel. The search
+uses four adjacent cells and skips blocked or out-of-range seeds. It answers
+whether a cell connects to any seed. A distance, turning radius or moving body's
+clearance requires a separate calculation. Discard results after the scene changes.
+
 ## Hosting children
 
 A custom parametric renderer is assumed to mount arbitrary children unless its

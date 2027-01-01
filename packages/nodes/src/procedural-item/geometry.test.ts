@@ -42,6 +42,89 @@ test('slot batching preserves pickable parts and dimensions', () => {
     }
   }
 })
+test('placed primitives match their individual vertex, normal and UV bytes across slots', () => {
+  const size = [0.2, 0.3, 0.2]
+  const cylinder = { primitive: 'cylinder', size }
+  const primitives = [
+    { primitive: 'box', size },
+    { primitive: 'box', size: [0.2, 0.3, 0.4] },
+    { primitive: 'roundedBox', size, radius: 0.01 },
+    { primitive: 'roundedBox', size, radius: 0.02 },
+    { primitive: 'ellipsoid', size },
+    cylinder,
+    { ...cylinder, segments: 24 }, // Same vertices, different UV projection.
+    { ...cylinder, segments: 8 },
+    { ...cylinder, topScale: 0.5 },
+    { ...cylinder, inner: 0.6 },
+    { ...cylinder, inner: 0.6, open: true },
+    { ...cylinder, arc: Math.PI },
+    ...[0, 0.005].map((bevel) => ({
+      primitive: 'extrude',
+      section: { kind: 'rectangle', width: 0.2, depth: 0.3 },
+      length: 0.2,
+      bevel,
+    })),
+    // The sign of the radius at the axis can survive in a turned face's UVs.
+    ...[0, -0].map((axis) => ({
+      primitive: 'revolve',
+      profile: [
+        [axis, 0],
+        [0.2, 0],
+        [0.2, 0.3],
+        [axis, 0.3],
+      ],
+    })),
+  ]
+  const slots = ['left', 'right'].map((id) => ({ id, label: id, color: '#888888' }))
+  const recipe = parseRecipe({
+    version: 2,
+    name: 'Pair',
+    description: 'Same local shapes, different materials and poses.',
+    parameters: [{ id: 'x', label: 'X', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+    slots,
+    parts: slots.map(({ id }, side) => ({
+      id,
+      label: id,
+      count: 1,
+      shapes: primitives.map((primitive, i) => ({
+        ...primitive,
+        id: `s${i}`,
+        slot: id,
+        position: [i * 0.5, 1, side],
+        rotation: [0.3, 0.1, side ? -0.6 : 0.6],
+      })),
+    })),
+    constraints: [],
+  })
+  const { batches } = buildProceduralGeometry(ProceduralItemNode.parse({ recipe }))
+  expect(batches).toHaveLength(2)
+  const attributes = ['position', 'normal', 'uv']
+  for (const name of attributes)
+    expect(batches[0]!.geometry.getAttribute(name).array.buffer).not.toBe(
+      batches[1]!.geometry.getAttribute(name).array.buffer,
+    )
+  for (const batch of batches) {
+    const part = recipe.parts.find((p) => p.id === batch.slot)!
+    let start = 0
+    for (const [i, shape] of part.shapes.entries()) {
+      const single = { ...recipe, parts: [{ ...part, shapes: [shape] }] }
+      const built = buildProceduralGeometry(ProceduralItemNode.parse({ recipe: single }))
+      const individual = built.batches[0]!.geometry
+      for (const name of attributes) {
+        const { array, itemSize } = batch.geometry.getAttribute(name)
+        const expected = individual.getAttribute(name).array
+        const offset = array.byteOffset + start * itemSize * array.BYTES_PER_ELEMENT
+        expect(new Uint8Array(array.buffer, offset, expected.byteLength)).toEqual(
+          new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength),
+        )
+      }
+      start += individual.getAttribute('position').count
+      expect(batch.ranges[i]!.end).toBe(start / 3)
+      individual.dispose()
+    }
+    batch.geometry.dispose()
+  }
+})
 test('moves and paint share geometry; changed parameters rebuild; leases dispose at last release', () => {
   const node = ProceduralItemNode.parse({ recipe: shelfRecipe }),
     before = proceduralMetrics.builds
