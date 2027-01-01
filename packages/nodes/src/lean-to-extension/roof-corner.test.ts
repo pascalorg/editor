@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
+  computeGutterMitres,
+  type GutterMitres,
   getRoofSegmentSurfaceY,
   getWallArcData,
   getWallCurveLength,
@@ -9,7 +11,6 @@ import {
 } from '@pascal-app/core'
 import { generateRoofSegmentGeometry } from '@pascal-app/viewer'
 import * as THREE from 'three'
-import { computeGutterMitres, type GutterMitres } from '../gutter/corner-mitre'
 import { buildGutterGeometry } from '../gutter/geometry'
 import { bendLocalPoint } from './arc'
 import { createLeanToAssembly, leanToCornerPostIndex, managedLeanToPostIndex } from './assembly'

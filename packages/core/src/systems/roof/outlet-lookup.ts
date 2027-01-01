@@ -135,12 +135,13 @@ export function outletPosition(
   gutter: Pick<GutterNode, 'position' | 'rotation'>,
   segment: RoofSegmentNode,
   outlet: Pick<GutterOutletPlacement, 'x' | 'y' | 'z'>,
+  eaveY = computeGutterEaveY(segment),
 ): [number, number, number] {
   const cos = Math.cos(gutter.rotation),
     sin = Math.sin(gutter.rotation)
   return [
     gutter.position[0] + outlet.x * cos + outlet.z * sin,
-    computeGutterEaveY(segment) + outlet.y,
+    eaveY + outlet.y,
     gutter.position[2] - outlet.x * sin + outlet.z * cos,
   ]
 }

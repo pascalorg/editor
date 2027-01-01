@@ -1,11 +1,16 @@
 import { ProceduralItemNode } from './node'
-import { type QueryNodes, validateProceduralRelations } from './query'
+import { type QueryNodes, validateProceduralPlacement } from './query'
 import type { Recipe, Vec3 } from './recipe'
 
 export function prepareProceduralPlacement(
   recipe: Recipe,
   nodes: QueryNodes,
-  placement: { parentId: string; position: Vec3; side?: 'front' | 'back' },
+  placement: {
+    parentId: string
+    position: Vec3
+    side?: 'front' | 'back'
+    parameters?: Record<string, number>
+  },
 ) {
   const parent = nodes[placement.parentId]
   const hostType =
@@ -16,10 +21,11 @@ export function prepareProceduralPlacement(
     name: recipe.name,
     parentId: parent.id,
     position: placement.position,
+    parameters: placement.parameters,
     ...(recipe.mounting?.attachTo === 'wall-side'
       ? { wallId: parent.id, side: placement.side ?? 'front' }
       : {}),
   })
-  validateProceduralRelations(node, { ...nodes, [node.id]: node })
+  validateProceduralPlacement(node, nodes)
   return node
 }
