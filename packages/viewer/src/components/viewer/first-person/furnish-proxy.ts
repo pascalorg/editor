@@ -182,14 +182,55 @@ function canUseFurnishBoxProxy(
   return true
 }
 
+function ensureBoundingBox(
+  source: THREE.BufferGeometry,
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+) {
+  if (source.boundingBox) return source.boundingBox
+  if (
+    !source.morphAttributes?.position?.length &&
+    !('isInterleavedBufferAttribute' in position && position.isInterleavedBufferAttribute) &&
+    position.itemSize === 3 &&
+    !position.normalized &&
+    ArrayBuffer.isView(position.array) &&
+    position.array.length >= position.count * 3
+  ) {
+    const arr = position.array
+    const len = position.count * 3
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let minZ = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    let maxZ = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < len; i += 3) {
+      const x = arr[i]!
+      const y = arr[i + 1]!
+      const z = arr[i + 2]!
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+      if (z < minZ) minZ = z
+      if (z > maxZ) maxZ = z
+    }
+    const box = new THREE.Box3()
+    box.min.set(minX, minY, minZ)
+    box.max.set(maxX, maxY, maxZ)
+    source.boundingBox = box
+    return box
+  }
+  source.computeBoundingBox()
+  return source.boundingBox
+}
+
 export function furnishColliderGeometry(mesh: THREE.Mesh) {
   const source = mesh.geometry
   const position = source.getAttribute('position')
   if (!position || position.count < 3) return null
   const count = source.index?.count ?? position.count
   if (count < 3) return null
-  if (!source.boundingBox) source.computeBoundingBox()
-  const box = source.boundingBox
+  const box = ensureBoundingBox(source, position)
   if (!box || box.isEmpty()) return null
 
   worldBox.copy(box).applyMatrix4(mesh.matrixWorld).getSize(worldSize)
