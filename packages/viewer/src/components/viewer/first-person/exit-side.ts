@@ -12,7 +12,7 @@ const FIRST_STEPS = 1.4
 /** Metres from the axis of the car to where its flank ends, and heights that a wall or a kerb has. */
 const FLANK = 0.9
 const HEIGHTS = [0.35, 0.9, 1.4]
-/** Looked down on from `ABOVE`, the ground is within a `STEP` of the car's, every `HANDRAIL` metres. */
+/** Looked down on from `ABOVE`, the ground is within a `STEP` of where one stands, every `HANDRAIL` metres. */
 const [ABOVE, STEP, HANDRAIL] = [1.6, 0.45, 0.07]
 const [DOWN, UP] = [new Vector3(0, -1, 0), new Vector3(0, 1, 0)]
 /** Metres of air around the body of who stands there. */
@@ -20,9 +20,12 @@ const AIR = 0.03
 /** Ways to look from the middle of the walker, for what its body would be in. */
 const AROUND = 8
 
+/** Where the driver gets out: the side of the car, and the height of the floor they stand on there. */
+export type Landing = { side: 1 | -1; landingY: number }
+
 /**
- * How much of the room it takes there is where the driver would stand on that side: 1 is enough, and
- * 0 is where the body of a walker has no place, or no floor to stand on.
+ * The floor where the driver would stand on that side, and how much of the room it takes there is: 1
+ * is enough, and 0 is where the body of a walker has no place. Null without a floor within a step.
  */
 function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe, scale: number) {
   const { side = 1 } = exit
@@ -40,20 +43,35 @@ function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe
     }
     return Math.min(...upright)
   }
-  // From the flank and not from where they stand: that may be inside of the wall already.
+  const [x, road, z] = Drive.besideCar(car, 0, side)
+  const landingY =
+    road + ABOVE - probe.cast(new Vector3(x, road + ABOVE, z), DOWN, ABOVE + STEP, true)
+  if (!(Math.abs(landingY - road) <= STEP)) return null
+  const landing = { side, landingY }
+  // From the flank and not from where they stand: that may be inside of the wall already. And over
+  // the higher of the two floors, for the edge between them is no wall.
   const reach = Drive.SEAT_LEFT + Drive.EXIT_SIDESTEP - FLANK
   const flank = Drive.besideCar(car, 0, side, FLANK)
+  flank[1] = Math.max(road, landingY)
   const elbow = free(flank, car.yaw + (side * Math.PI) / 2, reach + ELBOW_ROOM) - reach
-  if (elbow < body) return 0
-  const stand = Drive.besideCar(car, 0, side)
-  const [x, y, z] = stand
-  if (probe.cast(new Vector3(x, y + STEP, z), UP, height - STEP, true) < height - STEP) return 0
-  for (let i = 0; i < AROUND; i++) {
-    if (free(stand, car.yaw + (i * 2 * Math.PI) / AROUND, body) < body) return 0
+  if (elbow < body) return { ...landing, room: 0 }
+  const stand: Drive.Vec3 = [x, landingY, z]
+  /** Whether the head ends below what is over this part of it: `out` is 0 in the middle, 1 at the rim. */
+  const clears = (dx: number, dz: number, out: number) => {
+    const top = height - body + body * Math.sqrt(1 - out * out)
+    const from = new Vector3(x + dx * body * out, landingY + STEP, z + dz * body * out)
+    return probe.cast(from, UP, top - STEP, true) >= top - STEP
   }
-  const { yaw } = Drive.sampleExitCarPose(1, car, exit)
+  if (!clears(0, 0, 0)) return { ...landing, room: 0 }
+  for (let i = 0; i < AROUND; i++) {
+    const yaw = car.yaw + (i * 2 * Math.PI) / AROUND
+    const [dx, dz] = Drive.forwardOf(yaw)
+    if (free(stand, yaw, body) < body) return { ...landing, room: 0 }
+    if (!(clears(dx, dz, 0.5) && clears(dx, dz, 1))) return { ...landing, room: 0 }
+  }
+  const { yaw } = Drive.sampleExitCarPose(1, car, { ...exit, standGroundY: landingY })
   const ahead = free(stand, yaw, FIRST_STEPS)
-  return Math.min(1, elbow / ELBOW_ROOM, ahead / FIRST_STEPS)
+  return { ...landing, room: Math.min(1, elbow / ELBOW_ROOM, ahead / FIRST_STEPS) }
 }
 
 /**
@@ -66,10 +84,9 @@ export function exitSide(
   exit: Drive.ExitCarOptions,
   probe: Probe,
   scale = 1,
-): 1 | -1 | null {
+): Landing | null {
   const own = roomBeside(car, { ...exit, side: 1 }, probe, scale)
-  if (own === 1) return 1
-  const other = roomBeside(car, { ...exit, side: -1 }, probe, scale)
-  if (other > own) return -1
-  return own > 0 ? 1 : null
+  const other = own?.room === 1 ? null : roomBeside(car, { ...exit, side: -1 }, probe, scale)
+  const best = (other?.room ?? 0) > (own?.room ?? 0) ? other : own
+  return best?.room ? { side: best.side, landingY: best.landingY } : null
 }

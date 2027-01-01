@@ -197,17 +197,17 @@ function createDrivingSession({
 
   function getOut() {
     const lookAt = entranceNear(state)
-    const side = exitSide(state, { lookAt }, probe, useViewer.getState().walkthroughScale)
+    const landing = exitSide(state, { lookAt }, probe, useViewer.getState().walkthroughScale)
     // Walled in on both sides: the door stays shut, and the car can be driven to where it opens.
-    if (side === null) {
+    if (!landing) {
       leaving = false
       return
     }
-    const stand = probe.ground({ position: Drive.besideCar(state, 0, side), yaw: state.yaw })
-    exit = { lookAt, side, standGroundY: stand.groundY }
+    const { side, landingY } = landing
+    exit = { lookAt, side, standGroundY: landingY }
     blend.t = 0
-    const eye = Drive.besideCar(state, Drive.STANDING_EYE_HEIGHT, side)
-    if (stand.groundY !== undefined) eye[1] = stand.groundY + Drive.STANDING_EYE_HEIGHT
+    const eye = Drive.besideCar(state, 0, side)
+    eye[1] = landingY + Drive.STANDING_EYE_HEIGHT
     walk = prepareWalk(engine, eye)
     prewarm.prepareExitDestination(state, exit)
     Object.assign(state, { phase: 'exiting', sequence: 0, cameraView: 'cockpit', speed: 0 })

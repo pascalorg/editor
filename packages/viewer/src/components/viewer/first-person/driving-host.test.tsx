@@ -21,7 +21,7 @@ import {
 } from '../live-walkthrough-controller'
 import { registerCarKinds, standIn } from './__tests__/car-kinds.fixture'
 import { releaseDrivenCar } from './driven-car'
-import { type DrivingHudSnapshot, useDrivingHudStore } from './driving-physics'
+import { type DrivingHudSnapshot, STANDING_EYE_HEIGHT, useDrivingHudStore } from './driving-physics'
 
 installWalkthroughHarness()
 
@@ -95,6 +95,29 @@ describe('getting out', () => {
     key('KeyW')
     await settle(60)
     expect(car.position.z).toBeLessThan(-0.5)
+  })
+
+  test('nor onto pavements under a ceiling that only the road has the height for', async () => {
+    const raised = [-1, 1].map((x) => box([3, 0.3, 60], [x * 2.6, 0.15, 0]))
+    const { camera } = await drive([...raised, box([12, 0.1, 60], [0, 1.9, 0])])
+    key('KeyE')
+    await settle(150)
+    expect(mode()).toBe('drive')
+    expect(hud()).toMatchObject({ phase: 'driving', canExit: true } as DrivingHudSnapshot)
+    expect(camera.position.y).toBeLessThan(1.2)
+  })
+
+  test('onto a pavement they stand at its height', async () => {
+    const { camera } = await drive([box([3, 0.3, 60], [-2.6, 0.15, 0])])
+    key('KeyE')
+    let highest = 0
+    for (let i = 0; i < 130 && mode() === 'drive'; i++) {
+      await settle(1)
+      highest = Math.max(highest, camera.position.y)
+    }
+    expect(mode()).toBe('walk')
+    expect(highest).toBeCloseTo(0.3 + STANDING_EYE_HEIGHT, 2)
+    expect(camera.position.x).toBeLessThan(-1)
   })
 
   test('and with room on one side they get out there', async () => {
