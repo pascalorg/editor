@@ -1,5 +1,11 @@
 import type { AnyNode, DownspoutNode, GutterNode, RoofSegmentNode } from '@pascal-app/core'
-import { downspoutMount, outletPosition, resolveGutterOutletById } from '@pascal-app/core'
+import {
+  downspoutMount,
+  gutterSegment,
+  outletPosition,
+  resolveGutterFrameEaveY,
+  resolveGutterOutletById,
+} from '@pascal-app/core'
 import {
   geometryBounds,
   geometryBufferHash,
@@ -27,6 +33,7 @@ export type DownspoutGeometryDeps = {
   segment?: JsonValue
   gutter?: JsonValue
   outlet?: DownspoutOutletPose | null
+  sharedEaveY?: number
 }
 
 const DEFAULT_FALLBACK = { color: '#ffffff', roughness: 0.7, metalness: 0.25 }
@@ -38,9 +45,7 @@ export function resolveDownspoutDependencies(
 ): DownspoutGeometryDeps {
   const { gutterId, outletId } = downspoutMount(node)
   const gutter = gutterId ? (nodes[gutterId] as GutterNode | undefined) : undefined
-  const segment = gutter?.roofSegmentId
-    ? (nodes[gutter.roofSegmentId] as RoofSegmentNode | undefined)
-    : undefined
+  const segment = gutterSegment(gutter, nodes)
   if (!gutter || !segment) return { routing: null, outlet: null }
   const outlet = resolveGutterOutletById(gutter, outletId)
   const routing = computeDownspoutRouting(gutter, segment, outletId)
@@ -49,6 +54,7 @@ export function resolveDownspoutDependencies(
     segment: segment as unknown as JsonValue,
     gutter: gutter as unknown as JsonValue,
     outlet: outlet ? { x: outlet.x, y: outlet.y, z: outlet.z } : null,
+    ...(outlet ? { sharedEaveY: resolveGutterFrameEaveY(gutter, segment, nodes) } : {}),
   }
 }
 
@@ -56,8 +62,9 @@ export function downspoutSegmentLocalPose(
   gutter: Pick<GutterNode, 'position' | 'rotation'>,
   segment: RoofSegmentNode,
   outlet: DownspoutOutletPose,
+  sharedEaveY?: number,
 ) {
-  const position = outletPosition(gutter, segment, outlet)
+  const position = outletPosition(gutter, segment, outlet, sharedEaveY)
   const gutterRotY = gutter.rotation
   const matrix = new Matrix4().compose(
     new Vector3(...position),
@@ -85,7 +92,7 @@ export const buildPlainDownspoutGeometry: PlainGeometryBuilder<
   const outlet = input.deps?.outlet
   let active = raw
   if (segment && gutter && outlet && segmentHasTrim(segment)) {
-    const pose = downspoutSegmentLocalPose(gutter, segment, outlet)
+    const pose = downspoutSegmentLocalPose(gutter, segment, outlet, input.deps?.sharedEaveY)
     const clipped = clipGeometryByHostSegmentTrim(raw, segment, pose.matrix)
     if (clipped) {
       raw.dispose()

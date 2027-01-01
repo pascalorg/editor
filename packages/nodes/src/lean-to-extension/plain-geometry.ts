@@ -4,6 +4,7 @@ import {
   type DownspoutNode,
   downspoutMount,
   type GutterNode,
+  gutterSegment,
   isNativeWall,
   LEAN_TO_SLOT_DEFAULTS,
   type LeanToExtensionNode,
@@ -258,9 +259,10 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
   const roofShellBase = roof ?? persistedRoof
   if (roofShellBase && (segments.length > 0 || gutters.length > 0 || downspouts.length > 0)) {
     const roofMatrix = roofLocalMatrix(roofShellBase)
+    // Drainage needs the full roof graph, but the mesh below owns only missing planes.
     const synthRoof: RoofNode = {
       ...roofShellBase,
-      children: segments.map((seg) => seg.id),
+      children: [...persistedSegments, ...segments].map((seg) => seg.id),
     }
     const synthNodes: Record<string, AnyNode> = {
       [effectiveLeanTo.id]: effectiveLeanTo,
@@ -269,12 +271,18 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
     for (const seg of persistedSegments) synthNodes[seg.id] = seg
     for (const seg of segments) synthNodes[seg.id] = seg
     for (const gutter of persistedGutters) synthNodes[gutter.id] = gutter
-    for (const gutter of gutters) synthNodes[gutter.id] = gutter
+    for (const gutter of gutters) {
+      synthNodes[gutter.id] = gutter
+      const host = gutterSegment(gutter, synthNodes)
+      if (host && !host.children.includes(gutter.id)) {
+        synthNodes[host.id] = { ...host, children: [...host.children, gutter.id] }
+      }
+    }
     for (const downspout of downspouts) synthNodes[downspout.id] = downspout
 
     if (segments.length > 0) {
       const roofResult = buildPlainRoofGeometry({
-        node: synthRoof,
+        node: { ...synthRoof, children: segments.map((seg) => seg.id) },
         deps: {
           nodes: synthNodes as unknown as Record<string, JsonValue>,
           cuts: {},
@@ -286,19 +294,10 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
       appendChildResult(parts, slots, roofResult, 'roof', roofMatrix)
     }
 
-    const segmentById = new Map<string, RoofSegmentNode>([
-      ...persistedSegments.map((seg) => [seg.id, seg] as const),
-      ...segments.map((seg) => [seg.id, seg] as const),
-    ])
-    const gutterById = new Map<string, GutterNode>([
-      ...persistedGutters.map((gutter) => [gutter.id, gutter] as const),
-      ...gutters.map((gutter) => [gutter.id, gutter] as const),
-    ])
-
     for (let index = 0; index < gutters.length; index += 1) {
       const gutter = gutters[index]!
       if (gutter.visible === false) continue
-      const segment = gutter.roofSegmentId ? segmentById.get(gutter.roofSegmentId) : undefined
+      const segment = gutterSegment(gutter, synthNodes)
       if (!segment) continue
       const gutterDeps = resolveGutterDependencies(gutter, synthNodes)
       const gutterResult = buildPlainGutterGeometry({
@@ -319,9 +318,10 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
       const downspout = downspouts[index]!
       if (downspout.visible === false) continue
       const { gutterId } = downspoutMount(downspout)
-      const gutter = gutterId ? gutterById.get(gutterId) : undefined
-      const segment = gutter?.roofSegmentId ? segmentById.get(gutter.roofSegmentId) : undefined
-      if (!(gutter && segment)) continue
+      const gutter = gutterId ? synthNodes[gutterId] : undefined
+      if (gutter?.type !== 'gutter') continue
+      const segment = gutterSegment(gutter, synthNodes)
+      if (!segment) continue
       const downspoutDeps = resolveDownspoutDependencies(downspout, synthNodes)
       if (!downspoutDeps.outlet) continue
       const downspoutResult = buildPlainDownspoutGeometry({
@@ -334,7 +334,14 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
       const matrix = roofMatrix
         .clone()
         .multiply(segmentLocalMatrix(segment))
-        .multiply(downspoutSegmentLocalPose(gutter, segment, downspoutDeps.outlet).matrix)
+        .multiply(
+          downspoutSegmentLocalPose(
+            gutter,
+            segment,
+            downspoutDeps.outlet,
+            downspoutDeps.sharedEaveY,
+          ).matrix,
+        )
       appendChildResult(parts, slots, downspoutResult, `downspout-${index}`, matrix)
     }
   }

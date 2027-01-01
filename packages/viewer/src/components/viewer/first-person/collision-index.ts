@@ -89,9 +89,11 @@ export class WalkCollisionIndex {
   private readonly bands = new Map<number, Candidate[]>()
   private readonly unbounded: Candidate[] = []
 
-  constructor(source: readonly Mesh[]) {
-    // BVHEcctrl memoizes a separate fallback ray list on publication. Seed it
-    // with the whole snapshot so a later change of height cannot lose support.
+  /**
+   * `source` is the whole snapshot. BVHEcctrl takes its fallback ray list from it on publication, so
+   * that a later change of height cannot lose support.
+   */
+  constructor(readonly source: readonly Mesh[]) {
     this.meshes = source.slice()
     for (let order = 0; order < source.length; order++) {
       const mesh = source[order]!

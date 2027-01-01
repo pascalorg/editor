@@ -16,6 +16,7 @@ import { createRef } from 'react'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { registerCompiledFrameSync } from '../../../lib/compiled-frame-sync'
 import { flushAfterViewerFrame } from '../../../lib/frame-demand'
+import { holdLiveFrame } from '../../../lib/live-frame-hold'
 import { createNearbyMechanisms } from './nearby-mechanisms'
 import { useMechanismColliders } from './use-mechanism-colliders'
 import { useStreamedColliderWorld } from './use-streamed-collider-world'
@@ -218,6 +219,66 @@ test('a walk without any ground still waits for an edit to settle before it gets
     expect(ground().isStale()).toBe(false)
     expect([blocked(0), blocked(10)]).toEqual([true, true])
   } finally {
+    await unmount()
+  }
+})
+
+test('an opening that moves leaves the rest of the ground to walk on until its wall is built', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const { ground, pass, unmount } = await walk()
+  const [far, near] = [new Vector3(0, 1, -3), new Vector3(0, 1, -1.2)]
+  const towards = () => {
+    const velocity = new Vector3(1, 0, 400)
+    ground().constrain(far, velocity, 0.25, 0.016)
+    return velocity.toArray()
+  }
+  try {
+    const house = ground().world()
+    building = 1
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    await pass(3)
+    // Nothing can be used, and who is away from the wall walks on, as far as the wall.
+    expect(ground().isStale()).toBe(true)
+    expect([ground().isClear(far, 0.25), ground().isClear(near, 0.25)]).toEqual([true, false])
+    expect(towards()).toEqual([1, 0, 0])
+    const release = holdLiveFrame()
+    expect(ground().isClear(far, 0.25)).toBe(false)
+    release()
+    expect(ground().world()).toBe(house)
+
+    building = 0
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(3)
+    expect(ground().isStale()).toBe(false)
+    expect(ground().isClear(far, 0.25)).toBe(false)
+    expect(towards()).toEqual([1, 0, 400])
+  } finally {
+    await unmount()
+  }
+})
+
+test('a capture that holds the picture keeps the ground that is there, and nobody steps on', async () => {
+  const { blocked, ground, pass, unmount } = await walk()
+  const release = holdLiveFrame()
+  try {
+    const house = ground().world()
+    const object = sceneRegistry.nodes.get(column.id)!
+    object.position.x = 5
+    object.updateMatrixWorld(true)
+    emitter.emit('mechanism:settled', { nodeId: column.id })
+    await pass(3)
+    expect(ground().world()).toBe(house)
+    expect(ground().canStep(0.25)).toBe(false)
+    release()
+    await pass(3)
+    expect([blocked(5), blocked(10)]).toEqual([true, false])
+    expect(ground().canStep(0.25)).toBe(true)
+  } finally {
+    release()
     await unmount()
   }
 })

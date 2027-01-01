@@ -1,5 +1,7 @@
 import {
   type AnyNodeId,
+  type DocumentCommit,
+  emitter,
   isNativeDoor,
   isNativeWindow,
   isScriptedNode,
@@ -10,6 +12,7 @@ import {
 import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type { Vector3 } from 'three'
+import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
 import type { BVHEcctrlApi } from '../bvh-ecctrl'
 import type { useViewerEngine } from '../viewer-island'
 import type { WalkWorld } from './build-collider-world'
@@ -21,6 +24,7 @@ import { affectsFirstPersonColliderWorld, hasDedicatedCollider } from './collide
 import { useEditGate } from './edit-gate'
 import { watchScriptedDoors } from './mechanism-targets'
 import type { MechanismColliders } from './use-mechanism-colliders'
+import { walkClearance } from './walk-clearance'
 import { acquireWalkColliderCells, advanceWalkCells, type WalkCells } from './walk-collider-cells'
 
 type StreamedWorld = {
@@ -50,6 +54,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
   const lastNodes = useRef(useScene.getState().nodes)
   const dirty = useRef(false)
   const editGate = useEditGate()
+  const [clearance] = useState(walkClearance)
 
   const install = useCallback((next: WalkWorld | null) => {
     worldRef.current = next
@@ -58,7 +63,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
 
   /** The ground under the walker is of a scene that was edited since: no step, and nothing to use. */
   const isStale = useCallback(() => {
-    if (!editGate.isCurrent()) return true
+    if (isLiveFrameHeld() || !editGate.isCurrent()) return true
     const installed = installedLease.current
     if (!installed) return true
     if (installed.revision === useScene.document.revision()) return false
@@ -67,9 +72,27 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     return !next || next === installed || next.stream.building
   }, [editGate])
 
+  /** A capture may have the scene dressed up: nothing is read for who already has their ground. */
+  const isHeld = useCallback(() => !!worldRef.current && isLiveFrameHeld(), [])
+
+  /** Whether an edit that is still being built leaves the ground around `position` as it was. */
+  const isClear = useCallback(
+    (position: Vector3, reach: number) => {
+      const installed = installedLease.current
+      return (
+        !!installed &&
+        !installed.behind &&
+        !isLiveFrameHeld() &&
+        !mechanisms.elevators.meshes().length &&
+        clearance.permits(installed.revision, position, reach)
+      )
+    },
+    [clearance, mechanisms],
+  )
+
   const advanceWorld = useCallback(() => {
     const lease = leaseRef.current
-    if (!lease) return
+    if (!lease || isHeld()) return
     const host = latest.current.engine
     if (host && !host.frameBudget) {
       invalidate()
@@ -98,6 +121,8 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       if (installedLease.current !== source) {
         installedLease.current?.release()
         installedLease.current = source
+        // In one go with the ground: a step can come before the next render.
+        if (source.revision === useScene.document.revision()) clearance.clear()
       }
       if (next !== worldRef.current) {
         install(next)
@@ -105,10 +130,10 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       }
     }
     if (lease.stream.pending) invalidate()
-  }, [body, focus, install, invalidate])
+  }, [body, clearance, focus, install, invalidate, isHeld])
 
   const refreshWorld = useCallback(() => {
-    if (!editGate.isCurrent() || !walkCellDependenciesReady(focus())) {
+    if (isHeld() || !editGate.isCurrent() || !walkCellDependenciesReady(focus())) {
       dirty.current = true
       invalidate()
       return
@@ -121,7 +146,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     if (leaseRef.current !== installedLease.current) leaseRef.current?.release()
     leaseRef.current = lease
     lastNodes.current = useScene.getState().nodes
-  }, [editGate, focus, invalidate])
+  }, [editGate, focus, invalidate, isHeld])
 
   useEffect(() => {
     if (!active) return
@@ -164,10 +189,27 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       refreshWorld()
       advanceWorld()
     }
-    const stopWatchingEdits = editGate.watch(settleEdit, onTimeout, hasDedicatedCollider)
+    const onEdit = (commit: DocumentCommit) => {
+      const installed = installedLease.current
+      // Ground that something else had outdated by then says nothing about what was there.
+      if (commit.base === installed?.revision && (dirty.current || leaseRef.current !== installed))
+        clearance.invalidate()
+      clearance.edit(commit)
+    }
+    const stopWatchingEdits = editGate.watch(settleEdit, onTimeout, hasDedicatedCollider, onEdit)
+    // What comes to rest meanwhile is not where the ground before the edit has it.
+    const onSettled = () => {
+      if (isStale()) clearance.invalidate()
+    }
+    emitter.on('door:animation-completed', onSettled)
+    emitter.on('window:animation-completed', onSettled)
+    emitter.on('mechanism:settled', onSettled)
 
     return () => {
       stopWatchingEdits()
+      emitter.off('door:animation-completed', onSettled)
+      emitter.off('window:animation-completed', onSettled)
+      emitter.off('mechanism:settled', onSettled)
       editGate.close()
       unsubscribeColliderInvalidation()
       dirty.current = false
@@ -178,7 +220,18 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       mechanisms.clear()
       install(null)
     }
-  }, [active, advanceWorld, editGate, focus, install, mechanisms, onTimeout, refreshWorld])
+  }, [
+    active,
+    advanceWorld,
+    clearance,
+    editGate,
+    focus,
+    install,
+    isStale,
+    mechanisms,
+    onTimeout,
+    refreshWorld,
+  ])
 
   useEffect(() => {
     if (!active || !engine?.residency) return
@@ -195,6 +248,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
   useEffect(() => {
     if (!active) return
     return watchScriptedDoors(() => {
+      if (isStale()) clearance.invalidate()
       for (const id of sceneRegistry.byType.door!) {
         const node = useScene.getState().nodes[id as AnyNodeId]
         if (!isScriptedNode(node)) continue
@@ -203,7 +257,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
         else dirty.current = true
       }
     })
-  }, [active, mechanisms])
+  }, [active, clearance, isStale, mechanisms])
 
   // A busy geometry pass can consume the whole work window before priority 3.6.
   // Give an already requested cell its turn early. New invalidations are still
@@ -217,7 +271,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
 
   // After the walls and the geometry that the frame had to build.
   useFrame(() => {
-    if (!active) return
+    if (!active || isHeld()) return
     const position = focus()
     // Ground that was behind when it came is only good until there is some that is not.
     // And where there is none in it, nobody can tell whether there is none by now.
@@ -245,6 +299,16 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     isInstalled: () => leaseRef.current === installedLease.current,
     install,
     isStale,
+    isClear,
+    /** Whether the walker may move: interactions wait for the whole scene, a step for what is near. */
+    canStep: (reach: number) => {
+      const group = body.current?.group
+      return !isStale() || (!!group && isClear(group.position, reach))
+    },
+    /** Keeps a step out of what an edit is still changing. */
+    constrain: ((...step) => {
+      if (isStale()) clearance.constrain(...step)
+    }) as typeof clearance.constrain,
   }))
   return { world, ground }
 }

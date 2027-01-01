@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, type Revision, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type DocumentCommit,
+  type Revision,
+  useScene,
+} from '@pascal-app/core'
 import { useMemo } from 'react'
 import { pendingBuildsAfterEdit } from '../index'
 import { watchColliderEdits } from './collider-edits'
@@ -33,13 +39,20 @@ function createEditGate() {
     /**
      * `onSettled` has to settle the gate. `onTimeout` is for an edit that no builder finishes. The
      * build of a node that `standsApart` holds nobody back: its model can take a minute to load.
+     * `onEdit` is told of each commit right away.
      */
     watch: (
       onSettled: () => void,
       onTimeout: () => void,
       standsApart: (node: AnyNode) => boolean = () => false,
+      onEdit?: (commit: DocumentCommit) => void,
     ) =>
-      watchColliderEdits((existing) => pendingGround(existing, standsApart), onSettled, onTimeout),
+      watchColliderEdits(
+        (existing) => pendingGround(existing, standsApart),
+        onSettled,
+        onTimeout,
+        onEdit,
+      ),
   }
 }
 

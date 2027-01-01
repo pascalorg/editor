@@ -1,4 +1,4 @@
-import { type AnyNodeId, onSceneDirty, useScene } from '@pascal-app/core'
+import { type AnyNodeId, type DocumentCommit, onSceneDirty, useScene } from '@pascal-app/core'
 import { afterNextViewerFrame } from '../../../lib/frame-demand'
 import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
 
@@ -8,6 +8,7 @@ export function watchColliderEdits(
   pending: (existing: ReadonlySet<AnyNodeId>) => number,
   rebuild: () => void,
   exit: () => void,
+  edit?: (commit: DocumentCommit) => void,
 ) {
   let cancel: (() => void) | undefined
   let closed = false
@@ -16,7 +17,9 @@ export function watchColliderEdits(
   // host or epoch replacement must wait again. Compiler queues always count.
   const existing = new Set(useScene.getState().dirtyNodes)
   const unwatch = onSceneDirty((id) => existing.delete(id))
-  const stop = useScene.document.subscribe(({ base, revision, changedIds, patch }) => {
+  const stop = useScene.document.subscribe((commit) => {
+    edit?.(commit)
+    const { base, revision, changedIds, patch } = commit
     if (base.epoch !== revision.epoch) existing.clear()
     for (const { parentId } of patch.orderChanges ?? []) {
       if (parentId) existing.delete(parentId)

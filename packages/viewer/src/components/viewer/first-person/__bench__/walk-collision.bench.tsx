@@ -71,6 +71,7 @@ async function sample(meshes: Mesh[], indexed: boolean) {
           }}
           colliderCapsuleArgs={[0.25, 0.8, 4, 8]}
           colliderMeshes={index?.meshes ?? meshes}
+          supportMeshes={() => meshes}
           delay={0}
           position={[0, height + 1.15, 0]}
           floatHeight={0.5}

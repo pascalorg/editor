@@ -1321,6 +1321,12 @@ export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-
 export { isOpenOrOutdoorZone, OUTDOOR_ZONE_RE } from './node-behaviors/enclosure'
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
+export {
+  type GutterWithSegment,
+  gutterRunNodes,
+  gutterSegment,
+  gutterSiblings,
+} from './node-behaviors/roof-relations'
 export * from './node-slots'
 export * from './optical-presets'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
@@ -1629,6 +1635,16 @@ export {
   planAutomaticDownspouts,
   resolveAutomaticDownspoutLength,
 } from './systems/roof/automatic-downspout'
+export {
+  computeGutterMitres,
+  type GutterMitres,
+  NO_MITRES as NO_GUTTER_MITRES,
+  prescribedLeanToMitres,
+} from './systems/roof/gutter-mitres'
+export {
+  computeSharedEaveY,
+  resolveGutterFrameEaveY,
+} from './systems/roof/gutter-run'
 export * from './systems/roof/outlet-lookup'
 export * from './systems/roof/profile-geometry'
 export {
