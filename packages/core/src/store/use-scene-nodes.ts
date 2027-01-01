@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
-import { registerNodeQueries } from '../runtime/node-queries'
+import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
+import { queryNodes, registerNodeQueries } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import useScene from './use-scene'
 
@@ -86,7 +87,8 @@ export function useNodesOfKind(type: string): readonly AnyNode[] {
 
 const WHOLE_RECORD = Symbol('whole-node-record')
 
-/** Derived graph reads subscribe to the ids they resolve, including missing ids.
+/** Derived graph reads subscribe to the ids they resolve, including missing ids,
+ * and to membership changes in indexed queries, even when initially empty.
  * Whole-record reads share the document's immutable snapshot, including its query indexes. */
 export function useSceneNodeSelector<T>(select: (nodes: Record<string, AnyNode>) => T): T {
   const selectRef = useRef(select)
@@ -94,6 +96,7 @@ export function useSceneNodeSelector<T>(select: (nodes: Record<string, AnyNode>)
   const source = useMemo(() => {
     const document = useScene.document
     let reads = new Map<AnyNodeId, AnyNode | undefined>()
+    let queries: NodePredicate[] = []
     let enumerated = false
     let revision: ReturnType<typeof document.revision>
     let selected: typeof select | undefined
@@ -105,20 +108,32 @@ export function useSceneNodeSelector<T>(select: (nodes: Record<string, AnyNode>)
     let listeningAll = false
 
     const listen = () => {
+      const all = enumerated || queries.length > 0
       if (
         stop &&
-        listeningAll === enumerated &&
-        (enumerated ||
+        listeningAll === all &&
+        (all ||
           (listeningIds.size === reads.size &&
             [...reads.keys()].every((id) => listeningIds.has(id))))
       )
         return
       stop?.()
-      listeningAll = enumerated
-      listeningIds = new Set(reads.keys())
+      listeningAll = all
+      listeningIds = new Set(all ? [] : reads.keys())
       const changed = () => notify?.()
-      if (enumerated) stop = document.subscribe(changed)
-      else {
+      if (all) {
+        stop = document.subscribe((commit) => {
+          // Reload can change scene order without replacing any node. Otherwise check
+          // both sides: old matches (including departures) and newly matching rows.
+          if (enumerated || commit.kind === 'load') return changed()
+          for (const id of commit.changedIds) {
+            if (reads.has(id)) return changed()
+            const node = document.get(id)
+            if (node && queries.some((where) => matchesNodePredicate(node, where))) return changed()
+          }
+          if (revision === commit.base) revision = commit.revision
+        })
+      } else {
         const unsubscribers = [...reads.keys()].map((id) => document.subscribeNode(id, changed))
         stop = () => {
           for (const unsubscribe of unsubscribers) unsubscribe()
@@ -129,41 +144,57 @@ export function useSceneNodeSelector<T>(select: (nodes: Record<string, AnyNode>)
       if (
         initialized &&
         selected === selectRef.current &&
-        (enumerated
+        (enumerated || queries.length
           ? revision === document.revision()
           : [...reads].every(([id, node]) => document.get(id) === node))
       )
         return value
-      reads = new Map()
+      const nextReads = new Map<AnyNodeId, AnyNode | undefined>()
+      const nextQueries: NodePredicate[] = []
+      let whole = false
+      function fullRead(): never {
+        whole = true
+        throw WHOLE_RECORD
+      }
       const nodes: Record<string, AnyNode> = new Proxy({} as Record<string, AnyNode>, {
         get: (_, key) => {
           if (typeof key !== 'string') return undefined
           const id = key as AnyNodeId
           const node = document.get(id)
-          reads.set(id, node)
+          nextReads.set(id, node)
           return node
         },
         // Restart before enumeration: never walk a retained history view through this proxy.
-        ownKeys: () => {
-          throw WHOLE_RECORD
-        },
+        ownKeys: fullRead,
         getOwnPropertyDescriptor: (_, key) =>
           typeof key === 'string' && nodes[key] !== undefined
             ? { enumerable: true, configurable: true, value: nodes[key] }
             : undefined,
         has: (_, key) => typeof key === 'string' && nodes[key] !== undefined,
       })
-      registerNodeQueries(nodes, () => {
-        throw WHOLE_RECORD
-      })
+      registerNodeQueries(
+        nodes,
+        ({ type, parentId }) => {
+          // Keep unbounded and multi-kind derivations on the shared snapshot and its caches.
+          if (typeof type !== 'string' || !type) return fullRead()
+          const where = { type, parentId }
+          const matches = queryNodes(document.retainedView().nodes, where)
+          nextQueries.push(where)
+          for (const node of matches) nextReads.set(node.id, node)
+          return matches
+        },
+        fullRead,
+      )
       const selector = selectRef.current
       try {
-        value = selector(enumerated ? document.view().nodes : nodes)
+        value = selector(nodes)
       } catch (error) {
         if (error !== WHOLE_RECORD) throw error
-        enumerated = true
-        value = selector(document.view().nodes)
       }
+      if (whole) value = selector(document.view().nodes)
+      enumerated = whole
+      reads = whole ? new Map() : nextReads
+      queries = whole ? [] : nextQueries
       selected = selector
       revision = document.revision()
       initialized = true
