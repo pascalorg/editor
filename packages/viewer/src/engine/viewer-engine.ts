@@ -673,7 +673,7 @@ export class ViewerEngine implements ViewerEngineContract {
   }
 
   setPaused(paused: boolean): void {
-    if (this.disposed || this.paused === paused) return
+    if (this.disposed || this.deviceLost || this.paused === paused) return
     this.paused = paused
     this.scheduler.setPaused(paused)
     this.syncTelemetryDelivery()
@@ -1009,7 +1009,7 @@ export class ViewerEngine implements ViewerEngineContract {
       throw new Error('Cannot capture a snapshot after ViewerEngine has been disposed.')
     }
     if (this.deviceLost) {
-      throw new Error('Cannot capture a snapshot after WebGPU device loss.')
+      throw new Error('Cannot capture a snapshot after device or context loss.')
     }
 
     const restoreViewport = this.resolution.active
@@ -1165,6 +1165,7 @@ export class ViewerEngine implements ViewerEngineContract {
         gpu: options.gpu,
         probeCanvas: options.probeCanvas,
         onDeviceLost: (info) => {
+          if (this.disposed || this.deviceLost) return
           this.deviceLost = true
           if (this.managedRenderer) invalidateDeviceVariants(this.managedRenderer.renderer)
           this.workBudget.dispose()

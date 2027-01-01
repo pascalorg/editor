@@ -160,7 +160,7 @@ function supportsKtx2Detection(renderer: unknown): boolean {
 
 /**
  * Initializes a `WebGPURenderer` (with WebGL2 fallback under `'auto'`), installs
- * engine guards, watches for WebGPU device loss, and returns an explicit async
+ * engine guards, watches for device or context loss, and returns an explicit async
  * disposal handle that releases both the renderer and any caller-owned device.
  */
 export async function acquireEngineRenderer(
@@ -317,7 +317,16 @@ export async function acquireEngineRenderer(
     options.onError?.(err)
   }
 
-  if (device) {
+  const onContextLost = (event: Event) => {
+    if (disposed) return
+    const message = (event as WebGLContextEvent).statusMessage
+    options.onDeviceLost?.({ reason: 'webglcontextlost', message })
+    options.onError?.(new Error(message || 'WebGL2 context lost'))
+  }
+
+  if (backend === 'webgl') {
+    options.canvas.addEventListener('webglcontextlost', onContextLost, { once: true })
+  } else if (device) {
     device.addEventListener?.('uncapturederror', onUncapturedError)
     device.lost?.then((info) => {
       if (disposed) return
@@ -339,6 +348,7 @@ export async function acquireEngineRenderer(
     dispose() {
       if (disposePromise) return disposePromise
       disposed = true
+      if (backend === 'webgl') options.canvas.removeEventListener('webglcontextlost', onContextLost)
       stopFreeing()
       releasePrograms()
       device?.removeEventListener?.('uncapturederror', onUncapturedError)

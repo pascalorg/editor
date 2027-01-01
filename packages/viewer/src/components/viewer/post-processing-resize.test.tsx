@@ -7,6 +7,7 @@ import type { ViewerEngine } from '../../engine'
 import { historyState } from '../../lib/daylight/frame-history'
 import { OVERLAY_LAYER } from '../../lib/layers'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
+import { createTestEngine } from './__tests__/test-engine'
 import PostProcessingPasses, { getViewerSceneSnapshot } from './post-processing'
 import { ViewerEngineContext } from './viewer-island'
 
@@ -163,5 +164,39 @@ test('a WebGL2 backend under navigator.gpu draws the scene and overlays directly
   } finally {
     await view.unmount()
     render.mockRestore()
+  }
+})
+
+test('the WebGL2 fallback draws directly even when navigator.gpu is present', async () => {
+  const { engine } = await createTestEngine({
+    externalLoop: true,
+    backend: 'auto',
+    gpu: { requestAdapter: async () => null },
+  })
+  expect(engine.backend).toBe('webgl')
+  let gl!: RootState['gl']
+  function Handle() {
+    gl = useThree((state) => state.gl)
+    return null
+  }
+  const builds = spyOn(console, 'log').mockImplementation(() => {})
+  const renderer = await create(
+    <ViewerEngineContext.Provider value={engine}>
+      <Handle />
+      <PostProcessingPasses />
+    </ViewerEngineContext.Provider>,
+  )
+  const draw = spyOn(gl, 'render').mockImplementation(() => {})
+  try {
+    engine.step()
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(
+      builds.mock.calls.some((call) => call[0] === '[viewer/post-processing] Building pipeline'),
+    ).toBe(false)
+  } finally {
+    draw.mockRestore()
+    builds.mockRestore()
+    await renderer.unmount()
+    await engine.dispose()
   }
 })

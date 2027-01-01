@@ -270,6 +270,7 @@ export type ViewerEngineOptions = {
   probeCanvas?: RendererCapabilityCanvas | null
   /** Override wall-clock source in milliseconds (defaults to `performance.now`). */
   now?: () => number
+  /** Drawing has stopped. Replace the engine and canvas after WebGPU device or WebGL2 context loss. */
   onDeviceLost?: (info: EngineDeviceLossInfo) => void
   onError?: (cause: unknown) => void
   /** The first frame callback or render pass that throws (defaults to `onError`). */
