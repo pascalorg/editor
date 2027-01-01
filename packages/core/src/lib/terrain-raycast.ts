@@ -179,5 +179,7 @@ export function raycastTerrain(
     : raycastDenseGround(field, origin, direction)
   if (!field.terrainBreaks?.length) return ground
   const face = raycastBreakFaces(field, origin, direction)
-  return face && (!ground || face.t <= ground.t + 1e-6) ? face : ground
+  // A face within a micrometre of the ground wins. `t` is in units of the direction's length.
+  const micrometre = 1e-6 / Math.hypot(direction[0], direction[1], direction[2])
+  return face && (!ground || face.t <= ground.t + micrometre) ? face : ground
 }

@@ -19,19 +19,16 @@ import { nextLine, snapLine, type TerrainHit, type Vec3 } from './terrain-raycas
 const REFINE_ITERATIONS = 20
 
 /**
- * How far to march before giving up, in multiples of `spacing`.
- *
- * A ray aimed just above a distant ridge can travel a long way before it dips
- * below the surface, but an unbounded march is a hang risk if a caller passes a
- * near-horizontal ray. The bound is generous relative to any site: at 0.5 m
- * spacing this is 4 km of travel.
+ * The most half cells one ray is followed for: 262 km at 0.5 m spacing. The march is as long as the
+ * ray's way through the field's box, which is finite; this only keeps a scene with a stray tile a
+ * continent away from hanging the pointer.
  */
-const MAX_STEPS = 8192
+const MAX_STEPS = 2 ** 20
 
 /**
  * World-XZ bounds of the field, in metres. The march is clipped to this so a ray
  * pointing away from the site terminates immediately instead of stepping
- * MAX_STEPS times through empty space.
+ * through empty space.
  */
 function fieldBounds(field: TerrainField): {
   minX: number
@@ -54,8 +51,7 @@ function fieldBounds(field: TerrainField): {
  * The vertical extent is what bounds the march for rays that never leave the
  * field in XZ — a straight-down pointer ray, which is the single most common
  * case, has `dx = dz = 0` and therefore an infinite XZ exit. Without a Y bound
- * such a ray relies on `MAX_STEPS` to terminate, and an *upward* one burns all
- * 8192 steps before returning null.
+ * such a ray has no end to march to.
  *
  * Sparse fields provide conservative bounds from their authored sources and
  * continuation. Dense fields scan once per immutable field version.
@@ -86,8 +82,8 @@ function heightRange(field: TerrainField): { minY: number; maxY: number } {
  *
  * All three axes are clipped, not just XZ. The Y slab is what bounds a
  * straight-down ray — `dx = dz = 0` makes both XZ slabs "parallel and inside",
- * so an XZ-only clip returns an infinite exit and the march has to fall back on
- * `MAX_STEPS`. The Y slab is padded because the surface is bilinear between
+ * so an XZ-only clip returns an infinite exit. With it, the interval is never longer
+ * than the box's diagonal, whatever the length of `direction`. The Y slab is padded because the surface is bilinear between
  * samples and a tangent ray must not be clipped exactly at the extremum.
  */
 function clipToField(
@@ -108,7 +104,7 @@ function clipToField(
   ]
 
   for (const [o, d, lo, hi] of axes) {
-    if (Math.abs(d) < 1e-12) {
+    if (d === 0) {
       // Parallel to this slab: either always inside or never.
       if (o < lo || o > hi) return null
       continue
@@ -132,6 +128,9 @@ function latticeLines(start: number, delta: number, tEnter: number) {
     get t() {
       return t
     },
+    get line() {
+      return line
+    },
     passed(reached: number) {
       if (t > reached) return
       line += delta > 0 ? 1 : -1
@@ -146,7 +145,7 @@ export function raycastTiledGround(
   direction: Vec3,
 ): TerrainHit | null {
   const dirLength = Math.hypot(direction[0], direction[1], direction[2])
-  if (!(dirLength >= 1e-12) || !Number.isFinite(dirLength + origin[0] + origin[1] + origin[2]))
+  if (!(dirLength > 0) || !Number.isFinite(dirLength + origin[0] + origin[1] + origin[2]))
     return null
   if (direction[0] === 0 && direction[2] === 0) {
     const y = heightAt(field, origin[0], origin[2])
@@ -163,39 +162,59 @@ export function raycastTiledGround(
     y: origin[1] + direction[1] * t,
     z: origin[2] + direction[2] * t,
   })
+  // At a graze the gap is zero but for roundoff, which is relative to the heights compared: as over
+  // a dense grid, never a fixed distance above the ground.
+  const gapOver = (t: number, x: number, z: number) => {
+    const y = origin[1] + direction[1] * t
+    const ground = heightAt(field, x, z)
+    const tolerance = 16 * Number.EPSILON * (Math.abs(origin[1]) + Math.abs(y) + Math.abs(ground))
+    return Math.abs(y - ground) <= tolerance ? 0 : y - ground
+  }
   const surfaceGap = (t: number) => {
     const p = at(t)
-    return p.y - heightAt(field, p.x, p.z)
+    return gapOver(t, p.x, p.z)
   }
   const hitAt = (t: number): TerrainHit => {
     const p = at(t)
     return { t, x: p.x, y: field.terrainBreaks?.length ? p.y : heightAt(field, p.x, p.z), z: p.z }
   }
 
+  const u = sampleCoordinate(origin[0], field.origin[0], field.spacing)
+  const v = sampleCoordinate(origin[2], field.origin[1], field.spacing)
+  const du = direction[0] / field.spacing
+  const dv = direction[2] / field.spacing
+  const linesU = latticeLines(u, du, tEnter)
+  const linesV = latticeLines(v, dv, tEnter)
+  const linesW = latticeLines(u + v, du + dv, tEnter)
+  const lines = [linesU, linesV, linesW]
+  // On a line its integer is known. Read the ground exactly there: a coordinate rebuilt from t can
+  // round off a crest the ray only touches.
+  const gapAtStop = (t: number) => {
+    const col = t === linesU.t ? linesU.line : snapLine(u + du * t, u)
+    const row =
+      t === linesV.t ? linesV.line : t === linesW.t ? linesW.line - col : snapLine(v + dv * t, v)
+    return gapOver(t, field.origin[0] + col * field.spacing, field.origin[1] + row * field.spacing)
+  }
+
   let prevT = tEnter
-  const entryGap = surfaceGap(tEnter)
+  const entryGap = gapAtStop(tEnter)
   // Entering exactly on the surface counts as a hit: a pointer ray grazing the ground must not fall
   // through to the caller's flat-plane fallback.
   if (entryGap === 0) return hitAt(tEnter)
   const startedAbove = entryGap > 0
 
   const stepT = field.spacing / 2 / dirLength
-  const u = sampleCoordinate(origin[0], field.origin[0], field.spacing)
-  const v = sampleCoordinate(origin[2], field.origin[1], field.spacing)
-  const du = direction[0] / field.spacing
-  const dv = direction[2] / field.spacing
-  const lines = [latticeLines(u, du, tEnter), latticeLines(v, dv, tEnter)]
-  lines.push(latticeLines(u + v, du + dv, tEnter))
-
+  const steps = Math.min(MAX_STEPS, Math.ceil((tExit - tEnter) / stepT) + 1)
   let step = 1
   // Each half cell of travel meets no more than four lines, two of them diagonals. Counted, as far
   // from the origin two successive lines can round to the same t.
-  for (let left = 5 * MAX_STEPS; left > 0 && step <= MAX_STEPS; left--) {
+  for (let left = 5 * steps; left > 0 && step <= steps; left--) {
     const probe = tEnter + step * stepT
     const t = Math.max(prevT, Math.min(tExit, probe, ...lines.map((line) => line.t)))
-    const gap = surfaceGap(t)
+    const gap = gapAtStop(t)
+    if (gap === 0) return hitAt(t)
     // A crossing in either direction is a surface hit.
-    if (gap === 0 || gap > 0 !== startedAbove) {
+    if (gap > 0 !== startedAbove) {
       let lo = prevT
       let hi = t
       for (let i = 0; i < REFINE_ITERATIONS; i++) {
@@ -220,6 +239,7 @@ export function raycastBreakFaces(
 ): TerrainHit | null {
   const clip = clipToField(field, origin, direction)
   if (!clip) return null
+  const reach = Math.hypot(direction[0], direction[2])
   let nearest: TerrainHit | null = null
   for (const terrainBreak of field.terrainBreaks ?? []) {
     const closed = terrainBreakIsClosed(terrainBreak)
@@ -230,7 +250,8 @@ export function raycastBreakFaces(
       const edgeX = to[0] - from[0]
       const edgeZ = to[1] - from[1]
       const denominator = direction[0] * edgeZ - direction[2] * edgeX
-      if (Math.abs(denominator) < 1e-12) continue
+      // Parallel to the face, whatever the length of the direction.
+      if (Math.abs(denominator) <= 1e-12 * reach) continue
       const offsetX = from[0] - origin[0]
       const offsetZ = from[1] - origin[2]
       const t = (offsetX * edgeZ - offsetZ * edgeX) / denominator

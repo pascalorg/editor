@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, SiteNode, TerrainTileNode } from '../schema'
+import { type AnyNode, SiteNode, TerrainBreakNode, TerrainTileNode } from '../schema'
 import { encodeTerrainField } from './terrain-codec'
 import { createTerrainField, heightAt, type TerrainField } from './terrain-field'
 import { raycastTerrain } from './terrain-raycast'
@@ -59,6 +59,90 @@ describe('first contact on tiled ground', () => {
       hits++
     }
     expect(hits).toBe(2000)
+  })
+
+  test('touches a crest it only grazes, from either side, where the dense grid does', () => {
+    // At z = 15.975 the spike's section is a plateau at the ray's own height, 0.95 m.
+    const { dense, tiled } = grounds((col, row) => (col === 32 && row === 32 ? 100 : 0))
+    for (const [x, dx, t] of [
+      [15, 1, 1],
+      [17, -1, 0.975],
+    ] as const) {
+      const ray = [
+        [x, 0.95, 15.975],
+        [dx, 0, 0],
+      ] as const
+      expect(raycastTerrain(dense, ...ray)?.t).toBeCloseTo(t, 9)
+      expect(raycastTerrain(tiled, ...ray)?.t).toBeCloseTo(t, 9)
+    }
+  })
+
+  test('touches the tip of a spike from every bearing and at every speed', () => {
+    const { dense, tiled } = grounds((col, row) => (col === 32 && row === 32 ? 100 : 0))
+    for (let degrees = 0; degrees < 360; degrees += 15) {
+      for (const speed of [1e-7, 1, 1e7]) {
+        const angle = (degrees * Math.PI) / 180
+        const direction = [Math.cos(angle) * speed, 0, Math.sin(angle) * speed] as const
+        // Three metres short of the tip, which is at (16, 1, 16).
+        const origin = [16 - Math.cos(angle) * 3, 1, 16 - Math.sin(angle) * 3] as const
+        const expected = raycastTerrain(dense, origin, direction)
+        const hit = raycastTerrain(tiled, origin, direction)
+        expect(hit === null).toBe(expected === null)
+        if (expected) expect(hit!.t * speed).toBeCloseTo(expected.t * speed, 6)
+      }
+    }
+  })
+
+  test('reaches the far end of a long site', () => {
+    const site = SiteNode.parse({ id: 'site_strip', terrainVersion: 2 })
+    const nodes: Record<string, AnyNode> = { [site.id]: site }
+    for (let ix = 0; ix < 70; ix++) {
+      const field = createTerrainField({ cols: 65, rows: 65 })
+      // A wall across the last tile, 1 m high at x = 2224.
+      if (ix === 69) for (let row = 0; row < 65; row++) field.heights[row * 65 + 32] = 100
+      const tile = TerrainTileNode.parse({
+        id: `terrain-tile_strip${ix}`,
+        parentId: site.id,
+        ix,
+        iz: 0,
+        heights: encodeTerrainField(field).heights,
+      })
+      nodes[tile.id] = tile
+    }
+    const strip = persistedTerrainFieldOf(site, nodes) as TerrainField
+    for (const speed of [1, 250]) {
+      const hit = raycastTerrain(strip, [1, 0.5, 16], [speed, 0, 0])
+      expect(hit?.x).toBeCloseTo(2223.75, 5)
+      expect(hit!.t * speed).toBeCloseTo(2222.75, 5)
+    }
+  })
+
+  test('the ground in front of a break wins over its face, whatever the length of the direction', () => {
+    const site = SiteNode.parse({ id: 'site_break', terrainVersion: 2 })
+    const edge = TerrainBreakNode.parse({
+      id: 'terrain-break_ray',
+      parentId: site.id,
+      kind: 'cliff',
+      line: [
+        [4, 0],
+        [4, 8],
+      ],
+      left: 5,
+      right: 2,
+    })
+    const ground = persistedTerrainFieldOf(site, { [site.id]: site, [edge.id]: edge })!
+    // Down at 45° onto the 5 m side, one metre before the face at x = 4.
+    for (const speed of [1, 1e7, 1e-7, 1e-13]) {
+      const hit = raycastTerrain(ground, [1, 7, 3], [speed, -speed, 0])
+      expect([hit?.x, hit?.y, hit?.z].map((value) => Math.round(value! * 1e5) / 1e5)).toEqual([
+        3, 5, 3,
+      ])
+      expect(hit!.t * speed).toBeCloseTo(2, 5)
+      // Level with the middle of the face, from the low side.
+      const face = raycastTerrain(ground, [6, 3.5, 3], [-speed, 0, 0])
+      expect(face?.x).toBeCloseTo(4, 6)
+      expect(face!.t * speed).toBeCloseTo(2, 6)
+    }
   })
 
   test('goes on past the tiles, and ends where there is no ground to meet', () => {
