@@ -6,7 +6,7 @@ import {
   type TerrainField,
 } from '@pascal-app/core'
 import { SiteNode, TerrainBreakNode } from '@pascal-app/core/schema'
-import { buildTerrainBreakMesh } from '../terrain-break/geometry'
+import { buildTerrainBreakMesh } from '../terrain-break/mesh'
 import { buildTerrainGroundMesh } from './terrain-ground'
 
 type Mesh = ReturnType<typeof buildTerrainGroundMesh>

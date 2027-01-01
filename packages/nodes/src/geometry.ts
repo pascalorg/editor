@@ -40,18 +40,13 @@ import {
   type FenceNode,
   type GeometryContext,
   type GutterNode,
-  type HedgeNode,
   isScriptedNode,
-  type LawnNode,
   type LeanToExtensionNode,
-  type PlantingNode,
   type RidgeVentNode,
-  type RockNode,
   type RoofSegmentNode,
   type SkylightNode,
   type SlabNode,
   type SolarPanelNode,
-  type TreeNode,
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
@@ -108,16 +103,8 @@ import {
   gutterSegmentLocalPose,
   resolveGutterDependencies,
 } from './gutter/plain-geometry'
-import {
-  buildPlainHedgeGeometry,
-  resolveHedgeGeometryDependenciesForNodes,
-} from './hedge/plain-geometry'
 import { buildPlainHvacEquipmentGeometry } from './hvac-equipment/plain-geometry'
 import { buildPlainImportedMeshGeometry } from './imported-mesh/plain-geometry'
-import {
-  buildPlainLawnGeometry,
-  resolveLawnGeometryDependenciesForNodes,
-} from './lawn/plain-geometry'
 import {
   buildPlainLeanToExtensionGeometry,
   leanToParentLocalPoseMatrix,
@@ -126,19 +113,12 @@ import {
 import { resolveEffectiveLeanTo } from './lean-to-extension/reconcile'
 import { buildPlainLinesetGeometry } from './lineset/plain-geometry'
 import { buildPlainLiquidLineGeometry } from './liquid-line/plain-geometry'
+import { outdoorGeometryInputs, registerOutdoorGeometryBuilders } from './outdoor-geometry'
 import { buildPlainPipeFittingGeometry } from './pipe-fitting/plain-geometry'
 import { buildPlainPipeSegmentGeometry } from './pipe-segment/plain-geometry'
 import { buildPlainPipeTrapGeometry } from './pipe-trap/plain-geometry'
-import {
-  buildPlainPlantingGeometry,
-  resolvePlantingGeometryDependenciesForNodes,
-} from './planting/plain-geometry'
 import { buildPlainProceduralGeometry } from './procedural-item/plain-geometry'
 import { buildPlainRidgeVentGeometry, ridgeVentSegmentLocalPose } from './ridge-vent/plain-geometry'
-import {
-  buildPlainRockGeometry,
-  resolveRockGeometryDependenciesForNodes,
-} from './rock/plain-geometry'
 import {
   buildPlainRoofGeometry,
   buildPlainRoofSegmentGeometry,
@@ -154,10 +134,6 @@ import {
   solarPanelSegmentLocalPose,
 } from './solar-panel/plain-geometry'
 import { buildPlainStairGeometry, buildPlainStairSegmentGeometry } from './stair/plain-geometry'
-import {
-  buildPlainTreeGeometry,
-  resolveTreeGeometryDependenciesForNodes,
-} from './tree/plain-geometry'
 import { buildPlainTurbineVentGeometry } from './turbine-vent/plain-geometry'
 import {
   buildPlainWallGeometry,
@@ -268,6 +244,7 @@ export {
   resolvePlantingGeometryDependenciesForNodes,
 } from './planting/plain-geometry'
 export { buildPlainProceduralGeometry } from './procedural-item/plain-geometry'
+export { buildPlainRampGeometry } from './ramp/plain-geometry'
 export {
   buildPlainRidgeVentGeometry,
   type RidgeVentGeometryDeps,
@@ -284,6 +261,7 @@ export {
   resolveRoofGeometryDependencies,
 } from './roof/plain-geometry'
 export { buildPlainShelfGeometry } from './shelf/plain-geometry'
+export { resolveTerrainGeometryDependenciesForNodes } from './site/terrain-plain-geometry'
 export {
   buildPlainSkylightGeometry,
   type SkylightGeometryDeps,
@@ -300,6 +278,8 @@ export {
   type SolarPanelGeometryDeps,
 } from './solar-panel/plain-geometry'
 export { buildPlainStairGeometry, buildPlainStairSegmentGeometry } from './stair/plain-geometry'
+export { buildPlainTerrainBreakGeometry } from './terrain-break/plain-geometry'
+export { buildPlainTerrainTileGeometry } from './terrain-tile/plain-geometry'
 export {
   buildPlainTreeGeometry,
   resolveTreeGeometryDependenciesForNodes,
@@ -479,12 +459,8 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
     removers.push(registry.register('cabinet-module', buildPlainCabinetGeometry))
     removers.push(registry.register('elevator', buildPlainElevatorGeometry))
     removers.push(registry.register('skylight', buildPlainSkylightGeometry))
-    removers.push(registry.register('rock', buildPlainRockGeometry))
-    removers.push(registry.register('hedge', buildPlainHedgeGeometry))
-    removers.push(registry.register('lawn', buildPlainLawnGeometry))
-    removers.push(registry.register('planting', buildPlainPlantingGeometry))
-    removers.push(registry.register('tree', buildPlainTreeGeometry))
     removers.push(registry.register('lean-to-extension', buildPlainLeanToExtensionGeometry))
+    removers.push(...registerOutdoorGeometryBuilders(registry))
   } catch (error) {
     for (const remove of removers.reverse()) remove()
     throw error
@@ -502,6 +478,7 @@ export function createBuiltinGeometryBuilder(
 ) {
   const registry = createPlainGeometryRegistry()
   registerPlainGeometryBuilders(registry)
+  const outdoorInputs = outdoorGeometryInputs(nodes)
   const childrenByParent = new Map<string, AnyNode[]>()
   const openingsByHost = new Map<string, AnyNode[]>()
   let hasLeanTo = false
@@ -619,6 +596,9 @@ export function createBuiltinGeometryBuilder(
 
     const builder = registry.get(isGeneralElement(node) ? 'element' : node.type)
     if (!builder) return undefined
+
+    const outdoor = outdoorInputs(node)
+    if (outdoor) return builder({ node, ...outdoor, depsVersion: 'export' })
 
     if (isGeneralElement(node))
       return builder({
@@ -834,56 +814,6 @@ export function createBuiltinGeometryBuilder(
         node: node as ElevatorNode,
         deps: deps as unknown as JsonValue,
         detail: 'high',
-        depsVersion: 'export',
-      })
-    }
-
-    if (node.type === 'rock') {
-      const deps = resolveRockGeometryDependenciesForNodes(node as RockNode, nodes)
-      return builder({
-        node: node as RockNode,
-        deps: deps as unknown as JsonValue,
-        detail: 'low',
-        depsVersion: 'export',
-      })
-    }
-
-    if (node.type === 'hedge') {
-      const deps = resolveHedgeGeometryDependenciesForNodes(node as HedgeNode, nodes)
-      return builder({
-        node: node as HedgeNode,
-        deps: deps as unknown as JsonValue,
-        detail: 'low',
-        depsVersion: 'export',
-      })
-    }
-
-    if (node.type === 'lawn') {
-      const deps = resolveLawnGeometryDependenciesForNodes(node as LawnNode, nodes)
-      return builder({
-        node: node as LawnNode,
-        deps: deps as unknown as JsonValue,
-        detail: 'low',
-        depsVersion: 'export',
-      })
-    }
-
-    if (node.type === 'planting') {
-      const deps = resolvePlantingGeometryDependenciesForNodes(node as PlantingNode, nodes)
-      return builder({
-        node: node as PlantingNode,
-        deps: deps as unknown as JsonValue,
-        detail: 'low',
-        depsVersion: 'export',
-      })
-    }
-
-    if (node.type === 'tree') {
-      const deps = resolveTreeGeometryDependenciesForNodes(node as TreeNode, nodes)
-      return builder({
-        node: node as TreeNode,
-        deps: deps as unknown as JsonValue,
-        detail: 'low',
         depsVersion: 'export',
       })
     }

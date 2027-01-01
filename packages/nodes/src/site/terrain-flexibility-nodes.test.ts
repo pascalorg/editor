@@ -11,7 +11,7 @@ import {
   TerrainTileNode,
 } from '@pascal-app/core'
 import { buildSlabGeometry } from '../slab/geometry'
-import { buildTerrainBreakMesh } from '../terrain-break/geometry'
+import { buildTerrainBreakMesh } from '../terrain-break/mesh'
 import { splitTerrainBreaks } from './terrain-break-split'
 import { buildTerrainMesh } from './terrain-geometry'
 import { buildTerrainZoneSplat } from './terrain-zone-splat'

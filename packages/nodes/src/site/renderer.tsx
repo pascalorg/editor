@@ -6,7 +6,6 @@ import {
   belowGradeFootprints,
   coveredBelowGradeFootprints,
   groundPitFloorY,
-  intersection,
   type SiteNode,
   sightTriangle,
   siteFrontEdge,
@@ -18,7 +17,6 @@ import {
   terrainFieldOf,
   terrainOverFloors,
   terrainPreviewField,
-  union,
   unionPolygons,
   useDrawnOverrides,
   useDrawnTerrain,
@@ -78,6 +76,7 @@ import {
   SETBACK_LINE_PATTERN,
   updateRibbonHeights,
 } from './line-ribbon'
+import { openGroundRings } from './open-ground'
 import { groundPitOpeningRings } from './pit-openings'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
 import { applyShoreGround, hasLandscape } from './shore-ground'
@@ -510,11 +509,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const coverOpen = !(belowGrade && groundMode === 'solid')
   const holes = useMemo(() => {
     const cut = tiled?.rampHoles.length ? [...slabPolygons, ...tiled.rampHoles] : slabPolygons
-    const open = [...buried.covered, ...overFloors]
-    if (!coverOpen || open.length === 0 || !polygonPoints || polygonPoints.length < 3) return cut
-    const inLot = intersection(union(open), polygonPoints as [number, number][])
-    const covered = inLot.filter((piece) => piece.holes.length === 0).map((piece) => piece.outer)
-    return covered.length > 0 ? [...cut, ...covered] : cut
+    return coverOpen ? openGroundRings(cut, [...buried.covered, ...overFloors], polygonPoints) : cut
   }, [coverOpen, buried.covered, overFloors, polygonPoints, slabPolygons, tiled?.rampHoles])
 
   // Ground shape: site polygon with slab footprints punched as holes

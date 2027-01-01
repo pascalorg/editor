@@ -7,8 +7,7 @@ import {
   DEFAULT_CLIFF_BASE_HEX,
   reliefNormalFromHeight,
 } from '../site/cliff-rock'
-
-const FACE_COLOR = { cliff: '#8b8375', retaining: '#939089', soil: '#7a6248' } as const
+import { TERRAIN_BREAK_FACES } from './plain-geometry'
 
 export interface TerrainBreakMaterialOptions {
   rockColorHex?: string
@@ -25,8 +24,7 @@ export function terrainBreakMaterial(
     return cloned
   }
   const material = new MeshStandardNodeMaterial({
-    color: FACE_COLOR[kind],
-    roughness: kind === 'soil' ? 0.98 : 0.94,
+    ...TERRAIN_BREAK_FACES[kind],
     metalness: 0,
     side: DoubleSide,
   })

@@ -11,7 +11,7 @@ import {
 } from '@pascal-app/core'
 import { type AnyNodeId, SiteNode } from '@pascal-app/core/schema'
 import { commitTerrainBreakCreation, commitTerrainBreakEdit } from './edit'
-import { buildTerrainBreakMesh } from './geometry'
+import { buildTerrainBreakMesh } from './mesh'
 
 const ground = createTerrainField({ cols: 9, rows: 9, spacing: 1 })
 const input = {

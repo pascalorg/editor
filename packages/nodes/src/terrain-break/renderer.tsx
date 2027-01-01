@@ -27,8 +27,8 @@ import { type TerrainGroundPresentation, useTerrainGround } from '../site/terrai
 import { resolveRockColorHex } from '../site/terrain-slope-material'
 import { terrainBufferGeometry } from '../site/terrain-tile-cluster-set'
 import { breakGeometryKey, identityKey, tileRimDependencies } from '../terrain-tile/mesh-inputs'
-import { buildTerrainBreakMesh, terrainBreakSources, updateTerrainBreakMesh } from './geometry'
 import { terrainBreakMaterial } from './material'
+import { buildTerrainBreakMesh, terrainBreakSources, updateTerrainBreakMesh } from './mesh'
 
 // Match TerrainGroundPatchSurface (+1 tile beyond 64 m) so continuation normals stay exact.
 const CONTINUATION_DEPENDENCY_RADIUS =

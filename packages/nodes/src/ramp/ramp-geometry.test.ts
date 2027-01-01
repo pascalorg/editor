@@ -4,7 +4,7 @@ import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import { RampNode } from '@pascal-app/core/schema'
 import { type BufferGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { buildRampFloorplan } from './floorplan'
-import { buildRampRibbonGeometry } from './geometry'
+import { buildRampRibbonGeometry } from './plain-geometry'
 
 function ramp(overrides: Partial<RampNode> = {}): RampNode {
   return RampNode.parse({

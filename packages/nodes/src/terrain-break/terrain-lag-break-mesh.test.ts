@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { persistedTerrainFieldOf, terrainTilesOf } from '@pascal-app/core'
 import { terrainLagScenes } from '../../../core/src/lib/__fixtures__/terrain-lag-scenes'
 import golden from './__fixtures__/terrain-lag-break-golden.json'
-import { buildTerrainBreakMesh, terrainBreakSources } from './geometry'
+import { buildTerrainBreakMesh, terrainBreakSources } from './mesh'
 
 /*
  * Scaffolding of the terrain-lag speed-up (delete when it lands, T-001): the break faces were

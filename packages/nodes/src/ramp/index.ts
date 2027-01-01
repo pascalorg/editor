@@ -5,4 +5,5 @@ export {
   commitRampEdit,
 } from './edit'
 export { buildRampFloorplan } from './floorplan'
-export { buildRampGeometry, buildRampRibbonGeometry } from './geometry'
+export { buildRampGeometry } from './geometry'
+export { buildRampRibbonGeometry } from './plain-geometry'
