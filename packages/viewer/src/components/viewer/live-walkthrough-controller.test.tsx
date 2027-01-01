@@ -12,6 +12,7 @@ import {
   StairSegmentNode,
   sceneRegistry,
   useInteractive,
+  useLiveNodeOverrides,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -737,6 +738,15 @@ test('a moving walker keeps pace away from a changing opening but cannot reach t
     await frames(15)
     expect(camera.position.z).toBeGreaterThan(stopped + 0.1)
     const retreat = camera.position.z
+    const preview = useLiveNodeOverrides.getState()
+    try {
+      preview.set(wall.id, { start: [-3, 0] })
+      await frames(4)
+      expect(walkerStatus.paused).toBe(true)
+      expect(camera.position.z).toBeCloseTo(retreat, 5)
+    } finally {
+      preview.clear(wall.id)
+    }
     emitter.emit('mechanism:settled', { nodeId: 'door_other' })
     await frames(5)
     expect(walkerStatus.paused).toBe(true)
