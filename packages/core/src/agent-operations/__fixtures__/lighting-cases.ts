@@ -166,6 +166,33 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
     },
   },
   {
+    name: 'a lamp whose name outdoes its model’s words, with what a new name would leave it with',
+    tool: 'lighting_facts',
+    scene: () => {
+      const model = { ...(DOWNLIGHT as { asset: object }).asset, name: 'Recessed downlight' }
+      return litStorey(lamp('item_sconce', 'Wall sconce', [3, 2, 3], {}, { asset: model }))
+    },
+    input: { room: 'lounge' },
+    readOnly: true,
+    expect: {
+      result: {
+        rooms: [
+          {
+            id: 'zone_lounge',
+            fixtures: [
+              {
+                name: 'Wall sconce',
+                optic: 'wall_washer_sconce',
+                opticFrom: 'name',
+                modelOptic: 'recessed_downlight',
+              },
+            ],
+          },
+        ],
+      },
+    },
+  },
+  {
     name: 'a room that is not there is refused with the ones that are',
     tool: 'lighting_facts',
     scene: () => litStorey(BULB),

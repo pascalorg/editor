@@ -76,7 +76,8 @@ function fixtures(lamps: readonly Lamp[]) {
     const key = [
       lamp.name,
       lamp.optic,
-      lamp.opticOfModel,
+      lamp.opticFrom,
+      lamp.modelOptic,
       lamp.spot?.angle,
       lamp.color,
       lamp.intensity,
@@ -98,7 +99,10 @@ function fixtures(lamps: readonly Lamp[]) {
       ...(lamp.optic
         ? {
             optic: lamp.optic,
-            opticFrom: lamp.opticOfModel ? 'model' : 'name',
+            opticFrom: lamp.opticFrom,
+            ...(lamp.opticFrom === 'name' && lamp.modelOptic
+              ? { modelOptic: lamp.modelOptic }
+              : {}),
             drawnKelvin: LAMP_OPTICS[lamp.optic].kelvin,
             recolored: lamp.recolored,
           }

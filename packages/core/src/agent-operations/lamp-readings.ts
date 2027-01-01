@@ -46,8 +46,10 @@ export type Lamp = {
   spot?: Spot
   /** The distribution its words give it, in place of its authored beam and colour. */
   optic?: LampOptic
-  /** Its model's own name or tags say so: renaming the lamp changes nothing. */
-  opticOfModel: boolean
+  /** Whose words give it that. */
+  opticFrom?: 'model' | 'name'
+  /** What its model's own name or tags give it, this or another: renaming the lamp leaves that. */
+  modelOptic?: LampOptic
   recolored: boolean
   /** Most of its light stays within a quarter turn. */
   narrow: boolean
@@ -117,12 +119,14 @@ export function readLamps(nodes: SceneNodes, places: SitePlaces): Lamp[] {
     const asset = node.type === 'item' ? node.asset : undefined
     const spot = Boolean(light.spot)
     const optic = lampOpticOf({ name: node.name, asset, spot })
+    const modelOptic = lampOpticOf({ asset, spot })
     lamps.push({
       ...light,
       nodeId: node.id,
       name: node.name ?? asset?.name ?? node.id,
       optic,
-      opticOfModel: Boolean(lampOpticOf({ asset, spot })),
+      opticFrom: optic && (optic === modelOptic ? 'model' : 'name'),
+      modelOptic,
       recolored: Boolean(optic) && recolors(light.color, LAMP_OPTICS[optic!].kelvin),
       narrow: Boolean(optic) || (light.spot?.angle ?? 180) <= NARROW_SPOT_DEG,
       storeys: Math.max(1, places.storeys.get(levelIdOf(nodes, node.id) ?? '')?.length ?? 1),

@@ -123,6 +123,29 @@ describe('the scene check', () => {
     expect(both.details).toEqual({ lamps: 3, fromModel: 2 })
   })
 
+  test('a name that outdoes the model’s words is told as the name, and the model is not forgotten', () => {
+    const asset = (DOWNLIGHT as { asset: object }).asset
+    const over = (id: string, name: string, model: string) =>
+      lamp(id, name, [3, 2, 3], {}, { asset: { ...asset, name: model } })
+    const drawn = (node: AnyNode) => roomOf(nodesOf(node), 'Lounge').lamps[0]!
+    const sconce = over('item_sconce', 'Wall sconce', 'Recessed downlight')
+    expect(drawn(sconce)).toMatchObject({
+      optic: 'wall_washer_sconce',
+      opticFrom: 'name',
+      modelOptic: 'recessed_downlight',
+    })
+    // The model's own words win over the name's here, and they agree there.
+    expect(drawn(over('item_a', 'Recessed light', 'Wall sconce')).opticFrom).toBe('model')
+    expect(drawn(over('item_b', 'Wall sconce', 'Wall sconce')).opticFrom).toBe('model')
+    expect(drawn(over('item_c', 'Wall sconce', 'Globe')).modelOptic).toBeUndefined()
+    // Renamed, it would be a downlight: that is no way out.
+    const issue = lightingIssues(nodesOf(sconce)).find(
+      ({ type }) => type === 'lamp_color_overridden',
+    )!
+    expect(issue.message).not.toContain('rename')
+    expect(issue.details).toEqual({ lamps: 1, fromModel: 1 })
+  })
+
   const byType = (nodes: SceneNodes) =>
     Object.fromEntries(lightingIssues(nodes).map((issue) => [issue.type, issue]))
 

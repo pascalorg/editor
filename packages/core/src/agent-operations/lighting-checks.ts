@@ -30,7 +30,7 @@ const listed = (names: readonly string[]) =>
 
 /** Renaming frees a lamp only from its own name's words, never from its model's. */
 function wayOut(lamps: readonly Lamp[]): string {
-  const model = lamps.filter((lamp) => lamp.opticOfModel).length
+  const model = lamps.filter((lamp) => lamp.modelOptic).length
   const swap = 'use a model without them in its name and tags'
   if (!model) return 'rename the lamp'
   return model === lamps.length
@@ -81,7 +81,7 @@ export function lightingIssues(nodes: SceneNodes): LightingCheckIssue[] {
       nodeIds: [...new Set(recolored.map((lamp) => lamp.nodeId))].slice(0, NODES_SHOWN),
       details: {
         lamps: recolored.length,
-        fromModel: recolored.filter((lamp) => lamp.opticOfModel).length,
+        fromModel: recolored.filter((lamp) => lamp.modelOptic).length,
       },
     })
   const { on, off } = switchedLights(nodes)
