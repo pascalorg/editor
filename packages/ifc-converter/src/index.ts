@@ -1278,6 +1278,27 @@ export async function convertIfcToPascalWithReport(
     return min <= max ? { min, max } : null
   }
 
+  // Middle of an opening along its wall, and its bottom in scene height. An
+  // opening's placement is only a reference point, often at one edge.
+  function measureOpening(
+    openingId: number,
+    wall: WallNode,
+  ): { along: number; bottom: number } | null {
+    const outline = meshFootprint(importedMeshPrimitivesFor(openingId), opts.swapYZ)
+    const range = meshHeightRange(openingId)
+    const dx = wall.end[0] - wall.start[0]
+    const dy = wall.end[1] - wall.start[1]
+    const length = Math.hypot(dx, dy)
+    if (!outline || !range || length <= 1e-6) return null
+    const distances = outline.map(
+      ([x, y]) => ((x - wall.start[0]) * dx + (y - wall.start[1]) * dy) / length,
+    )
+    return {
+      along: (Math.min(...distances) + Math.max(...distances)) / 2,
+      bottom: range.min + elementLevelElevation(openingId),
+    }
+  }
+
   // Plan outline, holes and level-local vertical extent of an extruded
   // element (slab, covering, opening, site). `flat` is false when the
   // profile or extrusion is not horizontal/vertical.
@@ -1972,7 +1993,9 @@ export async function convertIfcToPascalWithReport(
         if (element.OverallWidth?.value) width = element.OverallWidth.value * unitFactor
         if (element.OverallHeight?.value) height = element.OverallHeight.value * unitFactor
 
-        // Compute position along wall from opening placement
+        const measured = measureOpening(openingId, wallNode)
+
+        // Position along the wall, from the opening's shape or else its placement
         let position: number | undefined
         try {
           const opening = ifcApi.GetLine(modelID, openingId)
@@ -1986,7 +2009,7 @@ export async function convertIfcToPascalWithReport(
             const ox = openingScene[0] - wallNode.start[0]
             const oy = openingScene[1] - wallNode.start[1]
             if (wallLength > 1e-6) {
-              const dot = (ox * wallDx + oy * wallDy) / wallLength
+              const dot = measured?.along ?? (ox * wallDx + oy * wallDy) / wallLength
               // Clamp so the opening's [pos - w/2, pos + w/2] footprint
               // stays inside the wall — an overflowing CSG cutout breaks
               // the wall mesh.
@@ -2000,7 +2023,7 @@ export async function convertIfcToPascalWithReport(
           /* ignore */
         }
 
-        // Get sill height for windows from opening placement Z relative to wall
+        // Get sill height for windows from the opening's bottom relative to the wall
         let sillHeight: number | undefined
         if (isWindow) {
           try {
@@ -2011,12 +2034,13 @@ export async function convertIfcToPascalWithReport(
                 modelID,
                 opening.ObjectPlacement.value,
               )
-              const openingScene = worldToScene(transformPoint3(openingWorldMat, [0, 0, 0]))
+              const bottom =
+                measured?.bottom ?? worldToScene(transformPoint3(openingWorldMat, [0, 0, 0]))[2]
               if (wallWorldMat) {
                 const wallScene = worldToScene(transformPoint3(wallWorldMat, [0, 0, 0]))
-                sillHeight = openingScene[2] - wallScene[2]
+                sillHeight = bottom - wallScene[2]
               } else {
-                sillHeight = openingScene[2]
+                sillHeight = bottom
               }
               if (sillHeight !== undefined && sillHeight < 0.01) sillHeight = undefined
             }
