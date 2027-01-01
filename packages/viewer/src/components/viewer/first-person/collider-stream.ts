@@ -409,6 +409,10 @@ export function createColliderStream(workers: RenderCompiler['workers']) {
     get building() {
       return !answered
     },
+    /** The last answer was that there is nothing here to collide with. */
+    get empty() {
+      return answered && !snapshot && !active
+    },
     /** There is ground here for someone to stand on. */
     get standing() {
       return !!snapshot

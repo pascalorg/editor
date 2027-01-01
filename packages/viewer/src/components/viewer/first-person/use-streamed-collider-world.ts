@@ -83,7 +83,9 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       host?.frameBudget,
       !!host && !body.current?.group,
     )
-    if (next && !walkCellDependenciesReady(source.stream.entryFocus)) {
+    // No floor where there was one: it was taken away, and who stood on it starts anew.
+    const emptied = !!installedLease.current && source !== installedLease.current && source.empty
+    if ((next || emptied) && !walkCellDependenciesReady(source.stream.entryFocus)) {
       dirty.current = true
       if (source !== installedLease.current) {
         leaseRef.current = null
@@ -92,7 +94,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
       invalidate()
       return
     }
-    if (next || (!lease.stream.pending && !installedLease.current)) {
+    if (next || emptied || (!lease.stream.pending && !installedLease.current)) {
       if (installedLease.current !== source) {
         installedLease.current?.release()
         installedLease.current = source
@@ -218,7 +220,9 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     if (!active) return
     const position = focus()
     // Ground that was behind when it came is only good until there is some that is not.
-    const behind = installedLease.current?.behind && installedLease.current === leaseRef.current
+    // And where there is none in it, nobody can tell whether there is none by now.
+    const asked = leaseRef.current
+    const behind = asked?.behind && (asked === installedLease.current || asked.stream.empty)
     if (dirty.current || (behind && walkCellDependenciesReady(position))) refreshWorld()
     const lease = leaseRef.current
     if (

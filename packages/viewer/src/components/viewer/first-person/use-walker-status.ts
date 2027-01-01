@@ -41,7 +41,8 @@ export function useWalkerStatus(walker: Walker) {
     }
     walkerStatus.active = !drone && present()
     walkerStatus.paused = frozen() || useViewer.getState().walkthroughSuspended
-    walkerStatus.grounded = characterStatus.isOnGround && !carried()
+    // The body of before stands nowhere any more.
+    walkerStatus.grounded = present() && characterStatus.isOnGround && !carried()
     runs.current = walkerRuns(runs.current, characterStatus.animationStatus)
     walkerStatus.running = runs.current && !crouched
   })

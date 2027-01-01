@@ -47,6 +47,10 @@ export function acquireWalkColliderCells(workers: RenderCompiler['workers'], gro
   }
   return {
     stream: entry.stream,
+    /** Nothing is there, and that is how the scene is now. A build that is `behind` cannot tell. */
+    get empty() {
+      return entry.stream.empty && !(usable && behind)
+    },
     /** The document that its holder asked for. */
     revision: useScene.document.revision(),
     behind: !!usable && behind,
@@ -63,7 +67,9 @@ export type WalkCells = ReturnType<typeof acquireWalkColliderCells>
 
 /**
  * Builds on `next`, and keeps the ground of `installed` under the walker until `next` covers the
- * place they have walked to meanwhile. Returns whose `world` it is.
+ * place they have walked to meanwhile, or has found that nothing is left there. Returns whose
+ * `world` it is: null is no news while the lease is the installed one. While `landing` nothing is
+ * taken away, as walls without a floor count for nothing then.
  */
 export function advanceWalkCells(
   next: WalkCells,
@@ -74,7 +80,11 @@ export function advanceWalkCells(
   landing: boolean,
 ): { lease: WalkCells; world: WalkWorld | null } {
   const world = next.stream.advance(position, spawnColumn, budget, landing)
-  if (!installed || installed === next || (world && withinWalkCoverage(world, position)))
+  if (
+    !installed ||
+    installed === next ||
+    (world ? withinWalkCoverage(world, position) : !landing && next.empty)
+  )
     return { lease: next, world }
   const { stream } = installed
   const kept = stream.needsUpdate(position) ? stream.advance(position, false, budget) : null

@@ -368,8 +368,10 @@ function LiveWalkthroughSession({
 
   // Opening up the orbit lens before a placed walk is ready would stream a
   // second, short-lived set of visible surfaces and pipelines.
+  const hasWalked = useRef(false)
+  hasWalked.current ||= !!controllerStart
   const applyWalkLens =
-    !engine || !placedSpawnNode || isDroneMode || !!controllerStart || !!spawnPose.current
+    !engine || !placedSpawnNode || isDroneMode || hasWalked.current || !!spawnPose.current
   // Read the host's current FOV ownership at entry and teardown: changing it
   // mid-session must not restore the orbit FOV underneath a host's framing rig.
   useEffect(() => {
@@ -486,19 +488,32 @@ function LiveWalkthroughSession({
     if (isDroneMode) setControllerStart(null)
   }, [isDroneMode])
 
+  /** Prompts belong to who walks: drops whatever the walk's last frame left behind. */
+  const dropPrompts = useCallback(() => {
+    if (useViewer.getState().hoveredId === interactableTargetRef.current?.id) {
+      useViewer.getState().setHoveredId(null)
+    }
+    interactableTargetRef.current = null
+    useFirstPersonHud.getState().reset()
+  }, [])
+
   // Drone picks up wherever the camera currently is — orbit pose or walk eye.
   useEffect(() => {
     if (!isDroneMode) return
     seedDroneLook(lookRef.current, camera.quaternion)
     droneVelocityRef.current.set(0, 0, 0)
 
-    // Interaction prompts belong to walk; drop whatever its frame left behind.
-    if (useViewer.getState().hoveredId === interactableTargetRef.current?.id) {
-      useViewer.getState().setHoveredId(null)
-    }
-    interactableTargetRef.current = null
-    useFirstPersonHud.getState().reset()
-  }, [camera, isDroneMode])
+    dropPrompts()
+  }, [camera, dropPrompts, isDroneMode])
+
+  // The ground was taken away from under the walker. Where there is some again they start anew.
+  useEffect(() => {
+    if (world || !controllerStart) return
+    setControllerStart(null)
+    ridingElevatorRef.current = null
+    setElevatorRideLocked(false)
+    dropPrompts()
+  }, [controllerStart, dropPrompts, setElevatorRideLocked, world])
 
   useEffect(() => {
     if (!world) return

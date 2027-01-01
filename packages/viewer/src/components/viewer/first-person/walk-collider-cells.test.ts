@@ -240,3 +240,47 @@ test('a frame that grants the walk a little does not make it wait longer than on
     clock.mockRestore()
   }
 })
+
+/** What a walk stands on while `next` is built: a lease that stays has news, or none. */
+function replace(
+  next: ReturnType<typeof acquireWalkColliderCells>,
+  installed: ReturnType<typeof acquireWalkColliderCells>,
+  ground: WalkWorld,
+) {
+  let turn = advanceWalkCells(next, installed, EYE, false, undefined, false)
+  for (let frame = 0; frame < 400 && next.stream.building; frame++) {
+    // Nobody falls while it is not known yet what there is instead.
+    expect(turn.lease).toBe(installed)
+    turn = advanceWalkCells(next, installed, EYE, false, undefined, false)
+  }
+  expect(next.stream.building).toBe(false)
+  return { ...turn, ground: turn.lease === installed ? (turn.world ?? ground) : turn.world }
+}
+
+test('a floor that is taken away is not stood on any more', () => {
+  const installed = acquireWalkColliderCells(undefined)
+  const deck = build(installed)
+  expect(floorUnder(deck)).toBeCloseTo(0)
+  useScene.setState({ nodes: { [FAR.id]: FAR } })
+  sceneRegistry.nodes.delete(DECK.id)
+  const next = acquireWalkColliderCells(undefined)
+  const { lease, ground } = replace(next, installed, deck)
+  expect(lease).toBe(next)
+  expect(floorUnder(ground)).toBeUndefined()
+  next.release()
+  installed.release()
+})
+
+test('a build that is behind cannot take the floor away', () => {
+  const installed = acquireWalkColliderCells(undefined)
+  const deck = build(installed)
+  useScene.setState({ nodes: { [FAR.id]: FAR } })
+  const first = acquireWalkColliderCells(undefined)
+  streamIn()
+  const late = acquireWalkColliderCells(undefined)
+  expect(late.behind).toBe(true)
+  const { lease, ground } = replace(late, installed, deck)
+  expect(lease).toBe(installed)
+  expect(floorUnder(ground)).toBeCloseTo(0)
+  for (const each of [first, late, installed]) each.release()
+})
