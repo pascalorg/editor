@@ -1115,7 +1115,7 @@ export {
 } from './lib/setback-envelope'
 export { sha256Hex } from './lib/sha256'
 export { isDrapedSurface } from './lib/site-flatwork'
-export { FLAT_GROUND_Y, groundHeightAt } from './lib/site-ground-height'
+export { FLAT_GROUND_Y, groundFieldOf, groundHeightAt } from './lib/site-ground-height'
 export {
   type BuildableArea,
   type BuildingPlacement,

@@ -2,6 +2,7 @@ import { applySceneChanges, mergeSceneChanges } from '../agent-operations/apply-
 import type { SceneChanges, SceneNodes } from '../agent-operations/types'
 import { refuse } from '../agent-tools/refusal'
 import type { RampNode, SiteNode } from '../schema'
+import { nodeAt } from './node-lookup'
 import { polygonsOverlap } from './polygon-relations'
 import {
   rampBounds,
@@ -43,9 +44,12 @@ export function rampGroundInputsChanged(before: RampNode, after: RampNode): bool
   return GROUND_FIELDS.some((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
 }
 
+const siteAt = (nodes: SceneNodes, id: string | null | undefined) => nodeAt(nodes, id, 'site')
+const rampAt = (nodes: SceneNodes, id: string) => nodeAt(nodes, id, 'ramp')
+
 function siteOf(ramp: RampNode, nodes: SceneNodes): SiteNode {
-  const site = ramp.parentId ? nodes[ramp.parentId] : undefined
-  if (site?.type !== 'site') refuse('no_site', 'A ramp must be owned by a Site.')
+  const site = siteAt(nodes, ramp.parentId)
+  if (!site) refuse('no_site', 'A ramp must be owned by a Site.')
   return site
 }
 
@@ -246,11 +250,11 @@ function receiptFields(
 }
 
 /** Restore only ground still equal to the receipt, including receipts tied to a legacy grid. */
-export function planRampGroundRelease(ramp: RampNode, nodes: SceneNodes): SceneChanges {
+function planRampGroundRelease(ramp: RampNode, nodes: SceneNodes): SceneChanges {
   const effect = ramp.terrainEffect
   if (!effect?.samples.length) return {}
-  const site = nodes[effect.site.target]
-  if (site?.type !== 'site') return {}
+  const site = siteAt(nodes, effect.site.target)
+  if (!site) return {}
   const receipt = receiptFields(effect, site, nodes)
   const field = terrainEditField(site, nodes, {
     minX: effect.origin[0],
@@ -273,6 +277,23 @@ export function planRampGroundRelease(ramp: RampNode, nodes: SceneNodes): SceneC
   return changes
 }
 
+/** The ground every deleted ramp gives back, one after the other, unless its Site goes with it. */
+export function planDeletedRampReleases(
+  deletedIds: readonly string[],
+  nodes: SceneNodes,
+): SceneChanges[] {
+  let working = nodes
+  const releases: SceneChanges[] = []
+  for (const id of deletedIds) {
+    const ramp = rampAt(nodes, id)
+    if (!ramp || deletedIds.includes(ramp.terrainEffect?.site.target ?? '')) continue
+    const release = planRampGroundRelease(ramp, working)
+    releases.push(release)
+    working = applySceneChanges(working, release)
+  }
+  return releases
+}
+
 export function planRampCreation(ramp: RampNode, nodes: SceneNodes): SceneChanges {
   const { changes: terrain, effect } = gradeTerrain(ramp, nodes)
   const changes: SceneChanges = {
@@ -288,8 +309,8 @@ export function planRampCreation(ramp: RampNode, nodes: SceneNodes): SceneChange
 
 /** All surfaces apply the profile, released ground and new cut/fill in the same undo step. */
 export function planRampEdit(ramp: RampNode, nodes: SceneNodes): SceneChanges {
-  const previous = nodes[ramp.id]
-  if (previous?.type !== 'ramp') refuse('ramp_not_found', 'The ramp to edit is not in the scene.')
+  const previous = rampAt(nodes, ramp.id)
+  if (!previous) refuse('ramp_not_found', 'The ramp to edit is not in the scene.')
   rampLength(ramp)
   if (!rampGroundInputsChanged(previous, ramp)) {
     const next = withEffect(ramp, previous.terrainEffect)

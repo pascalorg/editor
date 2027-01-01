@@ -1,7 +1,7 @@
 import type { Guard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
 import { findSurvivingLinkedDependents } from '../lib/level-instance'
-import { planRampGroundRelease, requireRampChangeBudget } from '../lib/ramp-terrain'
+import { planDeletedRampReleases, requireRampChangeBudget } from '../lib/ramp-terrain'
 import { applySceneChanges, mergeSceneChanges } from './apply-changes'
 import { guardSceneLoss } from './scene-loss'
 import { descendantsOf } from './scene-queries'
@@ -27,16 +27,7 @@ export function planGuardedDeletion(
       `Cannot ${verb} ${id} because linked level(s) [${dependentLevelIds.join(', ')}] depend on it. Detach with detach_level_instance or delete those linked levels first.`,
       { [idField]: id, dependentLevelIds },
     )
-  let working = nodes
-  const releases: SceneChanges[] = []
-  for (const removedId of deletedIds) {
-    const node = nodes[removedId]
-    if (node?.type !== 'ramp' || deletedIds.includes(node.terrainEffect?.site.target ?? ''))
-      continue
-    const release = planRampGroundRelease(node, working)
-    releases.push(release)
-    working = applySceneChanges(working, release)
-  }
+  const releases = planDeletedRampReleases(deletedIds, nodes)
   const changes: SceneChanges = releases.length
     ? mergeSceneChanges([...releases, { delete: [id] }])
     : { delete: [id] }

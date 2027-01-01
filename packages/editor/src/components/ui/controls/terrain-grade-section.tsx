@@ -51,7 +51,7 @@ export function TerrainGradeSection({ disabled }: { disabled: boolean }) {
     riser: 'off' as TerraceChoice,
     wallM: 0,
     exactWall: false,
-    lawn: false,
+    flatLawn: false,
     lawnM: 2,
     edge: 'ring' as GradeEdge,
     perLevel: false,
@@ -108,11 +108,11 @@ export function TerrainGradeSection({ disabled }: { disabled: boolean }) {
       />
       <SegmentedControl
         aria-label={i18n._({ id: 'editor.terrainGrade.lawnAfterBank', message: 'Lawn after the bank' })}
-        onChange={(lawn) => setGrade((current) => ({ ...current, lawn: lawn === 'on' }))}
+        onChange={(lawn) => setGrade((current) => ({ ...current, flatLawn: lawn === 'on' }))}
         options={labelled(LAWN_OPTIONS)}
-        value={grade.lawn ? 'on' : 'off'}
+        value={grade.flatLawn ? 'on' : 'off'}
       />
-      {grade.lawn && (
+      {grade.flatLawn && (
         <SliderControl
           label={i18n._({ id: 'editor.terrainGrade.lawnHeight', message: 'Lawn height' })}
           max={8}
@@ -145,7 +145,7 @@ export function TerrainGradeSection({ disabled }: { disabled: boolean }) {
               marginM: grade.marginM,
               ...(grade.riser === 'off' ? {} : { terraceRiserM: Number(grade.riser) }),
               ...(grade.wallM > 0 ? { wallM: grade.wallM, exactWall: grade.exactWall } : {}),
-              ...(grade.lawn ? { upperLevelM: grade.lawnM } : {}),
+              ...(grade.flatLawn ? { upperLevelM: grade.lawnM } : {}),
               ...(grade.edge === 'ring' ? {} : { edgeFacing: grade.edge }),
               ...(grade.perLevel ? { padPerLevel: true } : {}),
             }),

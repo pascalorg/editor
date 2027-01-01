@@ -3,13 +3,12 @@ import {
   FLAT_GROUND_Y,
   findLevelAncestorId,
   type GridEvent,
+  groundFieldOf,
   groundHeightAt,
   levelBaseElevationAt,
   type NodeEvent,
-  nodeAt,
   raycastTerrain,
   relativeSurfaceFrame,
-  terrainFieldOf,
   worldPoses,
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
@@ -137,7 +136,7 @@ export function familySurfacePoint(
     const direction = parentFrame.axes.map((axis) =>
       axis.reduce((sum, value, i) => sum + value * ray.direction[i]!, 0),
     ) as [number, number, number]
-    const field = terrainFieldOf(nodeAt(nodes, parent.id, 'site'), nodes)
+    const field = groundFieldOf(parent, nodes)
     const hit = field ? raycastTerrain(field, origin, direction) : null
     if (hit) return transformPoint(parentFrame, [hit.x, hit.y, hit.z])
     if (!field && Math.abs(direction[1]) > 1e-8) {
