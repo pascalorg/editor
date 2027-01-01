@@ -10,8 +10,12 @@ import {
   RoofNode,
   RoofSegmentNode,
   resolveGutterOutletById,
+  useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
+import { act, create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { downspoutDefinition } from '../downspout/definition'
 import { initializeAutomaticDownspoutSync } from '../downspout/system'
 import { createBuiltinGeometryBuilder } from '../geometry'
@@ -20,6 +24,7 @@ import { computeEaveY } from './eave-snap'
 import { buildGutterFloorplan } from './floorplan'
 import { buildGutterGeometry } from './geometry'
 import { resolveGutterDependencies } from './plain-geometry'
+import { useGutterEaveY, useGutterRun } from './use-gutter-eave-y'
 
 function connectedRun() {
   const roof = RoofNode.parse({})
@@ -77,6 +82,83 @@ test('gutter and downspout frames and exported geometry follow the highest conne
   expectRunHeight(computeEaveY(higher) + higher.position[1] - lower.position[1])
   higher.position = [5, 0.5, 0]
   expectRunHeight(computeEaveY(lower))
+})
+
+test('a parent segment still hosts a gutter when the optional explicit link is absent', () => {
+  const { nodes, lower, higher, a, b, downspout } = connectedRun()
+  delete a.roofSegmentId
+  delete b.roofSegmentId
+  const expected = computeEaveY(higher) + higher.position[1] - lower.position[1]
+  const ctx = { parent: lower, nodes }
+  expect(resolveGutterDependencies(a, nodes).sharedEaveY).toBeCloseTo(expected, 8)
+  expect(gutterDefinition.frame?.(a, ctx)?.position[1]).toBeCloseTo(expected, 8)
+  const pipeY = expected + resolveGutterOutletById(a, 'outlet_a')!.y
+  expect(downspoutDefinition.frame?.(downspout, ctx)?.position[1]).toBeCloseTo(pipeY, 8)
+  expect(createBuiltinGeometryBuilder(nodes)(downspout)?.parts[0]?.localMatrix?.[13]).toBeCloseTo(
+    pipeY,
+    8,
+  )
+})
+
+test('similar local coordinates on different roofs do not form a lean-to corner', () => {
+  const { nodes, lower, higher, a, b } = connectedRun()
+  const other = RoofNode.parse({ position: [100, 0, 0], children: [higher.id] })
+  nodes[other.id] = other
+  const roof = nodes[lower.parentId!]
+  if (roof?.type !== 'roof') throw new Error('Missing roof')
+  roof.children = [lower.id]
+  higher.parentId = other.id
+  a.metadata = { managedByLeanTo: 'left' }
+  b.metadata = { managedByLeanTo: 'right' }
+  const deps = resolveGutterDependencies(a, nodes)
+  expect(deps.sharedEaveY).toBeCloseTo(computeEaveY(lower), 8)
+  expect(deps.mitres).toEqual({ left: 0, right: 0 })
+})
+
+test('gutter and downspout previews follow a neighbouring height and drag before commit', async () => {
+  const { nodes, lower, higher, a, b, downspout } = connectedRun()
+  const previous = useScene.getState().nodes
+  const overrides = useLiveNodeOverrides.getState()
+  const transforms = useLiveTransforms.getState()
+  const globals = globalThis as Record<string, unknown>
+  const previousAct = globals.IS_REACT_ACT_ENVIRONMENT
+  const previousCancel = globals.cancelAnimationFrame
+  globals.IS_REACT_ACT_ENVIRONMENT = true
+  globals.cancelAnimationFrame ??= () => {}
+  const draws: (number | undefined)[][] = []
+  function Probe() {
+    const run = useGutterRun(a, lower)
+    const pipe = useGutterEaveY(a, lower)
+    draws.push([run.sharedEaveY, pipe])
+    return null
+  }
+  useScene.setState({ nodes })
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    renderer = await create(createElement(Probe))
+    expect(draws.at(-1)).toEqual([3.25, 3.25])
+    const count = draws.length
+    await act(async () => overrides.set(downspout.id, { length: 5 }))
+    expect(draws).toHaveLength(count)
+    await act(async () => overrides.set(higher.id, { wallHeight: 4 }))
+    expect(draws.at(-1)).toEqual([4.25, 4.25])
+    await act(async () =>
+      transforms.set(b.id, { position: [7, 0, 0], rotation: b.rotation, hostLocal: true }),
+    )
+    expect(draws.at(-1)).toEqual([2.5, 2.5])
+    await act(async () => transforms.clear(b.id))
+    expect(draws.at(-1)).toEqual([4.25, 4.25])
+    await act(async () => overrides.clear(higher.id))
+    expect(draws.at(-1)).toEqual([3.25, 3.25])
+  } finally {
+    await renderer?.unmount()
+    overrides.clear(higher.id)
+    overrides.clear(downspout.id)
+    transforms.clear(b.id)
+    useScene.setState({ nodes: previous })
+    globals.IS_REACT_ACT_ENVIRONMENT = previousAct
+    globals.cancelAnimationFrame = previousCancel
+  }
 })
 
 test('automatic downspout length tracks a neighbouring segment and disconnected gutter', () => {

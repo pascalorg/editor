@@ -203,7 +203,8 @@ export function planAutomaticDownspouts({
   for (let gutterIndex = 0; gutterIndex < gutters.length; gutterIndex++) {
     const gutter = gutters[gutterIndex]!
     const halfLength = Math.max(0, gutter.length) / 2
-    const segment = gutter.roofSegmentId ? segmentById.get(gutter.roofSegmentId) : undefined
+    const host = gutter.roofSegmentId ?? gutter.parentId
+    const segment = host ? segmentById.get(host) : undefined
     ends.push(
       {
         gutterIndex,

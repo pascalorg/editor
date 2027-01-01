@@ -1,7 +1,6 @@
-import { queryNodes } from '../../runtime/node-queries'
 import { computeGutterEaveY, type GutterNode } from '../../schema/nodes/gutter'
 import type { RoofSegmentNode } from '../../schema/nodes/roof-segment'
-import type { AnyNode, AnyNodeId } from '../../schema/types'
+import type { AnyNode } from '../../schema/types'
 import { CORNER_EPSILON_SQ, gutterEndpointsInFrame, planDistSq } from './gutter-mitres'
 
 /**
@@ -103,47 +102,32 @@ export function computeSharedEaveY(
   return maxWorldEaveY - subjectBaseY
 }
 
-/** Preserve member identities so a live view can shallow-compare its dependencies. */
-export function gutterRunNodes(
-  node: GutterNode,
-  segment: RoofSegmentNode,
-  nodes: Readonly<Record<string, AnyNode | undefined>>,
-): (GutterNode | RoofSegmentNode)[] {
-  const roofId = segment.parentId as AnyNodeId | undefined
-  const roof = roofId ? (nodes[roofId] as { children?: readonly string[] } | undefined) : undefined
-  const segments: RoofSegmentNode[] = []
-  const siblingGutters: GutterNode[] = []
-  const managedByLeanTo =
-    typeof (node.metadata as Record<string, unknown> | undefined)?.managedByLeanTo === 'string'
-      ? ((node.metadata as Record<string, unknown>).managedByLeanTo as string)
-      : null
+type Nodes = Readonly<Record<string, AnyNode | undefined>>
 
-  for (const sid of roof?.children ?? []) {
+/** Older scenes can mount the gutter with just the parent link. */
+export function gutterSegment(gutter: GutterNode | undefined, nodes: Nodes) {
+  const id = gutter?.roofSegmentId ?? gutter?.parentId
+  const segment = id ? nodes[id] : undefined
+  return segment?.type === 'roof-segment' ? segment : undefined
+}
+
+/** Only a common roof gives endpoints a common frame. Lean-to assemblies
+ * prescribe their cross-roof joints using the wall transforms at assembly time.
+ * Preserve object identities so live views can shallow-compare the members. */
+export function gutterRunNodes(node: GutterNode, segment: RoofSegmentNode, nodes: Nodes) {
+  const roof = segment.parentId ? nodes[segment.parentId] : undefined
+  const members: (GutterNode | RoofSegmentNode)[] = []
+  if (roof?.type !== 'roof') return members
+  for (const sid of roof.children) {
     const seg = nodes[sid]
     if (seg?.type !== 'roof-segment') continue
-    segments.push(seg)
-    for (const gid of seg.children ?? []) {
+    members.push(seg)
+    for (const gid of seg.children) {
       const g = nodes[gid]
-      if (g?.type === 'gutter' && g.id !== node.id) siblingGutters.push(g)
+      if (g?.type === 'gutter' && g.id !== node.id) members.push(g)
     }
   }
-  if (managedByLeanTo) {
-    const sameRoof = new Set(segments.map((s) => s.id))
-    for (const candidate of queryNodes(nodes, { type: 'gutter' })) {
-      if (candidate?.type !== 'gutter' || candidate.id === node.id) continue
-      const candidateMeta = candidate.metadata as Record<string, unknown> | undefined
-      if (typeof candidateMeta?.managedByLeanTo !== 'string') continue
-      const seg = candidate.roofSegmentId
-        ? (nodes[candidate.roofSegmentId] as RoofSegmentNode | undefined)
-        : undefined
-      if (seg?.type !== 'roof-segment' || sameRoof.has(seg.id)) continue
-      sameRoof.add(seg.id)
-      segments.push(seg)
-      siblingGutters.push(candidate)
-    }
-  }
-
-  return [...segments, ...siblingGutters]
+  return members
 }
 
 export function gutterSiblings(members: readonly (GutterNode | RoofSegmentNode)[]) {
@@ -154,7 +138,8 @@ export function gutterSiblings(members: readonly (GutterNode | RoofSegmentNode)[
   }
   for (const g of members) {
     if (g.type !== 'gutter') continue
-    const seg = g.roofSegmentId ? segById.get(g.roofSegmentId) : undefined
+    const id = g.roofSegmentId ?? g.parentId
+    const seg = id ? segById.get(id) : undefined
     if (seg) siblings.push({ gutter: g, segment: seg })
   }
   return siblings
@@ -164,7 +149,7 @@ export function gutterSiblings(members: readonly (GutterNode | RoofSegmentNode)[
 export function resolveGutterFrameEaveY(
   node: GutterNode,
   segment: RoofSegmentNode,
-  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  nodes: Nodes,
 ): number {
   return (
     prescribedLeanToEaveY(node) ??
