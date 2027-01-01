@@ -1,11 +1,13 @@
 import {
   type AnyNode,
-  getLevelElevations,
   heightAt,
+  levelPlaneWorldY,
+  queryNodes,
   sceneRegistry,
   type TerrainField,
 } from '@pascal-app/core'
 import { type Object3D, Vector3 } from 'three'
+import { nodesOfSite } from '../../../lib/site-nodes'
 import type { GroundOpening, GroundOpeningContext } from '../../../lib/viewer-contribution'
 import { ownBounds } from './compiled-parts'
 import { contributingNodes } from './contributing-nodes'
@@ -26,8 +28,8 @@ function* toldOpenings(nodes: Nodes): Generator<[AnyNode, GroundOpening]> {
   let context: GroundOpeningContext | undefined
   for (const [node, openingsOf] of contributingNodes(nodes, 'groundOpenings')) {
     if (!context) {
-      const elevations = getLevelElevations(nodes as Parameters<typeof getLevelElevations>[0])
-      const levelY = (id: string | null) => elevations.get(id ?? '')?.baseY ?? 0
+      const levelY = (id: string | null) =>
+        levelPlaneWorldY(nodes as Parameters<typeof levelPlaneWorldY>[0], id ?? '') ?? 0
       context = { nodes, levelY, bottomOf }
     }
     for (const opening of openingsOf(node, context))
@@ -38,7 +40,7 @@ function* toldOpenings(nodes: Nodes): Generator<[AnyNode, GroundOpening]> {
 /**
  * What is dug into the ground, as the kinds tell it: the Site is drawn open over it, and a sheet of
  * ground across it would hold the walker at its brim. The ground stays closed wherever no floor lies
- * under it to land on.
+ * under it to land on. `nodes` are those of the one Site whose ground it is (`nodesOfSite`).
  */
 export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): GroundHole[] {
   const holes: GroundHole[] = []
@@ -56,12 +58,11 @@ export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): Gro
 /** An opening in the ground as a file carries it: its outline at the height of the floor in it. */
 export type BakedGroundOpening = [x: number, y: number, z: number][]
 
-function siteObjectOf(node: AnyNode, nodes: Nodes): Object3D | undefined {
-  const sites = sceneRegistry.byType.site ?? new Set<string>()
-  let id: string | null | undefined = node.parentId
-  while (id && !sites.has(id)) id = nodes[id]?.parentId
-  const site = id ?? sites.values().next().value
-  return site ? sceneRegistry.nodes.get(site) : undefined
+/** Each Site with what stands on it; a scene that has none is read as one. */
+function grounds(nodes: Nodes): [own: Nodes, site: Object3D | undefined][] {
+  const sites = queryNodes(nodes, { type: 'site' })
+  if (sites.length === 0) return [[nodes, undefined]]
+  return sites.map(({ id }) => [nodesOfSite(nodes, id), sceneRegistry.nodes.get(id)])
 }
 
 /**
@@ -72,20 +73,21 @@ function siteObjectOf(node: AnyNode, nodes: Nodes): Object3D | undefined {
 export function captureGroundOpenings(nodes: Nodes): Map<string, BakedGroundOpening[]> {
   const openings = new Map<string, BakedGroundOpening[]>()
   const at = new Vector3()
-  for (const [node, { outline, floor }] of toldOpenings(nodes)) {
-    const root = sceneRegistry.nodes.get(node.id)
-    if (!root) continue
-    root.updateWorldMatrix(true, false)
-    const site = siteObjectOf(node, nodes)
+  for (const [own, site] of grounds(nodes)) {
     site?.updateWorldMatrix(true, false)
-    const toNode = root.matrixWorld.clone().invert()
-    const ring = outline.map(([x, z]): BakedGroundOpening[number] => {
-      at.set(x, 0, z)
-      if (site) at.applyMatrix4(site.matrixWorld)
-      at.setY(typeof floor === 'number' ? floor : floor(x, z))
-      return at.applyMatrix4(toNode).toArray()
-    })
-    openings.set(node.id, [...(openings.get(node.id) ?? []), ring])
+    for (const [node, { outline, floor }] of toldOpenings(own)) {
+      const root = sceneRegistry.nodes.get(node.id)
+      if (!root) continue
+      root.updateWorldMatrix(true, false)
+      const toNode = root.matrixWorld.clone().invert()
+      const ring = outline.map(([x, z]): BakedGroundOpening[number] => {
+        at.set(x, 0, z)
+        if (site) at.applyMatrix4(site.matrixWorld)
+        at.setY(typeof floor === 'number' ? floor : floor(x, z))
+        return at.applyMatrix4(toNode).toArray()
+      })
+      openings.set(node.id, [...(openings.get(node.id) ?? []), ring])
+    }
   }
   return openings
 }

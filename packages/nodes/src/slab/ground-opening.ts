@@ -1,16 +1,18 @@
 import type { AnyNode, SlabNode } from '@pascal-app/core'
 import type { GroundOpening, GroundOpeningContext } from '@pascal-app/viewer'
+import { recessedGroundRing } from '../site/recessed-slab-ground-holes'
 
 /**
- * A recessed slab is a pit: the Site is drawn open over its outline, and a walker stands on the slab
- * in it. Holes take that floor away: it is an opening for the eye only then, unless the kind that
- * put it there has a floor of its own.
+ * A recessed slab is a pit: the Site is drawn open over it (`recessedGroundRing`), and a walker
+ * stands on the slab in it. Holes take that floor away: it is an opening for the eye only then,
+ * unless the kind that put it there has a floor of its own.
  */
 export function slabGroundOpenings(
   node: AnyNode,
-  { levelY }: GroundOpeningContext,
+  { nodes, levelY }: GroundOpeningContext,
 ): GroundOpening[] {
-  const { recessed, visible, holes, polygon, parentId, elevation } = node as SlabNode
-  if (recessed !== true || visible === false || holes.length > 0) return []
-  return [{ outline: polygon, floor: levelY(parentId) + elevation }]
+  const slab = node as SlabNode
+  if (slab.recessed !== true || slab.holes.length > 0) return []
+  const outline = recessedGroundRing(nodes, slab)
+  return outline ? [{ outline, floor: levelY(slab.parentId) + slab.elevation }] : []
 }

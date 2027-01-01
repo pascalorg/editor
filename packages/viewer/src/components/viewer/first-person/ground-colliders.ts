@@ -13,6 +13,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { nodesOfSite } from '../../../lib/site-nodes'
 import { applyWorldMatrixPreservingWinding, createBoxColliderGeometry } from './collider-geometry'
 import { isColliderVisible, type SceneNodes } from './collider-nodes'
 import { buildFloorCutSkirtColliderGeometry } from './floor-cut-skirts'
@@ -85,7 +86,10 @@ export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneN
     ? levelObject.matrixWorld.clone().multiply(linkedPlanMatrix(linked))
     : levelObject.matrixWorld
   applyWorldMatrixPreservingWinding(geometry, frame)
-  const dug = site && isColliderVisible(site, nodes) ? dugGroundOpenings(nodes, field) : []
+  const dug =
+    site && isColliderVisible(site, nodes)
+      ? dugGroundOpenings(nodesOfSite(nodes, site.id), field)
+      : []
   const siteObject = site && sceneRegistry.nodes.get(site.id)
   if (!siteObject || dug.length === 0) return geometry
   siteObject.updateWorldMatrix(true, false)
@@ -134,16 +138,24 @@ export function collectLevelFallbackFloorGeometries(nodes: SceneNodes) {
 // across the stairwell would hold the player at grade on the way down, with the
 // stair and the basement's floor below it. The house covers that part, so it is cut
 // whatever the view does with the ground; past it the ground is walked on as before.
-/** All that the ground stands open over: covered basements, what is dug into it, sunken floors. */
+/**
+ * All that the ground of `site` stands open over: covered basements, what is dug into it, sunken
+ * floors, and the skirt that closes its rim round those. Only what stands on that Site opens it.
+ */
 export function groundOpenings(
+  site: SiteNode,
   nodes: SceneNodes,
   field: ReturnType<typeof terrainFieldOf>,
-): GroundHole[] {
-  const floors = field ? terrainOverFloors(nodes) : []
-  return [
-    ...[...coveredBelowGradeFootprints(nodes), ...floors].map((ring) => ({ ring })),
-    ...dugGroundOpenings(nodes, field),
-  ]
+): { holes: GroundHole[]; skirt: THREE.BufferGeometry | null } {
+  const own = nodesOfSite(nodes, site.id) as SceneNodes
+  const floors = field ? terrainOverFloors(own) : []
+  return {
+    holes: [
+      ...[...coveredBelowGradeFootprints(own), ...floors].map((ring) => ({ ring })),
+      ...dugGroundOpenings(own, field),
+    ],
+    skirt: field ? buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(own), field) : null,
+  }
 }
 
 export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNodes) {
@@ -153,12 +165,11 @@ export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNod
   if (!siteObject) return null
 
   const field = terrainFieldOf(site, nodes)
-  const covered = groundOpenings(nodes, field)
+  const { holes, skirt: floorSkirt } = groundOpenings(site, nodes, field)
   if (field) {
     const terrainGeometry = createTerrainColliderGeometry(field)
     if (terrainGeometry) {
-      const cut = cutGroundCollider(terrainGeometry, covered)
-      const floorSkirt = buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(nodes), field)
+      const cut = cutGroundCollider(terrainGeometry, holes)
       let combined = cut
       if (floorSkirt) {
         const merged = mergeGeometries([cut, floorSkirt], false)
@@ -192,7 +203,7 @@ export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNod
   geometry.applyMatrix4(
     new THREE.Matrix4().makeTranslation(centerX, -LEVEL_FALLBACK_FLOOR_THICKNESS / 2, centerZ),
   )
-  const cut = cutGroundCollider(geometry, covered)
+  const cut = cutGroundCollider(geometry, holes)
   applyWorldMatrixPreservingWinding(cut, siteObject.matrixWorld)
   return cut
 }

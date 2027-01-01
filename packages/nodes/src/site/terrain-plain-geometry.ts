@@ -20,11 +20,11 @@ import {
   type PlainGeometryResult,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
+import { nodesOfSite } from '@pascal-app/viewer/geometry'
 import { openGroundRings } from './open-ground'
 import type { RampGroundCut } from './ramp-ground-holes'
 import { getRampGroundCuts } from './ramp-ground-holes'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
-import { nodesOfSite } from './site-nodes'
 import { getTerrainBreakGround, type TerrainBreakGround } from './terrain-break-split'
 import type { TerrainMeshBuffers } from './terrain-geometry'
 

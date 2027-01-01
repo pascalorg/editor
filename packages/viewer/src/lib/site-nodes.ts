@@ -1,8 +1,8 @@
-import { type AnyNode, queryNodes } from '@pascal-app/core'
+import { type AnyNode, nodeRecordVersion, queryNodes } from '@pascal-app/core'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 
-const known = new WeakMap<Nodes, Map<string, Nodes>>()
+const known = new WeakMap<Nodes, { version: number | undefined; sites: Map<string, Nodes> }>()
 
 function ownNodes(nodes: Nodes, siteId: string): Nodes {
   const childrenOf = new Map<string, string[]>()
@@ -30,15 +30,36 @@ function ownNodes(nodes: Nodes, siteId: string): Nodes {
  */
 export function nodesOfSite(nodes: Nodes, siteId: string): Nodes {
   if (queryNodes(nodes, { type: 'site' }).length < 2) return nodes
-  let sites = known.get(nodes)
-  if (!sites) {
-    sites = new Map()
-    known.set(nodes, sites)
+  const version = nodeRecordVersion(nodes)
+  let kept = known.get(nodes)
+  if (!kept || kept.version !== version) {
+    kept = { version, sites: new Map() }
+    known.set(nodes, kept)
   }
-  let own = sites.get(siteId)
+  let own = kept.sites.get(siteId)
   if (!own) {
     own = ownNodes(nodes, siteId)
-    sites.set(siteId, own)
+    kept.sites.set(siteId, own)
   }
   return own
+}
+
+/**
+ * The level of one Site that stands for the level shown, which may be another Site's: the level
+ * display hides by `level` index alone, in every building. It is the lowest of the Site's own from
+ * that index up; null where there is none.
+ */
+export function shownLevelOfSite(
+  own: Nodes,
+  nodes: Nodes,
+  shownLevelId: string | null | undefined,
+): string | null {
+  const shown = shownLevelId ? nodes[shownLevelId] : undefined
+  if (shown?.type !== 'level') return null
+  if (own[shown.id]) return shown.id
+  let lowest: { id: string; level: number } | null = null
+  for (const node of queryNodes(own, { type: 'level' }))
+    if (node.type === 'level' && node.level >= shown.level)
+      if (!lowest || node.level < lowest.level) lowest = { id: node.id, level: node.level }
+  return lowest?.id ?? null
 }

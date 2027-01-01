@@ -2,10 +2,6 @@
 
 import {
   type AnyNodeId,
-  belowGradeFloorY,
-  belowGradeFootprints,
-  coveredBelowGradeFootprints,
-  groundPitFloorY,
   type SiteNode,
   sightTriangle,
   siteFrontEdge,
@@ -15,7 +11,6 @@ import {
   type TerrainField,
   terrainContours,
   terrainFieldOf,
-  terrainOverFloors,
   terrainPreviewField,
   unionPolygons,
   useDrawnOverrides,
@@ -77,8 +72,6 @@ import {
   updateRibbonHeights,
 } from './line-ribbon'
 import { openGroundRings } from './open-ground'
-import { groundPitOpeningRings } from './pit-openings'
-import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
 import { applyShoreGround, hasLandscape } from './shore-ground'
 import { SiteLandscape, useSurroundApron } from './site-landscape'
 import { surroundShown } from './site-surround'
@@ -94,6 +87,7 @@ import { TerrainGroundContext } from './terrain-ground-mesh'
 import { TerrainRenderer } from './terrain-renderer'
 import { TiledGroundSurfaces, useTiledGround } from './tiled-ground'
 import { buildTiledGroundMaterial, useTiledGroundFinish } from './tiled-ground-material'
+import { useOwnGroundHoles } from './use-own-ground-holes'
 import { useTiledSite } from './use-tiled-site'
 
 const Y_OFFSET = 0.01
@@ -157,24 +151,6 @@ function markPositionsDirty(geometry: BufferGeometry): void {
   const attribute = geometry.getAttribute('position') as BufferAttribute
   attribute.needsUpdate = true
   geometry.computeBoundingSphere()
-}
-
-function polygonsMatch(
-  a: Array<Array<[number, number]>>,
-  b: Array<Array<[number, number]>>,
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (polygon, polygonIndex) =>
-        polygon.length === b[polygonIndex]?.length &&
-        polygon.every(
-          (point, pointIndex) =>
-            point[0] === b[polygonIndex]?.[pointIndex]?.[0] &&
-            point[1] === b[polygonIndex]?.[pointIndex]?.[1],
-        ),
-    )
-  )
 }
 
 function addSlabHoles(
@@ -280,12 +256,6 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     return { cx, cz, radius }
   }, [polygonPoints])
 
-  // Where the ground meets the levels below grade. `all` says whether the scene has any (the
-  // ground materials carry the hole's mask from then on); `shown` is what the hole is cut over under
-  // the veil: the level shown and the ones between it and grade, as
-  // the level display hides them. While the level shown is not below grade the last such set is
-  // kept, so a hole easing shut keeps its shape. `covered` is the part of them under the house
-  // itself, whatever level is shown: the ground stands open there (see `holes`).
   const shownLevelId = useViewer((state) =>
     state.hideLevelsAboveSelection ? state.selection.levelId : null,
   )
@@ -294,48 +264,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const groundMode = useViewer((state) => state.groundMode)
   // The look that implies the earth under the ground: off, the materials know nothing of it.
   const impliedBelow = useViewer((state) => state.undergroundLook.ground === 'implied')
-  const buriedCache = useRef<{
-    all: [number, number][][]
-    shown: [number, number][][]
-    openings: [number, number][][]
-    floorY: number | null
-    drawnFloorY: number | null
-    covered: [number, number][][]
-  }>({ all: [], shown: [], openings: [], floorY: null, drawnFloorY: null, covered: [] })
-  const buried = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const prev = buriedCache.current
-    const found = belowGradeFootprints(nodes)
-    const all = polygonsMatch(found, prev.all) ? prev.all : found
-    const foundCovered = all.length > 0 ? coveredBelowGradeFootprints(nodes) : []
-    const covered = polygonsMatch(foundCovered, prev.covered) ? prev.covered : foundCovered
-    let shown: [number, number][][] = []
-    let openings: [number, number][][] = []
-    let floorY: number | null = null
-    let drawnFloorY: number | null = null
-    if (all.length > 0) {
-      shown = shownLevelId ? belowGradeFootprints(nodes, shownLevelId) : []
-      openings = groundPitOpeningRings(nodes, shownLevelId)
-      floorY = shownLevelId ? belowGradeFloorY(nodes, shownLevelId) : null
-      drawnFloorY = shownLevelId ? groundPitFloorY(nodes, shownLevelId) : null
-      if (shown.length === 0) shown = prev.shown.length > 0 ? prev.shown : all
-      floorY ??= prev.floorY
-      drawnFloorY ??= prev.drawnFloorY
-    }
-    if (polygonsMatch(shown, prev.shown)) shown = prev.shown
-    if (polygonsMatch(openings, prev.openings)) openings = prev.openings
-    if (
-      all === prev.all &&
-      shown === prev.shown &&
-      openings === prev.openings &&
-      floorY === prev.floorY &&
-      drawnFloorY === prev.drawnFloorY &&
-      covered === prev.covered
-    )
-      return prev
-    buriedCache.current = { all, shown, openings, floorY, drawnFloorY, covered }
-    return buriedCache.current
-  })
+  const { buried, recessed: slabPolygons, overFloors } = useOwnGroundHoles(node.id, shownLevelId)
   // Where the pit's walls start: the ground itself, flat or the sculpted terrain.
   const groundTopAt = useMemo(
     () => (x: number, z: number) =>
@@ -473,29 +402,6 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     [bgColor, fadeBounds, polygonPoints, groundReplaced, impliedBelow],
   )
   useEffect(() => () => horizonVeil?.dispose(), [horizonVeil])
-
-  // Cache computed polygons to keep the selector stable across unrelated store updates.
-  const slabPolygonsCache = useRef<[number, number][][]>([])
-  const slabPolygons = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const next = getRecessedSlabGroundHoles(nodes)
-
-    const prev = slabPolygonsCache.current
-    if (polygonsMatch(next, prev)) return prev
-    slabPolygonsCache.current = next
-    return next
-  })
-
-  // Inside a storey's own floor the ground never shows over it: the part of each floor plate the
-  // terrain stands over (a slope interpolated just over a walk-out's floor included) is cut too.
-  const overFloorsCache = useRef<[number, number][][]>([])
-  const overFloors = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const next = terrainOverFloors(nodes)
-    if (polygonsMatch(next, overFloorsCache.current)) return overFloorsCache.current
-    overFloorsCache.current = next
-    return next
-  })
 
   // What the ground is cut open over: the recessed slabs, and the basement under the house. The
   // house covers that part of a basement, so the ground there is open whatever level is shown:

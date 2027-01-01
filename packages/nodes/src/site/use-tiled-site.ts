@@ -1,4 +1,6 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   heightAt,
   persistedTerrainFieldOf,
   type RampNode,
@@ -15,6 +17,7 @@ import {
   terrainTilesOf,
   useScene,
 } from '@pascal-app/core'
+import { nodesOfSite } from '@pascal-app/viewer/geometry'
 import { useMemo, useRef } from 'react'
 import type { GroundCutFaceSpec } from './ramp-cut-faces'
 import { getRampGroundCuts } from './ramp-ground-holes'
@@ -85,7 +88,10 @@ export function useTiledSite(site: SiteNode): TiledSite | null {
 
   const overFloorCache = useRef<TerrainOverFloorCut[]>([])
   const overFloorCuts = useScene(() => {
-    const next = tiled ? terrainOverFloorCuts(useScene.document.retainedView().nodes) : []
+    const { nodes } = useScene.document.retainedView()
+    const next = tiled
+      ? terrainOverFloorCuts(nodesOfSite(nodes, site.id) as Record<AnyNodeId, AnyNode>)
+      : []
     if (!sameList(next, overFloorCache.current, sameOverFloorCut)) overFloorCache.current = next
     return overFloorCache.current
   })

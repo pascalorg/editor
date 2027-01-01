@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import * as P from '@pascal-app/core'
+import { PoolNode } from '../../../node_modules/@pascal-app/plugin-pool/src/core/schema'
+import { syncPoolGroundOpenings } from '../../../node_modules/@pascal-app/plugin-pool/src/design/opening-sync'
+import { PoolSpilloverNode } from '../../../node_modules/@pascal-app/plugin-pool/src/spillover/core/schema'
 import {
   exportNodes,
   planArea,
@@ -108,5 +111,63 @@ describe('what cuts the exported ground', () => {
           expect(planCovers(byTag.get(slab.id)!, place)).toBe(open)
           expect(planCovers(ground, place)).toBe(!open)
         }
+    })
+  for (const degrees of [0, 45, 90])
+    test(`is where the pools of a plugin lie, in a building moved and turned ${degrees}°`, async () => {
+      const s = scene()
+      const { site, tile } = lot(s)
+      const house = s.at(site, P.BuildingNode, {
+        position: [13, 0, 13],
+        rotation: [0, (degrees * Math.PI) / 180, 0],
+      })
+      const level = s.at(house, P.LevelNode, { level: 0 })
+      // Two basins of 3 m, and the channel over the 2 m between them.
+      const basins = [
+        ['pool_a', -2.5],
+        ['pool_b', 2.5],
+      ] as const
+      const pools = basins.map(([id, x]) =>
+        PoolNode.parse({
+          id,
+          parentId: level.id,
+          shape: 'custom',
+          polygon: rect(-1.5, -1.5, 1.5, 1.5),
+          position: [x, 0, 1],
+        }),
+      )
+      const channel = PoolSpilloverNode.parse({
+        id: 'pool-spillover_a',
+        parentId: level.id,
+        sourcePoolId: 'pool_a',
+        targetPoolId: 'pool_b',
+        position: [0, 0, 1],
+        length: 2,
+        width: 1,
+      })
+      const nodes = record([...s.nodes, ...([...pools, channel] as unknown as P.AnyNode[])])
+      const helpers = syncPoolGroundOpenings(nodes as never).create
+      expect(helpers).toHaveLength(3)
+      // The plugin opens the ground over the walls of a basin too: half the side of its square.
+      const [from, to] = helpers[0]!.polygon as [number, number][]
+      const half = Math.hypot(to![0] - from![0], to![1] - from![1]) / 2
+      expect(half).toBeGreaterThanOrEqual(1.5)
+      for (const helper of helpers) s.at(level, P.SlabNode, helper)
+
+      const ground = (await exported(s)).get(tile.id)!
+      // Where the scene graph puts a place in the plan of the building: a turn about Y, then a move.
+      const turn = (degrees * Math.PI) / 180
+      const open = (x: number, z: number) =>
+        !planCovers(ground, [
+          13 + x * Math.cos(turn) + z * Math.sin(turn),
+          13 - x * Math.sin(turn) + z * Math.cos(turn),
+        ])
+      for (const [, x] of basins)
+        for (const [dx, dz] of rect(-1, -1, 1, 1)) {
+          const [inside, outside] = [half - 0.01, half + 0.01]
+          expect(open(x + dx * inside, 1 + dz * inside)).toBe(true)
+          expect(open(x + dx * outside, 1 + dz * outside)).toBe(false)
+        }
+      expect(open(0, 1)).toBe(true)
+      expect(open(0, 2)).toBe(false)
     })
 })
