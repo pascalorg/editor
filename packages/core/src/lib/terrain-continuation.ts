@@ -57,7 +57,12 @@ export function borderOf(field: TerrainField, x: number, z: number): Border {
     field.origin[1],
     Math.min(z, field.origin[1] + (field.rows - 1) * field.spacing),
   )
-  return { x: bx, z: bz, distance: Math.hypot(x - bx, z - bz) }
+  const dx = x - bx
+  const dz = z - bz
+  // Strict IEEE-754 sqrt avoids libm hypot() 1-ULP drift across macOS arm64 and Linux x86_64.
+  const distance =
+    Math.abs(dx) < 1e150 && Math.abs(dz) < 1e150 ? Math.sqrt(dx * dx + dz * dz) : Math.hypot(dx, dz)
+  return { x: bx, z: bz, distance }
 }
 
 export function tileAt(tiles: Map<string, TileField>, x: number, z: number): TileField | undefined {
@@ -239,10 +244,9 @@ export function continuation(
   let weightSum = 0
   for (const { field, border, read } of candidates) {
     // Inverse-distance blending avoids a bisector seam between disconnected authored tiles.
-    const weight =
-      ((1 - border.distance / TERRAIN_CONTINUATION_DISTANCE) *
-        (nearestDistance / border.distance)) **
-      2
+    const factor =
+      (1 - border.distance / TERRAIN_CONTINUATION_DISTANCE) * (nearestDistance / border.distance)
+    const weight = factor * factor
     weighted += continuedHeight(field, read, x, z, border, contextHeight) * weight
     weightSum += weight
   }
