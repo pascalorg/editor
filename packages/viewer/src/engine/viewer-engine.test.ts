@@ -403,6 +403,35 @@ describe('ViewerEngine lifecycle and device failure', () => {
     await engine.dispose()
   })
 
+  test('losing a WebGL2 context stops frames and reports loss once, even across pause changes', async () => {
+    const onDeviceLost = mock(() => {})
+    const { engine, renderer, canvas } = await webglEngine({
+      onDeviceLost,
+      renderMode: 'continuous',
+    })
+    advanceRaf(50)
+    const draws = renderer.render.mock.calls.length
+    expect(draws).toBeGreaterThan(0)
+    fire(canvas, 'webglcontextlost')
+    fire(canvas, 'webglcontextlost')
+    expect(engine.isDeviceLost).toBe(true)
+    expect(onDeviceLost).toHaveBeenCalledTimes(1)
+    expect(onDeviceLost).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'webglcontextlost' }),
+    )
+    engine.setPaused(true)
+    engine.setPaused(false)
+    engine.step()
+    advanceRaf(150)
+    expect(rafQueue.size).toBe(0)
+    expect(renderer.render.mock.calls.length).toBe(draws)
+    await engine.dispose()
+    const replacement = await webglEngine({ onDeviceLost })
+    await replacement.engine.dispose()
+    fire(replacement.canvas, 'webglcontextlost')
+    expect(onDeviceLost).toHaveBeenCalledTimes(1)
+  })
+
   test('losing the active device stops drawing; losing the unused requested one does not', async () => {
     const canvas = createCanvas()
     const requested = losableDevice()
