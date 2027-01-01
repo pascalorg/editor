@@ -19,6 +19,7 @@ import {
   setProceduralMaterial,
   snapParameters,
   transformPoint,
+  validateProceduralPlacement,
   validateProceduralRelations,
 } from '@pascal-app/core/procedural-items'
 
@@ -105,7 +106,7 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
     },
     plan: (node, nodes) => {
       try {
-        validateProceduralRelations(node, nodes)
+        validateProceduralPlacement(node, nodes)
         return { node }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)

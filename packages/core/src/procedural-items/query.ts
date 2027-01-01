@@ -3,7 +3,7 @@ import {
   type Point2D,
   polygonsOverlap,
 } from '../lib/polygon-relations'
-import { levelById } from '../runtime/node-queries'
+import { levelById, queryNodes } from '../runtime/node-queries'
 import { isNativeWall } from '../schema/element-base-kinds'
 import type { ItemNode } from '../schema/nodes/item'
 import type { AnyNode } from '../schema/types'
@@ -111,7 +111,24 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
   if (!isProceduralItem(raw)) return
   checkRelations(raw, nodes, evaluateRecipe(raw.recipe, raw.parameters))
 }
-function checkRelations(node: ProceduralItemNode, nodes: QueryNodes, evaluation: Evaluation) {
+// Occupancy is a placement policy. Existing designs can overlap, including deliberate
+// overrides, so merely opening or validating a stored scene must not enforce it.
+export function validateProceduralPlacement(node: ProceduralItemNode, nodes: QueryNodes) {
+  checkRelations(node, nodes, evaluateRecipe(node.recipe, node.parameters), true)
+}
+
+function wallBounds(node: ProceduralItemNode, nodes: QueryNodes, evaluation: Evaluation) {
+  const pose = resolveLocalPose(node, nodes, evaluation)
+  const basis = frame(pose.position, pose.rotation)
+  return boundsOf(boxCorners(evaluation.min, evaluation.max).map((p) => transformPoint(basis, p)))
+}
+
+function checkRelations(
+  node: ProceduralItemNode,
+  nodes: QueryNodes,
+  evaluation: Evaluation,
+  placing = false,
+) {
   const draft = node.metadata as { isNew?: boolean; isTransient?: boolean } | undefined
   const awaitingHost =
     (draft?.isNew || draft?.isTransient) &&
@@ -170,12 +187,7 @@ function checkRelations(node: ProceduralItemNode, nodes: QueryNodes, evaluation:
     if (wall.curveOffset) throw new Error('Curved wall mounting is not supported yet')
     if (node.rotation.some((v) => Math.abs(v) > 1e-8))
       throw new Error('Move the item onto a wall face or press R to flip it')
-    const pose = resolveLocalPose(node, nodes, evaluation)
-    const b = boundsOf(
-      boxCorners(evaluation.min, evaluation.max).map((p) =>
-        transformPoint(frame(pose.position, pose.rotation), p),
-      ),
-    )
+    const b = wallBounds(node, nodes, evaluation)
     const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
     const level = wall.parentId ? nodes[wall.parentId] : undefined
     const height = wall.height ?? (level?.type === 'level' ? level : undefined)?.height ?? 2.5
@@ -187,6 +199,20 @@ function checkRelations(node: ProceduralItemNode, nodes: QueryNodes, evaluation:
       node.position[2] < 0
     )
       throw new Error('The mounted item must fit on the wall')
+    if (placing) {
+      for (const other of queryNodes(nodes, { parentId: wall.id, type: 'procedural-item' })) {
+        if (
+          !isProceduralItem(other) ||
+          other.id === node.id ||
+          other.wallId !== wall.id ||
+          (other.side ?? 'front') !== (node.side ?? 'front')
+        )
+          continue
+        const box = wallBounds(other, nodes, evaluateRecipe(other.recipe, other.parameters))
+        if (b.min.every((v, i) => v < box.max[i]! - 1e-6 && b.max[i]! > box.min[i]! + 1e-6))
+          throw new Error('Another design occupies this part of the wall')
+      }
+    }
   } else if (
     node.wallId ||
     (node.parentId && ['wall', 'ceiling'].includes(nodes[node.parentId]?.type ?? ''))

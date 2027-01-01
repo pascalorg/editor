@@ -91,7 +91,9 @@ Revalidate against the current scene at commit.
 
 For a large grid, yield to the host between steps. Keep the input mask unchanged
 and close a cancelled search with `search.return(new Uint8Array())`. Supply exactly
-`W * H` bytes, positive integer dimensions and finite positive spacing. The search
+`W * H` bytes, positive integer dimensions and finite positive spacing. Use at most 2,147,483,647 cells and budget five bytes
+per cell for ordinary grids in addition to the input. At extreme spacing where a
+path could overflow, the weighted solver checks for finite travel. The search
 uses four adjacent cells and skips blocked or out-of-range seeds. It answers
 whether a cell connects to any seed. A distance, turning radius or moving body's
 clearance requires a separate calculation. Discard results after the scene changes.
