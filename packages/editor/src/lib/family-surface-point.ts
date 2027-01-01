@@ -23,7 +23,7 @@ export function familyGroundPoint(
   point: readonly number[],
   nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number, number] {
-  return [point[0]!, groundHeightAt(parent, nodes, point[0]!, point[2]!), point[2]!]
+  return [point[0]!, groundHeightAt(parent, point[0]!, point[2]!, nodes), point[2]!]
 }
 
 /** The pointer's ray in the presented world; null for an event that carries none (the plan view). */

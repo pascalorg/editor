@@ -306,7 +306,7 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
   for (const reason of ['sky', 'leave', 'camera', 'space', 'view', 'presentation'])
     test(`native ${kind}: ${reason} clears target and lattice`, async () => {
       const c = await canvasTool(kind)
-      const at: Point = [12, groundHeightAt(c.site, useScene.getState().nodes, 12, 1), 1]
+      const at: Point = [12, groundHeightAt(c.site, 12, 1, useScene.getState().nodes), 1]
       await c.send('pointermove', at)
       expect(getPlacementSurface()).not.toBeNull()
       if (reason === 'sky') {
@@ -478,7 +478,7 @@ for (const kind of [
         nodeRegistry
           .get(kind)
           ?.capabilities.hostable?.parents?.every((parent) => parent === 'site') === true
-      const landingY = onSite ? groundHeightAt(c.site, useScene.getState().nodes, 5, 1) : y
+      const landingY = onSite ? groundHeightAt(c.site, 5, 1, useScene.getState().nodes) : y
       await c.send('pointermove', [5, landingY, 1])
       const ghostY = c.ghost()!.position.y
       const levelChild = usePlacementPreview.getState().node!.parentId === c.level.id
@@ -791,7 +791,7 @@ for (const definition of drawnByPoints)
       c.levelObject.position.y = y
       c.levelObject.updateMatrixWorld()
       const onSite = definition.floorplanScope === 'site'
-      const atY = onSite ? groundHeightAt(c.site, useScene.getState().nodes, 4, 1) : y
+      const atY = onSite ? groundHeightAt(c.site, 4, 1, useScene.getState().nodes) : y
       // A break is done by its second click: that one comes last, as the others' double-click does.
       const single = definition.kind === 'terrain-break'
       const clicks = clicksOf(definition.kind).slice(0, single ? 1 : 3)
@@ -1214,7 +1214,7 @@ for (const shape of ['mound', 'slope'] as const)
         const stopWrites = useScene.subscribe(() => writes++)
         try {
           for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
-            const at: Point = [x, groundHeightAt(c.site, useScene.getState().nodes, x, 0.24), 0.24]
+            const at: Point = [x, groundHeightAt(c.site, x, 0.24, useScene.getState().nodes), 0.24]
             for (const deliverMesh of [true, false, true]) {
               for (const snap of [false, true]) {
                 meshEvents = deliverMesh
@@ -1223,7 +1223,7 @@ for (const shape of ['mound', 'slope'] as const)
                 const expected = snap
                   ? new Vector3(
                       Math.round(x),
-                      groundHeightAt(c.site, useScene.getState().nodes, Math.round(x), 0),
+                      groundHeightAt(c.site, Math.round(x), 0, useScene.getState().nodes),
                       0,
                     )
                   : new Vector3(...at)
@@ -1245,7 +1245,7 @@ for (const shape of ['mound', 'slope'] as const)
           stopWrites()
           const at: Point = [
             14.24,
-            groundHeightAt(c.site, useScene.getState().nodes, 14.24, 0.24),
+            groundHeightAt(c.site, 14.24, 0.24, useScene.getState().nodes),
             0.24,
           ]
           await c.send('pointermove', at)
@@ -1285,9 +1285,9 @@ for (const shape of ['mound', 'slope'] as const)
             expect(base().y).toBeCloseTo(
               groundHeightAt(
                 useScene.document.get(site.id),
-                useScene.getState().nodes,
                 at[0],
                 at[2],
+                useScene.getState().nodes,
               ),
               2,
             )
@@ -1334,13 +1334,13 @@ for (const mode of ['stacked', 'exploded'] as const)
     await settle(rendered)
     const mesh = () => sceneRegistry.nodes.get(c.moved!.id)!.getObjectByName('tree-near')!
     const geometry = (mesh() as Mesh).geometry
-    await c.send('pointermove', [2, groundHeightAt(c.site, useScene.getState().nodes, 2, 1), 1])
+    await c.send('pointermove', [2, groundHeightAt(c.site, 2, 1, useScene.getState().nodes), 1])
     const builds = spyOn(nodeRegistry.get('tree')!, 'geometry')
     let writes = 0
     const stop = useScene.subscribe(() => writes++)
     try {
       for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
-        const at: Point = [x, groundHeightAt(c.site, useScene.getState().nodes, x, 0.24), 0.24]
+        const at: Point = [x, groundHeightAt(c.site, x, 0.24, useScene.getState().nodes), 0.24]
         await c.send('pointermove', at)
         await settle(rendered)
         expect(getPlacementSurface()!.point.distanceTo(new Vector3(...at))).toBeLessThan(0.01)
@@ -1356,7 +1356,7 @@ for (const mode of ['stacked', 'exploded'] as const)
       stop()
       const at: Point = [
         14.24,
-        groundHeightAt(c.site, useScene.getState().nodes, 14.24, 0.24),
+        groundHeightAt(c.site, 14.24, 0.24, useScene.getState().nodes),
         0.24,
       ]
       await c.click(at)
@@ -1381,7 +1381,7 @@ test('each planted tree keeps its ghost shape and the next one differs', async (
   const seeds = spyOn(nodeRegistry.get('tree')!, 'geometry')
   try {
     for (const x of [2, 8, 14]) {
-      const at: Point = [x, groundHeightAt(c.site, useScene.getState().nodes, x, 1), 1]
+      const at: Point = [x, groundHeightAt(c.site, x, 1, useScene.getState().nodes), 1]
       await c.send('pointermove', at)
       const ghost = (seeds.mock.calls.at(-1)![0] as { seed: number }).seed
       await c.click(at)
@@ -1427,7 +1427,7 @@ for (const moving of [false, true])
       const base = () => object().getObjectByName('tree-near')!.getWorldPosition(new Vector3())
       const point = (at: Point): Point => [
         at[0],
-        groundHeightAt(c.site, useScene.getState().nodes, at[0], at[2]),
+        groundHeightAt(c.site, at[0], at[2], useScene.getState().nodes),
         at[2],
       ]
       await c.send('pointermove', point(start))
@@ -1440,7 +1440,7 @@ for (const moving of [false, true])
         const expected = new Vector3(
           target[0],
           fromSlab
-            ? groundHeightAt(c.site, useScene.getState().nodes, target[0], target[2])
+            ? groundHeightAt(c.site, target[0], target[2], useScene.getState().nodes)
             : slab.elevation,
           target[2],
         )

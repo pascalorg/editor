@@ -26,7 +26,7 @@ const heights = (nodes: Nodes) => {
   const site = siteOf(nodes)
   const read: number[] = []
   for (let x = -18; x <= 18; x += 1.7)
-    for (let z = -23; z <= 23; z += 1.9) read.push(groundHeightAt(site, nodes, x, z))
+    for (let z = -23; z <= 23; z += 1.9) read.push(groundHeightAt(site, x, z, nodes))
   return read
 }
 
