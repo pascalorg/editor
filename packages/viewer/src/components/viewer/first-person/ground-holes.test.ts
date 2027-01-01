@@ -3,11 +3,13 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Mesh,
   MeshBasicMaterial,
   Raycaster,
   Vector3,
 } from 'three'
+import type { GroundHole } from './ground-hole-rims'
 import { cutGroundCollider } from './ground-holes'
 
 /** A 10 × 10 m square on the plane y = 0.1 x (two triangles, facing up), plan 0..10 × 0..10. */
@@ -36,12 +38,14 @@ function slopedSquare(flip = false) {
   return geometry
 }
 
-const HOLE: Array<[number, number]> = [
-  [3, 3],
-  [7, 3],
-  [7, 6],
-  [3, 6],
-]
+const HOLE: GroundHole = {
+  ring: [
+    [3, 3],
+    [7, 3],
+    [7, 6],
+    [3, 6],
+  ],
+}
 
 /** The up (1) or down (-1) facing of every triangle of a non-indexed geometry. */
 function triangles(geometry: BufferGeometry) {
@@ -124,5 +128,39 @@ describe('cutGroundCollider', () => {
     const cut = cutGroundCollider(box, [HOLE])
     // Top and bottom faces lie wholly inside the hole and go; the four sides (no plan area) stay.
     expect(cut.getAttribute('position').count).toBe(before - 12)
+  })
+
+  // The ground is y = 0.1 x. The ring runs along an edge of the ground on one side, and cuts it on
+  // the others.
+  test('the cut edge is closed against a floor that slopes up to it', () => {
+    const floorAt = (_x: number, z: number) => 0.2 * z - 1
+    const ring: GroundHole['ring'] = [
+      [0, 2],
+      [6, 2],
+      [6, 8],
+      [0, 8],
+    ]
+    const cut = cutGroundCollider(slopedSquare(), [{ ring, floorAt }])
+    const mesh = new Mesh(cut, new MeshBasicMaterial({ side: DoubleSide }))
+    const across = (x: number, y: number, z: number, along: [number, number]) =>
+      new Raycaster(new Vector3(x, y, z), new Vector3(along[0], 0, along[1])).intersectObject(
+        mesh,
+        false,
+      )[0]?.point
+    for (const z of [2.5, 5, 7.5]) {
+      const [ground, floor] = [0.6, floorAt(6, z)]
+      for (const y of [floor + 0.01, (ground + floor) / 2, ground - 0.01])
+        expect(across(3, y, z, [1, 0])?.x, `z ${z} y ${y}`).toBeCloseTo(6, 4)
+      expect(across(3, floor - 0.02, z, [1, 0])).toBeUndefined()
+    }
+    // At the near end the floor is under the ground, and at the far one over it.
+    expect(across(3, 0, 4, [0, -1])?.z).toBeCloseTo(2, 4)
+    expect(across(3, 0.45, 4, [0, 1])?.z).toBeCloseTo(8, 4)
+    expect(hitUnder(cut, 3, 5)).toBeNull()
+  })
+
+  test('a flat hole has no face of its own', () => {
+    const cut = cutGroundCollider(slopedSquare(), [HOLE])
+    for (const { facing } of triangles(cut)) expect(facing).toBe(1)
   })
 })

@@ -16,6 +16,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { applyWorldMatrixPreservingWinding, createBoxColliderGeometry } from './collider-geometry'
 import { isColliderVisible, type SceneNodes } from './collider-nodes'
 import { buildFloorCutSkirtColliderGeometry } from './floor-cut-skirts'
+import type { GroundHole } from './ground-hole-rims'
 import { cutGroundCollider } from './ground-holes'
 import { dugGroundOpenings } from './ground-openings'
 import { linkedPlanMatrix } from './linked-level-colliders'
@@ -36,6 +37,18 @@ function getVisibleLevelChildren(level: LevelNode, nodes: SceneNodes) {
     .filter((child): child is AnyNode => Boolean(child && child.visible !== false))
 }
 
+/** The Site a level stands on; where its building hangs on none, the first there is. */
+function siteOf(level: LevelNode, nodes: SceneNodes): SiteNode | undefined {
+  const sites = sceneRegistry.byType.site ?? new Set<string>()
+  let id: string | null | undefined = level.parentId
+  for (let depth = 0; id && depth < 16; depth++) {
+    if (sites.has(id)) break
+    id = nodes[id as AnyNodeId]?.parentId
+  }
+  const [first] = sites
+  return nodes[(id && sites.has(id) ? id : first) as AnyNodeId] as SiteNode | undefined
+}
+
 export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneNodes) {
   if (!isColliderVisible(level, nodes)) return null
 
@@ -49,16 +62,18 @@ export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneN
   if (!levelObject) return null
 
   const bounds = computeSceneBoundsXZ(children)
+  const site = siteOf(level, nodes)
+  const field = site && isColliderVisible(site, nodes) ? terrainFieldOf(site, nodes) : null
+  // Shaped ground holds the walker by itself, and a plate past the house would span what is cut in it.
+  if (field && !bounds) return null
   const [centerX, centerZ] = bounds?.center ?? [0, 0]
   const [boundsWidth, boundsDepth] = bounds?.size ?? [0, 0]
-  const width = Math.max(
-    boundsWidth + LEVEL_FALLBACK_FLOOR_PADDING * 2,
-    LEVEL_FALLBACK_FLOOR_MIN_SIZE,
-  )
-  const depth = Math.max(
-    boundsDepth + LEVEL_FALLBACK_FLOOR_PADDING * 2,
-    LEVEL_FALLBACK_FLOOR_MIN_SIZE,
-  )
+  const sizeFor = (extent: number) =>
+    field
+      ? extent
+      : Math.max(extent + LEVEL_FALLBACK_FLOOR_PADDING * 2, LEVEL_FALLBACK_FLOOR_MIN_SIZE)
+  const width = sizeFor(boundsWidth)
+  const depth = sizeFor(boundsDepth)
 
   const geometry = createBoxColliderGeometry(width, LEVEL_FALLBACK_FLOOR_THICKNESS, depth)
 
@@ -70,7 +85,17 @@ export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneN
     ? levelObject.matrixWorld.clone().multiply(linkedPlanMatrix(linked))
     : levelObject.matrixWorld
   applyWorldMatrixPreservingWinding(geometry, frame)
-  return geometry
+  const dug = site && isColliderVisible(site, nodes) ? dugGroundOpenings(nodes, field) : []
+  const siteObject = site && sceneRegistry.nodes.get(site.id)
+  if (!siteObject || dug.length === 0) return geometry
+  siteObject.updateWorldMatrix(true, false)
+  applyWorldMatrixPreservingWinding(geometry, siteObject.matrixWorld.clone().invert())
+  const cut = cutGroundCollider(
+    geometry,
+    dug.map(({ ring }) => ({ ring })),
+  )
+  applyWorldMatrixPreservingWinding(cut, siteObject.matrixWorld)
+  return cut
 }
 
 export function collectLevelFallbackFloorGeometries(nodes: SceneNodes) {
@@ -109,9 +134,16 @@ export function collectLevelFallbackFloorGeometries(nodes: SceneNodes) {
 // across the stairwell would hold the player at grade on the way down, with the
 // stair and the basement's floor below it. The house covers that part, so it is cut
 // whatever the view does with the ground; past it the ground is walked on as before.
-/** Every ring the ground stands open over: covered basements, and basins dug into it. */
-export function groundOpenings(nodes: SceneNodes, field: ReturnType<typeof terrainFieldOf>) {
-  return [...coveredBelowGradeFootprints(nodes), ...dugGroundOpenings(nodes, field)]
+/** All that the ground stands open over: covered basements, what is dug into it, sunken floors. */
+export function groundOpenings(
+  nodes: SceneNodes,
+  field: ReturnType<typeof terrainFieldOf>,
+): GroundHole[] {
+  const floors = field ? terrainOverFloors(nodes) : []
+  return [
+    ...[...coveredBelowGradeFootprints(nodes), ...floors].map((ring) => ({ ring })),
+    ...dugGroundOpenings(nodes, field),
+  ]
 }
 
 export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNodes) {
@@ -125,8 +157,7 @@ export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNod
   if (field) {
     const terrainGeometry = createTerrainColliderGeometry(field)
     if (terrainGeometry) {
-      const overFloors = terrainOverFloors(nodes)
-      const cut = cutGroundCollider(terrainGeometry, [...covered, ...overFloors])
+      const cut = cutGroundCollider(terrainGeometry, covered)
       const floorSkirt = buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(nodes), field)
       let combined = cut
       if (floorSkirt) {

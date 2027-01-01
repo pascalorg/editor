@@ -61,8 +61,11 @@ export type WalkObstacleContext = {
 /** A ring that the ground stands open over, in the plan of the Site. */
 export type GroundOpening = {
   outline: readonly Point2[]
-  /** Height in the world of the floor in it. The ground stays closed where that is no lower. */
-  floor: number
+  /**
+   * Height in the world of the floor in it, or at each place for one that slopes up to the edge: the
+   * cut edge of the ground is closed against that. The ground stays closed where no part is lower.
+   */
+  floor: number | ((x: number, z: number) => number)
 }
 
 export type GroundOpeningContext = {

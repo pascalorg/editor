@@ -3,11 +3,16 @@ import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRampFloorplan } from './floorplan'
 import { buildRampGeometry } from './geometry'
+import { rampGroundOpenings } from './ground-opening'
 
 export const rampRenderDefinition: NodeRenderDefinition<typeof RampNode> & { kind: 'ramp' } = {
   kind: 'ramp',
   extensions: {
-    'pascal:viewer': { family: 'site', siteGround: 'solid' } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'site',
+      siteGround: 'solid',
+      groundOpenings: rampGroundOpenings,
+    } satisfies ViewerContribution,
   },
   schemaVersion: 1,
   frame: storedPlacementFrame,

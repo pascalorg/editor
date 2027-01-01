@@ -1,16 +1,6 @@
-import {
-  type AnyNode,
-  type RampNode,
-  type Ring,
-  rampHeightAt,
-  rampOutline,
-  rampProjectPoint,
-  rampStepForSag,
-} from '@pascal-app/core'
+import type { AnyNode, RampNode, Ring } from '@pascal-app/core'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
-
-/** How far the clipped edge may lie off the corridor's true edge, metres. */
-const EDGE_SAG_M = 0.005
+import { rampDeckAt, rampGroundRing } from '../ramp/ground-opening'
 
 /** The roadway's structure where it meets the ground along a cut's rim, at one rim point. */
 export type RampRimStructure = {
@@ -33,8 +23,7 @@ export type RampGroundCut = {
 function structureOf(ramp: RampNode) {
   return (x: number, z: number): RampRimStructure | null => {
     try {
-      const { distance } = rampProjectPoint(ramp, [x, z])
-      const deck = rampHeightAt(ramp, distance)
+      const deck = rampDeckAt(ramp, x, z)
       return {
         top: deck + (ramp.retainingHeight > 0 ? ramp.retainingHeight : 0),
         bottom: deck - ramp.thickness,
@@ -48,24 +37,9 @@ function structureOf(ramp: RampNode) {
 
 export function getRampGroundCuts(nodes: Record<string, AnyNode>, siteId: string): RampGroundCut[] {
   return Object.values(nodes).flatMap((node) => {
-    if (
-      node.type !== 'ramp' ||
-      node.parentId !== siteId ||
-      node.visible === false ||
-      node.terrainMode !== 'cut-fill'
-    )
-      return []
-
-    try {
-      // Finer than the default on a tight arc, so a chord of the clipped edge stays within
-      // `EDGE_SAG_M` of the true curve however tightly the road turns.
-      const ring = rampOutline(node, rampStepForSag(node, EDGE_SAG_M))
-      return [{ ramp: node, ring, structureAt: structureOf(node) }]
-    } catch (error) {
-      // A refused legacy ramp must not take down the Site; coherence reports its geometry.
-      if (isAgentRefusal(error)) return []
-      throw error
-    }
+    if (node.type !== 'ramp' || node.parentId !== siteId) return []
+    const ring = rampGroundRing(node)
+    return ring ? [{ ramp: node, ring, structureAt: structureOf(node) }] : []
   })
 }
 

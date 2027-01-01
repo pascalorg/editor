@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   applyHeightPatch,
+  BuildingNode,
   boxCrossesTerrainBreak,
   createTerrainField,
   encodeTerrainField,
@@ -16,6 +17,7 @@ import {
   TerrainBreakNode,
   terrainFieldOf,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import {
   BoxGeometry,
@@ -302,6 +304,69 @@ describe('a kind that is dug into the ground and has water in it', () => {
     basin({ base: 6 })
     const world = streamed(0, 5, 0)
     expect(floorUnder(world, 0, 0, 3)).toBeCloseTo(0, 4)
+  })
+})
+
+describe('a storey at grade with no slab, over ground that is dug into', () => {
+  /** A 2 m wide trench from x = 0 to x = 8, its floor falling 1 m, by a wall of the storey or none. */
+  function trench({ wall, sculpted }: { wall: boolean; sculpted: boolean }) {
+    const floorAt = (x: number) => -x / 8
+    register('wall', 'structure', WallNode)
+    register('acme:trench', 'furnish', undefined, {
+      groundOpenings: () => [
+        {
+          outline: [
+            [0, -1],
+            [8, -1],
+            [8, 1],
+            [0, 1],
+          ],
+          floor: floorAt,
+        },
+      ],
+    })
+    const field = createTerrainField({ cols: 41, rows: 41, spacing: 1, origin: [-20, -20] })
+    const low = { minX: -20, minZ: 10, maxX: 20, maxZ: 20 }
+    const dug = applyHeightPatch(field, flattenPatch(field, low, -2)!)
+    const site = SiteNode.parse({
+      id: 'site_a',
+      children: ['building_a'],
+      ...(sculpted ? { terrain: encodeTerrainField(dug) } : {}),
+    })
+    const building = BuildingNode.parse({
+      id: 'building_a',
+      parentId: site.id,
+      children: ['level_g'],
+    })
+    const walls = wall
+      ? [WallNode.parse({ id: 'wall_a', parentId: 'level_g', start: [3, -4], end: [3, 4] })]
+      : []
+    const level = LevelNode.parse({
+      id: 'level_g',
+      parentId: building.id,
+      level: 0,
+      children: walls.map(({ id }) => id),
+    })
+    const node = { id: 'trench_a', type: 'acme:trench', visible: true, parentId: site.id } as never
+    setNodes(site, building, level, ...walls, node)
+    for (const plain of [site, building, level]) mount(plain)
+    const bed = new PlaneGeometry(Math.hypot(8, 1), 2).rotateX(-Math.PI / 2)
+    mount(node, mesh('bed', bed.rotateZ(-Math.atan2(1, 8)), 4, -0.5, 0))
+  }
+
+  const scenes = worlds.flatMap(([name, world]) =>
+    [false, true].flatMap((wall) =>
+      [false, true].map((sculpted) => [name, wall, sculpted, world] as const),
+    ),
+  )
+  test.each(scenes)('its stand-in floor is open there (%s, a wall: %p, sculpted: %p)', (...of) => {
+    const [, wall, sculpted, build] = of
+    trench({ wall, sculpted })
+    const world = build()
+    for (const x of [1, 4, 7]) expect(floorUnder(world, x, 0.8)).toBeCloseTo(-x / 8, 4)
+    expect(floorUnder(world, 4, 1.2)).toBeCloseTo(0, 4)
+    // Ground sculpted below the storey is what is walked on past its walls.
+    expect(floorUnder(world, 5, 13)).toBeCloseTo(sculpted ? -2 : 0, 4)
   })
 })
 

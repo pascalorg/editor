@@ -14,6 +14,7 @@
 
 import { difference, type Ring, union } from '@pascal-app/core'
 import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from 'three'
+import { type GroundHole, groundHoleRims, type RimFace } from './ground-hole-rims'
 
 /** Triangles flatter than this in plan (m²) are vertical faces: they hold nothing up. */
 const MIN_PLAN_AREA = 1e-9
@@ -28,14 +29,16 @@ function orient(a: [number, number], b: [number, number], c: [number, number]): 
 /**
  * `geometry` (non-indexed, `position` and `normal`, in the frame the rings are in) without the part
  * of it that lies over `holes`. A triangle the clip fails on is kept whole: the ground closed is
- * the safe side. The geometry is returned as it is when there are no holes.
+ * the safe side. Where a hole has a floor that slopes up to its edge, a face closes the cut edge of
+ * the ground against it. The geometry is returned as it is when there are no holes.
  */
 export function cutGroundCollider(
   geometry: BufferGeometry,
-  holes: readonly Ring[],
+  holes: readonly GroundHole[],
 ): BufferGeometry {
   if (holes.length === 0) return geometry
-  const cutouts = union(holes)
+  const cutouts = union(holes.map(({ ring }) => ring))
+  const rims = groundHoleRims(holes)
   if (cutouts.length === 0) return geometry
   const edges = cutouts.flatMap(({ outer, holes }) =>
     [outer, ...holes].flatMap((ring) =>
@@ -57,6 +60,23 @@ export function cutGroundCollider(
   const push = (corner: Corner) => {
     positions.push(corner.x, corner.y, corner.z)
     normals.push(corner.nx, corner.ny, corner.nz)
+  }
+  const close = ({ a, b, inward }: RimFace) => {
+    // It is seen from the lower side: from in the hole, or from the ground beside a raised floor.
+    const side = a.ground + b.ground >= a.floor + b.floor ? 1 : -1
+    const [nx, nz] = [side * inward[0], side * inward[1]]
+    const turned = (b.x - a.x) * nz - (b.z - a.z) * nx > 0
+    const [from, to] = turned ? [a, b] : [b, a]
+    const low = (end: RimFace['a']) => Math.min(end.ground, end.floor)
+    const high = (end: RimFace['a']) => Math.max(end.ground, end.floor)
+    const corner = ({ x, z }: RimFace['a'], y: number): Corner => ({ x, y, z, nx, ny: 0, nz })
+    const quad = [
+      corner(from, low(from)),
+      corner(to, low(to)),
+      corner(to, high(to)),
+      corner(from, high(from)),
+    ]
+    for (const index of [0, 1, 2, 0, 2, 3]) push(quad[index]!)
   }
 
   for (let i = 0; i + 2 < position.count; i += 3) {
@@ -90,19 +110,6 @@ export function cutGroundCollider(
       corners.forEach(push)
       continue
     }
-    if (!reached) {
-      if (!isOpen((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3)) corners.forEach(push)
-      continue
-    }
-
-    let pieces: ReturnType<typeof difference>
-    try {
-      pieces = difference(plan, cutouts, { throwOnError: true })
-    } catch {
-      corners.forEach(push)
-      continue
-    }
-
     const at = (x: number, z: number): Corner => {
       const wa = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / determinant
       const wb = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / determinant
@@ -120,8 +127,28 @@ export function cutGroundCollider(
         nz: nz / length,
       }
     }
+    const closeAlong = (ring: Ring, solid: boolean) => {
+      if (rims.empty || a.ny + b.ny + c.ny <= 0) return
+      for (const face of rims.facesOf(ring, solid, (x, z) => at(x, z).y)) close(face)
+    }
+    if (!reached) {
+      if (isOpen((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3)) continue
+      corners.forEach(push)
+      closeAlong(plan, true)
+      continue
+    }
+
+    let pieces: ReturnType<typeof difference>
+    try {
+      pieces = difference(plan, cutouts, { throwOnError: true })
+    } catch {
+      corners.forEach(push)
+      continue
+    }
 
     for (const piece of pieces) {
+      closeAlong(piece.outer, true)
+      for (const ring of piece.holes) closeAlong(ring, false)
       const rings = [piece.outer, ...piece.holes]
       const points = rings.flat()
       const contour = piece.outer.map(([x, z]) => new Vector2(x, z))

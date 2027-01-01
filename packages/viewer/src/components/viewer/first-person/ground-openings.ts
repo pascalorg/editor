@@ -8,9 +8,9 @@ import {
 import type { GroundOpeningContext } from '../../../lib/viewer-contribution'
 import { ownBounds } from './compiled-parts'
 import { contributingNodes } from './contributing-nodes'
+import type { GroundHole } from './ground-hole-rims'
 
 type Nodes = Readonly<Record<string, AnyNode>>
-type Ring = Array<[number, number]>
 
 function bottomOf(id: string): number | null {
   const root = sceneRegistry.nodes.get(id)
@@ -21,12 +21,12 @@ function bottomOf(id: string): number | null {
 }
 
 /**
- * The rings of what is dug into the ground, as the kinds tell it: the Site is drawn open over them,
- * and a sheet of ground across one would hold the walker at its brim. The ground stays closed
- * wherever no floor lies under it to land on.
+ * What is dug into the ground, as the kinds tell it: the Site is drawn open over it, and a sheet of
+ * ground across it would hold the walker at its brim. The ground stays closed wherever no floor lies
+ * under it to land on.
  */
-export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): Ring[] {
-  const rings: Ring[] = []
+export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): GroundHole[] {
+  const holes: GroundHole[] = []
   let context: GroundOpeningContext | undefined
   for (const [node, openingsOf] of contributingNodes(nodes, 'groundOpenings')) {
     if (!context) {
@@ -36,9 +36,13 @@ export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): Rin
     }
     for (const { outline, floor } of openingsOf(node, context)) {
       if (outline.length < 3) continue
-      const ground = field ? Math.min(...outline.map(([x, z]) => heightAt(field, x, z))) : 0
-      if (floor < ground) rings.push(outline.map(([x, z]) => [x, z]))
+      const ring = outline.map(([x, z]): [number, number] => [x, z])
+      const heights = ring.map(([x, z]) => (field ? heightAt(field, x, z) : 0))
+      if (typeof floor === 'number') {
+        if (floor < Math.min(...heights)) holes.push({ ring })
+      } else if (ring.some(([x, z], i) => floor(x, z) < heights[i]!))
+        holes.push({ ring, floorAt: floor })
     }
   }
-  return rings
+  return holes
 }

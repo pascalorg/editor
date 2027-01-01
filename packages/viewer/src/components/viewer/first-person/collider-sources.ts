@@ -7,7 +7,6 @@ import {
   sceneRegistry,
   terrainFieldOf,
   terrainOverFloorCuts,
-  terrainOverFloors,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { CompilerStandIn } from '../../../engine/compiler/stand-in'
@@ -86,7 +85,7 @@ function* indexSiteGround(
   }
   root.updateWorldMatrix(true, false)
   const matrix = root.matrixWorld.clone()
-  const cuts = [...groundOpenings(nodes, field), ...terrainOverFloors(nodes)]
+  const cuts = groundOpenings(nodes, field)
   const skirt = buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(nodes), field)
   if (skirt) {
     applyWorldMatrixPreservingWinding(skirt, matrix)
