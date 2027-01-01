@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { BoxGeometry, Mesh, MeshBasicMaterial, Ray, type Raycaster, Scene } from 'three'
+import { type AnyNode, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
+import {
+  BoxGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Ray,
+  type Raycaster,
+  Scene,
+} from 'three'
+import { RenderCompiler } from '../../../engine/compiler/render-compiler'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { createProbe } from './drive-probe'
 import {
@@ -181,4 +193,124 @@ test('a look that leaves out what it cannot meet sees what a look at everything 
     }
   }
   expect(Math.min(met, free)).toBeGreaterThan(10)
+})
+
+test('B4: warm-cache probe detects a registered obstacle moved into the driving lane', () => {
+  const way = road()
+  const bollard = new Mesh(new BoxGeometry(0.1, 2, 0.1), new MeshBasicMaterial())
+  bollard.position.set(45, 1, -6)
+  bollard.updateMatrixWorld(true)
+  meshes.push(bollard)
+  const scene = new Scene().add(way, bollard)
+  scene.updateMatrixWorld(true)
+  const probe = createProbe(scene, null, [], () => undefined)
+  const at = createDrivingState({ position: [0, 0, 0], yaw: 0 })
+  // Warm the nearby cache while the bollard is 45 m away (outside the 40 m radius).
+  expect(probe.clearance({ ...at, speed: 8 }, 1)).toBe(Number.POSITIVE_INFINITY)
+  // Transform-only move into the lane at x = 0.65, z = -6.
+  bollard.position.set(0.65, 1, -6)
+  bollard.updateMatrixWorld(true)
+  expect(probe.clearance({ ...at, speed: 8 }, 1)).toBeCloseTo(5.95 - 2.35, 3)
+  expect(pedal(probe, 1).position[2]).toBeGreaterThan(-3.6)
+})
+
+test('S1: real RenderCompiler broad-phase catches 10 cm bollards at ±0.65 m in both directions', () => {
+  const restore = nodeRegistry._snapshot()
+  const prevScene = useScene.getState()
+  try {
+    nodeRegistry._register({
+      kind: 'host:post',
+      schema: { parse: (n: unknown) => n } as never,
+      schemaVersion: 1,
+      category: 'structure',
+      capabilities: {},
+    } as never)
+    const rev = { epoch: 'test', sequence: 1 }
+    const boxPart = (id: string, sx: number, sy: number, sz: number): PlainMeshPart => {
+      const geo = new BoxGeometry(sx, sy, sz)
+      const result: PlainMeshPart = {
+        partId: id,
+        materialSlot: 'body',
+        positions: geo.attributes.position!.array as Float32Array,
+        normals: geo.attributes.normal!.array as Float32Array,
+        indices: geo.index!.array as Uint16Array,
+        bounds: [-sx / 2, -sy / 2, -sz / 2, sx / 2, sy / 2, sz / 2],
+        castShadow: true,
+      }
+      geo.dispose()
+      return result
+    }
+    const make = (x: number, z: number) => {
+      const compiler = new RenderCompiler(new Group())
+      compiler.expectRevision(rev)
+      const wayPart = boxPart('road', 20, 0.2, 80)
+      const postPart = boxPart('post', 0.1, 2, 0.1)
+      useScene.setState({
+        nodes: {
+          road_1: {
+            id: 'road_1',
+            type: 'host:post',
+            object: 'node',
+            visible: true,
+          } as unknown as AnyNode,
+          post_1: {
+            id: 'post_1',
+            type: 'host:post',
+            object: 'node',
+            visible: true,
+          } as unknown as AnyNode,
+        },
+      })
+      compiler.apply({
+        revision: rev,
+        upsert: [
+          {
+            key: 'road_1#0',
+            address: 'road_1#0',
+            nodeId: 'road_1',
+            storeyId: 'level_a',
+            part: wayPart,
+            geometryHash: 'road',
+            material: new MeshBasicMaterial(),
+            matrix: new Matrix4().makeTranslation(0, -0.1, 0),
+          },
+          {
+            key: 'post_1#0',
+            address: 'post_1#0',
+            nodeId: 'post_1',
+            storeyId: 'level_a',
+            part: postPart,
+            geometryHash: 'post',
+            material: new MeshBasicMaterial(),
+            matrix: new Matrix4().makeTranslation(x, 1, z),
+          },
+        ],
+      })
+      return compiler
+    }
+    for (const x of [-0.65, 0.65]) {
+      const cAhead = make(x, -6)
+      const pAhead = createProbe(
+        new Scene(),
+        { compiler: cAhead } as unknown as ViewerEngine,
+        [],
+        () => undefined,
+      )
+      expect(pedal(pAhead, 1).position[2]).toBeGreaterThan(-3.6)
+      cAhead.clear()
+      const cBehind = make(x, 6)
+      const pBehind = createProbe(
+        new Scene(),
+        { compiler: cBehind } as unknown as ViewerEngine,
+        [],
+        () => undefined,
+      )
+      expect(pedal(pBehind, -1).position[2]).toBeLessThan(3.6)
+      cBehind.clear()
+    }
+  } finally {
+    sceneRegistry.clear()
+    restore()
+    useScene.setState(prevScene, true)
+  }
 })

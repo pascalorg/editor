@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { BoxGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, type Vector3 } from 'three'
+import {
+  BoxGeometry,
+  DoubleSide,
+  Mesh,
+  MeshBasicMaterial,
+  Raycaster,
+  Scene,
+  type Vector3,
+} from 'three'
+import { createProbe } from './drive-probe'
 import * as Drive from './driving-physics'
 import { exitSide } from './exit-side'
 
@@ -106,6 +115,21 @@ describe('on pavements, which are higher than the road', () => {
     const beam = (x: number) => box([0.2, 0.2, 60], [x, 1.8, 0])
     const beams = [beam(-1.83), beam(1.83)]
     expect(exitSide(car, {}, probeOf(deck, ...beams))).toBeNull()
+  })
+
+  test('B5: nor under an offset overhead beam 18 cm outward and 1.65 m above 30 cm pavements', () => {
+    // Landing centres are at x = ±1.68, landingY = 0.30; beams begin 18 cm outward (x = ±1.86)
+    // with bottom at 0.30 + 1.65 = 1.95 m (0.210 m from the upper capsule centre < 0.25 m radius).
+    const offsetBeams = [
+      box([0.4, 0.2, 60], [-1.68 - 0.18 - 0.2, 0.3 + 1.65 + 0.1, 0]),
+      box([0.4, 0.2, 60], [1.68 + 0.18 + 0.2, 0.3 + 1.65 + 0.1, 0]),
+    ]
+    // Must be refused on BOTH the cast-only probe AND the real createProbe (capsuleClear).
+    expect(exitSide(car, {}, probeOf(deck, ...pavements(0.3), ...offsetBeams))).toBeNull()
+    const realScene = new Scene().add(deck, ...pavements(0.3), ...offsetBeams)
+    realScene.updateMatrixWorld(true)
+    const realProbe = createProbe(realScene, null, [], () => undefined)
+    expect(exitSide(car, {}, realProbe)).toBeNull()
   })
 })
 

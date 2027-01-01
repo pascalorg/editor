@@ -157,7 +157,7 @@ export function* indexColliderSources(
       boundaries.add(root)
       // The driven car is a collider of its own, wherever it is left.
       if (isEdited(id)) ids.push(id)
-    } else if (node && isApartFromHost(node)) boundaries.add(root)
+    } else if (!node || isApartFromHost(node)) boundaries.add(root)
     yield
   }
   for (const id of ids) {

@@ -3,7 +3,8 @@ import type { createProbe } from './drive-probe'
 import * as Drive from './driving-physics'
 import { walkSize } from './walk-scale'
 
-type Probe = Pick<ReturnType<typeof createProbe>, 'cast'>
+type Probe = Pick<ReturnType<typeof createProbe>, 'cast'> &
+  Partial<Pick<ReturnType<typeof createProbe>, 'capsuleClear'>>
 
 /** Metres to have around the middle of the body: its own 0.3, and as much to turn in. */
 const ELBOW_ROOM = 0.6
@@ -29,8 +30,11 @@ export type Landing = { side: 1 | -1; landingY: number }
  */
 function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe, scale: number) {
   const { side = 1 } = exit
-  const { capsule, height } = walkSize(scale).stand
+  const { capsule, height, rest } = walkSize(scale).stand
   const body = capsule[0] + AIR
+  const halfLen = capsule[1] / 2
+  const upperCenter = rest + halfLen
+  const lowerCenter = rest - halfLen
   const free = ([x, y, z]: Drive.Vec3, yaw: number, far: number) => {
     const [dx, dz] = Drive.forwardOf(yaw)
     const ahead = new Vector3(dx, 0, dz)
@@ -56,9 +60,18 @@ function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe
   const elbow = free(flank, car.yaw + (side * Math.PI) / 2, reach + ELBOW_ROOM) - reach
   if (elbow < body) return { ...landing, room: 0 }
   const stand: Drive.Vec3 = [x, landingY, z]
+  if (
+    probe.capsuleClear &&
+    !probe.capsuleClear(
+      new Vector3(x, landingY + lowerCenter, z),
+      new Vector3(x, landingY + upperCenter, z),
+      body,
+    )
+  )
+    return { ...landing, room: 0 }
   /** Whether the head ends below what is over this part of it: `out` is 0 in the middle, 1 at the rim. */
   const clears = (dx: number, dz: number, out: number) => {
-    const top = height - body + body * Math.sqrt(1 - out * out)
+    const top = Math.max(height - body, upperCenter) + body * Math.sqrt(Math.max(0, 1 - out * out))
     const from = new Vector3(x + dx * body * out, landingY + STEP, z + dz * body * out)
     return probe.cast(from, UP, top - STEP, true) >= top - STEP
   }
@@ -67,7 +80,17 @@ function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe
     const yaw = car.yaw + (i * 2 * Math.PI) / AROUND
     const [dx, dz] = Drive.forwardOf(yaw)
     if (free(stand, yaw, body) < body) return { ...landing, room: 0 }
-    if (!(clears(dx, dz, 0.5) && clears(dx, dz, 1))) return { ...landing, room: 0 }
+    if (
+      !(clears(dx, dz, 0.35) && clears(dx, dz, 0.65) && clears(dx, dz, 0.85) && clears(dx, dz, 1))
+    )
+      return { ...landing, room: 0 }
+    // Catch offset overhead beams slicing horizontally into the upper capsule dome.
+    for (let dy = 0.04; dy < body - 0.01; dy += 0.04) {
+      const r = Math.sqrt(body * body - dy * dy)
+      const sliceFrom = new Vector3(x, landingY + upperCenter + dy, z)
+      const sliceDir = new Vector3(dx, 0, dz)
+      if (probe.cast(sliceFrom, sliceDir, r, false) < r) return { ...landing, room: 0 }
+    }
   }
   const { yaw } = Drive.sampleExitCarPose(1, car, { ...exit, standGroundY: landingY })
   const ahead = free(stand, yaw, FIRST_STEPS)

@@ -8,7 +8,10 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { Box3, BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
+import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three'
+import { RenderCompiler } from '../../../engine/compiler/render-compiler'
+import type { ViewerEngine } from '../../../engine/viewer-engine'
 import type { ViewerContribution } from '../../../lib/viewer-contribution'
 import {
   floorUnder,
@@ -115,6 +118,10 @@ test.each(worlds)('nor does it through the solid that it hangs on: %s', (_, worl
   install(PLUGIN)
   expect(tops()).toEqual([1, 2])
   install('acme:other')
+  expect(tops()).toEqual([0, 2])
+  // Deleting the disabled child node before unmount must not drop its traversal boundary.
+  const { bench_a: _removed, ...remaining } = useScene.getState().nodes
+  useScene.setState({ nodes: remaining })
   expect(tops()).toEqual([0, 2])
 })
 
@@ -227,5 +234,76 @@ describe('a drive that goes on while a thing in its way goes', () => {
     expect(ahead()).toBeCloseTo(4.5, 6)
     unregister()
     expect(ahead()).toBeCloseTo(6.5, 6)
+  })
+
+  test('B2: first vertical ground cast after registry refresh never reuses removed geometry', () => {
+    install(PLUGIN)
+    const floor = node('bench_floor', 'acme:bench')
+    setNodes(...Object.values(useScene.getState().nodes), floor)
+    const scene = new Scene()
+    const root = mount(
+      floor,
+      new Mesh(new BoxGeometry(10, 0.2, 10).translate(0, -0.1, 0), new MeshBasicMaterial()),
+    )
+    scene.add(root)
+    scene.updateMatrixWorld(true)
+    const probe = createProbe(scene, null, [], () => undefined)
+    // Fresh probe at origin must immediately detect ground on its first vertical cast.
+    expect(probe.ground({ position: [0, 0, 0], yaw: 0 }).groundY).toBeCloseTo(0, 4)
+    // Remove & unregister: the very first vertical cast at origin must return empty, not stale 0.
+    root.removeFromParent()
+    sceneRegistry.nodes.delete('bench_floor')
+    sceneRegistry.byType['acme:bench']!.delete('bench_floor')
+    useScene.setState({ nodes: {} })
+    expect(probe.ground({ position: [0, 0, 0], yaw: 0 })).toEqual({})
+  })
+
+  test('B3: deleted compiled plugin obstacles do not turn solid again', () => {
+    install(PLUGIN)
+    const bollard = node('bench_compiled', 'acme:bench')
+    setNodes(...Object.values(useScene.getState().nodes), bollard)
+    const rev = { epoch: 'test', sequence: 1 }
+    const compiler = new RenderCompiler(new Group())
+    compiler.expectRevision(rev)
+    const geo = new BoxGeometry(0.2, 2, 0.2)
+    const part: PlainMeshPart = {
+      partId: 'bollard',
+      materialSlot: 'body',
+      positions: geo.attributes.position!.array as Float32Array,
+      normals: geo.attributes.normal!.array as Float32Array,
+      indices: geo.index!.array as Uint16Array,
+      bounds: [-0.1, -1, -0.1, 0.1, 1, 0.1],
+      castShadow: true,
+    }
+    geo.dispose()
+    compiler.apply({
+      revision: rev,
+      upsert: [
+        {
+          key: 'bench_compiled#0',
+          address: 'bench_compiled#0',
+          nodeId: 'bench_compiled',
+          storeyId: 'level_a',
+          part,
+          geometryHash: 'bollard',
+          material: new MeshBasicMaterial(),
+          matrix: new Matrix4().makeTranslation(0, 1, -6),
+        },
+      ],
+    })
+    const probe = createProbe(
+      new Scene(),
+      { compiler } as unknown as ViewerEngine,
+      [],
+      () => undefined,
+    )
+    const look = () => probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)
+    expect(look()).toBeCloseTo(5.9, 3)
+    install()
+    expect(look()).toBe(Number.POSITIVE_INFINITY)
+    // Deleting the document node while the compiled part still sits in the compiler must stay soft.
+    useScene.setState({ nodes: {} })
+    expect(look()).toBe(Number.POSITIVE_INFINITY)
+    compiler.clear()
   })
 })

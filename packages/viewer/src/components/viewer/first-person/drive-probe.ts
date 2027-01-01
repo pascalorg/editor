@@ -1,6 +1,8 @@
 import { type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import * as THREE from 'three'
-import { MeshBVH } from 'three-mesh-bvh'
+import { ExtendedTriangle, MeshBVH } from 'three-mesh-bvh'
+import { copyBounds } from '../../../engine/compiler/compiled-bounds'
 import { nodesInBox } from '../../../engine/compiler/nodes-in-box'
 import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
@@ -99,7 +101,7 @@ export function createProbe(
   const [middle, end, met] = [V(), V(), V()]
   let all: Solid[] = []
   let near: Solid[] = []
-  let around = 0
+  let around = -1
   let [refreshed, revision] = [Number.NEGATIVE_INFINITY, -1]
   let plugins: unknown
 
@@ -107,7 +109,8 @@ export function createProbe(
     refreshed = performance.now()
     revision = sceneRegistry.revision
     plugins = useScene.getState().installedPlugins
-    around = 0
+    around = -1
+    near = []
     all = []
     const skip = new Set<THREE.Object3D | undefined>([
       ...own,
@@ -141,11 +144,23 @@ export function createProbe(
     const changed =
       revision !== sceneRegistry.revision || plugins !== useScene.getState().installedPlugins
     if (changed || performance.now() - refreshed > STALE) refresh()
+    let moved = false
+    if (around >= 0) {
+      for (const solid of all) {
+        if (
+          solid.geometry !== solid.mesh.geometry ||
+          !solid.matrix.equals(solid.mesh.matrixWorld)
+        ) {
+          moved = true
+          break
+        }
+      }
+    }
     const reach = Math.hypot(
       Math.max(Math.abs(a.x - middle.x), Math.abs(b.x - middle.x)),
       Math.max(Math.abs(a.z - middle.z), Math.abs(b.z - middle.z)),
     )
-    if (reach <= around) return near
+    if (!moved && reach <= around) return near
     middle.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
     around = Math.max(NEARBY, Math.hypot(b.x - a.x, b.z - a.z) / 2 + DRIFT)
     near = all.filter((solid) => {
@@ -190,7 +205,9 @@ export function createProbe(
       if (!face || distance >= nearest) continue
       // The pointer finds a door by all of its opening. The car meets only its leaves.
       if ((object as THREE.Mesh).material === openingHitMaterial) continue
-      if (isSoft(kindOf(object.userData.nodeId))) continue
+      const nodeId = object.userData.nodeId as string | undefined
+      // Reject compiled/owned proxies whose document node was deleted or uninstalled; keep anonymous live geometry.
+      if (nodeId !== undefined && (!kindOf(nodeId) || isSoft(kindOf(nodeId)))) continue
       const up = Math.abs(V().copy(face.normal).transformDirection(object.matrixWorld).y)
       if (up > 0.55 === floor) nearest = distance
     }
@@ -263,6 +280,109 @@ export function createProbe(
     }
   }
 
+  const tri = new ExtendedTriangle()
+  const seg = new THREE.Line3()
+  const capBox = new THREE.Box3()
+  const partBox = new THREE.Box3()
+  const partMat = new THREE.Matrix4()
+  const [pTri, pSeg] = [V(), V()]
+
+  function geometryHitsCapsule(
+    geometry: THREE.BufferGeometry,
+    matrix: THREE.Matrix4,
+    radius: number,
+  ): boolean {
+    const pos = geometry.attributes.position
+    if (!pos) return false
+    const idx = geometry.index
+    const start = geometry.drawRange.start
+    const total = idx ? idx.count : pos.count
+    const endIdx = Math.min(total, start + geometry.drawRange.count)
+    for (let i = start; i + 2 < endIdx; i += 3) {
+      const a = idx ? idx.getX(i) : i
+      const b = idx ? idx.getX(i + 1) : i + 1
+      const c = idx ? idx.getX(i + 2) : i + 2
+      tri.a.fromBufferAttribute(pos, a).applyMatrix4(matrix)
+      tri.b.fromBufferAttribute(pos, b).applyMatrix4(matrix)
+      tri.c.fromBufferAttribute(pos, c).applyMatrix4(matrix)
+      tri.needsUpdate = true
+      if (tri.closestPointToSegment(seg, pTri, pSeg) < radius) return true
+    }
+    return false
+  }
+
+  function plainPartHitsCapsule(
+    part: PlainMeshPart,
+    matrix: THREE.Matrix4,
+    radius: number,
+  ): boolean {
+    const { positions, indices } = part
+    const count = indices ? indices.length : positions.length / 3
+    for (let i = 0; i + 2 < count; i += 3) {
+      const a = (indices ? indices[i]! : i) * 3
+      const b = (indices ? indices[i + 1]! : i + 1) * 3
+      const c = (indices ? indices[i + 2]! : i + 2) * 3
+      tri.a.set(positions[a]!, positions[a + 1]!, positions[a + 2]!).applyMatrix4(matrix)
+      tri.b.set(positions[b]!, positions[b + 1]!, positions[b + 2]!).applyMatrix4(matrix)
+      tri.c.set(positions[c]!, positions[c + 1]!, positions[c + 2]!).applyMatrix4(matrix)
+      tri.needsUpdate = true
+      if (tri.closestPointToSegment(seg, pTri, pSeg) < radius) return true
+    }
+    return false
+  }
+
+  /** Whether a vertical standing capsule `[bottom, top]` with `radius` overlaps no solid obstacle. */
+  function capsuleClear(bottom: THREE.Vector3, top: THREE.Vector3, radius: number): boolean {
+    seg.set(bottom, top)
+    capBox.makeEmpty().expandByPoint(bottom).expandByPoint(top).expandByScalar(radius)
+    const { nodes } = useScene.getState()
+    const kindOf = (id?: string) => nodes[id as AnyNodeId]?.type
+    const ownCarId = carId()
+    for (const solid of nearby(capBox.min, capBox.max)) {
+      const { mesh } = solid
+      if (!mesh.layers.test(ray.layers)) continue
+      if (!boxOf(solid).intersectsBox(capBox)) continue
+      if (solid.owner && (!kindOf(solid.owner) || isSoft(kindOf(solid.owner)))) continue
+      const nodeId = mesh.userData.nodeId as string | undefined
+      if (nodeId !== undefined && (!kindOf(nodeId) || isSoft(kindOf(nodeId)))) continue
+      if (mesh.material === openingHitMaterial) continue
+      if (geometryHitsCapsule(mesh.geometry, mesh.matrixWorld, radius)) return false
+    }
+    const compiler = engine?.compiler
+    if (compiler?.cells) {
+      compiler.root.updateWorldMatrix(true, false, true)
+      for (const storey of compiler.storeys.values()) storey.updateWorldMatrix(false, false, true)
+      for (const cell of compiler.cells.values()) {
+        const storey = cell.group.parent
+        if (!storey?.visible) continue
+        const { matrixWorld } = storey
+        if (!partBox.copy(cell.bounds).applyMatrix4(matrixWorld).intersectsBox(capBox)) continue
+        for (const pageId of cell.pages) {
+          const page = compiler.pages.get(pageId)!
+          if (!partBox.copy(page.bounds).applyMatrix4(matrixWorld).intersectsBox(capBox)) continue
+          for (const entry of page.entries.values()) {
+            if (
+              entry.pickOnly ||
+              entry.swingOpen ||
+              entry.part.pickable === false ||
+              entry.part.visible === false ||
+              entry.nodeId === ownCarId ||
+              compiler.shown.nodeVisibility.get(entry.nodeId)?.visible === false ||
+              !(compiler.shown.mask(entry) & ray.layers.mask)
+            )
+              continue
+            const kind = kindOf(entry.nodeId)
+            if (!kind || isSoft(kind)) continue
+            partMat.multiplyMatrices(matrixWorld, compiler.shown.pose(entry))
+            if (!copyBounds(partBox, entry.part, partMat).intersectsBox(capBox)) continue
+            if (plainPartHitsCapsule(entry.part, partMat, radius)) return false
+          }
+        }
+      }
+    }
+    return true
+  }
+
   const clearance = (state: Drive.DrivingState, way: 1 | -1) => clearanceOf(cast, state, way)
-  return { cast, ground, landing, clearance }
+  return { cast, ground, landing, clearance, capsuleClear }
 }
