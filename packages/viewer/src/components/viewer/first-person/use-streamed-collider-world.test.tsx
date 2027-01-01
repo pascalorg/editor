@@ -1,0 +1,223 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  ColumnNode,
+  DoorNode,
+  elementBaseKind,
+  emitter,
+  nodeRegistry,
+  sceneRegistry,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
+import { act, create } from '@react-three/test-renderer'
+import { createRef } from 'react'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { registerCompiledFrameSync } from '../../../lib/compiled-frame-sync'
+import { flushAfterViewerFrame } from '../../../lib/frame-demand'
+import { createNearbyMechanisms } from './nearby-mechanisms'
+import { useMechanismColliders } from './use-mechanism-colliders'
+import { useStreamedColliderWorld } from './use-streamed-collider-world'
+
+const door = DoorNode.parse({ id: 'door_front', width: 1, height: 2.1 })
+const column = ColumnNode.parse({ id: 'column_far' })
+let restoreRegistry: () => void
+/** What the compiler still has to publish. */
+let building = 0
+let stopBuilds: () => void
+
+const register = (node: AnyNode, at: [number, number, number], solid?: Mesh) => {
+  const group = new Group()
+  group.position.set(...at)
+  if (solid) group.add(solid)
+  group.updateMatrixWorld(true)
+  sceneRegistry.nodes.set(node.id, group)
+  sceneRegistry.byType[node.type]!.add(node.id)
+}
+const show = (...nodes: AnyNode[]) =>
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: nodes.map(({ id }) => id),
+  } as never)
+
+beforeEach(() => {
+  building = 0
+  stopBuilds = registerCompiledFrameSync({
+    sync() {},
+    settle: async () => {},
+    pending: () => building,
+  })
+  restoreRegistry = nodeRegistry._snapshot()
+  for (const kind of ['door', 'column'] as const)
+    nodeRegistry._register({
+      kind,
+      elementBase: Boolean(elementBaseKind(kind)),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      category: 'structure',
+      capabilities: {},
+      extensions: { 'pascal:viewer': { opens: kind === 'door' || undefined } },
+    } as unknown as AnyNodeDefinition)
+  register(door, [0, 1.05, 0])
+  register(column, [10, 1, 0], new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial()))
+  useScene.setState({ dirtyNodes: new Set() } as never)
+  show(door, column)
+})
+
+afterEach(() => {
+  stopBuilds()
+  useInteractive.setState({ doors: {} })
+  sceneRegistry.clear()
+  restoreRegistry()
+  useScene.setState({ nodes: {}, rootNodeIds: [], dirtyNodes: new Set() } as never)
+})
+
+const FOCUS = new Vector3(0, 1.65, -3)
+const focus = () => FOCUS
+const onTimeout = () => {}
+
+async function walk() {
+  const body = createRef<null>()
+  const nearby = createNearbyMechanisms()
+  let now!: ReturnType<typeof useStreamedColliderWorld>
+  let leaves: Mesh[] = []
+  function Walk() {
+    const { colliders, openingMeshes } = useMechanismColliders({
+      active: true,
+      engine: null,
+      nearby,
+      body,
+      focus,
+    })
+    leaves = openingMeshes
+    now = useStreamedColliderWorld({
+      active: true,
+      engine: null,
+      body,
+      focus,
+      isUnplaced: () => false,
+      mechanisms: colliders,
+      onTimeout,
+    })
+    return null
+  }
+  let renderer!: Awaited<ReturnType<typeof create>>
+  await act(async () => {
+    renderer = await create(<Walk />)
+  })
+  const pass = (count: number) => act(async () => renderer.advanceFrames(count, 0.016))
+  await pass(2)
+  return {
+    pass,
+    unmount: () => act(async () => renderer.unmount()),
+    ground: () => now.ground,
+    /** Whether something stops a walk straight through the doorway, or into the column. */
+    blocked: (x: number) =>
+      new Raycaster(new Vector3(x, 1, -3), new Vector3(0, 0, 1)).intersectObjects(
+        [...(now.ground.world()?.meshes ?? []), ...leaves.filter((mesh) => mesh.visible)],
+        false,
+      ).length > 0,
+  }
+}
+
+test('a door that lands moves its own solid, and the house keeps the one it has', async () => {
+  const { blocked, ground, pass, unmount } = await walk()
+  try {
+    const house = ground().world()
+    expect(house).not.toBeNull()
+    expect([blocked(0), blocked(10)]).toEqual([true, true])
+    for (const [swingAngle, shut] of [
+      [Math.PI / 2, false],
+      [0, true],
+    ] as const) {
+      await act(async () => {
+        useInteractive.getState().setDoorOpenState(door.id, { swingAngle })
+        // As the landing does: the door's own node is to be built again when the event comes.
+        useScene.setState({ dirtyNodes: new Set([door.id]) } as never)
+        emitter.emit('door:animation-completed', { doorId: door.id })
+      })
+      expect([blocked(0), blocked(10)]).toEqual([shut, true])
+      useScene.setState({ dirtyNodes: new Set() } as never)
+      await pass(3)
+      expect([blocked(0), blocked(10)]).toEqual([shut, true])
+      // Taking the house again held the frame of the landing, and the one its node was built in.
+      expect(ground().world()).toBe(house)
+      expect(ground().isStale()).toBe(false)
+    }
+  } finally {
+    await unmount()
+  }
+  expect(ground().world()).toBeNull()
+})
+
+test('a structure moved during a walk blocks where it stands now, whatever lands after it', async () => {
+  const { blocked, ground, pass, unmount } = await walk()
+  try {
+    // The scene has the edit first. What draws it is built some frames later.
+    building = 1
+    show(door, { ...column, position: [5, 1, 0] } as AnyNode)
+    await pass(3)
+    expect(ground().isStale()).toBe(true)
+    const object = sceneRegistry.nodes.get(column.id)!
+    object.position.x = 5
+    object.updateMatrixWorld(true)
+    building = 0
+    flushAfterViewerFrame()
+    expect(ground().isStale()).toBe(true)
+    flushAfterViewerFrame()
+    await pass(3)
+    emitter.emit('door:animation-completed', { doorId: door.id })
+    await pass(3)
+    expect(ground().isStale()).toBe(false)
+    expect([blocked(5), blocked(10), blocked(0)]).toEqual([true, false, true])
+  } finally {
+    await unmount()
+  }
+})
+
+test('a door is solid from the frame it is there to the one it is deleted in', async () => {
+  const { blocked, pass, unmount } = await walk()
+  const added = DoorNode.parse({ id: 'door_added', width: 1, height: 2.1 })
+  try {
+    // Builds that go on for long hold back the house, and not the doors.
+    building = 1
+    show(column)
+    await pass(1)
+    expect([blocked(0), blocked(10)]).toEqual([false, true])
+    show(added, column)
+    register(added, [4, 1.05, 0])
+    await pass(1)
+    expect([blocked(0), blocked(4), blocked(10)]).toEqual([false, true, true])
+  } finally {
+    await unmount()
+  }
+})
+
+test('a walk without any ground still waits for an edit to settle before it gets some', async () => {
+  sceneRegistry.clear()
+  show()
+  const { blocked, ground, pass, unmount } = await walk()
+  try {
+    expect(ground().world()).toBeNull()
+    expect(ground().isStale()).toBe(false)
+    building = 1
+    show(door, column)
+    register(door, [0, 1.05, 0])
+    await pass(3)
+    expect(ground().isStale()).toBe(true)
+    register(column, [10, 1, 0], new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial()))
+    await pass(3)
+    // The column is there, and the builds that the edit asked for are not.
+    expect(ground().world()).toBeNull()
+    building = 0
+    flushAfterViewerFrame()
+    expect(ground().world()).toBeNull()
+    flushAfterViewerFrame()
+    await pass(1)
+    expect(ground().world()).not.toBeNull()
+    expect(ground().isStale()).toBe(false)
+    expect([blocked(0), blocked(10)]).toEqual([true, true])
+  } finally {
+    await unmount()
+  }
+})
