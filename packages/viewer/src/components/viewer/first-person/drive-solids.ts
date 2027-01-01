@@ -373,7 +373,11 @@ export function treeOf({ mesh, view, one }: Solid): MeshBVH | null {
   const bvhGeometry = new THREE.BufferGeometry()
   bvhGeometry.index = mesh.geometry.index
   bvhGeometry.attributes = mesh.geometry.attributes
-  bvhGeometry.setDrawRange(mesh.geometry.drawRange.start, mesh.geometry.drawRange.count)
+  if (!Array.isArray(mesh.material) && view.ranges.length === 1) {
+    bvhGeometry.setDrawRange(view.ranges[0]!.start, view.ranges[0]!.count)
+  } else {
+    bvhGeometry.setDrawRange(mesh.geometry.drawRange.start, mesh.geometry.drawRange.count)
+  }
   bvhGeometry.groups = view.validGroups.map((group) => ({ ...group }))
   view.tree = new MeshBVH(bvhGeometry, { indirect: true, setBoundingBox: false })
   planted = performance.now()
@@ -390,7 +394,8 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
   if (solid.one) {
     const { id, box, start, count, ranges, validGroups } = solid.one
     const batch = asBatch(mesh)
-    if (batch ? !ranges?.length : view.triangles === 0) return
+    const activeRanges = batch ? ranges : view.ranges
+    if (!activeRanges?.length) return
     const { index, attributes } = mesh.geometry
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     Object.assign(stand.geometry, {
@@ -400,7 +405,11 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
       boundingBox: box,
       boundingSphere: sphere,
     })
-    stand.geometry.setDrawRange(start, count)
+    if (!Array.isArray(mesh.material)) {
+      stand.geometry.setDrawRange(activeRanges[0]!.start, activeRanges[0]!.count)
+    } else {
+      stand.geometry.setDrawRange(start, count)
+    }
     stand.material = mesh.material
     stand.matrixWorld.copy(solid.world)
     const from = hits.length
@@ -434,17 +443,20 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
     tree.raycastObject3D(mesh, ray, hits)
     return
   }
-  const { boundingBox, boundingSphere, groups } = geometry
+  const { boundingBox, boundingSphere, groups, drawRange } = geometry
+  const [drawStart, drawCount] = [drawRange.start, drawRange.count]
   const filterGroups = Array.isArray(mesh.material)
   Object.assign(geometry, {
     boundingBox: shape.box,
     boundingSphere: shape.sphere,
     ...(filterGroups ? { groups: view.validGroups } : {}),
   })
+  if (!filterGroups) geometry.setDrawRange(view.ranges[0]!.start, view.ranges[0]!.count)
   try {
     if (plain) THREE.Mesh.prototype.raycast.call(mesh, ray, hits)
     else mesh.raycast(ray, hits)
   } finally {
     Object.assign(geometry, { boundingBox, boundingSphere, groups })
+    geometry.setDrawRange(drawStart, drawCount)
   }
 }

@@ -207,7 +207,7 @@ describe('drive-solids geometry, groups, materials, and private BVH invariants',
             })()
         mesh.updateMatrixWorld(true)
         const probe = probeOf(mesh)
-        const from = new Vector3(2, 1, -2)
+        const from = new Vector3(2, 0.05, -2.48)
         const dir = new Vector3(-1, 0, 0)
         const coldCast = probe.cast(from, dir, 10, false)
         const coldCapsule = probe.capsuleClear(
@@ -284,5 +284,47 @@ describe('drive-solids geometry, groups, materials, and private BVH invariants',
     batch.geometry.addGroup(range.start, range.count, 0)
     expect(probe.cast(from, dir, 10, false)).toBeCloseTo(1.5, 4)
     expect(probe.capsuleClear(...cap)).toBe(false)
+  })
+
+  test('Sign-Off #8 B2: trailing incomplete vertices never form a phantom triangle before or after BVH', async () => {
+    const from = new Vector3(-0.46, 1.92, 0)
+    const dir = new Vector3(0, 0, -1)
+    // Straddles the excluded +Z face (z = -1.5) while staying clear of the included -X (x = -0.5) and +Y (y = 2.0) faces.
+    const cap = [new Vector3(-0.46, 1.91, -1.49), new Vector3(-0.46, 1.93, -1.49), 0.02] as const
+    const geoMakers = [
+      () => track(new BoxGeometry(1, 2, 1, 10, 10, 10)),
+      () => track(new BoxGeometry(1, 2, 1, 10, 10, 10).toNonIndexed()),
+    ]
+    for (const makeGeo of geoMakers) {
+      for (const trailing of [1, 2]) {
+        for (const mode of ['plain', 'guarded', 'instanced'] as const) {
+          await primeBvhCooldown()
+          const geo = makeGeo()
+          geo.setDrawRange(0, 2400 + trailing)
+          const mesh =
+            mode === 'instanced'
+              ? (() => {
+                  const inst = new InstancedMesh(geo, new MeshBasicMaterial(), 1)
+                  inst.setMatrixAt(0, new Matrix4().makeTranslation(0, 1, -2))
+                  return inst
+                })()
+              : (() => {
+                  const m = new Mesh(geo, new MeshBasicMaterial())
+                  m.position.set(0, 1, -2)
+                  if (mode === 'guarded') m.raycast = guardedAcceleratedRaycast
+                  return m
+                })()
+          mesh.updateMatrixWorld(true)
+          const probe = probeOf(mesh)
+          // Before BVH cooldown: trailing incomplete vertex must not form a phantom triangle.
+          expect(probe.cast(from, dir, 10, false)).toBe(FREE)
+          expect(probe.capsuleClear(...cap)).toBe(true)
+          await Bun.sleep(50)
+          // After BVH build: still agrees 100%.
+          expect(probe.cast(from, dir, 10, false)).toBe(FREE)
+          expect(probe.capsuleClear(...cap)).toBe(true)
+        }
+      }
+    }
   })
 })
