@@ -493,3 +493,128 @@ diff --git a/src/irrigation/run.ts b/src/irrigation/run.ts
 +  },
    toolHints: [{ key: 'Click', label: 'Start at a socket or pipe' }, { key: 'Click again', label: 'Connect and continue' }, { key: 'Esc', label: 'Finish drawing' }],
    defaults: () => { const { id: _id, type: _type, ...defaults } = IrrigationRunNode.parse({}); return defaults },
+diff --git a/src/shared/pool-cutout-invalidation.ts b/src/shared/pool-cutout-invalidation.ts
+--- a/src/shared/pool-cutout-invalidation.ts
++++ b/src/shared/pool-cutout-invalidation.ts
+@@ -1,2 +1,2 @@
+-import type { AnyNode } from '@pascal-app/core'
++import { type AnyNode, changedNodeKeys } from '@pascal-app/core'
+ import { boundsIntersect, worldBounds, type Bounds2D } from './spatial-bounds'
+@@ -33,3 +33,3 @@
+   const changed: { parentId: string | null; bounds: Bounds2D | null }[] = []
+-  for (const id of new Set([...Object.keys(current), ...Object.keys(previous)])) {
++  for (const id of changedNodeKeys(previous, current)) {
+     const before = previous[id], after = current[id]
+diff --git a/src/ground-areas/rendering/footprint-invalidation.ts b/src/ground-areas/rendering/footprint-invalidation.ts
+--- a/src/ground-areas/rendering/footprint-invalidation.ts
++++ b/src/ground-areas/rendering/footprint-invalidation.ts
+@@ -1,2 +1,2 @@
+-import type { AnyNode } from '@pascal-app/core'
++import { type AnyNode, changedNodeKeys } from '@pascal-app/core'
+ import { GROUND_AREA_KIND } from '../domain/schema'
+@@ -30,3 +30,3 @@
+   const changed: { parentId: string | null; bounds: Bounds2D | null }[] = []
+-  for (const id of new Set([...Object.keys(current), ...Object.keys(previous)])) {
++  for (const id of changedNodeKeys(previous, current)) {
+     const before = previous[id], after = current[id]
+diff --git a/src/ground-areas/rendering/footprint-system.tsx b/src/ground-areas/rendering/footprint-system.tsx
+--- a/src/ground-areas/rendering/footprint-system.tsx
++++ b/src/ground-areas/rendering/footprint-system.tsx
+@@ -3,2 +3,2 @@
+-import { sceneRegistry, useScene, type AnyNodeId } from '@pascal-app/core'
++import { changedNodeKeys, sceneRegistry, useScene, type AnyNodeId } from '@pascal-app/core'
+ import { useFrame } from '@react-three/fiber'
+@@ -23,4 +23,4 @@
+     if (current.nodes === previous.nodes) return
+-    const changed = Object.keys(current.nodes).filter((id) => current.nodes[id as AnyNodeId] !== previous.nodes[id as AnyNodeId])
+-    if (changed.length === 1 && Object.keys(current.nodes).length === Object.keys(previous.nodes).length) {
++    const changed = [...changedNodeKeys(previous.nodes, current.nodes)]
++    if (changed.length === 1) {
+       const id = changed[0]! as AnyNodeId
+diff --git a/src/pond/terrain-input.ts b/src/pond/terrain-input.ts
+--- a/src/pond/terrain-input.ts
++++ b/src/pond/terrain-input.ts
+@@ -1,2 +1,2 @@
+-import { getLevelElevations, type GeometryContext } from '@pascal-app/core'
++import { queryNodes, getLevelElevations, type GeometryContext } from '@pascal-app/core'
+ import type { PondNode } from './schema'
+@@ -32,3 +32,3 @@
+ export function pondTerrainInputKey(nodes: Nodes) {
+-  return JSON.stringify(Object.values(nodes).flatMap(raw => {
++  return JSON.stringify(queryNodes(nodes, { type: ['site', 'landscape:pond'] }).flatMap(raw => {
+     if (raw.type === 'site') {
+@@ -47,3 +47,3 @@
+ export function pondTerrainAppearanceKey(nodes: Nodes) {
+-  return JSON.stringify([pondTerrainInputKey(nodes), Object.values(nodes).flatMap(raw =>
++  return JSON.stringify([pondTerrainInputKey(nodes), queryNodes(nodes, { type: 'landscape:pond' }).flatMap(raw =>
+     (raw.type as string) === 'landscape:pond'
+diff --git a/src/ground-access/shared/stair-attachment.ts b/src/ground-access/shared/stair-attachment.ts
+--- a/src/ground-access/shared/stair-attachment.ts
++++ b/src/ground-access/shared/stair-attachment.ts
+@@ -1,2 +1,2 @@
+-import { type AnyNode, getFloorStackedPosition, nodeRegistry, resolveFrozenFloorPlacementPatch } from '@pascal-app/core'
++import { type AnyNode, queryNodes, getFloorStackedPosition, nodeRegistry, resolveFrozenFloorPlacementPatch } from '@pascal-app/core'
+ import { surfaceOutline, type DrawnSurface } from './outline'
+@@ -89,4 +89,3 @@
+   const updates: { id: string; data: AttachmentPatch }[] = []
+-  for (const raw of Object.values(nodes)) {
+-    if (raw.type !== 'stair') continue
++  for (const raw of queryNodes(nodes, { type: 'stair' })) {
+     const stair = raw as Stair
+diff --git a/src/pergola/editor/support-surface-system.tsx b/src/pergola/editor/support-surface-system.tsx
+--- a/src/pergola/editor/support-surface-system.tsx
++++ b/src/pergola/editor/support-surface-system.tsx
+@@ -1,3 +1,3 @@
+ 'use client'
+-import { type AnyNode, useScene } from '@pascal-app/core'
++import { type AnyNode, queryNodes, useScene } from '@pascal-app/core'
+ import { useEffect } from 'react'
+@@ -14,4 +14,3 @@
+       if (tracking) useScene.temporal.getState().pause()
+-      for (const raw of Object.values(nodes)) {
+-        if (String(raw.type) !== PERGOLA_KIND) continue
++      for (const raw of queryNodes(nodes, { type: PERGOLA_KIND })) {
+         const patch = resolvePergolaSupportPatch(raw, nodes)
+diff --git a/src/ground-access/retaining-wall/editor/finish-system.tsx b/src/ground-access/retaining-wall/editor/finish-system.tsx
+--- a/src/ground-access/retaining-wall/editor/finish-system.tsx
++++ b/src/ground-access/retaining-wall/editor/finish-system.tsx
+@@ -1,3 +1,3 @@
+ 'use client'
+-import { type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
++import { queryNodes, changedNodeKeys, type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
+ import { useEditor } from '@pascal-app/editor'
+@@ -20,7 +20,7 @@
+       if (tracking) useScene.temporal.getState().pause()
+-      const levelSurfaceChanged = previous && Object.values(current.nodes).some((node) =>
+-        ['site', 'level', 'slab', 'ceiling'].includes(node.type as string) &&
+-        previous.nodes[node.id as AnyNodeId] !== node)
+-      const finishes = Object.values(current.nodes).filter((node) =>
+-        (node.type as string) === RETAININGWALL_KIND && Boolean((node as unknown as RetainingWallNode).hostWallId)) as unknown as RetainingWallNode[]
++      const changed = previous ? [...changedNodeKeys(previous.nodes, current.nodes)] : []
++      const levelSurfaceChanged = changed.some((id) =>
++        ['site', 'level', 'slab', 'ceiling'].includes(current.nodes[id as AnyNodeId]?.type as string))
++      const finishes = queryNodes(current.nodes, { type: RETAININGWALL_KIND }).filter((node) =>
++        Boolean((node as unknown as RetainingWallNode).hostWallId)) as unknown as RetainingWallNode[]
+       // The generated finish and host wall are one user-facing retaining wall.
+@@ -31,3 +31,3 @@
+         const currentIds = new Set<string>(finishes.map((finish) => finish.id as string))
+-        for (const previousNode of Object.values(previous.nodes)) {
++        for (const previousNode of queryNodes(previous.nodes, { type: RETAININGWALL_KIND })) {
+           if ((previousNode.type as string) !== RETAININGWALL_KIND || currentIds.has(previousNode.id)) continue
+@@ -42,6 +42,7 @@
+       if (previous) {
+-        for (const node of [...Object.values(previous.nodes), ...Object.values(current.nodes)]) {
+-          if (!isRetainingWall(node) && (node.type as string) !== RETAININGWALL_KIND) continue
+-          if (previous.nodes[node.id as AnyNodeId] === current.nodes[node.id as AnyNodeId]) continue
+-          if (node.parentId) changedLevels.add(node.parentId)
++        for (const id of changed) {
++          for (const node of [previous.nodes[id as AnyNodeId], current.nodes[id as AnyNodeId]]) {
++            if (node?.parentId && (isRetainingWall(node) || (node.type as string) === RETAININGWALL_KIND))
++              changedLevels.add(node.parentId)
++          }
+         }
+@@ -49,3 +50,3 @@
+       const byWall = new Set(finishes.map((finish) => finish.hostWallId))
+-      for (const node of Object.values(current.nodes)) {
++      for (const node of queryNodes(current.nodes, { type: 'wall' })) {
+         if (!isRetainingWall(node) || !node.parentId || byWall.has(node.id) || removedHostIds.has(node.id)) continue

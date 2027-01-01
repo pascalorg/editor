@@ -8,7 +8,9 @@ import {
   type HandleDragModifiers,
   useScene,
 } from '@pascal-app/core'
-import { type ThreeEvent, useThree } from '@react-three/fiber'
+import { useViewerEngine } from '@pascal-app/viewer'
+import type { ViewerEngineContract } from '@pascal-app/viewer/engine'
+import { flushSync, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import {
   type Camera,
@@ -106,15 +108,17 @@ export { swallowNextClick }
 
 export function useHandleDrag(args: UseHandleDragArgs) {
   const { camera, raycaster, gl } = useThree()
+  const engine = useViewerEngine()
   const dragCleanupRef = useRef<(() => void) | null>(null)
 
   useEffect(() => () => dragCleanupRef.current?.(), [])
 
   return (event: ThreeEvent<PointerEvent>) =>
-    startHandleDrag(args, event, { camera, raycaster, gl }, dragCleanupRef)
+    startHandleDrag(args, event, { camera, raycaster, gl, engine }, dragCleanupRef)
 }
 
 type HandleDragThree = {
+  engine?: Pick<ViewerEngineContract, 'requestFrame' | 'onFrame' | 'getFrameDemandState'> | null
   camera: Camera
   raycaster: Raycaster
   gl: { domElement: Pick<HTMLElement, 'getBoundingClientRect'> }
@@ -130,7 +134,7 @@ type HandleDragThree = {
 export function startHandleDrag(
   args: UseHandleDragArgs,
   event: ThreeEvent<PointerEvent>,
-  { camera, raycaster, gl }: HandleDragThree,
+  { camera, raycaster, gl, engine }: HandleDragThree,
   dragCleanupRef: { current: (() => void) | null },
 ) {
   // Only the primary button starts a handle gesture — right/middle-drag
@@ -277,7 +281,19 @@ export function startHandleDrag(
     press: event,
     view: VIEW_3D,
     keepSelection: true,
-    everyFrame: true,
+    // A second animation callback can run after the viewer has drawn the old pose.
+    // Flush the scene before the island update so this frame sees the new pose.
+    everyFrame:
+      engine && !spatialPointerId && engine.getFrameDemandState().mode !== null
+        ? (show) => {
+            const stop = engine.onFrame('pre', () => {
+              stop()
+              flushSync(show)
+            })
+            engine.requestFrame('handle-drag')
+            return stop
+          }
+        : true,
     spatial:
       spatialPointerId && spatialRay
         ? {
