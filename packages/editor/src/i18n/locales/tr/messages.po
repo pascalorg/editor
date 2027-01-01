@@ -2947,6 +2947,426 @@ msgstr "Sınırını önizlemek için odanın üzerine gelin, yerleştirmek içi
 msgid "editor.drawing.pointLimit"
 msgstr "64 nokta sınırına ulaşıldı. Şekli bitirin veya bir noktayı kaldırın."
 
+# Source-Hash: 70f8eb319a09abd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Feature wall"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.accent"
+msgstr "Vurgu duvarı"
+
+# Source-Hash: afcc2dbfb01b5e3f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Add layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.add"
+msgstr "Katman ekle"
+
+# Source-Hash: 95309dea75b11de5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "No selection means all room walls; feature walls require a selection."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.allWalls"
+msgstr "Seçim yoksa odanın tüm duvarları uygulanır; vurgu duvarları için seçim gerekir."
+
+# Source-Hash: 41305e4ff35d38b3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Along cabinet run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.alongRun"
+msgstr "Dolap dizisi boyunca"
+
+# Source-Hash: 1fb20983290d7a6f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Room dressing applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.applied"
+msgstr "Oda kaplaması uygulandı."
+
+# Source-Hash: 417cf9c08b0b8d6c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Apply"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.apply"
+msgstr "Uygula"
+
+# Source-Hash: 36bb7c2a6edcd792
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Around fixtures"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.around"
+msgstr "Armatürlerin çevresinde"
+
+# Source-Hash: aae6cc2a23aeb0e1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "ceiling"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.ceiling"
+msgstr "tavan"
+
+# Source-Hash: 32d0bfee628c42a5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Chair rail"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chairRail"
+msgstr "Duvar koruma çıtası"
+
+# Source-Hash: 42c592c36ce5b481
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Choose a base run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chooseRun"
+msgstr "Bir alt dizi seçin"
+
+# Source-Hash: 49643244a196a45d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Crown"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.crown"
+msgstr "Kartonpiyer"
+
+# Source-Hash: 99ac4d03c3061f3a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Depth"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.depth"
+msgstr "Derinlik"
+
+# Source-Hash: a06a50e63f0c240e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Move down"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.down"
+msgstr "Aşağı taşı"
+
+# Source-Hash: 2c4e1ee5b5ddee36
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Existing or default"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.existing"
+msgstr "Mevcut veya varsayılan"
+
+# Source-Hash: 29fb2ac4894d511b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "The room could not be dressed. No changes were applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.failed"
+msgstr "Oda kaplanamadı. Hiçbir değişiklik uygulanmadı."
+
+# Source-Hash: b3907da0ad234f10
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Finish"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finish"
+msgstr "Kaplama"
+
+# Source-Hash: 6a842dc873ae0b7b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "library:… / scene:… / #rrggbb"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+# Source-Hash: 702140636ff3977a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "From"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.from"
+msgstr "Başlangıç"
+
+# Source-Hash: 131bac2467f4fdf6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Full height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.full"
+msgstr "Tam yükseklik"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.height"
+msgstr "Yükseklik"
+
+# Source-Hash: fc318493e95f53dc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Layer type"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.kind"
+msgstr "Katman türü"
+
+# Source-Hash: 8d484577c8370d12
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Layer {number}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.layer"
+msgstr "Katman {number}"
+
+# Source-Hash: ac333c71ced986e1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Margin"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.margin"
+msgstr "Boşluk"
+
+# Source-Hash: 0f0e13abf9b2bb67
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Offset"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.offset"
+msgstr "Kaydırma"
+
+# Source-Hash: b3be684ac62fbf53
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Placement"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.placement"
+msgstr "Yerleşim"
+
+# Source-Hash: 20226b68d5467072
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Preview"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.preview"
+msgstr "Önizleme"
+
+# Source-Hash: 4d29461a2bbbde99
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Preview only — nothing changed."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.previewOnly"
+msgstr "Yalnızca önizleme — hiçbir şey değişmedi."
+
+# Source-Hash: 96ad4bd0f7baa40e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Profile"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.profile"
+msgstr "Profil"
+
+# Source-Hash: 9f0722e1b1299f59
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "{count} of 8 face regions"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionCount"
+msgstr "8 yüzey bölgesinden {count} tanesi"
+
+# Source-Hash: 19e68acf5a0b92e9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Along {start}–{end}; height {bottom}–{top}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionExtent"
+msgstr "Boyunca {start}–{end}; yükseklik {bottom}–{top}"
+
+# Source-Hash: ca36e9fd7fba1fce
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Remove layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.remove"
+msgstr "Katmanı kaldır"
+
+# Source-Hash: f486903f4e3a0412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Results are in metres."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.replaces"
+msgstr "Uygula, bu odanın önceki kaplama bölgelerinin yerine geçer; elle yapılan boyanın yerine geçmez. Boş bir yığın bu bölgeleri kaldırır; silmeler kalır. Sonuçlar metre cinsindendir."
+
+# Source-Hash: 58327a6cea2d37de
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Selected walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.selectedWalls"
+msgstr "Seçili duvarlar"
+
+# Source-Hash: d9d55c5883a53789
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Skirting"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.skirting"
+msgstr "Süpürgelik"
+
+# Source-Hash: 6cf2493608aab3fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Splashback"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.splashback"
+msgstr "Tezgah arası"
+
+# Source-Hash: 590dc223596c70b5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Tiles"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.tiles"
+msgstr "Fayans"
+
+# Source-Hash: de8b1eec4e822619
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Dress room"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.title"
+msgstr "Odayı kapla"
+
+# Source-Hash: b3214a20e45a7aed
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "To"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.to"
+msgstr "Bitiş"
+
+# Source-Hash: d49ea60a2312df2f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Move up"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.up"
+msgstr "Yukarı taşı"
+
+# Source-Hash: 7bf994f4d164e33a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Wainscot"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wainscot"
+msgstr "Lambri"
+
+# Source-Hash: ae801874723635b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "wall end"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wallEnd"
+msgstr "duvar ucu"
+
+# Source-Hash: aac9a732d2159ccc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.walls"
+msgstr "Duvarlar"
+
 # Source-Hash: aeac665749d3101d
 # Review: required
 # AI-Provider: claude-code
@@ -3055,6 +3475,16 @@ msgstr "Alta kat ekle"
 msgid "editor.floatingLevelSelector.cancel"
 msgstr "İptal"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Collapse levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.collapse"
+msgstr "Katları daralt"
+
 # Source-Hash: b26de372b4b0eaac
 # Review: human
 # English: "Delete"
@@ -3109,6 +3539,46 @@ msgstr "Seçeneklerle çoğalt..."
 #, fuzzy
 msgid "editor.floatingLevelSelector.exitUnitFocus"
 msgstr "Bağımsız bölüm odağından çık"
+
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Expand levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.expand"
+msgstr "Katları genişlet"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Filter floors…"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.filter"
+msgstr "Katları filtrele…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Floor above"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorAbove"
+msgstr "Üst kat"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Floor below"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorBelow"
+msgstr "Alt kat"
 
 # Source-Hash: a88c3f8bed58b4fa
 # Review: required
@@ -3170,6 +3640,26 @@ msgstr "Buraya kat ekle"
 #: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.levelHeight"
 msgstr "Kat yüksekliği"
+
+# Source-Hash: cc3d601d59e2e26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.levels"
+msgstr "Katlar"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "No matching floors"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.noMatches"
+msgstr "Eşleşen kat yok"
 
 # Source-Hash: 91af436e81bb0875
 # Review: required
@@ -5551,6 +6041,16 @@ msgstr "Tepe süsü"
 #, fuzzy
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "Bağlantı parçası türü"
+
+# Source-Hash: 30677371ae61ba12
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Flashing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "Su yalıtım şeridi"
 
 # Source-Hash: 3c1aec5e6fb180cf
 # Review: required
@@ -9101,6 +9601,16 @@ msgstr "Beton kaide"
 #, fuzzy
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Kondenser"
+
+# Source-Hash: 3241ecabee8221a1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Conical"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "Konik"
 
 # Source-Hash: 81318a19591adf07
 # Review: required
@@ -16579,6 +17089,26 @@ msgstr "{diameter}\" VTR"
 msgid "editor.riserDiagramPanel.waste"
 msgstr "Pis su"
 
+# Source-Hash: 1279b8a97d771d90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "A roof needs a storey in a building, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedNoBuilding"
+msgstr "Çatı için bir binada kat gerekir, bu yüzden hiçbir şey değişmedi."
+
+# Source-Hash: 92b507a1767633cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "A storey above is in the way of this roof, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedStoreyAbove"
+msgstr "Üstteki kat bu çatıya engel oluyor, bu yüzden hiçbir şey değişmedi."
+
 # Source-Hash: 0f8d128255bf4afa
 # Review: required
 # AI-Provider: claude-code
@@ -23498,6 +24028,16 @@ msgstr "+ Bölüm ekle"
 msgid "node.door.panel.barHeight"
 msgstr "Kol yüksekliği"
 
+# Source-Hash: 5211341ed18f33f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Center"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.center"
+msgstr "Orta"
+
 # Source-Hash: 19043b52dbe171a3
 # Review: required
 # AI-Provider: claude-code
@@ -23609,7 +24149,7 @@ msgstr "Tarafı çevir"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Floor guide"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuide"
 msgstr "Zemin kılavuzu"
@@ -23617,7 +24157,7 @@ msgstr "Zemin kılavuzu"
 # Source-Hash: f2953d2931e36d0c
 # Review: human
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.floorGuideNone"
 msgstr "Yok"
 
@@ -23626,7 +24166,7 @@ msgstr "Yok"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Pins"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuidePins"
 msgstr "Pimler"
@@ -23636,10 +24176,20 @@ msgstr "Pimler"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Track"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideTrack"
 msgstr "Ray"
+
+# Source-Hash: 95cf98ae970df6a9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Free edge"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.freeEdge"
+msgstr "Serbest kenar"
 
 # Source-Hash: 53aa825a4737190a
 # Review: human
@@ -23689,6 +24239,16 @@ msgstr "Kavisli kol"
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.handlePlate"
 msgstr "Aynalı kol"
+
+# Source-Hash: 32c9f50bfbcd384f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Handle side"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.handleSide"
+msgstr "Kol tarafı"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: human
@@ -23787,7 +24347,7 @@ msgstr "Sol yan pencere"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Mounting"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mounting"
 msgstr "Montaj"
@@ -23797,7 +24357,7 @@ msgstr "Montaj"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "On the face"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingFace"
 msgstr "Yüzeyde"
@@ -23807,7 +24367,7 @@ msgstr "Yüzeyde"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Offset from wall"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOffset"
 msgstr "Duvardan ofset"
@@ -23817,7 +24377,7 @@ msgstr "Duvardan ofset"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Overlap"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOverlap"
 msgstr "Bindirme"
@@ -23827,7 +24387,7 @@ msgstr "Bindirme"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "In the reveal"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingReveal"
 msgstr "Söve içinde"
@@ -23851,7 +24411,7 @@ msgstr "Açıklık"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Operator"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operator"
 msgstr "Çalıştırıcı"
@@ -23861,7 +24421,7 @@ msgstr "Çalıştırıcı"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Exposed"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorExposed"
 msgstr "Açıkta"
@@ -23871,7 +24431,7 @@ msgstr "Açıkta"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Flush"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorFlush"
 msgstr "Yüzeyle hizalı"
@@ -23881,7 +24441,7 @@ msgstr "Yüzeyle hizalı"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Operator height"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHeight"
 msgstr "Çalıştırıcı yüksekliği"
@@ -23891,7 +24451,7 @@ msgstr "Çalıştırıcı yüksekliği"
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
 # English: "Hidden"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHidden"
 msgstr "Gizli"
@@ -23899,7 +24459,7 @@ msgstr "Gizli"
 # Source-Hash: f2953d2931e36d0c
 # Review: human
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 msgid "node.door.panel.operatorNone"
 msgstr "Yok"
 
@@ -24515,6 +25075,46 @@ msgstr "Pencereler ({length})"
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Arka} left {Sol} right {Sağ} other {Ön}} · {width} × {height} m"
+
+# Source-Hash: e3902c1f87e1763c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "A dormer needs a pitched roof under it."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.flat"
+msgstr "Çatı penceresi için altında eğimli bir çatı gerekir."
+
+# Source-Hash: 43008995fea2419c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "A dormer does not fit on this roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.noFit"
+msgstr "Çatı penceresi bu çatıya sığmıyor."
+
+# Source-Hash: 91c83819d6a5c06b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Another dormer is in the way."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.overlap"
+msgstr "Başka bir çatı penceresi engel oluyor."
+
+# Source-Hash: c4f71e1dfe28743e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "The dormer would run past this slope of the roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.tooWide"
+msgstr "Çatı penceresi çatının bu eğimli yüzeyinin dışına taşar."
 
 # Source-Hash: b46392d2ea865760
 # Review: required
@@ -27609,6 +28209,7 @@ msgstr "Parametreleri sıfırla"
 # AI-Model: claude-opus-5-5
 # English: "Reset to default"
 #: packages/editor/src/components/ui/panels/authored-params.tsx
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
 #, fuzzy
 msgid "node.item.authoredParams.resetToDefault"
 msgstr "Varsayılana sıfırla"
@@ -30537,6 +31138,7 @@ msgstr "Kırpılmış sürüm"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # English: "Conical"
+#: packages/nodes/src/dormer/parametrics.ts
 #: packages/nodes/src/roof-segment/inspector.ts
 #, fuzzy
 msgid "node.roofSegment.panel.conical"
@@ -31363,6 +31965,16 @@ msgstr "Kemer"
 #, fuzzy
 msgid "node.shared.openingShape.archHeight"
 msgstr "Kemer yüksekliği"
+
+# Source-Hash: 207a787bb31c4bc3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Circle"
+#: packages/nodes/src/shared/opening-fields.ts
+#, fuzzy
+msgid "node.shared.openingShape.circle"
+msgstr "Daire"
 
 # Source-Hash: 69f9b1f2c8f465ff
 # Review: required
@@ -35967,6 +36579,7 @@ msgstr "Pabuç"
 # AI-Model: claude-opus-5-5
 # English: "Side A"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideA"
 msgstr "A yüzü"
@@ -35977,6 +36590,7 @@ msgstr "A yüzü"
 # AI-Model: claude-opus-5-5
 # English: "Side B"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideB"
 msgstr "B yüzü"
@@ -36384,6 +36998,16 @@ msgstr "Dış yüz"
 msgid "node.wall.reference.right"
 msgstr "Sağ"
 
+# Source-Hash: 8758d464002c7f66
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Add stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.addStretch"
+msgstr "Aralık ekle"
+
 # Source-Hash: 32d0bfee628c42a5
 # Review: human
 # English: "Chair rail"
@@ -36398,12 +37022,82 @@ msgstr "Sandalye bordürü"
 msgid "node.wall.trim.crown"
 msgstr "Kartonpiyer"
 
+# Source-Hash: 135874d189176d13
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "End"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.end"
+msgstr "Bitiş"
+
+# Source-Hash: 15110f0ffc1f837a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Trim face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.face"
+msgstr "Silme yüzü"
+
+# Source-Hash: 5b8e2890176b2523
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "No stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.noStretch"
+msgstr "Aralık yok"
+
 # Source-Hash: d9d55c5883a53789
 # Review: human
 # English: "Skirting"
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.trim.skirting"
 msgstr "Süpürgelik"
+
+# Source-Hash: 0a26a1e61c825660
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Start"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.start"
+msgstr "Başlangıç"
+
+# Source-Hash: 3076ebae4a828d2c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Stretch {number}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretch"
+msgstr "Aralık {number}"
+
+# Source-Hash: 72a3c15fcd3b743f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "{face} · {start} – {end}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretchSummary"
+msgstr "{face} · {start} – {end}"
+
+# Source-Hash: 6971027ba43d911a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Whole face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.wholeFace"
+msgstr "Tüm yüz"
 
 # Source-Hash: b1757d76048706b7
 # Review: required
@@ -36743,6 +37437,26 @@ msgstr "Tekli"
 msgid "node.window.panel.sizeIsLimitedToTheWall"
 msgstr "Boyut, kasa payı dahil duvarın ölçüsüyle sınırlıdır."
 
+# Source-Hash: 98834490a933c3ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Slat angle"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatAngle"
+msgstr "Lama açısı"
+
+# Source-Hash: c552ce4ca43c2d4e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Slat spacing"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatSpacing"
+msgstr "Lama aralığı"
+
 # Source-Hash: fdbb503f0941bd56
 # Review: human
 # English: "Thickness"
@@ -36962,6 +37676,16 @@ msgstr "Sabit"
 #, fuzzy
 msgid "node.window.type.hopper"
 msgstr "Vasistas (alttan)"
+
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-sonnet-5-5
+# English: "Slatted louver"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.window.type.louver"
+msgstr "Lamalı jaluzi"
 
 # Source-Hash: 5746be19ba2a53be
 # Review: human
