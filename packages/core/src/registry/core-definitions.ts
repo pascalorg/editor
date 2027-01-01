@@ -49,6 +49,7 @@ import { elevatorSlots } from '../node-slots/elevator'
 import { fenceSlots } from '../node-slots/fence'
 import { leanToSlots } from '../node-slots/lean-to-extension'
 import { proceduralItemSlots } from '../node-slots/procedural-item'
+import { rampSlots } from '../node-slots/ramp'
 import { roofSegmentSlots } from '../node-slots/roof'
 import {
   boxVentSlots,
@@ -399,7 +400,7 @@ const contributions: Record<string, Capabilities> = {
       collides: true,
     },
   },
-  ramp: { bimClass: 'ramp', duplicable: false },
+  ramp: { bimClass: 'ramp', duplicable: false, slots: rampSlots },
   rock: {
     duplicable: false,
     roomProbes: 'exterior-build',

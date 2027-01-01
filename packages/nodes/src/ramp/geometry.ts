@@ -1,4 +1,10 @@
-import { type GeometryContext, type RampNode, rampStations } from '@pascal-app/core'
+import {
+  type GeometryContext,
+  RAMP_SLOT_COLORS,
+  type RampNode,
+  type RampSlotId,
+  rampStations,
+} from '@pascal-app/core'
 import {
   type ColorPreset,
   createDefaultMaterial,
@@ -226,16 +232,13 @@ export function buildRampGeometry(
   sceneTheme?: string,
 ): Group {
   const group = new Group()
-  const material = (slot: string, color: string) => {
+  const material = (slot: RampSlotId) => {
     if (!textures) return createSurfaceRoleMaterial('floor', colorPreset, FrontSide, sceneTheme)
     const resolved = resolveMaterialRef(node.slots?.[slot], ctx?.materials, shading)
     if (resolved) return resolved
-    return createDefaultMaterial(color, 0.85, shading, FrontSide)
+    return createDefaultMaterial(RAMP_SLOT_COLORS[slot], 0.85, shading, FrontSide)
   }
-  addRibbonMeshes(group, buildRampRibbonGeometry(node), [
-    material('surface', '#aaa69c'),
-    material('edge', '#88857e'),
-  ])
-  if (node.retainingHeight > 0) addRetainingSides(group, node, material('retaining', '#88857e'))
+  addRibbonMeshes(group, buildRampRibbonGeometry(node), [material('surface'), material('edge')])
+  if (node.retainingHeight > 0) addRetainingSides(group, node, material('retaining'))
   return group
 }
