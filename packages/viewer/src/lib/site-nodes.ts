@@ -2,7 +2,7 @@ import { type AnyNode, nodeRecordVersion, queryNodes } from '@pascal-app/core'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 
-const known = new WeakMap<Nodes, { version: number | undefined; sites: Map<string, Nodes> }>()
+const known = new WeakMap<Nodes, { version: number; sites: Map<string, Nodes> }>()
 
 function ownNodes(nodes: Nodes, siteId: string): Nodes {
   const childrenOf = new Map<string, string[]>()
@@ -26,11 +26,12 @@ function ownNodes(nodes: Nodes, siteId: string): Nodes {
 /**
  * A Site and all that stands on it, in scene order: what may open its ground. A scene of one Site is
  * returned as it is. The same record comes back for the same scene, as what is read from it is kept
- * by identity.
+ * by identity; but for a plain record, which may be changed in place and not say so, it is read anew.
  */
 export function nodesOfSite(nodes: Nodes, siteId: string): Nodes {
   if (queryNodes(nodes, { type: 'site' }).length < 2) return nodes
   const version = nodeRecordVersion(nodes)
+  if (version === undefined) return ownNodes(nodes, siteId)
   let kept = known.get(nodes)
   if (!kept || kept.version !== version) {
     kept = { version, sites: new Map() }
