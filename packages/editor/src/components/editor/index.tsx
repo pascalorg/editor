@@ -1711,7 +1711,9 @@ function EditorContent({
           releaseLoadingLock()
           if (cancelled) return
           if (loadResult === 'held') {
-            throw new Error('Scene objects could not be upgraded')
+            throw Object.assign(new Error('Scene objects could not be upgraded'), {
+              code: 'scene_objects_held',
+            })
           }
           if (loadResult === 'empty') applySceneGraphToEditor(null)
           // The store holds the loaded graph: autosave resumes now, not on a
