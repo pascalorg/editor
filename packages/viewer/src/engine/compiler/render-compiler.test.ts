@@ -1941,3 +1941,51 @@ test('a recut leaves static wall peers in place and releases each retired render
     film.dispose()
   }
 })
+
+test('retained batches preserve shadow and layout neutrality for unchanged instances and tier swaps', () => {
+  const c = compiler()
+  try {
+    const a = { ...entry(0, 1), part: { ...entry(0, 1).part, castShadow: false } }
+    const b = { ...entry(1, 4), part: { ...entry(1, 4).part, castShadow: false } }
+    const swap = {
+      ...entry(2, 8),
+      geometryHash: 'tier-a',
+      part: { ...entry(2, 8).part, castShadow: false },
+    }
+    c.apply({ revision, upsert: [a, b, swap] })
+    c.takeShadowChange()
+
+    const swapNext = { ...swap, geometryHash: 'tier-b' }
+    c.apply({
+      revision,
+      tierOnly: true,
+      upsert: [{ ...a }, { ...b }, swapNext],
+    })
+    expect(c.takeShadowChange()).toBe(false)
+
+    // Equivalent opaque update on retained instances keeps shadows clean.
+    c.apply({ revision, upsert: [{ ...a }, { ...b }] })
+    expect(c.takeShadowChange()).toBe(false)
+
+    // Moving a retained shadow-casting instance dirties shadows.
+    const casterA = {
+      ...entry(3, 12),
+      geometryHash: 'cast-shared',
+      part: { ...entry(3, 12).part, castShadow: true },
+    }
+    const casterB = {
+      ...entry(4, 16),
+      geometryHash: 'cast-shared',
+      part: { ...entry(4, 16).part, castShadow: true },
+    }
+    c.apply({ revision, upsert: [casterA, casterB] })
+    c.takeShadowChange()
+    c.apply({
+      revision,
+      upsert: [{ ...casterA, matrix: new Matrix4().makeTranslation(13, 0, 0) }, { ...casterB }],
+    })
+    expect(c.takeShadowChange()).toBe(true)
+  } finally {
+    c.clear()
+  }
+})
