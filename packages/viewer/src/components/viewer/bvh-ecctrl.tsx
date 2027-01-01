@@ -41,7 +41,13 @@ export interface BVHEcctrlApi {
 export interface EcctrlProps extends Omit<ThreeElements['group'], 'ref'> {
   children?: ReactNode
   debug?: boolean
-  colliderMeshes?: THREE.Mesh[]
+  colliderMeshes?: THREE.Mesh[] | (() => THREE.Mesh[])
+  constrainStep?: (
+    position: THREE.Vector3,
+    velocity: THREE.Vector3,
+    radius: number,
+    dt: number,
+  ) => void
   colliderCapsuleArgs?: [
     radius: number,
     length: number,
@@ -49,7 +55,7 @@ export interface EcctrlProps extends Omit<ThreeElements['group'], 'ref'> {
     radialSegments: number,
   ]
   paused?: boolean
-  collidersCurrent?: () => boolean
+  collidersCurrent?: (reach: number) => boolean
   delay?: number
   gravity?: number
   fallGravityFactor?: number
@@ -108,6 +114,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       colliderCapsuleArgs = [0.3, 0.6, 4, 8],
       paused = false,
       collidersCurrent,
+      constrainStep,
       delay = 1.5,
       gravity = 9.81,
       fallGravityFactor = 4,
@@ -246,14 +253,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
 
     floatRaycaster.current.far = capsuleRadius + floatHeight + floatPullBackHeight
 
-    const floatRaycastCandidates = useMemo(
-      () =>
-        colliderMeshes.filter(
-          (mesh) => mesh.geometry.boundsTree && !(mesh instanceof THREE.InstancedMesh),
-        ),
-      [colliderMeshes],
-    )
-
+    const floatRaycastCandidates = useRef<THREE.Mesh[]>([])
     const applyGravity = useCallback(
       (delta: number) => {
         gravityDir.current.copy(upAxis.current).negate()
@@ -618,12 +618,15 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
 
         if (
           floatCheckType !== 'SHAPECAST' &&
-          floatRaycastCandidates.length > 0 &&
+          floatRaycastCandidates.current.length > 0 &&
           globalMinDistance.current === Number.POSITIVE_INFINITY
         ) {
           floatRaycaster.current.ray.origin.copy(floatSensorSegment.current.start)
           floatRaycaster.current.ray.direction.copy(gravityDir.current)
-          const hits = floatRaycaster.current.intersectObjects(floatRaycastCandidates, false)
+          const hits = floatRaycaster.current.intersectObjects(
+            floatRaycastCandidates.current,
+            false,
+          )
           const hit = hits[0]
           if (hit?.point) {
             globalClosestPoint.current.copy(hit.point)
@@ -664,7 +667,6 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         floatCheckType,
         floatDampingC,
         floatHeight,
-        floatRaycastCandidates,
         floatSpringK,
         floatingCheck,
         gravity,
@@ -762,9 +764,11 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       moveDirRef.current?.setLength(currentLinVel.current.length() / maxWalkSpeed)
     }, [maxWalkSpeed])
 
+    const previousMeshes = useRef<THREE.Mesh[] | null>(null)
     useFrame((_, delta) => {
       elapsedRef.current += delta
-      if (paused || elapsedRef.current < delay || collidersCurrent?.() === false) return
+      if (paused || elapsedRef.current < delay || collidersCurrent?.(capsuleRadius) === false)
+        return
 
       const deltaTime = Math.min(1 / 45, delta) * slowMotionFactor
       const keys = getKeys() ?? presetKeys
@@ -787,16 +791,35 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       movingDir.current.copy(currentLinVel.current).normalize()
       currentLinVelOnPlane.current.copy(currentLinVel.current).projectOnPlane(upAxis.current)
 
+      const meshes = typeof colliderMeshes === 'function' ? colliderMeshes() : colliderMeshes
+      if (previousMeshes.current !== meshes) {
+        previousMeshes.current = meshes
+        floatRaycastCandidates.current = meshes.filter(
+          (mesh) => mesh.geometry.boundsTree && !(mesh instanceof THREE.InstancedMesh),
+        )
+        isSleeping.current = false
+        idleTime.current = 0
+      }
       checkCharacterSleep(jump, deltaTime)
       if (!isSleeping.current) {
         if (!isOnGround.current) applyGravity(deltaTime)
 
         updateSegmentBBox()
-        handleCollisionResponse(colliderMeshes, deltaTime)
-        handleFloatingResponse(colliderMeshes, jump, deltaTime)
+        handleCollisionResponse(meshes, deltaTime)
+        handleFloatingResponse(meshes, jump, deltaTime)
         updateCharacterWithPlatform()
 
         if (characterGroupRef.current) {
+          if (constrainStep) {
+            constrainStep(
+              characterGroupRef.current.position,
+              currentLinVel.current,
+              capsuleRadius,
+              deltaTime,
+            )
+            movingDir.current.copy(currentLinVel.current).normalize()
+            currentLinVelOnPlane.current.copy(currentLinVel.current).projectOnPlane(upAxis.current)
+          }
           characterGroupRef.current.position.addScaledVector(currentLinVel.current, deltaTime)
         }
 

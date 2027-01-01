@@ -188,3 +188,31 @@ describe('door perfCost', () => {
     })
   })
 })
+
+it('bounds horizontal door moves on a rotated wall and rejects tilted leaves and curved hosts', () => {
+  const wall = WallNode.parse({
+    id: 'wall_walk',
+    start: [-2, 1],
+    end: [-2, 7],
+    children: ['door_walk'],
+  })
+  const door = DoorNode.parse({
+    id: 'door_walk',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [3, 1.05, 0],
+  })
+  const nodes = { [door.id]: door, [wall.id]: wall }
+  const strip = doorDefinition.walkCollisionStrip!
+  const previous = [2, 1.05, 0]
+  const result = strip(door, previous, nodes)!
+  expect(Math.abs(result.nx)).toBeCloseTo(1)
+  expect(result.nz).toBeCloseTo(0)
+  expect(result.x).toBeCloseTo(-2)
+  expect(result.depth).toBeGreaterThan(door.width)
+  expect(strip({ ...door, rotation: [0.3, 0, 0] }, previous, nodes)).toBeUndefined()
+  expect(strip(door, [2, 1.3, 0], nodes)).toBeUndefined()
+  expect(
+    strip(door, previous, { ...nodes, [wall.id]: { ...wall, curveOffset: 0.2 } }),
+  ).toBeUndefined()
+})
