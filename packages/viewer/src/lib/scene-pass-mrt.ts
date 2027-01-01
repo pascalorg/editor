@@ -1,8 +1,9 @@
-import { MaterialBlending } from 'three'
-import { diffuseColor, mrt, uniform, vec4 } from 'three/tsl'
-import { BlendMode } from 'three/webgpu'
+import { MaterialBlending, UnsignedByteType } from 'three'
+import { diffuseColor, mrt, normalView, output, uniform, vec4, velocity } from 'three/tsl'
+import { BlendMode, type PassNode } from 'three/webgpu'
 import { isHighlight } from './editor-highlight'
 import { importedUnlitMaterial } from './gltf-unlit'
+import { packNormalToRGB } from './tsl-compat'
 
 const materialBlend = new BlendMode(MaterialBlending)
 
@@ -36,4 +37,26 @@ export function scenePassMrt(outputs: Parameters<typeof mrt>[0]) {
     .setBlendMode('diffuseColor', materialBlend)
     .setBlendMode('normal', materialBlend)
     .setBlendMode('lighting', materialBlend)
+}
+
+/**
+ * Only bloom reads the lighting mask in the viewport. Snapshots also read its AO weight.
+ * Guard both the shader output and getTexture(), which allocates the attachment.
+ */
+export function configureViewportMrt(
+  scenePass: PassNode,
+  { bloomEnabled, temporalAA }: { bloomEnabled: boolean; temporalAA: boolean },
+) {
+  scenePass.setMRT(
+    scenePassMrt({
+      output,
+      diffuseColor,
+      normal: packNormalToRGB(normalView),
+      ...(bloomEnabled ? { lighting: sceneLightingMask() } : {}),
+      ...(temporalAA ? { velocity } : {}),
+    }),
+  )
+  scenePass.getTexture('normal').type = UnsignedByteType
+  if (bloomEnabled) scenePass.getTexture('lighting').type = UnsignedByteType
+  return scenePass.getTextureNode('normal')
 }

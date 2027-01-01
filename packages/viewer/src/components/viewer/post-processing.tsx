@@ -7,7 +7,6 @@ import {
   Matrix4,
   NeutralToneMapping,
   Scene,
-  UnsignedByteType,
   Vector3,
 } from 'three'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
@@ -16,13 +15,10 @@ import { ao as gtao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import {
   add,
-  diffuseColor,
   ivec2,
   mix,
-  normalView,
   normalWorldGeometry,
   oscSine,
-  output,
   pass,
   premultiplyAlpha,
   renderOutput,
@@ -37,7 +33,6 @@ import {
   uniform,
   vec3,
   vec4,
-  velocity,
 } from 'three/tsl'
 import { RenderPipeline, type WebGPURenderer } from 'three/webgpu'
 import { backdropColors, backdropGradient, flatBackdropOutput } from '../../lib/backdrop'
@@ -61,8 +56,8 @@ import { advanceTemporalTail } from '../../lib/perf-temporal-tail'
 import { GRADE_PARAMS } from '../../lib/post-fx-params'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import { renderDirect } from '../../lib/render-direct'
-import { sceneLightingMask, scenePassMrt } from '../../lib/scene-pass-mrt'
-import { packNormalToRGB, unpackRGBToNormal } from '../../lib/tsl-compat'
+import { configureViewportMrt } from '../../lib/scene-pass-mrt'
+import { unpackRGBToNormal } from '../../lib/tsl-compat'
 import {
   earthNow,
   UNDERGROUND_VIGNETTE,
@@ -499,24 +494,9 @@ const PostProcessingPasses = ({
         camera,
         (renderer as unknown as WebGPURenderer).reversedDepthBuffer,
       )
-      let scenePassNormal: any = null
-      if (needsNormalMRT) {
-        scenePass.setMRT(
-          scenePassMrt({
-            output,
-            diffuseColor,
-            normal: packNormalToRGB(normalView),
-            lighting: sceneLightingMask(),
-            ...(temporalAA ? { velocity } : {}),
-          }),
-        )
-        scenePassNormal = scenePass.getTextureNode('normal')
-      }
-      if (scenePassNormal) {
-        const normalTexture = scenePass.getTexture('normal')
-        normalTexture.type = UnsignedByteType
-        scenePass.getTexture('lighting').type = UnsignedByteType
-      }
+      const scenePassNormal = needsNormalMRT
+        ? configureViewportMrt(scenePass, { bloomEnabled, temporalAA })
+        : null
       // Extract normal from color-encoded texture (GTAO consumes the node form).
       const normalNode = scenePassNormal
       const sceneNormal = normalNode
