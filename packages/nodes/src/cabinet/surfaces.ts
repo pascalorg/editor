@@ -9,19 +9,15 @@ import {
   type SurfaceContext,
   type SurfaceProvider,
 } from '@pascal-app/core'
-import { cooktopFootprint, sinkFaucetFootprint, sinkOpening } from './appliance-layout'
-import { type CabinetSlab, getCabinetCountertopLayout } from './countertop-layout'
+import { cooktopFootprint, sinkFaucetFootprint } from './appliance-layout'
+import {
+  type CabinetSlab,
+  getCabinetCountertopLayout,
+  rectangle,
+  sinkOpenings,
+} from './countertop-layout'
 import { CABINET_EDGE_EPSILON, totalCabinetHeight } from './run-ops'
 import { isCooktopCompartmentType } from './stack'
-
-function rectangle(x: number, z: number, width: number, depth: number): [number, number][] {
-  return [
-    [x - width / 2, z - depth / 2],
-    [x + width / 2, z - depth / 2],
-    [x + width / 2, z + depth / 2],
-    [x - width / 2, z + depth / 2],
-  ]
-}
 
 function slabSurface(id: string, label: string, slab: CabinetSlab): DeclaredHostSurface {
   // Keep XZ anchored to the run, so changing either end or an overhang cannot move an attachment.
@@ -50,11 +46,8 @@ export function getCabinetSurfaces(
     const anchorId = layout.modules[0]!.id
     if (layout.countertop) {
       const surface = slabSurface(`countertop:${anchorId}`, 'Countertop', layout.countertop)
-      const holes = layout.sinkCuts.flatMap((cut) =>
-        cut.bowls.map((bowl) => {
-          const opening = sinkOpening(bowl)
-          return rectangle(cut.x + opening.centerX, cut.z, opening.width, opening.depth)
-        }),
+      const holes = sinkOpenings(layout.sinkCuts).map(({ x, z, width, depth }) =>
+        rectangle(x, z, width, depth),
       )
       for (const cut of layout.sinkCuts) {
         const faucet = sinkFaucetFootprint(cut.bowls)
