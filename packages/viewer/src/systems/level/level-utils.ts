@@ -27,6 +27,7 @@ import {
 } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import type useViewer from '../../store/use-viewer'
+import { pushCapturePresentation } from './capture-presentation-stack'
 import { shadowOnlyLevels } from './shadow-only-levels'
 import {
   type Storey,
@@ -665,8 +666,7 @@ export function snapLevelsToTruePositions({
   const restoreMasks = readOnly ? shadowOnly.map(({ obj }) => temporarilyShowShadowOnly(obj)) : []
   if (!readOnly) for (const { obj } of shadowOnly) clearShadowOnly(obj)
 
-  syncCompiledFrames()
-  return () => {
+  const restoreState = (sync: boolean) => {
     for (const { levelId, obj } of entries) {
       const saved = snapshot.get(levelId)
       if (saved !== undefined) {
@@ -681,15 +681,16 @@ export function snapLevelsToTruePositions({
     }
     if (readOnly) for (const restore of restoreMasks.reverse()) restore()
     else for (const { obj } of shadowOnly) applyShadowOnly(obj)
-    syncCompiledFrames()
+    if (sync) syncCompiledFrames()
   }
-}
 
-let activeCapturePresentations = 0
-
-/** True while `presentLevelsForCapture` has temporarily rearranged levels for a capture. */
-export function hasActiveCapturePresentation(): boolean {
-  return activeCapturePresentations > 0
+  try {
+    syncCompiledFrames()
+  } catch (error) {
+    restoreState(false)
+    throw error
+  }
+  return () => restoreState(true)
 }
 
 /** The viewer's settled level presentation for one render, without changing saved preferences. */
@@ -702,7 +703,10 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
   )
     throw new Error('The level to capture is not ready in this renderer. Try again.')
   const restores = [snapLevelsToTruePositions({ readOnly: true })]
-  activeCapturePresentations += 1
+  const unwind = (sync: boolean) => {
+    for (const restore of restores.reverse()) restore()
+    if (sync) syncCompiledFrames()
+  }
   try {
     for (const levelId of sceneRegistry.byType.level ?? []) {
       const obj = sceneRegistry.nodes.get(levelId)
@@ -770,23 +774,8 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     }
     syncCompiledFrames()
   } catch (error) {
-    try {
-      for (const restore of restores.reverse()) restore()
-      syncCompiledFrames()
-    } finally {
-      activeCapturePresentations -= 1
-    }
+    unwind(false)
     throw error
   }
-  let restored = false
-  return () => {
-    if (restored) return
-    restored = true
-    try {
-      for (const restore of restores.reverse()) restore()
-      syncCompiledFrames()
-    } finally {
-      activeCapturePresentations -= 1
-    }
-  }
+  return pushCapturePresentation(() => unwind(true))
 }

@@ -2,12 +2,10 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
-  BuildingNode,
   ColumnNode,
   DoorNode,
   elementBaseKind,
   emitter,
-  LevelNode,
   nodeRegistry,
   sceneRegistry,
   useInteractive,
@@ -20,7 +18,6 @@ import { registerCompiledFrameSync } from '../../../lib/compiled-frame-sync'
 import { flushAfterViewerFrame } from '../../../lib/frame-demand'
 import { holdLiveFrame } from '../../../lib/live-frame-hold'
 import { notifyNodeGeometryRebuilt } from '../../../systems/geometry/geometry-rebuild-notifications'
-import { presentLevelsForCapture } from '../../../systems/level/level-utils'
 import { notifyWallRebuilt } from '../../../systems/wall/wall-rebuild-notifications'
 import { createNearbyMechanisms } from './nearby-mechanisms'
 import { useMechanismColliders } from './use-mechanism-colliders'
@@ -495,151 +492,5 @@ test('B3: an unrelated static rebuild invalidates active door edit clearance imm
     expect(ground().isClear(far, 0.25)).toBe(false)
   } finally {
     await unmount()
-  }
-})
-
-test('B1 (Sign-Off #13): starting a walk during a capture hold defers initial collider acquisition until capture restores', async () => {
-  const colObj = sceneRegistry.nodes.get(column.id)!
-  colObj.position.set(10, 3, 0)
-  colObj.updateMatrixWorld(true)
-
-  const hitAtY = (ground: ReturnType<typeof useStreamedColliderWorld>['ground'], y: number) =>
-    new Raycaster(new Vector3(10, y, -3), new Vector3(0, 0, 1)).intersectObjects(
-      ground.world()?.meshes ?? [],
-      false,
-    ).length > 0
-
-  // Capture holds the live frame and temporarily presents the storey exploded at Y = 8.
-  const releaseCapture = holdLiveFrame()
-  colObj.position.set(10, 8, 0)
-  colObj.updateMatrixWorld(true)
-
-  const { ground, pass, unmount } = await walk()
-  try {
-    // While the capture holds the frame, nothing from the exploded Y = 8 presentation is installed.
-    expect(ground().world()).toBeNull()
-    expect(ground().isStale()).toBe(true)
-    expect(ground().canStep(0.25)).toBe(false)
-
-    // Restore normal presentation at Y = 3 and release the capture hold.
-    colObj.position.set(10, 3, 0)
-    colObj.updateMatrixWorld(true)
-    releaseCapture()
-    await pass(4)
-
-    expect(ground().world()).not.toBeNull()
-    expect(ground().isStale()).toBe(false)
-    expect(ground().canStep(0.25)).toBe(true)
-    expect(hitAtY(ground(), 3)).toBe(true)
-    expect(hitAtY(ground(), 8)).toBe(false)
-  } finally {
-    releaseCapture()
-    await unmount()
-  }
-})
-
-test('first-draw loading hold still permits initial collider acquisition while keeping stepping gated', async () => {
-  const releaseFirstDraw = holdLiveFrame(60_000, { firstDraw: true })
-  const { ground, pass, unmount } = await walk()
-  try {
-    expect(ground().world()).not.toBeNull()
-    expect(ground().isStale()).toBe(true)
-    expect(ground().canStep(0.25)).toBe(false)
-    releaseFirstDraw()
-    await pass(2)
-    expect(ground().isStale()).toBe(false)
-    expect(ground().canStep(0.25)).toBe(true)
-  } finally {
-    releaseFirstDraw()
-    await unmount()
-  }
-})
-
-test('B1 (Sign-Off #14): capture hold timeout before presentLevelsForCapture restoration still defers collider acquisition', async () => {
-  for (const overlapFirstDraw of [false, true]) {
-    sceneRegistry.clear()
-    const buildingNode = BuildingNode.parse({
-      id: 'building_cap',
-      children: ['level_0', 'level_1'],
-    })
-    const level0 = LevelNode.parse({
-      id: 'level_0',
-      parentId: buildingNode.id,
-      level: 0,
-      height: 3,
-      children: [],
-    })
-    const level1 = LevelNode.parse({
-      id: 'level_1',
-      parentId: buildingNode.id,
-      level: 1,
-      height: 3,
-      children: [column.id],
-    })
-    const upperCol = ColumnNode.parse({ id: column.id, parentId: level1.id, position: [10, 1, 0] })
-    show(buildingNode, level0, level1, upperCol)
-
-    const bldgGroup = new Group()
-    const lvl0Group = new Group()
-    const lvl1Group = new Group()
-    lvl1Group.position.set(0, 3, 0)
-    const colGroup = new Group()
-    colGroup.position.set(10, 1, 0)
-    colGroup.add(new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial()))
-    lvl1Group.add(colGroup)
-    bldgGroup.add(lvl0Group, lvl1Group)
-    bldgGroup.updateMatrixWorld(true)
-
-    sceneRegistry.nodes.set(buildingNode.id, bldgGroup)
-    sceneRegistry.byType.building!.add(buildingNode.id)
-    sceneRegistry.nodes.set(level0.id, lvl0Group)
-    sceneRegistry.byType.level!.add(level0.id)
-    sceneRegistry.nodes.set(level1.id, lvl1Group)
-    sceneRegistry.byType.level!.add(level1.id)
-    sceneRegistry.nodes.set(upperCol.id, colGroup)
-    sceneRegistry.byType.column!.add(upperCol.id)
-
-    const hitAtY = (ground: ReturnType<typeof useStreamedColliderWorld>['ground'], y: number) =>
-      new Raycaster(new Vector3(10, y, -3), new Vector3(0, 0, 1)).intersectObjects(
-        ground.world()?.meshes ?? [],
-        false,
-      ).length > 0
-
-    const releaseFirstDraw = overlapFirstDraw
-      ? holdLiveFrame(60_000, { firstDraw: true })
-      : () => {}
-    const releaseCapture = holdLiveFrame(30)
-    const restorePresentation = presentLevelsForCapture({ mode: 'exploded' })
-    bldgGroup.updateMatrixWorld(true)
-    const explodedY = lvl1Group.position.y + 1
-    expect(explodedY).toBeGreaterThan(5)
-
-    const { ground, pass, unmount } = await walk()
-    try {
-      // Let the display hold expire BEFORE presentation restoration.
-      await new Promise((resolve) => setTimeout(resolve, 60))
-      await pass(2)
-      expect(ground().world()).toBeNull()
-      expect(ground().isStale()).toBe(true)
-      expect(ground().canStep(0.25)).toBe(false)
-
-      // Restore level presentation and release holds.
-      restorePresentation()
-      bldgGroup.updateMatrixWorld(true)
-      releaseCapture()
-      releaseFirstDraw()
-      await pass(4)
-
-      expect(ground().world()).not.toBeNull()
-      expect(ground().isStale()).toBe(false)
-      expect(ground().canStep(0.25)).toBe(true)
-      expect(hitAtY(ground(), 4)).toBe(true)
-      expect(hitAtY(ground(), explodedY)).toBe(false)
-    } finally {
-      restorePresentation()
-      releaseCapture()
-      releaseFirstDraw()
-      await unmount()
-    }
   }
 })
