@@ -19,6 +19,9 @@ import { obstacleGap, obstacleOf } from './obstacles'
 import { usageShapes } from './shapes'
 import type { Nodes } from './walls'
 
+// The flag is shared with every suite running in this process, including the large-floor cases.
+afterEach(() => setSdfChecks(false))
+
 const SHA = 'a'.repeat(64)
 
 const wall = (
@@ -511,8 +514,6 @@ describe('pockets', () => {
 })
 
 describe('the flag', () => {
-  afterEach(() => setSdfChecks(false))
-
   test('is off until a host turns it on', () => {
     expect(sdfChecksOn()).toBe(false)
   })

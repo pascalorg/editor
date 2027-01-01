@@ -14,7 +14,7 @@ const recipe = z.custom<Recipe>().transform((value, ctx) => {
     return z.NEVER
   }
 })
-export const ProceduralItemNode = BaseNode.extend({
+const itemFields = BaseNode.extend({
   id: objectId('procedural-item'),
   surfaceBinding: SurfaceBinding.optional(),
   surfaceRotation: z.number().finite().optional(),
@@ -36,15 +36,20 @@ export const ProceduralItemNode = BaseNode.extend({
   children: z.array(z.string()).default([]),
   attachments: z.record(z.string(), z.string()).default({}),
 })
+export function checkedEvaluation(node: z.infer<typeof itemFields>) {
+  const result = evaluateRecipe(node.recipe, node.parameters)
+  for (const slot of Object.keys(node.slots))
+    if (!node.recipe.slots.some((s) => s.id === slot)) throw new Error(`Unknown slot ${slot}`)
+  for (const [childId, surfaceId] of Object.entries(node.attachments)) {
+    if (node.children.includes(childId) && !result.surfaces.some((s) => s.id === surfaceId))
+      throw new Error('Remove the hosted item before removing its support surface')
+  }
+  return result
+}
+export const ProceduralItemNode = itemFields
   .superRefine((node, ctx) => {
     try {
-      const result = evaluateRecipe(node.recipe, node.parameters)
-      for (const slot of Object.keys(node.slots))
-        if (!node.recipe.slots.some((s) => s.id === slot)) throw new Error(`Unknown slot ${slot}`)
-      for (const [childId, surfaceId] of Object.entries(node.attachments)) {
-        if (node.children.includes(childId) && !result.surfaces.some((s) => s.id === surfaceId))
-          throw new Error('Remove the hosted item before removing its support surface')
-      }
+      checkedEvaluation(node)
     } catch (error) {
       ctx.addIssue({
         code: 'custom',
@@ -55,9 +60,23 @@ export const ProceduralItemNode = BaseNode.extend({
   .meta({ strictMutations: true })
 export type ProceduralItemNode = z.infer<typeof ProceduralItemNode>
 export function parameterPatch(node: ProceduralItemNode, id: string, value: number) {
+  const checked = checkedParameterPatch(node, id, value)
+  return checked ? { parameters: checked.node.parameters } : null
+}
+export function checkedParameterPatch(node: ProceduralItemNode, id: string, value: number) {
   const parameters = { ...node.parameters, [id]: value }
-  const parsed = ProceduralItemNode.safeParse({ ...node, parameters })
-  return parsed.success ? { parameters } : null
+  const parsed = itemFields.safeParse({ ...node, parameters })
+  // Never approve a key the record parser silently dropped.
+  if (
+    !parsed.success ||
+    Object.keys(parsed.data.parameters).length !== Object.keys(parameters).length
+  )
+    return null
+  try {
+    return { node: parsed.data, evaluation: checkedEvaluation(parsed.data) }
+  } catch {
+    return null
+  }
 }
 
 export function snapParameters(recipe: Recipe, values: Record<string, number>) {

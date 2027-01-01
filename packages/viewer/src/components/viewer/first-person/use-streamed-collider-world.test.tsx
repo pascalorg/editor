@@ -13,9 +13,12 @@ import {
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { createRef } from 'react'
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { registerCompiledFrameSync } from '../../../lib/compiled-frame-sync'
 import { flushAfterViewerFrame } from '../../../lib/frame-demand'
+import { holdLiveFrame } from '../../../lib/live-frame-hold'
+import { notifyNodeGeometryRebuilt } from '../../../systems/geometry/geometry-rebuild-notifications'
+import { notifyWallRebuilt } from '../../../systems/wall/wall-rebuild-notifications'
 import { createNearbyMechanisms } from './nearby-mechanisms'
 import { useMechanismColliders } from './use-mechanism-colliders'
 import { useStreamedColliderWorld } from './use-streamed-collider-world'
@@ -217,6 +220,276 @@ test('a walk without any ground still waits for an edit to settle before it gets
     expect(ground().world()).not.toBeNull()
     expect(ground().isStale()).toBe(false)
     expect([blocked(0), blocked(10)]).toEqual([true, true])
+  } finally {
+    await unmount()
+  }
+})
+
+test('an opening that moves leaves the rest of the ground to walk on until its wall is built', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const { ground, pass, unmount } = await walk()
+  const [far, near] = [new Vector3(0, 1, -3), new Vector3(0, 1, -1.2)]
+  const towards = () => {
+    const velocity = new Vector3(1, 0, 400)
+    ground().constrain(far, velocity, 0.25, 0.016)
+    return velocity.toArray()
+  }
+  try {
+    const house = ground().world()
+    building = 1
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    await pass(3)
+    // Nothing can be used, and who is away from the wall walks on, as far as the wall.
+    expect(ground().isStale()).toBe(true)
+    expect([ground().isClear(far, 0.25), ground().isClear(near, 0.25)]).toEqual([true, false])
+    expect(towards()).toEqual([1, 0, 0])
+    const release = holdLiveFrame()
+    expect(ground().isClear(far, 0.25)).toBe(false)
+    release()
+    expect(ground().world()).toBe(house)
+
+    building = 0
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(3)
+    expect(ground().isStale()).toBe(false)
+    expect(ground().isClear(far, 0.25)).toBe(false)
+    expect(towards()).toEqual([1, 0, 400])
+  } finally {
+    await unmount()
+  }
+})
+
+test('a capture that holds the picture keeps the ground that is there, and nobody steps on', async () => {
+  const { blocked, ground, pass, unmount } = await walk()
+  const release = holdLiveFrame()
+  try {
+    const house = ground().world()
+    const object = sceneRegistry.nodes.get(column.id)!
+    object.position.x = 5
+    object.updateMatrixWorld(true)
+    emitter.emit('mechanism:settled', { nodeId: column.id })
+    await pass(3)
+    expect(ground().world()).toBe(house)
+    expect(ground().canStep(0.25)).toBe(false)
+    release()
+    await pass(3)
+    expect([blocked(5), blocked(10)]).toEqual([true, false])
+    expect(ground().canStep(0.25)).toBe(true)
+  } finally {
+    release()
+    await unmount()
+  }
+})
+
+test('B1: an unrelated empty support request while a replacement build is pending never releases the edit gate', async () => {
+  let workerStarts = 0
+  let rejectWorker: ((err: Error) => void) | undefined
+  const fakeEngine = {
+    compiler: {
+      workers: undefined as { run: () => Promise<unknown>; dispose: () => void } | undefined,
+    },
+    frameBudget: { tryStart: () => true, hasTime: () => true, remaining: () => 16 },
+    onFrame: undefined,
+    residency: undefined,
+  }
+  const bodyGroup = new Group()
+  bodyGroup.position.copy(FOCUS)
+  const body = { current: { group: bodyGroup, wake: () => {} } } as unknown as ReturnType<
+    typeof createRef<null>
+  >
+  const nearby = createNearbyMechanisms()
+  let now!: ReturnType<typeof useStreamedColliderWorld>
+  function WalkWithWorker() {
+    const { colliders } = useMechanismColliders({
+      active: true,
+      engine: null,
+      nearby,
+      body,
+      focus,
+    })
+    now = useStreamedColliderWorld({
+      active: true,
+      engine: fakeEngine as never,
+      body,
+      focus,
+      isUnplaced: () => false,
+      mechanisms: colliders,
+      onTimeout,
+    })
+    return null
+  }
+  let renderer!: Awaited<ReturnType<typeof create>>
+  await act(async () => {
+    renderer = await create(<WalkWithWorker />)
+  })
+  const pass = (count: number) => act(async () => renderer.advanceFrames(count, 0.016))
+  try {
+    // Install initial ground synchronously before enabling the stalled worker.
+    await pass(2)
+    expect(now.ground.isStale()).toBe(false)
+    // Switch to a stalled worker for the replacement ground after an edit.
+    fakeEngine.compiler.workers = {
+      run: () => {
+        workerStarts++
+        return new Promise((_resolve, reject) => {
+          rejectWorker = reject
+        })
+      },
+      dispose: () => {},
+    }
+    show(door, { ...column, position: [5, 1, 0] } as AnyNode)
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(2)
+    expect(workerStarts).toBeGreaterThan(0)
+    expect(now.ground.isInstalled()).toBe(false)
+    expect(now.ground.isStale()).toBe(true)
+    // Issue an unrelated empty support request far away so `stream.building` drops to false.
+    const farSupport = new Box3(new Vector3(500, 0, 500), new Vector3(505, 5, 505))
+    now.ground.stream()?.acquireSupport(farSupport, 1)
+    await pass(1)
+    // Replacement ground is still not installed -> gate MUST remain stale.
+    expect(now.ground.isInstalled()).toBe(false)
+    expect(now.ground.isStale()).toBe(true)
+  } finally {
+    rejectWorker?.(new Error('teardown'))
+    await act(async () => renderer.unmount())
+  }
+})
+
+test('B3 (two-worker): older door-edit worker publishing after an unrelated column rebuild keeps gate closed until fresh worker publishes', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const pendingJobs: Array<() => void> = []
+  const fakeEngine = {
+    compiler: {
+      workers: undefined as
+        | { run: (req: unknown) => Promise<unknown>; dispose: () => void }
+        | undefined,
+    },
+    frameBudget: { tryStart: () => true, hasTime: () => true, remaining: () => 16 },
+    onFrame: undefined,
+    residency: undefined,
+  }
+  const bodyGroup = new Group()
+  bodyGroup.position.copy(FOCUS)
+  const body = { current: { group: bodyGroup, wake: () => {} } } as unknown as ReturnType<
+    typeof createRef<null>
+  >
+  const nearby = createNearbyMechanisms()
+  let now!: ReturnType<typeof useStreamedColliderWorld>
+  function WalkTwoWorkers() {
+    const { colliders } = useMechanismColliders({
+      active: true,
+      engine: null,
+      nearby,
+      body,
+      focus,
+    })
+    now = useStreamedColliderWorld({
+      active: true,
+      engine: fakeEngine as never,
+      body,
+      focus,
+      isUnplaced: () => false,
+      mechanisms: colliders,
+      onTimeout,
+    })
+    return null
+  }
+  let renderer!: Awaited<ReturnType<typeof create>>
+  await act(async () => {
+    renderer = await create(<WalkTwoWorkers />)
+  })
+  const pass = (count: number) => act(async () => renderer.advanceFrames(count, 0.016))
+  const hitAtColumn = () =>
+    new Raycaster(new Vector3(0, 1, -3), new Vector3(0, 0, 1)).intersectObjects(
+      now.ground.world()?.meshes ?? [],
+      false,
+    ).length
+  try {
+    // Initial ground: column is at x = 10, so forward ray at x = 0 sees 0 hits.
+    await pass(2)
+    expect(now.ground.isStale()).toBe(false)
+    expect(hitAtColumn()).toBe(0)
+
+    // Enable stalled worker that falls back to sync BVH once released.
+    fakeEngine.compiler.workers = {
+      run: () =>
+        new Promise((_resolve, reject) => {
+          pendingJobs.push(() => reject(new Error('fallback-sync')))
+        }),
+      dispose: () => {},
+    }
+
+    // Start a door edit and settle it so the older worker begins building without the new column.
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    flushAfterViewerFrame()
+    flushAfterViewerFrame()
+    await pass(2)
+    expect(pendingJobs.length).toBe(1)
+
+    // Now move the unrelated column into the forward lane (x = 0) and report its static rebuild!
+    const colObj = sceneRegistry.nodes.get(column.id)!
+    colObj.position.x = 0
+    colObj.updateMatrixWorld(true)
+    notifyNodeGeometryRebuilt(column.id)
+    await pass(2)
+    expect(now.ground.canStep(0.25)).toBe(false)
+
+    // Complete the OLDER worker (built before the column moved to x = 0).
+    await act(async () => {
+      pendingJobs.shift()!()
+      await Promise.resolve()
+    })
+    await pass(2)
+    // Even after the older worker publishes, the column is NOT in the installed world yet,
+    // so `canStep` MUST stay false and `isStale()` MUST stay true!
+    expect(hitAtColumn()).toBe(0)
+    expect(now.ground.isStale()).toBe(true)
+    expect(now.ground.canStep(0.25)).toBe(false)
+
+    // A fresh worker was queued for the updated static sources; complete it now.
+    expect(pendingJobs.length).toBeGreaterThan(0)
+    await act(async () => {
+      while (pendingJobs.length) pendingJobs.shift()!()
+      await Promise.resolve()
+    })
+    await pass(3)
+    // Fresh worker published: now the column IS in the collider world and stepping resumes!
+    expect(hitAtColumn()).toBeGreaterThan(0)
+    expect(now.ground.isStale()).toBe(false)
+    expect(now.ground.canStep(0.25)).toBe(true)
+  } finally {
+    while (pendingJobs.length) pendingJobs.shift()!()
+    await act(async () => renderer.unmount())
+  }
+})
+
+test('B3: an unrelated static rebuild invalidates active door edit clearance immediately', async () => {
+  nodeRegistry._register({
+    ...nodeRegistry.get('door'),
+    walkCollisionStrip: () => ({ host: 'wall_front', x: 0, z: 0, nx: 0, nz: 1, depth: 1 }),
+  } as unknown as AnyNodeDefinition)
+  const { ground, pass, unmount } = await walk()
+  const far = new Vector3(0, 1, -3)
+  try {
+    building = 1
+    useScene.getState().updateNode(door.id, { position: [1, 1.05, 0] })
+    await pass(2)
+    expect(ground().isClear(far, 0.25)).toBe(true)
+    // An invalidation on the edited wall keeps clearance intact.
+    notifyWallRebuilt('wall_front', true)
+    expect(ground().isClear(far, 0.25)).toBe(true)
+    // An unrelated static column rebuilding invalidates clearance immediately.
+    notifyNodeGeometryRebuilt(column.id)
+    expect(ground().isClear(far, 0.25)).toBe(false)
   } finally {
     await unmount()
   }

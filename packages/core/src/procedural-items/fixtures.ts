@@ -1,4 +1,4 @@
-import { type Expr, parseRecipe, type Recipe } from './recipe'
+import { type Expr, linearRepeat, parseRecipe, type Recipe } from './recipe'
 
 const add = (...args: Expr[]): Expr => ({ op: 'add', args })
 const sub = (...args: Expr[]): Expr => ({ op: 'sub', args })
@@ -65,7 +65,7 @@ export const shelfRecipe = parseRecipe({
           size: [sub('width', mul(2, 'thickness')), 'thickness', 'depth'],
           position: [
             0,
-            add(div('thickness', 2), mul('index', div(sub('height', 'thickness'), sub('rows', 1)))),
+            linearRepeat(div('thickness', 2), div(sub('height', 'thickness'), sub('rows', 1))),
             0,
           ],
           support: true,
@@ -239,7 +239,7 @@ export const radiatorRecipe = parseRecipe({
           primitive: 'cylinder',
           slot: 'body',
           size: [0.035, 'width', 0.035],
-          position: [0, add(0.055, mul('index', sub('height', 0.11))), 0],
+          position: [0, linearRepeat(0.055, sub('height', 0.11)), 0],
           rotation: [0, 0, Math.PI / 2],
         },
       ],

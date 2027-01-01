@@ -6,7 +6,7 @@ import { isNativeWall } from '../../schema/element-base-kinds'
 import type { BuildingNode } from '../../schema/nodes/building'
 import type { DownspoutNode } from '../../schema/nodes/downspout'
 import { downspoutMount } from '../../schema/nodes/downspout'
-import { computeGutterEaveY, type GutterNode } from '../../schema/nodes/gutter'
+import type { GutterNode } from '../../schema/nodes/gutter'
 import type { LeanToExtensionNode } from '../../schema/nodes/lean-to-extension'
 import type { LevelNode } from '../../schema/nodes/level'
 import type { RoofNode } from '../../schema/nodes/roof'
@@ -15,6 +15,7 @@ import type { SiteNode } from '../../schema/nodes/site'
 import type { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
 import { getLevelElevations } from '../../services/storey'
+import { resolveGutterFrameEaveY } from './gutter-run'
 
 const DEFAULT_MAX_RUN_PER_DOWNSPOUT_M = 10
 const OUTLET_END_INSET_M = 0.16
@@ -99,17 +100,6 @@ function gutterFloorMidZ(gutter: GutterNode): number {
   return size * 0.4
 }
 
-// The gutter's mount height in the host segment's local frame. Lean-to gutters
-// can be raised to a shared eave line (stored as `leanToGutterEaveY` metadata by
-// the lean-to assembly); the renderer mounts there rather than at the segment's
-// own eave, so the outlet elevation must read the prescribed value when present.
-function prescribedGutterEaveY(gutter: GutterNode): number | null {
-  const metadata = gutter.metadata
-  if (!(metadata && typeof metadata === 'object' && !Array.isArray(metadata))) return null
-  const value = (metadata as Record<string, unknown>).leanToGutterEaveY
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
 export function resolveAutomaticDownspoutLength(
   nodes: Record<AnyNodeId, AnyNode>,
   segment: RoofSegmentNode,
@@ -158,7 +148,7 @@ export function resolveAutomaticDownspoutLength(
     (leanTo?.position[1] ?? 0) +
     (roof?.position?.[1] ?? 0) +
     (segment.position?.[1] ?? 0) +
-    (prescribedGutterEaveY(gutter) ?? computeGutterEaveY(segment)) -
+    resolveGutterFrameEaveY(gutter, segment, nodes) -
     Math.max(0.04, gutter.size)
 
   return Math.max(0.1, outletWorldY - groundY)
@@ -213,7 +203,8 @@ export function planAutomaticDownspouts({
   for (let gutterIndex = 0; gutterIndex < gutters.length; gutterIndex++) {
     const gutter = gutters[gutterIndex]!
     const halfLength = Math.max(0, gutter.length) / 2
-    const segment = gutter.roofSegmentId ? segmentById.get(gutter.roofSegmentId) : undefined
+    const host = gutter.roofSegmentId ?? gutter.parentId
+    const segment = host ? segmentById.get(host) : undefined
     ends.push(
       {
         gutterIndex,

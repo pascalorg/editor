@@ -1,5 +1,4 @@
 import {
-  computeGutterEaveY,
   downspoutMount,
   type GeometryContext,
   getFenceCenterlineFrameAt,
@@ -16,6 +15,7 @@ import {
   outletPosition,
   persistedTerrainFieldOf,
   rampBounds,
+  resolveGutterFrameEaveY,
   resolveGutterOutletById,
   terrainBreakFacts,
   tileFieldOf,
@@ -419,12 +419,21 @@ function drainPoint(
   const pose = poses.pose(segment.id)
   if (!pose) return null
   if (node.type === 'gutter')
-    return transformPoint(pose, [node.position[0], computeGutterEaveY(segment), node.position[2]])
+    return transformPoint(pose, [
+      node.position[0],
+      resolveGutterFrameEaveY(node, segment, nodes),
+      node.position[2],
+    ])
   const { gutterId, outletId } = downspoutMount(node)
   const gutter = gutterId ? nodes[gutterId] : undefined
   if (gutter?.type !== 'gutter' || gutter.parentId !== segment.id) return null
   const outlet = resolveGutterOutletById(gutter, outletId)
-  return outlet ? transformPoint(pose, outletPosition(gutter, segment, outlet)) : null
+  return outlet
+    ? transformPoint(
+        pose,
+        outletPosition(gutter, segment, outlet, resolveGutterFrameEaveY(gutter, segment, nodes)),
+      )
+    : null
 }
 
 function worldPoint(id: string, scene: Scene, depth: number): Vec3 | null {

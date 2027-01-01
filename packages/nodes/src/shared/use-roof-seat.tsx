@@ -7,7 +7,11 @@ import {
 } from '@pascal-app/core'
 import { useMemo } from 'react'
 
-type OnRoof = Pick<BaseNode, 'id'> & { position: [number, number, number]; roofSegmentId?: string }
+type OnRoof = Pick<BaseNode, 'id' | 'parentId'> & {
+  type: string
+  position: [number, number, number]
+  roofSegmentId?: string
+}
 
 /** A roof of no height: what is seated on it lies flat where the roof is. */
 const FLAT: RoofSegmentNode = {
@@ -19,9 +23,11 @@ const FLAT: RoofSegmentNode = {
 export function useRoofSeat<N extends OnRoof>(stored: N): [N, RoofSegmentNode | undefined] {
   const node = useLiveNode(stored)
   const segment = useLiveNode(
-    useScene(
-      (state) => state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined,
-    ),
+    useScene(({ nodes }) => {
+      const id = node.roofSegmentId ?? (node.type === 'gutter' ? node.parentId : undefined)
+      const host = id ? nodes[id as AnyNodeId] : undefined
+      return host?.type === 'roof-segment' ? host : undefined
+    }),
   )
   const off = useScene(
     ({ nodes }) =>

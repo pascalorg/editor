@@ -37,6 +37,7 @@ import { frame, type Recipe, transformPoint } from '@pascal-app/core/procedural-
 import {
   MoveRegistryNodeTool as MoveItemTool,
   MoveRegistryNodeTool,
+  useDrawingOutline,
   useEditor,
   useInteractionScope,
   usePlacementPreview,
@@ -250,10 +251,11 @@ export function installMountedScene(options: MountedSceneOptions = {}): MountedS
   beforeAll(() => loadLazyModules(options.nodes ?? builtinPlugin.nodes!))
 
   beforeEach(() => {
-    jest.useFakeTimers()
+    // A temporary switch to real timers must keep the frame queue installed by stubGlobals.
+    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
     modelSize = defaultSize
     animationFrames.clear()
-    const stores = [useScene, useEditor, useViewer, useInteractionScope] as const
+    const stores = [useScene, useEditor, useViewer, useDrawingOutline, useInteractionScope] as const
     const saved = stores.map((store) => store.getState())
     const restoreGlobals = stubGlobals()
     const html = stubHtml(options.html)

@@ -1,17 +1,10 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type GutterNode,
-  type RoofSegmentNode,
-  useRegistry,
-  useScene,
-} from '@pascal-app/core'
+import { type GutterNode, useRegistry, useScene } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useMemo, useRef } from 'react'
 import type * as THREE from 'three'
-import { useShallow } from 'zustand/react/shallow'
 import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
 import {
   useNotifyBatchOnChange,
@@ -19,15 +12,13 @@ import {
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
 import { useRoofSeat } from '../shared/use-roof-seat'
-import { computeGutterMitres, type GutterWithSegment, NO_MITRES } from './corner-mitre'
-import { computeSharedEaveY } from './eave-align'
 import {
   buildPlainGutterGeometry,
   gutterMaterialSlots,
   gutterSegmentLocalPose,
-  leanToJointMitres,
 } from './plain-geometry'
 import { segmentForGutterTrimClip } from './trim-clip'
+import { useGutterRun } from './use-gutter-eave-y'
 
 /**
  * Gutter renderer. Mounts at the eave of the host roof-segment — the
@@ -45,94 +36,14 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
 
   const [node, effectiveSegment] = useRoofSeat(storeNode)
 
-  const mitreNodes = useScene(
-    useShallow((state) => {
-      const segmentId = node.roofSegmentId as AnyNodeId | undefined
-      const seg = segmentId ? (state.nodes[segmentId] as RoofSegmentNode | undefined) : undefined
-      const roofId = seg?.parentId as AnyNodeId | undefined
-      const roof = roofId
-        ? (state.nodes[roofId] as { children?: readonly string[] } | undefined)
-        : undefined
-      if (!roof) return [] as (GutterNode | RoofSegmentNode)[]
-      const out: (GutterNode | RoofSegmentNode)[] = []
-      const managedByLeanTo =
-        typeof (node.metadata as Record<string, unknown> | undefined)?.managedByLeanTo === 'string'
-          ? ((node.metadata as Record<string, unknown>).managedByLeanTo as string)
-          : null
-      for (const sid of roof.children ?? []) {
-        const s = state.nodes[sid as AnyNodeId]
-        if (s?.type !== 'roof-segment') continue
-        out.push(s as RoofSegmentNode)
-        for (const gid of (s as RoofSegmentNode).children ?? []) {
-          const g = state.nodes[gid as AnyNodeId]
-          if (g?.type === 'gutter' && g.id !== storeNode.id) out.push(g as GutterNode)
-        }
-      }
-      if (managedByLeanTo) {
-        for (const candidate of Object.values(state.nodes)) {
-          if (candidate?.type !== 'gutter' || candidate.id === storeNode.id) continue
-          const candidateMetadata = candidate.metadata as Record<string, unknown> | undefined
-          if (typeof candidateMetadata?.managedByLeanTo !== 'string') continue
-          const seg2 = candidate.roofSegmentId
-            ? (state.nodes[candidate.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-            : undefined
-          if (!seg2 || out.some((entry) => entry.id === seg2.id)) continue
-          out.push(seg2, candidate as GutterNode)
-        }
-      }
-      return out
-    }),
-  )
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const { mitres, sharedEaveY } = useMemo(() => {
-    if (!effectiveSegment) return { mitres: NO_MITRES, sharedEaveY: undefined }
-    const segById = new Map<string, RoofSegmentNode>()
-    for (const n of mitreNodes) {
-      if (n.type === 'roof-segment') segById.set(n.id, n as RoofSegmentNode)
-    }
-    const siblings: GutterWithSegment[] = []
-    for (const n of mitreNodes) {
-      if (n.type !== 'gutter') continue
-      const g = n as GutterNode
-      const seg = g.roofSegmentId ? segById.get(g.roofSegmentId) : undefined
-      if (seg) siblings.push({ gutter: g, segment: seg })
-    }
-    return {
-      mitres: computeGutterMitres(node, effectiveSegment, siblings),
-      sharedEaveY: computeSharedEaveY(
-        node,
-        effectiveSegment,
-        siblings as unknown as Parameters<typeof computeSharedEaveY>[2],
-      ),
-    }
-  }, [
-    node.position[0],
-    node.position[1],
-    node.position[2],
-    node.rotation,
-    node.length,
-    effectiveSegment?.position?.[0],
-    effectiveSegment?.position?.[2],
-    effectiveSegment?.rotation,
-    effectiveSegment?.wallHeight,
-    effectiveSegment?.overhang,
-    effectiveSegment?.pitch,
-    effectiveSegment?.roofType,
-    mitreNodes,
-  ])
-  const jointMitres = leanToJointMitres(node)
-  const renderedMitres = {
-    left: jointMitres.left || mitres.left,
-    right: jointMitres.right || mitres.right,
-  }
+  const { mitres, sharedEaveY } = useGutterRun(node, effectiveSegment)
 
   const clipSegment = segmentForGutterTrimClip(node, effectiveSegment)
   const trimKey = segmentTrimKey(clipSegment)
   const hasTrim = segmentHasTrim(clipSegment)
   const pose = useMemo(
     () => (effectiveSegment ? gutterSegmentLocalPose(node, effectiveSegment, sharedEaveY) : null),
-    [effectiveSegment, node.position[0], node.position[2], node.rotation, sharedEaveY],
+    [effectiveSegment, node, sharedEaveY],
   )
   const outletsKey = JSON.stringify(node.outlets)
 
@@ -143,9 +54,9 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
         node,
         // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
-        depsVersion: `${renderedMitres.left}|${renderedMitres.right}|${trimKey}`,
+        depsVersion: `${mitres.left}|${mitres.right}|${trimKey}`,
         deps: {
-          mitres: renderedMitres,
+          mitres,
           ...(sharedEaveY !== undefined ? { sharedEaveY } : {}),
           ...(hasTrim && effectiveSegment
             ? { segment: effectiveSegment as unknown as JsonValue }
@@ -165,8 +76,8 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
       node.arc?.centerZ,
       node.arc?.radius,
       outletsKey,
-      renderedMitres.left,
-      renderedMitres.right,
+      mitres.left,
+      mitres.right,
       hasTrim ? node.position[0] : 0,
       hasTrim ? node.position[2] : 0,
       hasTrim ? node.rotation : 0,

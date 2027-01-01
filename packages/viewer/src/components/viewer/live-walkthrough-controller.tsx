@@ -39,6 +39,7 @@ import {
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
+import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
   coastalProximity,
@@ -331,15 +332,20 @@ function LiveWalkthroughSession({
     for (const mesh of mechanisms.elevators.meshes()) if (mesh.visible) rayMeshes.push(mesh)
     return rayMeshes
   }
+  const canAct = () =>
+    !(
+      hostRef.current.paused ||
+      hostRef.current.overlayActive ||
+      destination.current ||
+      isLiveFrameHeld()
+    )
   const [crouched, setCrouched] = useState(false)
   const { size, stance } = useWalkSize({
     body: controllerRef,
     eyeOffset: eyeOffsetRef,
     crouched,
     // The cab holds its rider by the feet, and a host its view.
-    free: () =>
-      !(hostRef.current.paused || hostRef.current.overlayActive || destination.current) &&
-      !rideLockedRef.current,
+    free: () => canAct() && !rideLockedRef.current,
     colliders,
     shells: liveCeilings,
   })
@@ -807,7 +813,7 @@ function LiveWalkthroughSession({
 
   const enterCar = useWalkEmbodiment({
     enabled: embodied && !isDroneMode,
-    free: () => !(hostRef.current.paused || hostRef.current.overlayActive || destination.current),
+    free: canAct,
     body: controllerRef,
     pending: spawnPose,
     look: lookRef,
@@ -1128,7 +1134,9 @@ function LiveWalkthroughSession({
     if (isDroneMode || !api?.group || !world || rideLockedRef.current || destination.current) return
     if (
       !withinWalkCoverage(world, api.group.position) ||
-      (ground.isDirty() && !walkCellDependenciesReady(api.group.position))
+      (ground.isDirty() &&
+        !ground.isClear(api.group.position, stance.capsule[0]) &&
+        !walkCellDependenciesReady(api.group.position))
     ) {
       api.group.position.copy(safePosition.current)
       api.resetLinVel()
@@ -1311,7 +1319,9 @@ function LiveWalkthroughSession({
     floors,
     present: () => controllerRef.current !== null,
     frozen: () =>
-      hostRef.current.paused || hostRef.current.overlayActive || (!isDroneMode && ground.isStale()),
+      hostRef.current.paused ||
+      hostRef.current.overlayActive ||
+      (!isDroneMode && !ground.canStep(stance.capsule[0])),
     carried: () => rideLockedRef.current || destination.current !== null,
   })
 
@@ -1428,26 +1438,30 @@ function LiveWalkthroughSession({
     }
   }, [])
 
-  const walkIndex = useMemo(
-    () =>
-      new WalkCollisionIndex(
-        world
-          ? [
-              ...(world.meshes ?? [world.mesh]),
-              ...openingMeshes,
-              ...elevatorMeshes,
-              ...parkedCarColliders(),
-            ]
-          : elevatorMeshes,
-      ),
-    [world, openingMeshes, elevatorMeshes],
-  )
+  // Made from the ground that is there, not from the last render: a step can come before the next.
+  const indexed = useRef<{ of: unknown[]; index: WalkCollisionIndex } | null>(null)
+  const walkIndex = () => {
+    const standing = ground.world()
+    const of = [standing, openingMeshes, elevatorMeshes]
+    if (!indexed.current || of.some((part, i) => part !== indexed.current!.of[i])) {
+      const solids = standing
+        ? [
+            ...(standing.meshes ?? [standing.mesh]),
+            ...openingMeshes,
+            ...elevatorMeshes,
+            ...parkedCarColliders(),
+          ]
+        : elevatorMeshes
+      indexed.current = { of, index: new WalkCollisionIndex(solids) }
+    }
+    return indexed.current.index
+  }
   // Run after moving doors and the cab, before BVHEcctrl's priority-zero tick.
   useFrame(() => {
     const group = controllerRef.current?.group
     if (!group || isDroneMode) return
     const speed = Math.max(speeds?.walk ?? 0, speeds?.run ?? 0)
-    walkIndex.select(group.position, eyeOffsetRef.current, Math.max(2, 1 + speed / 45))
+    walkIndex().select(group.position, eyeOffsetRef.current, Math.max(2, 1 + speed / 45))
   }, -1)
 
   if (isDroneMode || !world) {
@@ -1462,9 +1476,11 @@ function LiveWalkthroughSession({
             acceleration={26}
             airDragFactor={0.3}
             colliderCapsuleArgs={stance.capsule}
-            colliderMeshes={walkIndex.meshes}
+            colliderMeshes={() => walkIndex().meshes}
+            supportMeshes={() => walkIndex().source}
             collisionCheckIteration={3}
-            collidersCurrent={() => !ground.isStale()}
+            collidersCurrent={ground.canStep}
+            constrainStep={ground.constrain}
             collisionPushBackDamping={0.1}
             collisionPushBackThreshold={0.001}
             debug={false}

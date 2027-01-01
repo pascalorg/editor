@@ -1,6 +1,7 @@
 import type { CabinetModuleNode, CabinetNode, GeometryContext } from '@pascal-app/core'
 import { Group } from 'three'
 import { addCooktopCompartment } from './geometry/cooktop'
+import { addCountertop } from './geometry/countertop'
 import { addDishwasherCompartment } from './geometry/dishwasher'
 import { addFridgeCompartment } from './geometry/fridge'
 import {
@@ -19,7 +20,7 @@ import {
   type CabinetSlotMaterials,
   getCabinetSlotMaterials,
 } from './geometry/shared'
-import { addSinkCompartment, cutSinkIntoCountertop, sinkBowls } from './geometry/sink'
+import { addSinkCompartment, sinkBowls } from './geometry/sink'
 import {
   type CabinetHoodCompartmentType,
   compartmentDoorType,
@@ -407,20 +408,16 @@ export function buildCabinetGeometry(node: CabinetGeometryNode, ctx?: GeometryCo
   }
 
   if (node.withCountertop && countertopThickness > 0) {
-    const countertop = addBox(
+    addCountertop(
       group,
-      [width + countertopOverhang * 2, countertopThickness, depth + countertopOverhang],
-      [0, topY + countertopThickness / 2, 0.01],
+      {
+        size: [width + countertopOverhang * 2, countertopThickness, depth + countertopOverhang],
+        position: [0, topY + countertopThickness / 2, 0.01],
+      },
       materials.countertop,
       'cabinet-countertop',
-      'countertop',
+      sinkBowlSpecs ? [{ bowls: sinkBowlSpecs, x: 0, z: 0 }] : [],
     )
-    if (sinkBowlSpecs) {
-      group.remove(countertop)
-      const cut = cutSinkIntoCountertop(countertop, sinkBowlSpecs, 0, 0, countertopThickness)
-      countertop.geometry.dispose()
-      group.add(cut)
-    }
   }
   if (sinkBowlSpecs && sinkRow) {
     // Modules inside a run don't own a countertop (the run draws and cuts
