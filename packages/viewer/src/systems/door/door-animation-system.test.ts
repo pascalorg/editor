@@ -56,8 +56,8 @@ test('a run from before the canvas was mounted again lands on the new clock', as
   const { doors, windows } = useInteractive.getState()
   expect(doors[door.id]?.swingAngle).toBe(0)
   expect(windows[pane.id]?.operationState).toBe(0)
-  now = 520
-  await view.advanceFrames(1, 0.016)
+  // In frames a viewer draws: a door takes a stalled one for no more than 100 ms.
+  for (now = 65; now <= 520; now += 65) await view.advanceFrames(1, 0.065)
   expect(openingsSwinging()).toBe(false)
   expect(useInteractive.getState().doors[door.id]?.swingAngle).toBe(1)
   await view.unmount()
