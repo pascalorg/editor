@@ -146,7 +146,7 @@ test('similar local coordinates on different roofs do not form a lean-to corner'
 })
 
 test('gutter and downspout previews follow a neighbouring height and drag before commit', async () => {
-  const { nodes, lower, higher, a, b, downspout } = connectedRun()
+  const { nodes, roof, lower, higher, a, b, downspout } = connectedRun()
   const previous = useScene.getState().nodes
   const overrides = useLiveNodeOverrides.getState()
   const transforms = useLiveTransforms.getState()
@@ -162,7 +162,19 @@ test('gutter and downspout previews follow a neighbouring height and drag before
     draws.push([run.sharedEaveY, pipe])
     return null
   }
-  useScene.setState({ nodes })
+  const detached = RoofNode.parse({})
+  useScene.setState({ nodes: { ...nodes, [detached.id]: detached } })
+  const doc = useScene.document
+  const check = () => {
+    const fresh = resolveGutterDependencies(a, { ...doc.view().nodes })
+    expect(draws.at(-1)).toEqual([fresh.sharedEaveY, fresh.sharedEaveY])
+  }
+  const edit = async (run: Parameters<typeof doc.transact>[1]) => {
+    await act(async () => {
+      doc.transact({ origin: 'local', history: 'record' }, run)
+    })
+    check()
+  }
   let renderer: Awaited<ReturnType<typeof create>> | undefined
   try {
     renderer = await create(createElement(Probe))
@@ -180,6 +192,30 @@ test('gutter and downspout previews follow a neighbouring height and drag before
     expect(draws.at(-1)).toEqual([4.25, 4.25])
     await act(async () => overrides.clear(higher.id))
     expect(draws.at(-1)).toEqual([3.25, 3.25])
+    await edit((tx) => tx.updateNode(higher.id, { parentId: detached.id }))
+    expect(draws.at(-1)).toEqual([2.5, 2.5])
+    await edit((tx) => tx.updateNode(higher.id, { wallHeight: 4 }))
+    await edit((tx) => tx.updateNode(higher.id, { parentId: roof.id }))
+    expect(draws.at(-1)).toEqual([4.25, 4.25])
+    await edit((tx) => tx.reorderChildren(roof.id, [higher.id, lower.id]))
+    await edit((tx) => tx.updateNode(b.id, { position: [7, 0, 0] }))
+    await edit((tx) => tx.updateNode(b.id, { position: [2, 0, 0] }))
+    const saved = doc.snapshot()
+    await edit((tx) => tx.deleteNode(b.id))
+    expect(draws.at(-1)).toEqual([2.5, 2.5])
+    await act(async () => {
+      doc.history.undo()
+    })
+    check()
+    await act(async () => {
+      doc.history.redo()
+    })
+    check()
+    await act(async () => {
+      doc.load(saved)
+    })
+    check()
+    expect(draws.at(-1)).toEqual([4.25, 4.25])
   } finally {
     await renderer?.unmount()
     overrides.clear(higher.id)
