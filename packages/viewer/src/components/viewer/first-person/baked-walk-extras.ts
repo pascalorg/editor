@@ -36,9 +36,12 @@ export type BakedSiteGround = {
 export type BakedWalkExtras = {
   /** Where the node is dug into the ground, each outline at the height of the floor in it. */
   groundOpenings?: BakedOutline[]
-  siteGround?: BakedSiteGround
+  /** Null marks a hidden Site whose ground was intentionally omitted (distinct from legacy files). */
+  siteGround?: BakedSiteGround | null
   /** The plate that stands for the floor of a level that has none. */
   floorPlate?: BakedOutline
+  /** Owning Site id resolved for `floorPlate`, or null when the level has no visible owning Site. */
+  floorPlateSiteId?: string | null
 }
 
 function lowestOf(field: TerrainField): number {
@@ -80,8 +83,12 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
     for (const [node, opening] of openedGround(nodes, null)) addOpening(undefined, node, opening)
   for (const site of sites) {
     if (site.type !== 'site') continue
-    // A hidden Site takes its ground and openings with it.
-    if (site.visible === false) continue
+    // A hidden Site takes its ground and openings with it; record null so the reader does not
+    // mistake the export for a legacy file and synthesize a ground plate over its pits.
+    if (site.visible === false) {
+      add(site.id, { siteGround: null })
+      continue
+    }
     const own = nodesOfSite(nodes, site.id) as SceneNodes
     const root = sceneRegistry.nodes.get(site.id)
     root?.updateWorldMatrix(true, false)
@@ -104,7 +111,7 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
     if (elevations.get(level.id)?.baseY !== 0) continue
     const plate = levelFallbackPlate(level, nodes as SceneNodes)
     if (!plate) continue
-    const { center, size, frame } = plate
+    const { center, size, frame, site } = plate
     const toLevel = sceneRegistry.nodes.get(level.id)!.matrixWorld.clone().invert()
     const corners = [
       [-1, -1],
@@ -120,6 +127,7 @@ export function captureWalkExtras(nodes: Nodes): Map<string, BakedWalkExtras> {
           .applyMatrix4(toLevel)
           .toArray(),
       ),
+      floorPlateSiteId: site && site.visible !== false ? site.id : null,
     })
   }
   return extras

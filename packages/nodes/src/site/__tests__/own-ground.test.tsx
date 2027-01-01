@@ -195,3 +195,67 @@ test.each([
     bakedWorld.dispose()
   }
 })
+
+test.each(['flat', 'tiled'] as GroundKind[])(
+  'a hidden-only %s Site never regains synthetic ground over its pit in baked GLB',
+  async (kind) => {
+    const [site, ...rest] = lot('a', kind, 0)
+    const hiddenSite = { ...site!, visible: false } as AnyNode
+    const nodes = setScene(
+      hiddenSite,
+      ...rest,
+      ...house('a', {}, { slabs: [{ polygon: RING, recessed: true, elevation: -1.2 }] }),
+    )
+    const liveScene = mountScene(nodes)
+    const liveWorld = await live()
+    const bakedWorld = await published(liveScene)
+    try {
+      expect(floorUnder(liveWorld, [4.5, 4.5], 5)).toBeCloseTo(-1.2, 4)
+      expect(floorUnder(bakedWorld, [4.5, 4.5], 5)).toBeCloseTo(-1.2, 4)
+    } finally {
+      liveWorld.dispose()
+      bakedWorld.dispose()
+    }
+  },
+)
+
+test.each([
+  ['sole Site without wall', false, false],
+  ['sole Site with wall', false, true],
+  ['two Sites (a then b)', true, false],
+  ['two Sites with wall (b then a)', true, true],
+])(
+  'a detached slabless building resolves identical ground ownership in live and baked walks (%s)',
+  async (_, twoSites, withWall) => {
+    const [buildingC, ...restC] = house('c', { position: [0, 2, 0] }, { slabs: [] })
+    const detachedBuilding = { ...buildingC!, parentId: null } as AnyNode
+    const wall = withWall
+      ? [
+          WallNode.parse({
+            id: 'wall_c',
+            parentId: 'level_c0',
+            start: [0, 0],
+            end: [9, 0],
+          }) as AnyNode,
+        ]
+      : []
+    const siteA = [
+      ...lot('a', 'flat', 0),
+      ...house('a', {}, { slabs: [{ polygon: RING, recessed: true, elevation: -1.2 }] }),
+    ]
+    const siteB = twoSites ? lot('b', 'flat', 0) : []
+    const orderedSites = twoSites && withWall ? [...siteB, ...siteA] : [...siteA, ...siteB]
+    const nodes = setScene(...orderedSites, detachedBuilding, ...restC, ...wall)
+    const liveScene = mountScene(nodes)
+    const liveWorld = await live()
+    const bakedWorld = await published(liveScene)
+    const expected = twoSites ? 2 : -1.2
+    try {
+      expect(floorUnder(liveWorld, [4.5, 4.5], 5)).toBeCloseTo(expected, 4)
+      expect(floorUnder(bakedWorld, [4.5, 4.5], 5)).toBeCloseTo(expected, 4)
+    } finally {
+      liveWorld.dispose()
+      bakedWorld.dispose()
+    }
+  },
+)

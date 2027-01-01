@@ -115,17 +115,26 @@ export function bakedGroundPlates(
   const center = bounds.getCenter(new Vector3())
 
   const plates: BufferGeometry[] = []
-  const pendingLevels: Array<{ object: Object3D; outline: BakedOutline }> = []
+  const pendingLevels: Array<{
+    object: Object3D
+    outline: BakedOutline
+    siteId: string | null | undefined
+  }> = []
+  const sitesById = new Map<string, Object3D>()
   let hasSite = false
   let told = false
   let lowest = Number.POSITIVE_INFINITY
   scene.traverse((object) => {
-    const { kind } = object.userData as { kind?: string }
-    const { siteGround, floorPlate } = extrasOf(object)
-    if (isSiteObject(object)) hasSite = true
+    const { kind, pascalId } = object.userData as { kind?: string; pascalId?: string }
+    const { siteGround, floorPlate, floorPlateSiteId } = extrasOf(object)
+    if (isSiteObject(object)) {
+      hasSite = true
+      if (typeof pascalId === 'string') sitesById.set(pascalId, object)
+      if (object.name) sitesById.set(object.name, object)
+    }
     if (kind === 'level' || kind === 'site')
       lowest = Math.min(lowest, object.getWorldPosition(new Vector3()).y)
-    if (siteGround) told = true
+    if (siteGround !== undefined) told = true
     if (!isEffectivelyVisible(object)) return
     if (siteGround) {
       const { y, open, lot } = siteGround
@@ -137,17 +146,20 @@ export function bakedGroundPlates(
       add(y, open)
       if (lot) add(0, [...open, lot])
     }
-    if (floorPlate) pendingLevels.push({ object, outline: floorPlate })
+    if (floorPlate) pendingLevels.push({ object, outline: floorPlate, siteId: floorPlateSiteId })
   })
-  for (const { object, outline } of pendingLevels) {
-    const site = owningSiteOf(object)
-    const scope = site
-      ? isEffectivelyVisible(site) && (!told || extrasOf(site).siteGround !== undefined)
-        ? site
-        : null
-      : hasSite
+  const usableSite = (site: Object3D | null | undefined): Object3D | null => {
+    if (!site || !isEffectivelyVisible(site)) return null
+    if (told && !extrasOf(site).siteGround) return null
+    return site
+  }
+  for (const { object, outline, siteId } of pendingLevels) {
+    const scope =
+      siteId === null
         ? null
-        : scene
+        : typeof siteId === 'string'
+          ? usableSite(sitesById.get(siteId))
+          : (usableSite(owningSiteOf(object)) ?? (hasSite ? null : scene))
     const plate = levelPlate(object, outline, scope)
     if (plate) plates.push(plate)
   }

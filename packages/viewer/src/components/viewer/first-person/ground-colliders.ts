@@ -38,16 +38,17 @@ function getVisibleLevelChildren(level: LevelNode, nodes: SceneNodes) {
     .filter((child): child is AnyNode => Boolean(child && child.visible !== false))
 }
 
-/** The Site a level stands on; where its building hangs on none, the first there is. */
+/** The Site a level stands on; a detached building inherits a Site only when there is a sole one. */
 function siteOf(level: LevelNode, nodes: SceneNodes): SiteNode | undefined {
   const sites = sceneRegistry.byType.site ?? new Set<string>()
   let id: string | null | undefined = level.parentId
   for (let depth = 0; id && depth < 16; depth++) {
-    if (sites.has(id)) break
+    if (sites.has(id)) return nodes[id as AnyNodeId] as SiteNode | undefined
     id = nodes[id as AnyNodeId]?.parentId
   }
-  const [first] = sites
-  return nodes[(id && sites.has(id) ? id : first) as AnyNodeId] as SiteNode | undefined
+  if (sites.size !== 1) return undefined
+  const [sole] = sites
+  return nodes[sole as AnyNodeId] as SiteNode | undefined
 }
 
 /** The plate that holds the walker on a level with no slab yet, in the plan of its `frame`. */
