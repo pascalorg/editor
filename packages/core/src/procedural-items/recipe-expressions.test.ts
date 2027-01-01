@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import gridTable from './__fixtures__/grid-table.json'
 import { ProceduralItemNode } from './node'
-import { type Expr, evaluateRecipe, parseRecipe, RecipeSchema, sweepRecipe } from './recipe'
+import {
+  type Expr,
+  evaluateRecipe,
+  linearRepeat,
+  parseRecipe,
+  RecipeSchema,
+  shapeBounds,
+  sweepRecipe,
+  type Vec3,
+} from './recipe'
+import { boundsOf, boxCorners, frame, transformPoint } from './spatial'
 
 const withExpression = (expression: Expr) => {
   const recipe = parseRecipe(gridTable)
@@ -183,4 +193,51 @@ test('existing div keeps fractional index spacing and saved recipe bounds', () =
   expect(result.min[0]).toBeCloseTo(-0.225, 12)
   expect(result.max[0]).toBeCloseTo(0.43, 12)
   expect(result.dimensions[0]).toBeCloseTo(0.655, 12)
+})
+
+test('linear repeats stay editable and evaluate only the selected branch in each binding', () => {
+  const recipe = withExpression(
+    linearRepeat(
+      { op: 'select', args: [0, { op: 'sub', args: ['width', 0.5] }, 'missing'] },
+      { op: 'select', args: ['index', 0, 0.25, 0.5, 'missing'] },
+    ),
+  )
+  recipe.version = 2
+  const top = recipe.parts[0]!
+  top.count = 4
+  top.when = { op: 'select', args: ['index', 1, 1, 1, 0] }
+  const restored = parseRecipe(JSON.parse(JSON.stringify(recipe)))
+  const positions = (width: number) =>
+    evaluateRecipe(restored, { width })
+      .shapes.filter((s) => s.partId === top.id)
+      .map((s) => s.position[0])
+  expect(positions(0.5)).toEqual([0, 0.25, 1])
+  expect(positions(0.75)).toEqual([0.25, 0.5, 1.25])
+  delete restored.parts[0]!.when
+  expect(() => positions(0.5)).toThrow('Unknown expression reference missing')
+})
+
+test('a shared subexpression cannot hide excessive nesting at another use site', () => {
+  const shared: Expr = { op: 'abs', args: [-0.1] }
+  const recipe = withExpression(shared)
+  const part = recipe.parts[0]!
+  part.count = 2
+  let nested: Expr = shared
+  for (let i = 0; i < 16; i++) nested = { op: 'abs', args: [nested] }
+  part.shapes[0]!.position[2] = nested
+  expect(() => evaluateRecipe(recipe)).toThrow('Expression budget exceeded')
+})
+
+test('projected box bounds exactly match transformed corners at arbitrary orientations', () => {
+  for (let i = 0; i < 128; i++) {
+    const size: Vec3 = [0.001 + i / 11, 0.001, 30]
+    const position: Vec3 = [-0.125 * i, 0, 1e-8]
+    const rotation: Vec3 = [i / 9, (-i * Math.PI) / 2, i / 65]
+    const basis = frame(position, rotation)
+    const half = size.map((n) => n / 2) as Vec3
+    const corners = boxCorners(half.map((n) => -n) as Vec3, half)
+    expect(shapeBounds({ primitive: 'box', size, position, rotation })).toEqual(
+      boundsOf(corners.map((point) => transformPoint(basis, point))),
+    )
+  }
 })

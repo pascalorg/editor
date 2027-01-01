@@ -231,6 +231,16 @@ function revolveSource(shape: Evaluation['shapes'][number]): BufferGeometry {
   outer.dispose()
   return both
 }
+function localShapeKey(shape: Evaluation['shapes'][number]) {
+  const { primitive, size, radius, topScale, segments, open, inner, arc, section, bevel, profile } =
+    shape
+  // Dimensions are strictly positive. Profile coordinates can include -0, which affects UV bytes.
+  if (primitive === 'box' || primitive === 'ellipsoid') return `${primitive}:${size}`
+  return JSON.stringify(
+    [primitive, size, radius, topScale, segments, open, inner, arc, section, bevel, profile],
+    (_, value) => (Object.is(value, -0) ? '-0' : value),
+  )
+}
 export function buildProceduralRecipe(node: ProceduralItemNode): BuiltItem {
   const start = performance.now(),
     evaluation = evaluateRecipe(node.recipe, node.parameters)
@@ -238,7 +248,14 @@ export function buildProceduralRecipe(node: ProceduralItemNode): BuiltItem {
     string,
     { geometries: BufferGeometry[]; ranges: Batch['ranges']; faces: number }
   >()
-  for (const shape of evaluation.shapes) {
+  const templates = new Map<string, { geometry: BufferGeometry; remaining: number }>()
+  const placements = evaluation.shapes.map((shape) => {
+    const key = localShapeKey(shape)
+    const existing = templates.get(key)
+    if (existing) {
+      existing.remaining++
+      return existing
+    }
     const [w, h, d] = shape.size
     const source =
       shape.primitive === 'roundedBox'
@@ -271,6 +288,16 @@ export function buildProceduralRecipe(node: ProceduralItemNode): BuiltItem {
         uv.setXY(i, nx > ny && nx > nz ? z : x, ny > nx && ny > nz ? z : y)
       }
     }
+    const template = { geometry, remaining: 1 }
+    templates.set(key, template)
+    return template
+  })
+  for (const [i, shape] of evaluation.shapes.entries()) {
+    // Placement mutates the buffers. Consume the original on its last use, and copy into
+    // plain geometry before that so cloning a subclass never reruns its generator.
+    const template = placements[i]!
+    const geometry =
+      --template.remaining === 0 ? template.geometry : new BufferGeometry().copy(template.geometry)
     geometry.applyMatrix4(
       new Matrix4().compose(
         new Vector3(...shape.position),

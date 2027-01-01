@@ -9,9 +9,14 @@ import type { ItemNode } from '../schema/nodes/item'
 import type { AnyNode } from '../schema/types'
 import { getStoredLevelHeight } from '../services/storey'
 import { surfaceRegionContainsPoint } from '../services/surface-region'
-import type { ProceduralItemNode } from './node'
-import { isFurnishing, isProceduralItem, proceduralLocalPose } from './node-frames'
-import { evaluateRecipe, type Surface, type Vec3 } from './recipe'
+import {
+  checkedEvaluation,
+  checkedParameterPatch,
+  type ProceduralItemNode,
+  snapParameters,
+} from './node'
+import { isFurnishing, isProceduralItem, resolveLocalPose } from './node-frames'
+import { type Evaluation, evaluateRecipe, type Surface, type Vec3 } from './recipe'
 import { boundsOf, boxCorners, composeFrames, frame, transformPoint } from './spatial'
 import { nodeLevelFrame } from './world-pose'
 
@@ -19,7 +24,9 @@ export type QueryNodes = Readonly<Record<string, AnyNode | ProceduralItemNode>>
 /** A ceiling design's cut as a hole ring in its ceiling's local [x, z], or null. */
 export function proceduralCeilingHole(node: ProceduralItemNode): [number, number][] | null {
   if (node.recipe.mounting?.attachTo !== 'ceiling') return null
-  const e = evaluateRecipe(node.recipe, node.parameters)
+  return ceilingHole(node, evaluateRecipe(node.recipe, node.parameters))
+}
+function ceilingHole(node: ProceduralItemNode, e: Evaluation): [number, number][] | null {
   const cut = e.cuts.find((c) => c.host === 'ceiling')
   const reference = e.surfaces.find((s) => s.id === node.recipe.mounting?.reference)
   if (!(cut && reference)) return null
@@ -77,10 +84,34 @@ function ceilingContainsFootprint(outer: Point2D[], footprint: Point2D[]) {
     return enter < exit
   })
 }
+/** A drag previews continuous values, but release snaps every supplied parameter. Both must fit. */
+export function previewParameterPatch(
+  node: ProceduralItemNode,
+  id: string,
+  value: number,
+  readNodes: () => QueryNodes,
+) {
+  const checked = checkedParameterPatch(node, id, value)
+  if (!checked) return null
+  try {
+    const { node: candidate, evaluation } = checked
+    const nodes = readNodes()
+    checkRelations(candidate, nodes, evaluation)
+    const snapped = snapParameters(candidate.recipe, candidate.parameters)
+    if (Object.keys(snapped).some((key) => !Object.is(snapped[key], candidate.parameters[key]))) {
+      const settled = { ...candidate, parameters: snapped }
+      checkRelations(settled, nodes, checkedEvaluation(settled))
+    }
+    return { parameters: candidate.parameters }
+  } catch {
+    return null
+  }
+}
 export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, nodes: QueryNodes) {
   if (!isProceduralItem(raw)) return
-  const node = raw,
-    evaluation = evaluateRecipe(node.recipe, node.parameters)
+  checkRelations(raw, nodes, evaluateRecipe(raw.recipe, raw.parameters))
+}
+function checkRelations(node: ProceduralItemNode, nodes: QueryNodes, evaluation: Evaluation) {
   const draft = node.metadata as { isNew?: boolean; isTransient?: boolean } | undefined
   const awaitingHost =
     (draft?.isNew || draft?.isTransient) &&
@@ -95,7 +126,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
       throw new Error('Ceiling designs allow Y rotation only')
     if (Math.abs(node.position[1]) > 1e-6)
       throw new Error('The top reference must be flush with the ceiling')
-    const pose = proceduralLocalPose(node, nodes)
+    const pose = resolveLocalPose(node, nodes, evaluation)
     const f = frame(pose.position, pose.rotation)
     // Moving parts of a recessed design must stay within the storey through their whole travel.
     const extent = evaluation.reach ?? evaluation
@@ -125,7 +156,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
       ceiling.holes.some((hole) => polygonsOverlap(hole, footprint))
     )
       throw new Error('The hanging design must fit inside the ceiling, outside its holes')
-    const ring = proceduralCeilingHole(node)
+    const ring = ceilingHole(node, evaluation)
     if (
       ring &&
       (!ceilingContainsFootprint(ceiling.polygon, ring) ||
@@ -139,7 +170,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
     if (wall.curveOffset) throw new Error('Curved wall mounting is not supported yet')
     if (node.rotation.some((v) => Math.abs(v) > 1e-8))
       throw new Error('Move the item onto a wall face or press R to flip it')
-    const pose = proceduralLocalPose(node, nodes)
+    const pose = resolveLocalPose(node, nodes, evaluation)
     const b = boundsOf(
       boxCorners(evaluation.min, evaluation.max).map((p) =>
         transformPoint(frame(pose.position, pose.rotation), p),
