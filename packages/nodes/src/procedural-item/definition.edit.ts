@@ -15,7 +15,7 @@ import {
   frame,
   operableParts,
   type ProceduralItemNode,
-  parameterPatch,
+  previewParameterPatch,
   setProceduralMaterial,
   snapParameters,
   transformPoint,
@@ -166,20 +166,10 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
         min: p.min,
         max: p.max,
         currentValue: (n) => n.parameters[p.id] ?? p.default,
-        apply: (n, v, scene) => {
-          const patch = parameterPatch(n, p.id, Math.min(p.max, Math.max(p.min, v)))
-          if (!patch) return {}
-          try {
-            validateProceduralRelations({ ...n, ...patch }, scene.nodes())
-            validateProceduralRelations(
-              { ...n, parameters: snapParameters(n.recipe, patch.parameters) },
-              scene.nodes(),
-            )
-            return patch
-          } catch {
-            return {}
-          }
-        },
+        apply: (n, v, scene) =>
+          previewParameterPatch(n, p.id, Math.min(p.max, Math.max(p.min, v)), () =>
+            scene.nodes(),
+          ) ?? {},
         commit: (n, patch, scene) => {
           const parameters = snapParameters(n.recipe, patch.parameters ?? n.parameters)
           validateProceduralRelations({ ...n, parameters }, scene.nodes())

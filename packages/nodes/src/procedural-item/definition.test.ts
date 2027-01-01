@@ -147,6 +147,27 @@ test('part arrows retain their latch group and use the part edge for clearance',
   expect(arrow.placement.clearance?.edge(node, scene)).toBeCloseTo(1.1)
 })
 
+test('extent previews check continuous values and every value that will snap on release', () => {
+  const node = ProceduralItemNode.parse({
+    recipe: {
+      ...recipe,
+      constraints: [
+        { left: 'width', relation: 'gte', right: 0.117, message: 'Too narrow' },
+        { left: 'width', relation: 'lte', right: 0.128, message: 'Too wide' },
+        { left: 'height', relation: 'lte', right: 0.128, message: 'Too tall' },
+      ],
+    },
+  })
+  const width = handles(node).find((h) => h.kind === 'extent' && h.axis === 'x')!
+  if (width.kind !== 'extent') throw new Error('Missing width handle')
+  expect(width.apply(node, 0.116, scene)).toEqual({}) // Snaps to a valid width, raw value fails.
+  expect(width.apply(node, 0.127, scene)).toEqual({}) // Raw value fits, snaps to 0.13.
+  expect(width.apply(node, 0.123, scene)).toEqual({ parameters: { width: 0.123 } })
+  expect(width.apply({ ...node, parameters: { height: 0.127 } }, 0.12, scene)).toEqual({})
+  expect(width.apply({ ...node, slots: { unknown: '#cccccc' } }, 0.12, scene)).toEqual({})
+  expect(width.apply({ ...node, rotation: [0, NaN, 0] }, 0.12, scene)).toEqual({})
+})
+
 test('mounted recipes never expose rotation or move crosses, including before a wall is assigned', () => {
   for (const wallId of [undefined, 'wall_gizmo-test']) {
     const node = ProceduralItemNode.parse({ recipe: radiatorRecipe, wallId })
