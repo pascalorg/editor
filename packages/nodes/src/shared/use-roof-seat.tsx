@@ -1,10 +1,4 @@
-import {
-  type AnyNodeId,
-  type BaseNode,
-  RoofSegmentNode,
-  useLiveNode,
-  useScene,
-} from '@pascal-app/core'
+import { type BaseNode, RoofSegmentNode, useLiveNode, useNode } from '@pascal-app/core'
 import { useMemo } from 'react'
 
 type OnRoof = Pick<BaseNode, 'id' | 'parentId'> & {
@@ -22,17 +16,10 @@ const FLAT: RoofSegmentNode = {
 /** What is on a roof and the segment it is seated on, as they are shown. Carried off it, it lies flat. */
 export function useRoofSeat<N extends OnRoof>(stored: N): [N, RoofSegmentNode | undefined] {
   const node = useLiveNode(stored)
-  const segment = useLiveNode(
-    useScene(({ nodes }) => {
-      const id = node.roofSegmentId ?? (node.type === 'gutter' ? node.parentId : undefined)
-      const host = id ? nodes[id as AnyNodeId] : undefined
-      return host?.type === 'roof-segment' ? host : undefined
-    }),
-  )
-  const off = useScene(
-    ({ nodes }) =>
-      !node.roofSegmentId && !!(nodes[stored.id as AnyNodeId] as Partial<OnRoof>)?.roofSegmentId,
-  )
+  const host = useNode(node.roofSegmentId ?? (node.type === 'gutter' ? node.parentId : undefined))
+  const segment = useLiveNode(host?.type === 'roof-segment' ? host : undefined)
+  const original = useNode(node.roofSegmentId ? undefined : stored.id)
+  const off = !node.roofSegmentId && !!(original as Partial<OnRoof> | undefined)?.roofSegmentId
   return useMemo(
     () =>
       !off

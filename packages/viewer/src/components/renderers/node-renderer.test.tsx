@@ -1,10 +1,11 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
   LevelNode,
   loadPlugin,
   nodeRegistry,
+  queryNodes,
   useChildIds,
   useNode,
   useNodesOfKind,
@@ -15,6 +16,20 @@ import {
 import { act, create } from '@react-three/test-renderer'
 import { NodeRenderer } from '../../index'
 import { ViewerEngineContext } from '../viewer/viewer-island'
+
+const globals = ['cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
+const previous = new Map<string, PropertyDescriptor | undefined>()
+beforeEach(() => {
+  for (const key of globals) previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+  globalThis.cancelAnimationFrame ??= () => {}
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+})
+afterEach(() => {
+  for (const [key, descriptor] of previous) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
+})
 
 test('editing and undoing one wall renders only that wall, including through its parent', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
@@ -140,6 +155,93 @@ test('scoped reads follow missing ids, changed dependencies, kind membership and
   } finally {
     await renderer.unmount()
     useScene.setState(scene)
+  }
+})
+
+test('a mounted query follows membership, scene order and explicit sibling order across read modes', async () => {
+  const saved = useScene.getState()
+  const doc = useScene.document
+  const a = LevelNode.parse({ id: 'level_query_a' })
+  const b = LevelNode.parse({ id: 'level_query_b' })
+  const mode = LevelNode.parse({ id: 'level_mode' })
+  const wall = (id: string, parentId: string) =>
+    WallNode.parse({ id, parentId, start: [0, 0], end: [3, 0] })
+  const first = wall('wall_query_first', a.id)
+  const second = wall('wall_query_second', b.id)
+  const where = { type: 'wall', parentId: a.id }
+  const select = (nodes: Record<string, AnyNode>) => {
+    const read = nodes[mode.id]?.name
+    if (read === 'all')
+      return Object.values(nodes)
+        .map((n) => n.name)
+        .join()
+    if (read === 'direct') return nodes[first.id]?.name ?? ''
+    const matches = queryNodes(nodes, where)
+    // Parent notifications must not mask a missed insertion or departure.
+    const parent = read === 'ordered' ? nodes[a.id] : undefined
+    return JSON.stringify([
+      matches.map((n) => [n.id, n.name]),
+      parent?.type === 'level' && parent.children,
+    ])
+  }
+  let shown = ''
+  function Probe() {
+    shown = useSceneNodeSelector(select)
+    return null
+  }
+  useScene.setState({
+    nodes: { [a.id]: a, [b.id]: b, [mode.id]: mode },
+    rootNodeIds: [a.id, b.id, mode.id],
+  })
+  const renderer = await create(<Probe />)
+  const check = () => expect(shown).toBe(select({ ...doc.view().nodes }))
+  const edit = async (run: Parameters<typeof doc.transact>[1]) => {
+    await act(async () => {
+      doc.transact({ origin: 'local', history: 'record' }, run)
+    })
+    check()
+  }
+  try {
+    check()
+    await edit((tx) => tx.createNode(first))
+    await edit((tx) => tx.createNode(second))
+    await edit((tx) => tx.updateNode(second.id, { parentId: a.id }))
+    await edit((tx) => tx.updateNode(mode.id, { name: 'ordered' }))
+    await edit((tx) => tx.reorderChildren(a.id, [second.id, first.id]))
+    await edit((tx) => tx.updateNode(mode.id, { name: 'scoped' }))
+    await edit((tx) => tx.updateNode(first.id, { name: 'Renamed' }))
+    await edit((tx) => tx.deleteNode(first.id))
+    await act(async () => {
+      doc.history.undo()
+    })
+    check()
+    // A load can reuse every node object but change record order.
+    const snapshot = doc.snapshot()
+    await act(async () => {
+      doc.load({ ...snapshot, nodes: Object.fromEntries(Object.entries(snapshot.nodes).reverse()) })
+    })
+    check()
+    await edit((tx) => tx.updateNode(mode.id, { name: 'all' }))
+    await edit((tx) => tx.updateNode(b.id, { name: 'Visible only to a full read' }))
+    await edit((tx) => tx.updateNode(mode.id, { name: 'direct' }))
+    await edit((tx) => tx.updateNode(first.id, { name: 'Direct' }))
+    const unrelated = async (name: string) => {
+      const before = doc.diagnostics.nodeEnumerations
+      await act(async () => {
+        doc.transact({ origin: 'local', history: 'ignore' }, (tx) => tx.updateNode(b.id, { name }))
+      })
+      expect(doc.diagnostics.nodeEnumerations).toBe(before)
+      check()
+    }
+    await unrelated('Outside direct read')
+    await edit((tx) => tx.updateNode(mode.id, { name: 'scoped' }))
+    await unrelated('Outside query')
+    await edit((tx) => tx.updateNode(second.id, { parentId: b.id }))
+    await edit((tx) => tx.deleteNode(first.id))
+    await edit((tx) => tx.updateNode(second.id, { parentId: a.id }))
+  } finally {
+    await renderer.unmount()
+    useScene.setState(saved)
   }
 })
 
