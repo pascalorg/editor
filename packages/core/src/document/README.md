@@ -193,13 +193,16 @@ React consumers can use `useNode(id)`, `useNodes(ids)`, `useChildIds(id)` and
 `useNodesOfKind(kind)` for scoped document subscriptions. `useSceneNodeSelector(nodes => ...)`
 supports derived graph reads: it tracks the ids resolved synchronously by the selector, including
 missing nodes and changing parent chains. Return the selected values, not the record itself or a
-callback that will read it later. Enumerating the record (or using `queryNodes`) deliberately
-subscribes to all commits. These selectors share the document's plain snapshot and retained query
-indexes for the revision, so identity caches work and undo never enumerates a history view on
-behalf of a selector. A discovery read is restarted on that snapshot before enumeration; selectors
-must be pure. Inline selectors retain their subscription source, while changed render inputs are
-read on the next render. Use the kind hook for kind-wide queries: its array is shared by all
-consumers and stays identical across unrelated commits. Memoize recursive node dispatchers so a
+callback that will read it later. A single-kind `queryNodes` read, optionally filtered by parent,
+uses the retained index in scene order. It checks changed IDs against previous matches and the
+predicate so even an empty selection sees new matches. Read the parent's `children` as well
+when sibling order matters. A load rechecks queries even if only record order changed.
+Enumeration and queries without a single kind restart on the shared plain snapshot and follow
+all commits. Each evaluation discovers its dependencies anew so a selector can narrow again.
+Keep selectors pure. Work before a whole-record read can run twice per edit. Inline selectors
+retain their subscription source. Changed render inputs are read on the next render.
+Use the kind hook for kind-wide queries. Its array is shared by all consumers and stays
+identical across unrelated commits. Memoize recursive node dispatchers so a
 parent edit does not render unchanged descendants. Frame systems read the current dirty set inside their frame
 callback rather than subscribing React to every dirty-set update.
 
