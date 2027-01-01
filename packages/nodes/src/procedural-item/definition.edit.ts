@@ -20,9 +20,9 @@ import {
   snapParameters,
   transformPoint,
   validateProceduralPlacement,
-  validateProceduralRelations,
 } from '@pascal-app/core/procedural-items'
 
+import { useFloorplanMode } from '@pascal-app/editor'
 import { decorateProceduralEmission } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
 import { itemPaint } from '../item/paint'
@@ -129,7 +129,7 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
           binding && ['a', 'b'].includes(binding.feature)
             ? { ...binding, feature: binding.feature === 'a' ? 'b' : 'a' }
             : undefined
-        useScene.getState().updateNode(node.id, {
+        const patch = {
           side: node.side === 'back' ? 'front' : 'back',
           ...(flipped
             ? {
@@ -137,7 +137,17 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
                 ...resolveNodeSurfacePose(node, flipped, node.parentId, useScene.getState().nodes),
               }
             : {}),
-        } as Partial<ProceduralItemNode>)
+        } as Partial<ProceduralItemNode>
+        const scene = useScene.getState()
+        try {
+          validateProceduralPlacement({ ...node, ...patch }, scene.nodes)
+        } catch (error) {
+          useFloorplanMode
+            .getState()
+            .showNotice(error instanceof Error ? error.message : String(error))
+          return
+        }
+        scene.updateNode(node.id, patch)
       },
     },
     e: {
@@ -173,7 +183,7 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
           ) ?? {},
         commit: (n, patch, scene) => {
           const parameters = snapParameters(n.recipe, patch.parameters ?? n.parameters)
-          validateProceduralRelations({ ...n, parameters }, scene.nodes())
+          validateProceduralPlacement({ ...n, parameters }, scene.nodes())
           scene.update(n.id as never, { parameters } as never)
         },
         placement: {

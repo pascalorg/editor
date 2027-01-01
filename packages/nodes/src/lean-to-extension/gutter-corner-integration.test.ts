@@ -3,6 +3,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   clearSceneHistory,
+  computeGutterMitres,
+  computeSharedEaveY,
   createSceneApi,
   type GutterNode,
   LeanToExtensionNode,
@@ -12,9 +14,8 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
-import { computeGutterMitres } from '../gutter/corner-mitre'
-import { computeSharedEaveY } from '../gutter/eave-align'
 import { buildGutterGeometry } from '../gutter/geometry'
+import { gutterFrame } from '../shared/roof-hosted-frames'
 import { createLeanToAssembly, leanToRoofSegmentLayoutPatch } from './assembly'
 import { resolveLeanToCornerJoints } from './corner-joint'
 import { initializeLeanToExtensionSync } from './system'
@@ -426,6 +427,14 @@ describe('persisted lean-to gutter corner', () => {
             const nodes = useScene.getState().nodes
             const a = managedGutter(fixture.leanToA, nodes)
             const b = managedGutter(fixture.leanToB, nodes)
+            for (const [subject, sibling] of [
+              [a, b],
+              [b, a],
+            ] as const) {
+              const frame = gutterFrame(subject.gutter, { parent: subject.segment, nodes })
+              const renderedY = computeSharedEaveY(subject.gutter, subject.segment, [sibling])
+              expect(frame.position[1]).toBeCloseTo(renderedY, 8)
+            }
             const geometryA = renderedGutterGeometry(fixture.wallA, fixture.leanToA, a, b)
             const geometryB = renderedGutterGeometry(fixture.wallB, fixture.leanToB, b, a)
             const boundaryA = openBoundaryPoints(geometryA)

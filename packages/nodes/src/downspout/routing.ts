@@ -84,10 +84,13 @@ export function resolveDownspoutRouting(
   if (!gutterId) return null
   const gutter = sceneApi.get<GutterNode>(gutterId as AnyNodeId)
   if (gutter?.type !== 'gutter') return null
-  const segment = gutter.roofSegmentId
-    ? sceneApi.get<RoofSegmentNode>(gutter.roofSegmentId as AnyNodeId)
-    : undefined
-  return computeDownspoutRouting(gutter, segment ?? { overhang: 0 }, outletId)
+  const host = gutter.roofSegmentId ?? gutter.parentId
+  const segment = host ? sceneApi.get<RoofSegmentNode>(host as AnyNodeId) : undefined
+  return computeDownspoutRouting(
+    gutter,
+    segment?.type === 'roof-segment' ? segment : { overhang: 0 },
+    outletId,
+  )
 }
 
 // ─── Pipe cross-section + effective jog ──────────────────────────────

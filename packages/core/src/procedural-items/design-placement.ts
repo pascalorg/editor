@@ -4,10 +4,10 @@ import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { WallNode } from '../schema/nodes/wall'
 import { DESIGN_WRITE_VERSION, type DesignDiagnostic, validateDesign } from './design'
 import { ProceduralItemNode } from './node'
-import { isProceduralItem, proceduralLocalPose } from './node-frames'
-import { type QueryNodes, validateProceduralRelations } from './query'
+import { isProceduralItem } from './node-frames'
+import { type QueryNodes, validateProceduralPlacement, validateProceduralRelations } from './query'
 import { evaluateRecipe, parseRecipe, type Vec3 } from './recipe'
-import { boundsOf, boxCorners, frame, transformPoint } from './spatial'
+import { wallBounds } from './wall-bounds'
 
 /**
  * Where and how to create one design instance, in today's hosting fields:
@@ -65,11 +65,7 @@ export type DesignPlacement = {
 const round = (value: number) => Math.round(value * 1000) / 1000
 
 function wallRange(node: ProceduralItemNode, wall: WallNode, nodes: QueryNodes) {
-  const pose = proceduralLocalPose({ ...node, position: [0, 0, 0] }, nodes)
-  const e = evaluateRecipe(node.recipe, node.parameters)
-  const b = boundsOf(
-    boxCorners(e.min, e.max).map((p) => transformPoint(frame(pose.position, pose.rotation), p)),
-  )
+  const b = wallBounds({ ...node, position: [0, 0, 0] }, nodes)
   const level = wall.parentId ? nodes[wall.parentId] : undefined
   const height = wall.height ?? (level?.type === 'level' ? level : undefined)?.height ?? 2.5
   const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
@@ -191,14 +187,14 @@ export function planDesignPlacement(
         attachments: { ...surfaceHost.attachments, [node.id]: surfaceId! },
       }
     : undefined
-  const next: QueryNodes = {
-    ...nodes,
-    [node.id]: node,
-    ...(hostNext && { [hostNext.id]: hostNext }),
-  }
   try {
-    validateProceduralRelations(node, next)
-    if (hostNext) validateProceduralRelations(hostNext, next)
+    validateProceduralPlacement(node, nodes)
+    if (hostNext)
+      validateProceduralRelations(hostNext, {
+        ...nodes,
+        [node.id]: node,
+        [hostNext.id]: hostNext,
+      })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     const hint = isNativeWall(host) && !host.curveOffset ? `; ${wallRange(node, host, nodes)}` : ''

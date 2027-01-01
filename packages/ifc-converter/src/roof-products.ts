@@ -10,6 +10,7 @@ import {
   outletPosition,
   RoofNode,
   RoofSegmentNode,
+  resolveGutterFrameEaveY,
   resolveGutterOutlets,
   roofVentConstructors,
   SkylightNode,
@@ -167,12 +168,13 @@ export function drainagePorts(
   const drop = node.type === 'downspout' ? downspoutMount(node) : undefined
   const gutter = drop ? nodes[drop.gutterId ?? ''] : node
   if (segment?.type !== 'roof-segment' || gutter?.type !== 'gutter') return []
+  const eaveY = resolveGutterFrameEaveY(gutter, segment, nodes)
   return resolveGutterOutlets(gutter)
     .filter((o) => !drop || o.id === drop.outletId)
     .map((o) => ({
       id: drop ? 'top' : `outlet:${o.id}`,
       system: 'drainage',
-      position: toStorey(segment, outletPosition(gutter, segment, o)),
+      position: toStorey(segment, outletPosition(gutter, segment, o, eaveY)),
       direction: [0, drop ? 1 : -1, 0] as Vec3,
       diameter: node.type === 'downspout' ? node.diameter : o.bore * 2,
       width: undefined,
