@@ -100,19 +100,31 @@ export function heightAtSample(field: TerrainField, col: number, row: number): n
 export function heightAt(field: TerrainField, x: number, z: number): number {
   if (field.cols < 2 || field.rows < 2) return heightAtSample(field, 0, 0)
 
-  const u = Math.min(field.cols - 1, Math.max(0, (x - field.origin[0]) / field.spacing))
-  const v = Math.min(field.rows - 1, Math.max(0, (z - field.origin[1]) / field.spacing))
+  return heightAtGrid(
+    field,
+    (x - field.origin[0]) / field.spacing,
+    (z - field.origin[1]) / field.spacing,
+  )
+}
+
+/** Interpolation in fractional sample coordinates. Keep rays in this local frame. */
+export function heightAtGrid(field: TerrainField, gridX: number, gridZ: number) {
+  const u = Math.min(field.cols - 1, Math.max(0, gridX))
+  const v = Math.min(field.rows - 1, Math.max(0, gridZ))
   const col = Math.min(field.cols - 2, Math.floor(u))
   const row = Math.min(field.rows - 2, Math.floor(v))
   const tc = u - col
   const tr = v - row
 
-  const h00 = heightAtSample(field, col, row)
-  const h10 = heightAtSample(field, col + 1, row)
-  const h01 = heightAtSample(field, col, row + 1)
-  const h11 = heightAtSample(field, col + 1, row + 1)
-
-  if (tc + tr <= 1) return h00 + (h10 - h00) * tc + (h01 - h00) * tr
+  const { heights, cols, step } = field
+  const i = row * cols + col
+  const h10 = (heights[i + 1] ?? 0) * step
+  const h01 = (heights[i + cols] ?? 0) * step
+  if (tc + tr <= 1) {
+    const h00 = (heights[i] ?? 0) * step
+    return h00 + (h10 - h00) * tc + (h01 - h00) * tr
+  }
+  const h11 = (heights[i + cols + 1] ?? 0) * step
   return h11 + (h01 - h11) * (1 - tc) + (h10 - h11) * (1 - tr)
 }
 
