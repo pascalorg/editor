@@ -10,8 +10,8 @@ import {
   type ElevatorDoorSide,
   type ElevatorNode,
   emitter,
-  getDisplayedDoorValue,
   getDisplayedWindowValue,
+  getDoorToggleMotion,
   getElevatorCabCenterZ,
   getElevatorCabDepth,
   getElevatorCabWidth,
@@ -441,14 +441,12 @@ function resolveHudInteract(target: FirstPersonInteractableTarget | null): Walkt
   }
 
   if (!isNativeDoor(node)) return null
-  const isOpen = isOperationDoorType(node.doorType)
-    ? getDisplayedDoorValue(target.id, 'operationState', node.operationState) > 0
-    : getDisplayedDoorValue(target.id, 'swingAngle', node.swingAngle) > 0
-  return { label: node.name || 'door', verb: isOpen ? 'close' : 'open' }
+  const { to } = getDoorToggleMotion(node)
+  return { label: node.name || 'door', verb: to === 0 ? 'close' : 'open' }
 }
 
-/** The latest close of each mechanism whose latch waits for its parts to land. */
-const pendingMechanismLatches = new Map<string, object>()
+/** Only the latest close of a door or mechanism may latch when its parts land. */
+const pendingLatches = new Map<string, object>()
 
 /** E plays what the viewer's callout plays for the same door, window or switch. */
 export function playTargetSound(target: FirstPersonInteractableTarget) {
@@ -471,34 +469,34 @@ export function playTargetSound(target: FirstPersonInteractableTarget) {
   else if (isNativeDoor(node) && node.doorType?.startsWith('garage-')) sound = 'garage'
   else if (isNativeWindow(node)) sound = verb === 'open' ? 'window-open' : 'window-close'
   else sound = verb === 'open' ? 'door-open' : 'door-close'
-  // A built-in leaf or sash swings shut, then latches on the frame it lands.
-  if (
-    (sound === 'door-close' || sound === 'window-close') &&
-    (isNativeDoor(target) || isNativeWindow(target)) &&
-    node
-  ) {
-    emitter.emit('interaction:sound', sound === 'door-close' ? 'door-swing' : 'window-swing')
+  if (sound === 'window-close' && isNativeWindow(target) && node) {
+    emitter.emit('interaction:sound', 'window-swing')
     void openingSettled(node).then(() => emitter.emit('interaction:sound', sound))
     return
   }
-  // So does a mechanism that reports when its parts land (a gate's leaves), unless another E
-  // has sent them elsewhere before they land: only the latest close, still closed, latches.
   const mechanism = node && target.type === 'mechanism' ? nodeMechanism(node) : undefined
-  if (sound === 'door-close' && node && mechanism?.settles === true) {
+  const door = isNativeDoor(target) && isNativeDoor(node) ? node : undefined
+  if (sound === 'door-close' && node && (door || mechanism?.settles)) {
     const close = {}
-    pendingMechanismLatches.set(node.id, close)
+    pendingLatches.set(node.id, close)
     emitter.emit('interaction:sound', 'door-swing')
     void openingSettled(node).then(() => {
-      if (pendingMechanismLatches.get(node.id) !== close) return
-      pendingMechanismLatches.delete(node.id)
+      if (pendingLatches.get(node.id) !== close) return
+      pendingLatches.delete(node.id)
       const current = useScene.getState().nodes[node.id as AnyNodeId]
-      if (current && !mechanism.isOn(current, useInteractive.getState()))
-        emitter.emit('interaction:sound', sound)
+      const state = useInteractive.getState()
+      if (door) {
+        // A timeout or a different run can also release this wait. Walkthrough
+        // closes transiently, so only a settled runtime pose confirms arrival.
+        if (current !== door || state.doorAnimations[door.id]) return
+        if (state.doors[door.id]?.[getDoorToggleMotion(door).field] !== 0) return
+      } else if (!current || !mechanism || mechanism.isOn(current, state)) return
+      emitter.emit('interaction:sound', sound)
     })
     return
   }
   // Any other press supersedes a close still waiting for its parts.
-  if (node) pendingMechanismLatches.delete(node.id)
+  if (node) pendingLatches.delete(node.id)
   emitter.emit('interaction:sound', sound)
 }
 
