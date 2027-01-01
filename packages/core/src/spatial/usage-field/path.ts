@@ -82,7 +82,7 @@ export function widestPath(
   return inOneGo(widestPathSteps(g, F, inside, sources))
 }
 
-/** Cells a path search takes off its heap in one step: some tens of milliseconds. */
+/** Bound how much of a search runs before the caller can interrupt it. */
 const CELLS_A_STEP = 1 << 16
 
 /** `widestPath`, in steps. */
@@ -188,6 +188,67 @@ const MOVES: Move[] = (() => {
   return moves
 })()
 
+/**
+ * Reachability on a row-major grid (metres). Keep the mask stable while stepping.
+ * Nonzero cells are passable. Blocked and out-of-range sources are ignored.
+ * Resume until done for a fresh 0/1 mask, or close the generator to cancel.
+ *
+ * Each diagonal or longer move in travel requires a passable chain of axial steps,
+ * and all four axial steps are legal. This preserves finiteness, not path length.
+ * Mark on entry so even repeated sources consume at most one queue slot per cell.
+ */
+export function* reachableSteps(
+  g: Grid,
+  pass: Uint8Array,
+  sources: Iterable<number>,
+): Steps<Uint8Array> {
+  const { W, H, h } = g
+  const count = pass.length
+  if (
+    !Number.isInteger(W) ||
+    W <= 0 ||
+    !Number.isInteger(H) ||
+    H <= 0 ||
+    W * H !== count ||
+    count > 0x7fff_ffff ||
+    !Number.isFinite(h) ||
+    h <= 0
+  )
+    throw new RangeError('Invalid reachability grid')
+  const reached = new Uint8Array(count)
+  // If even an axial path could overflow, connectivity no longer implies finite travel.
+  if (h > Number.MAX_VALUE / (2 * count)) {
+    const distance = yield* travelSteps(g, pass, sources)
+    for (let c = 0; c < count; c++) {
+      if (Number.isFinite(distance[c]!)) reached[c] = 1
+      if ((c + 1) % CELLS_A_STEP === 0) yield
+    }
+    return reached
+  }
+  const queue = new Uint32Array(count)
+  let tail = 0
+  const visit = (c: number) => {
+    if (!pass[c] || reached[c]) return
+    reached[c] = 1
+    queue[tail++] = c
+  }
+  let taken = 0
+  for (const source of sources) {
+    visit(source)
+    if (++taken % CELLS_A_STEP === 0) yield
+  }
+  for (let head = 0; head < tail; head++) {
+    const c = queue[head]!
+    const x = c % W
+    if (x > 0) visit(c - 1)
+    if (x + 1 < W) visit(c + 1)
+    if (c >= W) visit(c - W)
+    if (c + W < count) visit(c + W)
+    if (++taken % CELLS_A_STEP === 0) yield
+  }
+  return reached
+}
+
 /** Grid Dijkstra over the passable cells, 16 neighbours: the travel distance in metres, Infinity where unreached. */
 export function travel(g: Grid, pass: Uint8Array, sources: Iterable<number>): Float64Array {
   return inOneGo(travelSteps(g, pass, sources))
@@ -201,12 +262,14 @@ export function* travelSteps(
 ): Steps<Float64Array> {
   const D = new Float64Array(g.W * g.H).fill(Number.POSITIVE_INFINITY)
   const heap = new Heap()
-  for (const s of sources)
-    if (pass[s]) {
+  let taken = 0
+  for (const s of sources) {
+    if (pass[s] && D[s] !== 0) {
       D[s] = 0
       heap.push(0, s)
     }
-  let taken = 0
+    if (++taken % CELLS_A_STEP === 0) yield
+  }
   while (heap.size) {
     const c = heap.pop()
     const d = heap.key
