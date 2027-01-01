@@ -1,7 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  buildingGroundBox,
+  atGradeBuildingGroundBox,
   type GroundBox,
   levelGroundBox,
   terrainBetweenEyeAndBox,
@@ -133,9 +133,11 @@ export function temporarilyGroundWindowForCapture(
   levelId?: string,
 ): () => void {
   const previous = currentBox
-  const box = levelId ? levelGroundBox(nodes, levelId) : buildingGroundBox(nodes)
+  const box = levelId ? levelGroundBox(nodes, levelId) : atGradeBuildingGroundBox(nodes)
   const eye: [number, number, number] = [camera.position.x, camera.position.y, camera.position.z]
-  const open = box !== null && terrainBetweenEyeAndBox(nodes, eye, box)
+  const open =
+    box !== null &&
+    terrainBetweenEyeAndBox(nodes, eye, box, levelId ? undefined : { minBuriedFraction: 0.2 })
   setGroundWindow(open ? box : null)
   const { veil } = siteGround()
   const flipped = open ? veil.filter((surface) => !surface.visible) : []

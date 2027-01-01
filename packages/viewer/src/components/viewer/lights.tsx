@@ -6,8 +6,8 @@ import {
   useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
-import { useFrame } from '@react-three/fiber'
-import { type RefObject, useEffect, useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type {
   AmbientLight,
   DirectionalLight,
@@ -15,77 +15,78 @@ import type {
   OrthographicCamera,
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
-import type { RenderCompiler } from '../../engine/compiler/render-compiler'
-import { sceneCompilers } from '../../engine/compiler/scene-geometry'
-import { traverseCompiled } from '../../engine/compiler/stand-in'
+import { registerBundleBlocker } from '../../engine/render-bundles'
+import { willDrawMoving } from '../../engine/view-motion'
+import { sceneContents } from '../../engine/visibility-plan'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
-import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import { supportsRoomShadowSpots } from '../../lib/daylight/room-context'
+import { contactShadowFilter, shadowNormalBias } from '../../lib/daylight/shadow-pcss'
+import {
+  attachUltraCsm,
+  isStaticPresentationUltra,
+  supportsUltraCsm,
+  type UltraCsmShadowNode,
+} from '../../lib/daylight/ultra-csm'
+import { requestViewerFrame } from '../../lib/frame-demand'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
+import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { SHADOW_ONLY_LAYER } from '../../lib/layers'
+import { liveTransformEdits } from '../../lib/live-edits'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
-import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
+import { getShadowSceneRevision, registerSunSweep } from '../../lib/scene-matrices'
+import {
+  clearShadowPendingWork,
+  requestShadowUpdate,
+  stageShadowInputs,
+} from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
+import { syncLodShadow } from '../../lib/visual-lod-shadow'
 import { viewerShadowSignature } from '../../lib/xray'
-import useViewer, { groundVeiled } from '../../store/use-viewer'
+import useViewer, {
+  groundVeiled,
+  lightingQuality,
+  type RenderQuality,
+} from '../../store/use-viewer'
+import { linkedCullGates } from '../../systems/level/interior-cull/suspension'
+import {
+  getLinkedProxyRevision,
+  getLinkedStructureRevision,
+} from '../../systems/level/linked-level-system'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-inputs'
+import { ActiveRoomShadowLamps } from './room-shadow-lamps'
 import { useSceneAtmosphere } from './scene-atmosphere'
+import {
+  casterSignature,
+  collectShadowCasters,
+  ShadowBoundsPass,
+  storeyMoveRevision,
+} from './shadow-bounds-fit'
 import { UndergroundAmbiance } from './underground-ambiance'
 
-// Diagnostic toggle: `?disable=shadows` skips the shadow-map render pass
-// (which doubles draw calls for every shadow-casting mesh) so you can
-// isolate how much of the baseline GPU cost is shadows vs. raw geometry.
-const SHADOWS_DISABLED =
-  typeof window !== 'undefined' &&
-  new Set(
-    (new URLSearchParams(window.location.search).get('disable') ?? '')
-      .split(',')
-      .map((s) => s.trim()),
-  ).has('shadows')
+const readGeometryRevision = () => useViewer.getState().geometryRevision
 
-// Diagnostic toggle: `?debug=shadowcamera` draws a CameraHelper for each
-// shadow camera so the building-fit frustum (and thus shadow texel density)
-// can be inspected while tuning margins/bias.
-const SHADOW_CAMERA_DEBUG =
-  typeof window !== 'undefined' &&
-  new Set(
-    (new URLSearchParams(window.location.search).get('debug') ?? '')
-      .split(',')
-      .map((s) => s.trim()),
-  ).has('shadowcamera')
+function diagnostic(key: string, value: string) {
+  if (typeof window === 'undefined') return false
+  const flags = new URLSearchParams(window.location.search).get(key)
+  return flags?.split(',').some((flag) => flag.trim() === value) ?? false
+}
+const SHADOWS_DISABLED = diagnostic('disable', 'shadows')
+const SHADOW_CAMERA_DEBUG = diagnostic('debug', 'shadowcamera')
 
-// Shadow darkness for the bright key lights (themes drive most lights past
-// intensity 1). Runs high so shadowed areas actually lose the sun's
-// contribution — the ambient/hemisphere/IBL stack provides the fill. The old
-// 0.55 clamp leaked 45% of the key light into shadow and flattened interiors;
-// 0.9 read too heavy in review.
+// Retain key contrast in bright themes while allowing ambient and IBL fill.
 const MAX_SHADOW_INTENSITY = 0.75
 
-// `normalBias` is measured in world units. The previous 0.3 moved shadow
-// lookups 30 cm off their surfaces, visibly detaching wall shadows at the
-// floor; 0.07 and below still acnes on the building-fit 1024 map (large
-// texels), so 0.08 is the smallest acne-free value at that resolution — even
-// with the depth bias at -0.0005 (which is itself needed: 0.08 alone still
-// showed faint acne at -0.0001).
 const SHADOW_DEPTH_BIAS = -0.0005
-const SHADOW_NORMAL_BIAS = 0.08
+const THEME_MAP_SIZE = 2048
 
-// Shadow frustum framing. The frustum is fit to the BUILDING geometry (not the
-// camera): we union the bounds of all registered scene nodes, fit a sphere, and
-// size the directional light's ortho shadow camera to that sphere plus a margin.
-// This keeps shadows anchored to the building and a bit of surrounding ground no
-// matter how the user zooms or pans — fixing the previous camera-following
-// behaviour that fell apart when zoomed out (frustum too small) or zoomed into
-// an empty corner (frustum centred on nothing).
-//
-// `site` nodes (the ground/site plane, which can be arbitrarily large) are
-// excluded so they don't blow the frustum up to cover the whole lot.
-const SHADOW_EXCLUDED_TYPES = ['site'] as const
-// How often (seconds) to recompute building bounds. Bounds only change while
-// editing, so we throttle the (subtree-walking) union instead of doing it every
-// frame.
+// Per-frame share of a fit nobody is waiting for: hydration and linked publications.
+const BOUNDS_SLICE_MS = 0.5
+// Standalone scenes have no layout observer. Poll them, and retry an empty initial fit.
 const BOUNDS_REFRESH_INTERVAL = 0.4
+// Small standalone captures have no layout observer or engine walk to report direct writes.
+const MAX_POLLED_CASTERS = 64
 // Extra coverage around the building bounds — the "and a bit nearby" margin so
 // shadows don't get clipped right at the walls. Scales with building size.
 const SHADOW_MARGIN_SCALE = 1.15
@@ -118,6 +119,11 @@ function UndergroundFill({ lightRef }: { lightRef: RefObject<DirectionalLight | 
 export function Lights({ inspectionQuality = false }: { inspectionQuality?: boolean } = {}) {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
+  const isUltra = useViewer(isStaticPresentationUltra)
+  const gl = useThree((state) => state.gl)
+  const roomShadows =
+    useViewer((state) => lightingQuality(state.renderQuality) === 'high') &&
+    supportsRoomShadowSpots(gl)
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there
@@ -137,6 +143,11 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
   // The daylight look lights with one key (sun, or moon at night) and the sky environment only:
   // no moon slot, hemisphere or ambient light (each light costs every material's shader).
   const daylight = isDaylightAtmosphere(atmosphere)
+  const keyCastsShadow =
+    !SHADOWS_DISABLED && (atmosphere ? true : Boolean(theme.lights[0]?.castShadow))
+  const camera = useThree((state) => state.camera)
+  const useCsm = daylight && shadows && keyCastsShadow && isUltra && supportsUltraCsm(camera, gl)
+  const csmRef = useRef<UltraCsmShadowNode | null>(null)
   const lightSlots = useMemo(
     () =>
       Array.from(
@@ -147,15 +158,54 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
   )
 
   const lightRefs = useRef<Array<DirectionalLight | null>>([])
+  const scene = useThree((state) => state.scene)
+  useEffect(() => () => void syncLodShadow(camera, null), [camera])
+  const renderer = useThree((state) => state.gl)
+  const boundsBox = useRef(new THREE.Box3())
+  useEffect(
+    () =>
+      // Outlines have their own pass. RenderBundles excludes interactive meshes individually.
+      registerBundleBlocker(scene, () =>
+        Boolean(
+          useViewer.getState().inputDragging ||
+            useScene.getState().dirtyNodes.size ||
+            liveTransformEdits() ||
+            useDrawnOverrides.getState().overrides.size ||
+            useDrawnTerrain.getState().strokes.size ||
+            getPendingWallRebuildCount() ||
+            hasPendingRoofMerges(),
+        ),
+      ),
+    [scene],
+  )
+  useEffect(() => {
+    const pipeline = (renderer as unknown as THREE.WebGPURenderer).drawingPipeline
+    if (!lightSlots.length) return
+    const sun = lightRefs.current[0]
+    if (pipeline && shadows && sun?.castShadow)
+      return registerSunSweep(scene, sun, pipeline, linkedCullGates, boundsBox.current)
+  }, [scene, renderer, shadows, lightSlots, useCsm])
+
+  // Attach stationary-safe Cascaded Shadow Maps on Ultra WebGPU daylight, cleanly disposing
+  // cascade targets when switching back to High/Medium/Low (`ΔE2000 = 0` on non-Ultra tiers).
+  useLayoutEffect(() => {
+    const sun = lightRefs.current[0]
+    if (!useCsm || !sun) return
+    const { node, detach } = attachUltraCsm(sun, camera)
+    csmRef.current = node
+    return () => {
+      csmRef.current = null
+      detach()
+    }
+  }, [useCsm, camera, lightSlots])
   const shadowCamera = useRef<OrthographicCamera>(null)
   // Initial ortho half-size; overridden each refresh to fit the building.
   const shadowCameraSize = 50
 
-  // Building bounds the shadow frustum is fit to, recomputed on an interval.
+  // Building bounds survive camera-driven changes to the set of submitted meshes.
   const shadowFocus = useRef(new THREE.Vector3()) // sphere centre
   const shadowRadius = useRef(SHADOW_FALLBACK_RADIUS) // sphere radius
   const shadowDir = useRef(new THREE.Vector3()) // scratch: key-light direction
-  const boundsBox = useRef(new THREE.Box3()) // scratch: union AABB
   const boundsSphere = useRef(new THREE.Sphere()) // scratch: fitted sphere
   const pendingRefitRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
   pendingRefitRef.current ??= pendingPerfWork('shadow-refit')
@@ -164,8 +214,16 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
   const geometryWait = useRef(0)
   const geometryTimedOut = useRef(false)
   const boundsReady = useRef(false)
-  const lastBoundsTime = useRef(-1) // last refresh timestamp (-1 = never)
-  const lastSectionSignature = useRef('')
+  const boundsPass = useRef<ShadowBoundsPass | null>(null)
+  boundsPass.current ??= new ShadowBoundsPass()
+  const lastBoundsTime = useRef(-1)
+  const emptyFit = useRef('')
+  // The key and active room lamps share the same caster-change scan.
+  const fallbackCasters = useRef<THREE.Mesh[]>([])
+  const casterState = useRef(0)
+  const lastCasterRevision = useRef('')
+  const lastBoundsRevision = useRef('')
+  const fallbackAge = useRef(0)
   const shadowHelpers = useRef<Array<THREE.CameraHelper | null>>([])
 
   const hemiRef = useRef<HemisphereLight>(null)
@@ -190,22 +248,15 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
   // Shadow maps are cached (shadow-cache.ts): edits redraw them, an orbit does not.
   useEffect(() => {
     const invalidate = () => {
-      boundsReady.current = false
+      refitAfterEdit.current = true
       geometryWait.current = 0
-      requestShadowUpdate()
-      pendingRefit.set(
-        shadows &&
-          !SHADOWS_DISABLED &&
-          !theme.lights[0]?.shadow?.camera &&
-          (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow)),
-      )
+      requestShadowUpdate('geometry')
+      pendingRefit.set(shadows && keyCastsShadow && !theme.lights[0]?.shadow?.camera)
     }
     const stops = [
       useScene.subscribeChanges((next, previous, ids) => {
-        if (next.nodes !== previous.nodes && casterEdit(next.nodes, previous.nodes, ids)) {
-          refitAfterEdit.current = true
+        if (next.nodes !== previous.nodes && casterEdit(next.nodes, previous.nodes, ids))
           invalidate()
-        }
       }),
       useDrawnTransforms.subscribe(invalidate),
       useDrawnOverrides.subscribe(invalidate),
@@ -216,33 +267,30 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
       pendingRefit.set(false)
       clearShadowPendingWork()
     }
-  }, [pendingRefit, shadows, atmosphere, theme])
+  }, [pendingRefit, shadows, keyCastsShadow, theme])
   // biome-ignore lint/correctness/useExhaustiveDependencies: a toggle rebuilds the maps
-  useEffect(requestShadowUpdate, [shadows])
+  useEffect(() => {
+    requestShadowUpdate('toggle')
+  }, [shadows])
 
-  useFrame(
-    () => {
-      if (!PERF_OVERLAY_ENABLED) return
-      boundsReady.current =
-        useScene.getState().dirtyNodes.size === 0 &&
-        getPendingWallRebuildCount() === 0 &&
-        !hasPendingRoofMerges()
-    },
-    PERF_OVERLAY_ENABLED ? 6 : -1,
+  const initialized = useRef(false)
+  const lightTargets = useRef<THREE.Color[]>([])
+
+  const targets = useMemo(
+    () => ({
+      hemiSky: new THREE.Color(),
+      hemiGround: new THREE.Color(),
+      ambColor: new THREE.Color(),
+    }),
+    [],
   )
 
-  useFrame((state, dt) => {
+  useFrame((state, delta) => {
     const sourceShadow = atmosphere ? undefined : theme.lights[0]?.shadow
     const sourceCamera = sourceShadow?.camera
-    const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : null
-    // Fit the single key-light shadow frustum to the BUILDING geometry rather
-    // than the camera. The source controls its direction; only its distance and
-    // frustum extents are derived here.
-    const canRefit =
-      shadows &&
-      !SHADOWS_DISABLED &&
-      !sourceCamera &&
-      (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
+    const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : undefined
+    // The automatic sun fit follows the building, independent of the eye.
+    const canRefit = shadows && keyCastsShadow && !sourceCamera
     if (!canRefit) pendingRefit.set(false)
     if (shadows) {
       const dirty =
@@ -250,46 +298,70 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         getPendingWallRebuildCount() > 0 ||
         hasPendingRoofMerges()
       if (canRefit && dirty && refitAfterEdit.current) pendingRefit.set(true)
-      geometryWait.current = dirty ? advanceGeometryWait(geometryWait.current, dt) : 0
+      geometryWait.current = dirty ? advanceGeometryWait(geometryWait.current, delta) : 0
       const timeout = geometryWait.current >= GEOMETRY_WAIT_TIMEOUT
       const settledEdit =
         (!dirty || timeout) && (refitAfterEdit.current || (!dirty && geometryTimedOut.current))
       const now = state.clock.elapsedTime
+      const observed = isLayoutObserved(state.scene)
+      const walkedRevision = getShadowSceneRevision(state.scene)
+      const linkedRevision = getLinkedProxyRevision()
+      const boundsRevision = `${useViewer.getState().geometryRevision}:${sceneRegistry.revision}:${getLinkedStructureRevision()}:${storeyMoveRevision()}`
+      const structureChanged = boundsRevision !== lastBoundsRevision.current
+      let refresh = false
+      if (walkedRevision !== undefined) {
+        casterState.current = walkedRevision
+        // The engine owns direct transform, buffer, visibility and material changes from here.
+        fallbackCasters.current.length = 0
+      } else {
+        const revision = `${boundsRevision}:${linkedRevision}:${observed ? getLayoutRevision() : -1}`
+        if (!observed) fallbackAge.current += delta
+        refresh =
+          revision !== lastCasterRevision.current || fallbackAge.current >= BOUNDS_REFRESH_INTERVAL
+        if (refresh) fallbackAge.current = 0
+        lastCasterRevision.current = revision
+        const list = fallbackCasters.current
+        if (refresh) collectShadowCasters(state.scene, list)
+        if (refresh || (!observed && list.length <= MAX_POLLED_CASTERS))
+          casterState.current = casterSignature(list)
+      }
+      // Retry an empty engine fit on publication or caster change, never on a timer.
+      const retry =
+        observed && !boundsReady.current && !sourceCamera
+          ? `${sceneContents(state.scene).revision}:${walkedRevision ?? casterState.current}`
+          : ''
+      const pass = boundsPass.current!
       if (
         !sourceCamera &&
         (!dirty || timeout) &&
-        (!PERF_OVERLAY_ENABLED || boundsReady.current || timeout) &&
-        (settledEdit || now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL)
+        (!pass.running || settledEdit) &&
+        (settledEdit ||
+          structureChanged ||
+          (observed
+            ? !!retry && retry !== emptyFit.current
+            : refresh || now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL))
       ) {
+        emptyFit.current = retry
+        lastBoundsRevision.current = boundsRevision
         lastBoundsTime.current = now
         if (settledEdit) {
           refitAfterEdit.current = false
-          requestShadowUpdate()
+          requestShadowUpdate('geometry')
         }
         geometryTimedOut.current = dirty
         pendingRefit.set(false)
-        const box = boundsBox.current.makeEmpty()
-        const counted = new Set<THREE.Object3D>()
-        for (const [id, obj] of sceneRegistry.mounted) {
-          if (SHADOW_EXCLUDED_TYPES.some((type) => sceneRegistry.byType[type]!.has(id))) continue
-          counted.add(obj)
-        }
-        // A counted node's subtree already holds the nodes below it: walk each mesh once, not
-        // once per counted ancestor (building, level, wall, item…).
-        const compilers = new Set<RenderCompiler>(sceneCompilers(state.scene, sceneRegistry))
-        for (const obj of counted) {
-          let nested = false
-          for (let p = obj.parent; p && !nested; p = p.parent) nested = counted.has(p)
-          if (!nested) {
-            // A stand-in's bounds come from its compiled parts, not its world matrix.
-            if (settledEdit && !obj.userData.compilerStandIn) obj.updateWorldMatrix(true, true)
-            expandByWorldBounds(box, obj, compilers)
-          }
-        }
-        // Storey bounds are cached until a page on that storey changes.
-        for (const compiler of compilers) compiler.expandWorldBounds(box)
-        // Baked artifacts stay out of the registry: frame their shadow casters instead.
-        if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
+        pass.begin(!boundsReady.current || structureChanged || settledEdit)
+      }
+      // An edit and a first fit land in this frame. Any other is measured in slices and waits
+      // for a still view: moving the sun's camera redraws its map.
+      const immediate = settledEdit || !boundsReady.current || !observed
+      const waiting = !sourceCamera && pass.waiting
+      if (waiting) pass.advance(state.scene, immediate ? Infinity : BOUNDS_SLICE_MS)
+      if (waiting && (pass.running || (!immediate && willDrawMoving(state.camera)))) {
+        requestViewerFrame('shadow-fit')
+      } else if (waiting) {
+        pass.waiting = false
+        const box = boundsBox.current.copy(pass.box)
         box.getBoundingSphere(boundsSphere.current)
         const center = boundsSphere.current.center
         const radius = boundsSphere.current.radius
@@ -299,10 +371,12 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
           Number.isFinite(center.y) &&
           Number.isFinite(center.z) &&
           Number.isFinite(radius)
+        boundsReady.current = finiteBounds
         if (finiteBounds) {
           shadowFocus.current.copy(center)
           shadowRadius.current = radius
         } else {
+          box.makeEmpty()
           shadowFocus.current.set(0, 0, 0)
           shadowRadius.current = SHADOW_FALLBACK_RADIUS
         }
@@ -326,23 +400,20 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         } else if (atmosphere) {
           shadowDir.current.copy(atmosphere.sunDirection)
         } else if (themeKey) {
-          shadowDir.current.set(...themeKey.position)
-          if (themeKey.target) {
-            const [x, y, z] = themeKey.target
-            shadowDir.current.x -= x
-            shadowDir.current.y -= y
-            shadowDir.current.z -= z
-          }
+          const [x, y, z] = themeKey.position
+          const [tx, ty, tz] = themeKey.target ?? [0, 0, 0]
+          shadowDir.current.set(x - tx, y - ty, z - tz)
         } else {
           shadowDir.current.set(0, 1, 0)
         }
         if (shadowDir.current.lengthSq() === 0) shadowDir.current.set(0, 1, 0)
         shadowDir.current.normalize().multiplyScalar(distance)
-        if (!sourceCamera) {
+        const fitted = !sourceCamera && !boundsBox.current.isEmpty()
+        if (!sourceCamera && !fitted) {
           light.position.copy(focus).add(shadowDir.current)
           light.target.position.copy(focus)
           light.target.updateMatrixWorld()
-        } else if (directionOverride && themeKey) {
+        } else if (sourceCamera && directionOverride && themeKey) {
           const [x, y, z] = themeKey.position
           const [tx, ty, tz] = themeKey.target ?? [0, 0, 0]
           shadowDir.current.normalize().multiplyScalar(Math.hypot(x - tx, y - ty, z - tz) || 1)
@@ -350,34 +421,53 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         }
 
         const cam = light.shadow?.camera as THREE.OrthographicCamera | undefined
-        if (cam && daylightShadow && !sourceCamera) {
-          light.shadow.mapSize.setScalar(daylightShadow.mapSize)
-          light.shadow.bias = daylightShadow.bias
-          light.shadow.normalBias = daylightShadow.normalBias
-          light.shadow.radius = daylightShadow.radius
+        if (cam) {
           cam.layers.enable(SHADOW_ONLY_LAYER)
-          fitShadowToBounds(light, boundsBox.current, shadowDir.current)
-        } else if (cam) {
-          // The calibrated building bias detaches furniture-scale contact shadows.
-          // Small scenes need finer shadow edges too; retain the building map budget.
-          const smallScene = !sourceCamera && shadowRadius.current < 1.5
-          light.shadow.mapSize.setScalar(sourceShadow?.mapSize ?? (smallScene ? 2048 : 1024))
-          light.shadow.bias = sourceShadow?.bias ?? SHADOW_DEPTH_BIAS
-          light.shadow.radius = sourceShadow?.radius ?? 2
-          light.shadow.normalBias =
-            sourceShadow?.normalBias ??
-            (smallScene
-              ? Math.min(SHADOW_NORMAL_BIAS, (4 * size) / light.shadow.mapSize.x)
-              : SHADOW_NORMAL_BIAS)
-          cam.layers.enable(SHADOW_ONLY_LAYER)
-          // A retained source frustum keeps distant context from diluting the building's shadows.
-          cam.left = sourceCamera?.left ?? -size
-          cam.right = sourceCamera?.right ?? size
-          cam.top = sourceCamera?.top ?? size
-          cam.bottom = sourceCamera?.bottom ?? -size
-          cam.near = sourceCamera?.near ?? near
-          cam.far = sourceCamera?.far ?? far
-          cam.updateProjectionMatrix()
+          if (fitted) {
+            fitShadowToBounds(light, boundsBox.current, shadowDir.current)
+          } else {
+            cam.left = sourceCamera?.left ?? -size
+            cam.right = sourceCamera?.right ?? size
+            cam.top = sourceCamera?.top ?? size
+            cam.bottom = sourceCamera?.bottom ?? -size
+            cam.near = sourceCamera?.near ?? near
+            cam.far = sourceCamera?.far ?? far
+            cam.updateProjectionMatrix()
+          }
+          const resolvedShadow = resolveDirectionalShadowConfig({
+            shadowRadius: shadowRadius.current,
+            renderQuality: useViewer.getState().renderQuality,
+            maxTexSize: rendererMaxTextureSize(state.gl),
+            daylightShadow,
+            sourceShadow,
+            cam,
+          })
+          light.shadow.mapSize.setScalar(resolvedShadow.mapSize)
+          light.shadow.bias = resolvedShadow.bias
+          light.shadow.normalBias = resolvedShadow.normalBias
+          light.shadow.radius = resolvedShadow.radius
+          light.updateMatrixWorld()
+          const viewer = useViewer.getState()
+          if (useCsm && csmRef.current) {
+            light.shadow.needsUpdate = false
+            csmRef.current.setMainCamera(state.camera)
+            csmRef.current.syncInputs({
+              geometryRevision: viewer.geometryRevision,
+              shadowSignature: viewerShadowSignature(viewer),
+              casterVersion: walkedRevision === undefined ? casterState.current : undefined,
+              sunDirection: shadowDir.current,
+              shadowRadius: resolvedShadow.radius,
+              bounds: boundsBox.current,
+            })
+          } else {
+            stageShadowInputs(
+              light,
+              walkedRevision === undefined ? casterState.current : undefined,
+              viewerShadowSignature(viewer),
+              viewer.geometryRevision,
+              readGeometryRevision,
+            )
+          }
           if (SHADOW_CAMERA_DEBUG) {
             let helper = shadowHelpers.current[0]
             if (!helper) {
@@ -388,33 +478,12 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
             helper.update()
           }
         }
-        if (cam) {
-          // The map is cached: it redraws when the light, a caster or the section changes
-          // (shadow-cache.ts), not when only the eye moves.
-          light.shadow.autoUpdate = false
-          const sectionSignature = viewerShadowSignature(useViewer.getState())
-          if (sectionSignature !== lastSectionSignature.current) {
-            lastSectionSignature.current = sectionSignature
-            light.shadow.needsUpdate = true
-          }
-        }
       }
     }
+    if (syncLodShadow(state.camera, shadows ? lightRefs.current[0] : null)) state.invalidate()
   }, 6)
 
-  const initialized = useRef(false)
-  const lightTargets = useRef<THREE.Color[]>([])
-
-  const targets = useMemo(
-    () => ({
-      hemiSky: new THREE.Color(),
-      hemiGround: new THREE.Color(),
-      ambColor: new THREE.Color(),
-    }),
-    [],
-  )
-
-  useFrame((state, delta) => {
+  useFrame((_, delta) => {
     // Clamp delta to avoid huge jumps on tab switch.
     const dt = Math.min(delta, 0.1) * 4
     const sourceShadow = atmosphere ? undefined : theme.lights[0]?.shadow
@@ -429,7 +498,9 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
     if (atmosphere) {
       for (let index = 0; index < 2; index++) {
         const light = lightRefs.current[index]
-        if (!light) continue
+        // Keep the shadow-fitted key light placement around `shadowFocus` once initialized so
+        // priority-0 GI probe captures do not render sun shadows centered on world origin.
+        if (!light || (index === 0 && shadows && !sourceCamera && initialized.current)) continue
         const direction = index === 0 ? atmosphere.sunDirection : atmosphere.moonDirection
         light.position.copy(direction).multiplyScalar(100)
         light.target.position.set(0, 0, 0)
@@ -440,8 +511,8 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         const light = lightRefs.current[index]
         const config = theme.lights[index]
         if (!light || !config || (index === 0 && shadows && !sourceCamera)) continue
-        light.position.set(...config.position)
-        light.target.position.set(...(config.target ?? [0, 0, 0]))
+        light.position.fromArray(config.position)
+        light.target.position.fromArray(config.target ?? [0, 0, 0])
         light.target.updateMatrixWorld()
       }
     }
@@ -530,9 +601,6 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
     initialized.current = true
   }, -1)
 
-  const keyCastsShadow =
-    !SHADOWS_DISABLED && (atmosphere ? true : Boolean(theme.lights[0]?.castShadow))
-
   return (
     <>
       {lightSlots.map((index) => {
@@ -546,7 +614,7 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         return (
           <directionalLight
             castShadow={index === 0 && keyCastsShadow}
-            key={index}
+            key={index === 0 ? `${index}:${useCsm ? 'csm' : 'std'}` : index}
             position={
               direction
                 ? [direction.x * 100, direction.y * 100, direction.z * 100]
@@ -556,8 +624,9 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
               lightRefs.current[index] = light
             }}
             shadow-bias={SHADOW_DEPTH_BIAS}
-            shadow-mapSize={[1024, 1024]}
-            shadow-normalBias={SHADOW_NORMAL_BIAS}
+            shadow-autoUpdate={false}
+            shadow-filterNode={contactShadowFilter}
+            shadow-mapSize={[THEME_MAP_SIZE, THEME_MAP_SIZE]}
             shadow-radius={2}
           >
             {index === 0 && keyCastsShadow ? (
@@ -578,7 +647,16 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
 
       {!daylight && (atmosphere || theme.hemi) ? <hemisphereLight ref={hemiRef} /> : null}
       {daylight ? null : <ambientLight ref={ambientRef} />}
-      {filled && <UndergroundFill lightRef={fillRef} />}
+      {/* Daylight relies on the room lighting + physical lamps; a shadowless headlamp would
+          bleach below-grade rooms and violate energy conservation. */}
+      {filled && !daylight ? <UndergroundFill lightRef={fillRef} /> : null}
+      {daylight && keyCastsShadow && roomShadows ? (
+        <ActiveRoomShadowLamps
+          casters={casterState}
+          enabled={keyCastsShadow}
+          fallback={fallbackCasters}
+        />
+      ) : null}
       <UndergroundAmbiance />
     </>
   )
@@ -594,11 +672,8 @@ const _fitUp = new THREE.Vector3(0, 1, 0)
 const _fitMargin = new THREE.Vector3(2, 0, 2)
 
 /**
- * Daylight key: place the light on its direction around the building and fit the ortho shadow
- * camera to the building box (+2 m of ground) projected into light space — the tightest frustum,
- * so the map's texels all land on the building. Its depth reaches on to where the casters' shadows
- * meet the ground: a receiver beyond the far plane reads as fully lit, which cut long shadows off
- * square. A shadow keeps its caster's light-space x/y, so only the depth grows, not the texels.
+ * Fit the building plus 2 m of ground in light space. Extend only depth to the
+ * ground intersection of every shadow ray so long shadows retain full resolution.
  */
 export function fitShadowToBounds(
   light: THREE.DirectionalLight,
@@ -613,9 +688,8 @@ export function fitShadowToBounds(
   light.target.position.copy(center)
   light.target.updateMatrixWorld()
   light.updateMatrixWorld()
-  // lookAt writes only the rotation, so start from identity: a leftover element from the previous
-  // frame made invert() wobble by an ulp, and the shadow cache then redrew the map every frame.
-  // A pure rotation's inverse is its transpose.
+  // lookAt only writes the rotation. Inverting the previous scratch matrix fed
+  // its rounded homogeneous component back into the next fit, alternating keys.
   _fitView.identity().lookAt(light.position, center, _fitUp).transpose()
   const b = _fitBounds.copy(bounds).expandByVector(_fitMargin)
   const box = _fitBox.makeEmpty()
@@ -641,58 +715,89 @@ export function fitShadowToBounds(
   cam.updateProjectionMatrix()
 }
 
-const _objectBox = new THREE.Box3()
+const TALL_SHADOW_RADIUS_THRESHOLD = 60
+const TALL_SHADOW_MAX_MAP_SIZE = 4096
+const TALL_SHADOW_REFERENCE_TEXEL_M = 0.03
+const TALL_SHADOW_MIN_BIAS = -0.002
+const TALL_SHADOW_MAX_NORMAL_BIAS = 0.35
+
+export function rendererMaxTextureSize(gl: unknown): number {
+  const anyGl = gl as {
+    backend?: { device?: { limits?: { maxTextureDimension2D?: number } } }
+    capabilities?: { maxTextureSize?: number }
+    getContext?: () => {
+      getParameter?: (pname: number) => unknown
+      MAX_TEXTURE_SIZE?: number
+    } | null
+  } | null
+  const webgpuMax = anyGl?.backend?.device?.limits?.maxTextureDimension2D
+  if (typeof webgpuMax === 'number' && Number.isFinite(webgpuMax) && webgpuMax > 0) return webgpuMax
+  const capMax = anyGl?.capabilities?.maxTextureSize
+  if (typeof capMax === 'number' && Number.isFinite(capMax) && capMax > 0) return capMax
+  const ctx = anyGl?.getContext?.()
+  const glMax = ctx?.getParameter?.(ctx.MAX_TEXTURE_SIZE ?? 0x0d33)
+  if (typeof glMax === 'number' && Number.isFinite(glMax) && glMax > 0) return glMax
+  return THEME_MAP_SIZE
+}
 
 /**
- * `Box3.expandByObject` without its `updateWorldMatrix` on every object visited, which recomposed
- * ~10k matrices per refresh: the frame's render already brought world matrices up to date
- * (scene-matrices.ts), and bounds a frame old are fine for fitting the shadow frustum.
+ * Resolve directional shadow map size and texel-proportional biases, upgrading large/tall scenes
+ * (`shadowRadius > 60 m`) to up to 4096² on high/ultra quality when GPU limits allow and
+ * `daylightShadow` does not cap lower.
  */
-function expandByWorldBounds(
-  box: THREE.Box3,
-  root: THREE.Object3D,
-  compilers: Set<RenderCompiler>,
-) {
-  traverseCompiled(
-    root,
-    (object) => {
-      // Batch buffers may retain released slots; the source meshes own the current bounds.
-      if (object.userData.shadowBoundsSource === false) return
-      const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
-      if (geometry === undefined) return
-      const owned = object as THREE.Object3D & {
-        boundingBox?: THREE.Box3 | null
-        computeBoundingBox?: () => void
-      }
-      if (owned.boundingBox !== undefined) {
-        if (owned.boundingBox === null) owned.computeBoundingBox?.()
-        if (!owned.boundingBox) return
-        _objectBox.copy(owned.boundingBox)
-      } else {
-        if (geometry.boundingBox === null) geometry.computeBoundingBox()
-        _objectBox.copy(geometry.boundingBox!)
-      }
-      _objectBox.applyMatrix4(object.matrixWorld)
-      box.union(_objectBox)
-    },
-    // Compiled parts are framed by their pages; materializing every stand-in costs a mesh each.
-    (standIn) => compilers.add(standIn.compiler),
-  )
+export function resolveDirectionalShadowConfig({
+  shadowRadius,
+  renderQuality,
+  maxTexSize,
+  daylightShadow,
+  sourceShadow,
+  cam,
+}: {
+  shadowRadius: number
+  renderQuality: RenderQuality
+  maxTexSize: number
+  daylightShadow?: { mapSize: number; bias: number; normalBias: number; radius: number }
+  sourceShadow?: { mapSize?: number; bias?: number; normalBias?: number; radius?: number }
+  cam: THREE.OrthographicCamera
+}): { mapSize: number; bias: number; normalBias: number; radius: number } {
+  const isLargeScene = shadowRadius > TALL_SHADOW_RADIUS_THRESHOLD
+  const isHighQuality = renderQuality === 'high' || renderQuality === 'ultra'
+  let mapSize = daylightShadow?.mapSize ?? sourceShadow?.mapSize ?? THEME_MAP_SIZE
+  if (isLargeScene && isHighQuality && !sourceShadow?.mapSize) {
+    const upgraded = Math.min(TALL_SHADOW_MAX_MAP_SIZE, maxTexSize)
+    if (daylightShadow) {
+      mapSize = Math.min(daylightShadow.mapSize, maxTexSize)
+    } else {
+      mapSize = Math.max(mapSize, upgraded)
+    }
+  }
+
+  const baseBias = daylightShadow?.bias ?? sourceShadow?.bias ?? SHADOW_DEPTH_BIAS
+  const radius = daylightShadow?.radius ?? sourceShadow?.radius ?? 2
+  const frustumSize = Math.max(Math.abs(cam.right - cam.left), Math.abs(cam.top - cam.bottom))
+  const texelSize = frustumSize / Math.max(1, mapSize)
+
+  let bias = baseBias
+  if (isLargeScene && !sourceShadow?.bias && Number.isFinite(texelSize) && texelSize > 0) {
+    const texelScale = Math.max(1, Math.min(4, texelSize / TALL_SHADOW_REFERENCE_TEXEL_M))
+    bias = Math.max(TALL_SHADOW_MIN_BIAS, baseBias * texelScale)
+  }
+
+  const normalLimit =
+    isLargeScene && !sourceShadow?.normalBias && Number.isFinite(texelSize) && texelSize > 0
+      ? Math.min(
+          TALL_SHADOW_MAX_NORMAL_BIAS,
+          Math.max(daylightShadow?.normalBias ?? 0.08, texelSize * 1.25),
+        )
+      : daylightShadow?.normalBias
+
+  const normalBias =
+    sourceShadow?.normalBias ?? shadowNormalBias(cam, mapSize, mapSize, 1, normalLimit)
+
+  return { mapSize, bias, normalBias, radius }
 }
 
-/** Shadow-casting meshes of a scene (skipping the effectively infinite grounds). */
-function expandByShadowCasters(scene: THREE.Object3D, box: THREE.Box3) {
-  const mesh = new THREE.Box3()
-  scene.traverseVisible((object) => {
-    const candidate = object as THREE.Mesh
-    if (!candidate.isMesh || !candidate.castShadow) return
-    mesh.setFromObject(candidate)
-    if (mesh.isEmpty() || mesh.max.x - mesh.min.x > 500 || mesh.max.z - mesh.min.z > 500) return
-    box.union(mesh)
-  })
-}
-
-/** An edit can need an immediate fit; paint keeps the regular bounds interval. */
+/** Geometry edits need an immediate fit. Paint alone leaves the fitted box intact. */
 function casterEdit(
   next: Record<string, unknown>,
   previous: Record<string, unknown>,

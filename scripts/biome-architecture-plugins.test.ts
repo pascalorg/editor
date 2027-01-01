@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 // The review-architecture plugins in biome.jsonc exempt legacy files with `!` entries. Each entry
 // must still violate its rule, so the list only shrinks as legacy code is migrated.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const BATCHED_MESH = './scripts/biome/batched-mesh-construction.grit'
 const GLOBAL_SCENE_READ = './scripts/biome/global-scene-read.grit'
 const NODE_SPREAD = './scripts/biome/node-spread.grit'
 const PLUGINS = [
@@ -15,6 +16,7 @@ const PLUGINS = [
   './scripts/biome/move-handler-scene-write.grit',
   './scripts/biome/shift-snap-bypass.grit',
   GLOBAL_SCENE_READ,
+  BATCHED_MESH,
 ]
 
 type Override = { includes?: string[]; plugins?: string[] }
@@ -117,6 +119,29 @@ export const made =`
   ])
     expect(errorsOf(refused)).toBe(1)
   for (const allowed of ["{ id: 'x', list: [...[1]] } as unknown as AnyNode", 'node as AnyNode'])
+    expect(errorsOf(allowed)).toBe(0)
+})
+
+test('batched-mesh-construction refuses a constructed BatchedMesh, and only that', () => {
+  const errorsOf = (source: string) => {
+    const file = join(scratch, 'batched-mesh.ts')
+    writeFileSync(
+      file,
+      `import * as THREE from 'three'\nimport { BatchedMesh, InstancedMesh, type Mesh } from 'three'\n${source}\n`,
+    )
+    return pluginErrorsByFile(BATCHED_MESH, [file]).get(relative(root, file)) ?? 0
+  }
+  for (const refused of [
+    'export const mesh = new BatchedMesh(4, 24, 36)',
+    'export const mesh = new THREE.BatchedMesh(4, 24, 36)',
+    'export const make = () => ({\n  mesh: new BatchedMesh(\n    4,\n    24,\n  ),\n})',
+  ])
+    expect(errorsOf(refused)).toBe(1)
+  for (const allowed of [
+    'export const mesh = new InstancedMesh(undefined, undefined, 4)',
+    'export const isBatch = (mesh: Mesh) => mesh instanceof BatchedMesh',
+    '// new BatchedMesh(4, 24, 36)\nexport const note = "new BatchedMesh(4)"',
+  ])
     expect(errorsOf(allowed)).toBe(0)
 })
 

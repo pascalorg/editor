@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { defaultTreeSpread, resolveTreeParameters, TREE_FORMS } from '../../lib/tree-form'
+import {
+  defaultTreeSpread,
+  normalizeTreeForm,
+  resolveTreeParameters,
+  TREE_FORMS,
+  type TreeForm,
+} from '../../lib/tree-form'
 import { parseNode } from '../compiled-node-parsers'
 import { AnyNode } from '../types'
 import { TREE_LIMITS, TreeNode } from './tree'
@@ -20,6 +26,13 @@ test('a tree stores a ground anchor and derives its default crown width from its
     const node = TreeNode.parse({ form, heightM: 4 })
     expect(resolveTreeParameters(node).spreadM).toBe(defaultTreeSpread(form, 4))
   }
+})
+
+test('a stored form this version does not know resolves to a round tree', () => {
+  const node = { ...TreeNode.parse({ heightM: 4 }), form: 'baobab' as TreeForm }
+  expect(resolveTreeParameters(node)).toMatchObject({ form: 'round', spreadM: 3.2 })
+  expect(normalizeTreeForm('toString')).toBe('round')
+  expect(normalizeTreeForm('palm')).toBe('palm')
 })
 
 test('an explicit crown width survives parsing, union parsing, saving and compiled parsing', () => {

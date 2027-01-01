@@ -188,9 +188,11 @@ export function installGpuUploadSources(
       'copyTextureToTexture',
       'copyFramebufferToTexture',
     ] as const) {
-      const original = renderer[key]
-      if (typeof original !== 'function') continue
+      const own = Object.hasOwn(renderer, key) ? renderer[key] : null
+      if (typeof renderer[key] !== 'function') continue
       renderer[key] = function (...args) {
+        // Material hooks patch the prototype after this: what they install has to run too.
+        const original = own ?? Object.getPrototypeOf(renderer)[key]
         const previousOwner = owner
         const previousName = ownerName
         const previousCamera = camera

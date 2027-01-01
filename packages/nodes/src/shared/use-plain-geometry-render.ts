@@ -7,6 +7,7 @@ import type {
 } from '@pascal-app/core/geometry'
 import {
   acquirePlainGeometryBuffers,
+  bumpLegacyGeometryRevision,
   materialForGeometrySlot,
   notifyNodeGeometryRebuilt,
   type PlainGeometryAppearance,
@@ -125,6 +126,7 @@ export function useNotifyBatchOnChange(
       if (hasGeometry) mountedRef.current = true
       return
     }
+    bumpLegacyGeometryRevision()
     notifyNodeGeometryRebuilt(nodeId)
   }, [nodeId, hasGeometry, ...deps])
 }

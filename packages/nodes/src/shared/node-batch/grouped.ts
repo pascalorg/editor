@@ -1,101 +1,75 @@
-import type { PlainMeshPart } from '@pascal-app/core/geometry'
-import { acquirePlainGeometryBuffers } from '@pascal-app/viewer'
-import type { BufferGeometry } from 'three'
+import { RenderCompiler } from '@pascal-app/viewer/engine'
+import type { BufferGeometry, GeometryGroup } from 'three'
 
-const splits = new WeakMap<BufferGeometry, Map<number, BufferGeometry>>()
+const ids = new WeakMap<object, number>()
+let nextId = 0
+function attributeStamp(attribute: ReturnType<BufferGeometry['getAttribute']>) {
+  let id = ids.get(attribute)
+  if (id === undefined) {
+    id = ++nextId
+    ids.set(attribute, id)
+  }
+  const version = 'data' in attribute ? attribute.data.version : attribute.version
+  return [id, version, attribute.count, attribute.itemSize, attribute.normalized]
+}
 
-/** Draw-only splits retain the original grouped source for hits, paint and export. */
-export function splitGroupedGeometry(source: BufferGeometry): Map<number, BufferGeometry> {
+/** Version alone misses replacement attributes whose initial version is also zero. */
+export function geometryStamp(geometry: BufferGeometry) {
+  return JSON.stringify([
+    geometry.uuid,
+    geometry.drawRange.start,
+    geometry.drawRange.count,
+    geometry.groups,
+    geometry.index && attributeStamp(geometry.index),
+    Object.entries(geometry.attributes).map(([name, attribute]) => [
+      name,
+      ...attributeStamp(attribute),
+    ]),
+  ])
+}
+
+/** Source offsets survive disjoint runs compacted under a single material. */
+export const splitRanges = new WeakMap<BufferGeometry, readonly GeometryGroup[]>()
+
+const splits = new WeakMap<
+  BufferGeometry,
+  { stamp: string; result: Map<number, BufferGeometry>; dispose: () => void }
+>()
+
+/** Draw-only splits retain original grouped sources for hits, paint and export. */
+export function splitGroupedGeometry(
+  source: BufferGeometry,
+  ranges: readonly GeometryGroup[],
+): Map<number, BufferGeometry> {
   const previous = splits.get(source)
-  if (previous) return previous
+  const stamp = geometryStamp(source)
+  if (previous?.stamp === stamp) return previous.result
   const result = new Map<number, BufferGeometry>()
-  const position = source.getAttribute('position')
-  if (source.userData?.placeholder === true || !position || position.count === 0) {
-    splits.set(source, result)
-    return result
+  const byMaterial = new Map<number, GeometryGroup[]>()
+  for (const range of ranges) {
+    const index = range.materialIndex ?? 0
+    const list = byMaterial.get(index) ?? []
+    list.push(range)
+    byMaterial.set(index, list)
   }
-  if (!source.getAttribute('normal')) source.computeVertexNormals()
-  const groups = source.groups.length
-    ? source.groups
-    : [{ start: 0, count: source.index?.count ?? position.count, materialIndex: 0 }]
-  const byMaterial = new Map<number, Array<{ start: number; count: number }>>()
-  for (const group of groups) {
-    if (!group.count) continue
-    const materialIndex = group.materialIndex ?? 0
-    const list = byMaterial.get(materialIndex)
-    if (list) list.push(group)
-    else byMaterial.set(materialIndex, [group])
+  try {
+    for (const [index, group] of byMaterial) {
+      const part = RenderCompiler.copyPartRanges(source, group)
+      splitRanges.set(part, group)
+      result.set(index, part)
+    }
+  } catch (error) {
+    for (const part of result.values()) part.dispose()
+    if (error instanceof RangeError) return new Map()
+    throw error
   }
-  const releases: (() => void)[] = []
-  for (const [materialIndex, ranges] of byMaterial) {
-    const vertices = new Map<number, number>()
-    const indices: number[] = []
-    for (const range of ranges) {
-      for (let j = range.start; j < range.start + range.count; j++) {
-        const vertex = source.index?.getX(j) ?? j
-        let mapped = vertices.get(vertex)
-        if (mapped === undefined) {
-          mapped = vertices.size
-          vertices.set(vertex, mapped)
-        }
-        indices.push(mapped)
-      }
-    }
-    if (vertices.size === 0) continue
-    const copyAttribute = (name: string, size: number) => {
-      const attr = source.getAttribute(name)
-      if (!attr) return undefined
-      const data = new Float32Array(vertices.size * size)
-      let offset = 0
-      for (const vertex of vertices.keys()) {
-        for (let component = 0; component < size; component++) {
-          data[offset++] = attr.getComponent(vertex, component)
-        }
-      }
-      return data
-    }
-    const positions = copyAttribute('position', 3)!
-    const bounds: [number, number, number, number, number, number] = [
-      Infinity,
-      Infinity,
-      Infinity,
-      -Infinity,
-      -Infinity,
-      -Infinity,
-    ]
-    for (let j = 0; j < positions.length; j++) {
-      const axis = j % 3
-      const value = positions[j]!
-      if (value < bounds[axis]!) bounds[axis] = value
-      if (value > bounds[axis + 3]!) bounds[axis + 3] = value
-    }
-    const part: PlainMeshPart = {
-      partId: `slot-${materialIndex}`,
-      materialSlot: String(materialIndex),
-      positions,
-      normals: copyAttribute('normal', 3)!,
-      uvs: copyAttribute('uv', 2),
-      uvs2: copyAttribute('uv2', 2),
-      colors: copyAttribute('color', 3),
-      indices: source.index
-        ? vertices.size > 65535
-          ? new Uint32Array(indices)
-          : new Uint16Array(indices)
-        : undefined,
-      bounds,
-      castShadow: true,
-      receiveShadow: true,
-    }
-    const lease = acquirePlainGeometryBuffers(part)
-    releases.push(lease.release)
-    result.set(materialIndex, lease.geometry)
-  }
+  previous?.dispose()
   const dispose = () => {
     source.removeEventListener('dispose', dispose)
     splits.delete(source)
-    for (const release of releases) release()
+    for (const part of result.values()) part.dispose()
   }
   source.addEventListener('dispose', dispose)
-  splits.set(source, result)
+  splits.set(source, { stamp, result, dispose })
   return result
 }

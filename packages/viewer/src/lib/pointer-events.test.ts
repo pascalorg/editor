@@ -18,8 +18,10 @@ import {
 } from '@react-three/fiber'
 import { createElement } from 'react'
 import * as THREE from 'three'
-import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh'
+import { acceleratedRaycast, computeBoundsTree, MeshBVH } from 'three-mesh-bvh'
 import { createWithEqualityFn } from 'zustand/traditional'
+import { RenderCompiler } from '../engine/compiler/render-compiler'
+import { CompilerStandIn } from '../engine/compiler/stand-in'
 import useViewer from '../store/use-viewer'
 import { BATCHED_LAYER } from './layers'
 import {
@@ -34,9 +36,16 @@ extend({ Group: THREE.Group })
 const require = createRequire(import.meta.url)
 const cleanups: (() => void)[] = []
 beforeEach(() => {
-  const { cameraDragging, inputDragging, hoveredId } = useViewer.getState()
-  cleanups.push(() => useViewer.setState({ cameraDragging, inputDragging, hoveredId }))
-  useViewer.setState({ cameraDragging: false, inputDragging: false, hoveredId: null })
+  const { cameraDragging, inputDragging, hoveredId, walkthroughMode } = useViewer.getState()
+  cleanups.push(() =>
+    useViewer.setState({ cameraDragging, inputDragging, hoveredId, walkthroughMode }),
+  )
+  useViewer.setState({
+    cameraDragging: false,
+    inputDragging: false,
+    hoveredId: null,
+    walkthroughMode: false,
+  })
 })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
@@ -44,7 +53,16 @@ afterEach(() => {
 
 type Factory = typeof stockEvents
 
-type PointerData = ThreeEvent<PointerEvent>
+// R3F supplies capture methods on both targets when it dispatches a pointer event.
+type CaptureTarget = Pick<
+  Element,
+  'setPointerCapture' | 'releasePointerCapture' | 'hasPointerCapture'
+>
+type PointerData = ThreeEvent<PointerEvent> & {
+  target: CaptureTarget
+  currentTarget: CaptureTarget
+}
+const reactGlobals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 type Action = (name: keyof EventHandlers, event: PointerData) => void
 const handlerNames = [
   'onPointerMove',
@@ -92,7 +110,10 @@ function eventData(event: ThreeEvent<DomEvent>) {
       offsetX: nativeEvent.offsetX,
       offsetY: nativeEvent.offsetY,
     },
-    captured: 'pointerId' in event ? target.hasPointerCapture(event.pointerId) : false,
+    captured:
+      'pointerId' in event &&
+      typeof event.pointerId === 'number' &&
+      (target as Element).hasPointerCapture(event.pointerId),
   }
 }
 
@@ -133,8 +154,9 @@ async function fixture(factory: Factory) {
   camera.uuid = 'camera'
   camera.position.z = 10
   camera.updateMatrixWorld()
+  const gl = { render() {}, setSize() {}, setPixelRatio() {} }
   await root.configure({
-    gl: { render() {}, setSize() {}, setPixelRatio() {} },
+    gl,
     camera,
     events: factory,
     frameloop: 'never',
@@ -199,6 +221,7 @@ async function fixture(factory: Factory) {
       eventCount: names.length,
       handlers: handlers(object, names, action),
       isHidden: false,
+      previousVisible: undefined,
     }
     Object.assign(object, { __r3f: local })
     if (names.length) store.getState().internal.interaction.push(object)
@@ -253,7 +276,7 @@ async function fixture(factory: Factory) {
         captures: [...store.getState().internal.capturedMap].map(([id, captures]) => [
           id,
           [...captures].map(([object, capture]) => {
-            expect(capture.target).toBe(target)
+            expect(capture.target).toBe(canvas)
             return [object.uuid, hitData(capture.intersection)]
           }),
         ]),
@@ -264,13 +287,19 @@ async function fixture(factory: Factory) {
     ])
   }
 
-  function send(name: keyof Events, x = 50, y = 50, pointerId = 1) {
+  function send(
+    name: keyof Events,
+    x = 50,
+    y = 50,
+    pointerId = 1,
+    buttons = name === 'onPointerDown' ? 1 : 0,
+  ) {
     const event = {
       type: name.slice(2).toLowerCase(),
       offsetX: x,
       offsetY: y,
       pointerId,
-      buttons: name === 'onPointerDown' ? 1 : 0,
+      buttons,
       deltaY: 12,
       target,
     } as unknown as PointerEvent
@@ -317,6 +346,17 @@ function nested(f: Fixture) {
   const b = f.mesh('b', [1])
   parent.add(a, b)
   return { parent, a, b }
+}
+
+function mockPointerLock(target: object) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const document = { pointerLockElement: target as object | null }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: document })
+  cleanups.push(() => {
+    if (original) Object.defineProperty(globalThis, 'document', original)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  return document
 }
 
 function perfWindow(search = '?perf') {
@@ -418,68 +458,167 @@ describe('R3F 9.8.2 pointer-event differential', () => {
     expect(warn).toHaveBeenCalledTimes(2)
   })
 
-  test('camera move bursts dispatch only the first move, then resume at 100 ms or immediately after release', async () => {
-    let now = 0
-    const clock = spyOn(performance, 'now').mockImplementation(() => now)
-    cleanups.push(() => clock.mockRestore())
-    const run = (f: Fixture, burst: boolean) => {
-      now = 0
-      useViewer.setState({ cameraDragging: true })
+  test.each(['orbit', 'locked walk'] as const)(
+    '%s skips all hover rays and dispatches the first move after navigation',
+    async (mode) => {
+      const f = await fixture(createPascalPointerEvents)
       nested(f)
-      f.send('onPointerMove')
-      if (burst) {
-        const calls = new Map(f.calls)
-        const lastEvent = f.state.internal.lastEvent.current
-        for (now = 1; now < 100; now++) {
-          const before = f.trace.length
-          f.send('onPointerMove', 200)
-          // send adds a snapshot even when the manager drops the event.
-          expect(f.trace).toHaveLength(before + 1)
-          f.trace.pop()
-          expect(f.calls).toEqual(calls)
-          expect(f.state.internal.lastEvent.current).toBe(lastEvent)
-        }
-      }
-      now = 100
-      f.send('onPointerMove', 51)
-      now = 101
+      const lock = mode === 'locked walk' ? mockPointerLock(f.target) : null
+      useViewer.setState({ cameraDragging: !lock, walkthroughMode: !!lock })
+      const lastEvent = f.state.internal.lastEvent.current
+      let now = 0
+      const clock = spyOn(performance, 'now').mockImplementation(() => now)
+      cleanups.push(() => clock.mockRestore())
+      for (; now < 3000; now += 16) f.send('onPointerMove', 200)
+      expect(f.calls.size).toBe(0)
+      expect(f.state.internal.lastEvent.current).toBe(lastEvent)
+      expect(f.state.internal.hovered.size).toBe(0)
+      if (lock) lock.pointerLockElement = null
       useViewer.setState({ cameraDragging: false })
       f.send('onPointerMove', 52)
+      expect(f.calls.get('a')).toBe(1)
+      expect(f.calls.get('b')).toBe(1)
+      expect(f.state.internal.hovered.size).toBeGreaterThan(0)
+    },
+  )
+
+  test('pressed moves skip the first orbit ray before controls publish cameraDragging', async () => {
+    const probe = perfWindow()
+    const f = await fixture(createPascalPointerEvents)
+    nested(f)
+    f.send('onPointerDown')
+    const down = f.state.internal.lastEvent.current
+    f.calls.clear()
+    for (const buttons of [1, 2, 4, 3]) f.send('onPointerMove', 51, 52, 1, buttons)
+    expect(f.calls.size).toBe(0)
+    expect(f.state.internal.lastEvent.current).toBe(down)
+    expect(probe.__pointerEvents!.stats().events).toBe(1)
+    f.send('onPointerUp')
+    f.send('onClick')
+    f.send('onPointerMove')
+    expect(f.calls.get('a')).toBe(3)
+    expect(f.state.internal.hovered.size).toBeGreaterThan(0)
+  })
+
+  test('pressed moves keep stock gizmo and pointer capture delivery before orbit starts', async () => {
+    await differential((f) => {
+      const deliveries: number[] = []
+      f.mesh('handle', [1], handlerNames, (name, event) => {
+        if (name === 'onPointerDown') event.target.setPointerCapture(event.pointerId)
+        if (name === 'onPointerMove') deliveries.push(event.buttons)
+        if (name === 'onPointerUp') event.target.releasePointerCapture(event.pointerId)
+      })
+      useViewer.setState({ inputDragging: true })
+      f.send('onPointerMove', 52, 50, 1, 1)
+      useViewer.setState({ inputDragging: false })
+      f.send('onPointerDown')
+      f.send('onPointerMove', 200, 50, 1, 2)
+      f.send('onPointerUp', 200)
+      expect(deliveries).toEqual([1, 2])
+      expect(f.state.internal.capturedMap.size).toBe(0)
+    })
+  })
+
+  test('stock batches and accelerated meshes cache, compiler pick callbacks stay native', async () => {
+    const probe = perfWindow()
+    const f = await fixture(createPascalPointerEvents)
+    const root = new THREE.Group()
+    const compiler = new RenderCompiler(root)
+    const batch = new THREE.BatchedMesh(1, 24, 36, new THREE.MeshBasicMaterial())
+    const standIn = new CompilerStandIn(compiler, 'item_chair', 'item')
+    const mesh = f.mesh('mesh')
+    mesh.raycast = acceleratedRaycast
+    const parent = f.group('parent')
+    parent.add(batch)
+    try {
+      f.send('onPointerMove')
+      expect(probe.__pointerEvents!.stats()).toMatchObject({ cachedEvents: 1, fallbackEvents: 0 })
+      root.name = 'compiled-root'
+      parent.add(root)
+      f.send('onPointerMove', 50, 50, 1, 1)
+      expect(probe.__pointerEvents!.stats().events).toBe(1)
+      f.send('onPointerMove')
+      expect(probe.__pointerEvents!.stats()).toMatchObject({
+        events: 2,
+        fallbackEvents: 1,
+        lastFallbackReason: { objectName: 'compiled-root', objectType: 'Group' },
+      })
+      parent.remove(root)
+      parent.add(standIn)
+      f.send('onPointerMove')
+      expect(probe.__pointerEvents!.stats()).toMatchObject({
+        events: 3,
+        fallbackEvents: 2,
+        lastFallbackReason: { objectName: 'item_chair', objectType: 'Group' },
+      })
+    } finally {
+      standIn.release()
+      compiler.clear()
+      batch.dispose()
+      batch.material.dispose()
     }
-    const stock = await fixture(stockEvents)
-    run(stock, false)
-    const cached = await fixture(createPascalPointerEvents)
-    run(cached, true)
-    expect(cached.trace).toEqual(stock.trace)
-    expect(cached.calls.get('a')).toBe(3)
-    expect(cached.calls.get('b')).toBe(3)
+  })
+
+  test('pointer lock suppresses only Walk hover and never swallows captured moves', async () => {
+    const f = await fixture(createPascalPointerEvents)
+    mockPointerLock(f.target)
+    const delivered: string[] = []
+    f.mesh('a', [1], handlerNames, (name, event) => {
+      if (name === 'onPointerDown') event.target.setPointerCapture(event.pointerId)
+      if (name === 'onPointerUp') event.target.releasePointerCapture(event.pointerId)
+      if (name === 'onPointerMove') delivered.push(name)
+    })
+    f.send('onPointerMove')
+    expect(delivered).toHaveLength(1)
+    useViewer.setState({ walkthroughMode: true })
+    f.send('onPointerDown')
+    f.send('onPointerMove', 200)
+    f.send('onPointerMove', 201)
+    expect(delivered).toHaveLength(3)
+    f.send('onPointerUp', 200)
+    expect(f.state.internal.capturedMap.size).toBe(0)
+    f.calls.clear()
+    f.send('onPointerMove')
+    expect(f.calls.size).toBe(0)
   })
 
   test('hover survives camera moves and leaves empty space exactly once after release, as stock', async () => {
-    let now = 0
-    const clock = spyOn(performance, 'now').mockImplementation(() => now)
-    cleanups.push(() => clock.mockRestore())
-    await differential((f) => {
-      now = 0
+    const stock = await fixture(stockEvents)
+    const cached = await fixture(createPascalPointerEvents)
+    for (const f of [stock, cached]) {
       useViewer.setState({ cameraDragging: false, hoveredId: 'item_hovered' })
       const delivered: string[] = []
       f.mesh('a', [1], handlerNames, (name) => delivered.push(name))
       f.send('onPointerMove')
       const hovered = [...f.state.internal.hovered.values()]
       useViewer.setState({ cameraDragging: true })
-      f.send('onPointerMove')
-      now = 100
-      f.send('onPointerMove')
+      if (f === cached) {
+        const before = f.trace.length
+        f.send('onPointerMove', 200)
+        expect(f.trace).toHaveLength(before + 1)
+        f.trace.pop() // send records a snapshot even for a skipped move.
+      }
       expect([...f.state.internal.hovered.values()]).toEqual(hovered)
       expect(useViewer.getState().hoveredId).toBe('item_hovered')
       expect(delivered).not.toContain('onPointerLeave')
-      now = 101
       useViewer.setState({ cameraDragging: false })
       f.send('onPointerMove', 200)
       f.send('onPointerMove', 200)
       expect(f.state.internal.hovered.size).toBe(0)
       expect(delivered.filter((name) => name === 'onPointerLeave')).toHaveLength(1)
       expect(delivered.filter((name) => name === 'onPointerOut')).toHaveLength(1)
+    }
+    expect(cached.trace).toEqual(stock.trace)
+  })
+
+  test('gizmo drags keep every move while camera controls are active', async () => {
+    await differential((f) => {
+      useViewer.setState({ cameraDragging: true, inputDragging: true })
+      nested(f)
+      f.send('onPointerMove')
+      f.send('onPointerMove', 52)
+      f.send('onPointerMove', 200)
+      expect(f.calls.get('a')).toBeGreaterThanOrEqual(3)
     })
   })
 
@@ -502,12 +641,8 @@ describe('R3F 9.8.2 pointer-event differential', () => {
     })
   })
 
-  test('camera drag preserves capture delivery, propagation and release on admitted moves', async () => {
-    let now = 0
-    const clock = spyOn(performance, 'now').mockImplementation(() => now)
-    cleanups.push(() => clock.mockRestore())
+  test('camera drag preserves capture delivery, propagation and release on every move', async () => {
     await differential((f) => {
-      now = 0
       useViewer.setState({ cameraDragging: false })
       f.mesh('near', [1])
       const captured = f.mesh('captured', [2], handlerNames, (name, event) => {
@@ -523,7 +658,9 @@ describe('R3F 9.8.2 pointer-event differential', () => {
       f.calls.clear()
       useViewer.setState({ cameraDragging: true })
       f.send('onPointerMove', 200)
+      f.send('onPointerMove', 201)
       expect(f.calls.size).toBe(2)
+      expect(f.calls.get('captured')).toBe(2)
       expect(f.state.internal.capturedMap.get(1)?.has(captured)).toBe(true)
       expect([...f.state.internal.hovered.values()].map((hit) => hit.eventObject.uuid)).toEqual([
         'captured',
@@ -531,11 +668,10 @@ describe('R3F 9.8.2 pointer-event differential', () => {
       f.send('onPointerUp', 200)
       expect(f.state.internal.capturedMap.size).toBe(0)
       f.calls.clear()
-      now = 100
+      useViewer.setState({ cameraDragging: false })
       f.send('onPointerMove', 200)
       expect(f.calls.size).toBe(2)
       expect(f.state.internal.hovered.size).toBe(0)
-      useViewer.setState({ cameraDragging: false })
     })
   })
 
@@ -715,6 +851,7 @@ describe('R3F 9.8.2 pointer-event differential', () => {
       const mesh = f.mesh('bvh')
       mesh.geometry = new THREE.BoxGeometry(2, 2, 2)
       const tree = computeBoundsTree.call(mesh.geometry)
+      if (!(tree instanceof MeshBVH)) throw new Error('Expected a mesh bounds tree')
       const raycast = spyOn(tree, 'raycast')
       cleanups.push(() => {
         raycast.mockRestore()
@@ -1170,7 +1307,7 @@ describe('R3F 9.8.2 pointer-event differential', () => {
         if (mode === 'subclass') {
           class CustomRaycaster extends THREE.Raycaster {
             override intersectObject<T extends THREE.Object3D>(
-              object: T,
+              object: THREE.Object3D,
               recursive = true,
               hits: THREE.Intersection<T>[] = [],
             ) {
@@ -1180,9 +1317,10 @@ describe('R3F 9.8.2 pointer-event differential', () => {
           }
           f.state.raycaster = new CustomRaycaster()
         } else if (mode === 'override') {
-          f.state.raycaster.intersectObject = function (object, recursive, hits) {
+          const intersect = f.state.raycaster.intersectObject.bind(f.state.raycaster)
+          f.state.raycaster.intersectObject = (object, recursive, hits) => {
             f.trace.push(['customRaycaster', object.uuid])
-            return THREE.Raycaster.prototype.intersectObject.call(this, object, recursive, hits)
+            return intersect(object, recursive, hits)
           }
         } else if (mode === 'opaque params') {
           f.state.raycaster.params.Mesh = { plugin: new Map() }
@@ -1338,10 +1476,10 @@ describe('R3F 9.8.2 pointer-event differential', () => {
   })
 
   test('real R3F primitive unmount removes hover, initial hits and pointer capture', async () => {
-    const original = globalThis.IS_REACT_ACT_ENVIRONMENT
-    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const original = reactGlobals.IS_REACT_ACT_ENVIRONMENT
+    reactGlobals.IS_REACT_ACT_ENVIRONMENT = true
     cleanups.push(() => {
-      globalThis.IS_REACT_ACT_ENVIRONMENT = original
+      reactGlobals.IS_REACT_ACT_ENVIRONMENT = original
     })
     await differential(async (f) => {
       const object = f.mesh('mounted')
@@ -1373,10 +1511,10 @@ describe('R3F 9.8.2 pointer-event differential', () => {
   })
 
   test('real portals preserve layer priority, independent compute, disabled layers and bubbling', async () => {
-    const original = globalThis.IS_REACT_ACT_ENVIRONMENT
-    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const original = reactGlobals.IS_REACT_ACT_ENVIRONMENT
+    reactGlobals.IS_REACT_ACT_ENVIRONMENT = true
     cleanups.push(() => {
-      globalThis.IS_REACT_ACT_ENVIRONMENT = original
+      reactGlobals.IS_REACT_ACT_ENVIRONMENT = original
     })
     await differential(async (f) => {
       const object = f.mesh('portal')
@@ -1524,7 +1662,7 @@ test('inspection orbit defers uncaptured right-drag picking and resumes on relea
   expect(f.calls.get('stud')).toBe(1)
 })
 
-test('inspection orbit still picks while a handle owns capture and for left drags', async () => {
+test('inspection orbit still picks while a handle owns capture, and once the drag is over', async () => {
   const f = await fixture((store) => createPascalPointerEvents(store, undefined, () => true))
   delete f.state.events.filter
   const handle = f.mesh('handle', [1], handlerNames, (name, event) => {
@@ -1549,6 +1687,13 @@ test('inspection orbit still picks while a handle owns capture and for left drag
   f.calls.clear()
   move(2)
   expect(f.calls.size).toBe(0)
+  // A gizmo drag keeps its moves, but the right button is the inspection's orbit.
+  useViewer.setState({ inputDragging: true })
+  move(2)
+  expect(f.calls.size).toBe(0)
   move(1)
   expect(f.calls.get('handle')).toBe(1)
+  useViewer.setState({ inputDragging: false })
+  move(0)
+  expect(f.calls.get('handle')).toBe(2)
 })

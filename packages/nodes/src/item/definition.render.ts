@@ -1,19 +1,31 @@
 import { coreDefinitions, type ItemNode as ItemNodeType, itemCuts } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
 import { authoredItemFaceHost } from './authored-face-host'
+import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
+import { itemFurnishes } from './furnishes'
+import { itemFurniture } from './furniture'
+import { itemLabels } from './labels'
 import { ItemNode } from './schema'
+import { itemLoadSphere, itemTiers } from './visual-tiers'
 
 export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kind: 'item' } = {
   kind: 'item',
   compiledAsset: {
     eligible: (node) =>
       !node.metadata?.isTransient &&
-      !node.source &&
+      !node.transversal &&
+      (!node.source ||
+        (Boolean(node.source.manifest.lods) &&
+          !node.source.manifest.lights.length &&
+          !node.source.manifest.animations.length &&
+          !node.source.manifest.cutout &&
+          !node.source.manifest.collider)) &&
       !node.asset.interactive &&
       !node.asset.attachTo &&
       !node.wallId &&
@@ -27,6 +39,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
         node.asset.offset,
         node.asset.rotation,
         node.asset.scale,
+        // One model reads as interior glass in a cabinet and as opening glass in a facade.
+        isItemExteriorGlazing(node),
         Object.entries(node.slots ?? {})
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([slot, ref]) => [
@@ -36,9 +50,19 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
           ]),
       ]),
     scale: (node) => node.scale,
+    tiers: itemTiers,
+    loadSphere: itemLoadSphere,
     load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
   },
-  extensions: { 'pascal:viewer': { family: 'items' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'items',
+      rainShelter: 'model',
+      thingLabels: itemLabels,
+      furniture: itemFurniture,
+      solidMeshes: true,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['item'],
   schema: ItemNode,
   frame: itemFrame,
@@ -71,6 +95,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     }) as unknown as Omit<ItemNodeType, 'id' | 'type'>,
   capabilities: {
     ...coreDefinitions['item'],
+    furnishes: itemFurnishes,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['scale'],
     batchable: itemBatchable,

@@ -13,27 +13,39 @@ import { type SceneViewPose, sceneViewPlan } from '@pascal-app/core/agent-operat
 import {
   BuildingNode,
   CeilingNode,
+  ItemNode,
   LevelNode,
   SiteNode,
   SlabNode,
   WallNode,
+  ZoneNode,
 } from '@pascal-app/core/schema'
 import * as viewer from '@pascal-app/viewer'
 import {
+  createRoomIsolationController,
   groundWindowBoxNow,
+  heldReasons,
   hideFromScene,
+  registerCompiledFrameSync,
   SCENE_LAYER,
   SITE_GROUND,
+  sceneMaskIgnoring,
   setGroundWindow,
+  temporarilyLiftManualRoomIsolation,
   useViewer,
 } from '@pascal-app/viewer'
+import { RenderCompiler } from '@pascal-app/viewer/engine'
 import { type RootState, useThree } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
 import { createElement, Fragment } from 'react'
 import {
+  Box3,
+  BoxGeometry,
   Group,
   Layers,
+  Matrix4,
   Mesh,
+  MeshStandardMaterial,
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
@@ -49,10 +61,13 @@ import { startSceneLoad } from '../../hooks/use-scene-arriving'
 import { fixtureWithFloors } from '../../lib/__fixtures__/fixture-with-floors'
 import victorSeattle from '../../lib/__fixtures__/owner-victor-seattle-parking.json'
 import villaAurelia from '../../lib/__fixtures__/owner-villa-aurelia-basement.json'
+import { captureSnapshotScene } from './snapshot-capture'
 import {
   atCaptureSize,
   captureDimensions,
   captureHiddenTypes,
+  captureKeepsBatches,
+  captureRequiresLod0,
   capturesOrthographically,
   exteriorGroundForCapture,
   interiorCutaway,
@@ -266,6 +281,17 @@ describe('a sheet capture session', () => {
     expect(writes).toBe(0)
   })
 
+  test('holds the day/night cycle at midday, then lets it run on from where it was', () => {
+    const viewer = useViewer.getState()
+    viewer.setTimeOfDay('midday')
+    useViewer.setState({ timeOfDayMinutes: 1200, dayNightCycle: true })
+    const restore = presentFinished()
+    expect(useViewer.getState()).toMatchObject({ timeOfDayMinutes: null, dayNightCycle: false })
+    restore()
+    expect(useViewer.getState()).toMatchObject({ timeOfDayMinutes: 1200, dayNightCycle: true })
+    viewer.setTimeOfDay('midday')
+  })
+
   // A sheet's pictures and an agent's view can overlap: the user's view is the one before the
   // first, never a run's finished presentation.
   test('runs that overlap present once and put the view back after the last', () => {
@@ -389,8 +415,10 @@ describe('an interior view of a floor', () => {
     const restorers: (() => void)[] = []
     interiorCutaway('level_ground', (restore) => restorers.push(restore))
 
-    expect(objects.level_upper!.visible).toBe(false)
-    expect(objects.ceiling_ground!.visible).toBe(false)
+    expect(objects.level_upper!.visible).toBe(true)
+    expect(objects.level_upper!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    expect(objects.ceiling_ground!.visible).toBe(true)
+    expect(objects.ceiling_ground!.layers.isEnabled(SCENE_LAYER)).toBe(false)
     const [cut] = objects.level_ground!.children as ClippingGroup[]
     expect(objects.level_ground!.children).toHaveLength(1)
     expect(cut).toBeInstanceOf(ClippingGroup)
@@ -404,8 +432,8 @@ describe('an interior view of a floor', () => {
     expect(wallMesh.layers.test(new Layers())).toBe(true)
 
     for (const restore of restorers.reverse()) restore()
-    expect(objects.level_upper!.visible).toBe(true)
-    expect(objects.ceiling_ground!.visible).toBe(true)
+    expect(objects.level_upper!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(objects.ceiling_ground!.layers.isEnabled(SCENE_LAYER)).toBe(true)
     expect(objects.level_ground!.children).toEqual([wallMesh, objects.ceiling_ground!])
     expect(wallMesh.layers.test(new Layers())).toBe(false)
   })
@@ -417,16 +445,274 @@ describe('an interior view of a floor', () => {
       restorers.push(restore),
     )
     expect(objects.level_ground!.children).toEqual([wallMesh, objects.ceiling_ground!])
-    expect(objects.ceiling_ground!.visible).toBe(true)
-    expect(objects.level_upper!.visible).toBe(false)
+    expect(objects.ceiling_ground!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(objects.level_upper!.layers.isEnabled(SCENE_LAYER)).toBe(false)
     for (const restore of restorers.reverse()) restore()
-    expect(objects.level_upper!.visible).toBe(true)
   })
 
   test('refuses a floor the editor has not built', () => {
     house()
     sceneRegistry.nodes.delete('level_ground')
     expect(() => interiorCutaway('level_ground', () => {})).toThrow('not built yet')
+  })
+
+  test('capture transaction while Room A is manually isolated captures Room B, exterior, Room A, clips compiled storeys, and recovers losslessly after a failed tile', async () => {
+    const previousScene = useScene.getState()
+    const bldg = BuildingNode.parse({ id: 'building_tx', children: ['level_tx0', 'level_tx1'] })
+    const lv0 = LevelNode.parse({
+      id: 'level_tx0',
+      parentId: bldg.id,
+      level: 0,
+      children: ['zone_tx_a', 'zone_tx_b', 'wall_tx_a', 'wall_tx_b', 'item_tx_a', 'item_tx_b'],
+    })
+    const lv1 = LevelNode.parse({ id: 'level_tx1', parentId: bldg.id, level: 1, children: [] })
+    const zoneA = ZoneNode.parse({
+      id: 'zone_tx_a',
+      parentId: lv0.id,
+      name: 'Room A',
+      polygon: [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ],
+    })
+    const zoneB = ZoneNode.parse({
+      id: 'zone_tx_b',
+      parentId: lv0.id,
+      name: 'Room B',
+      polygon: [
+        [5, 0],
+        [10, 0],
+        [10, 4],
+        [5, 4],
+      ],
+    })
+    const wallA = WallNode.parse({
+      id: 'wall_tx_a',
+      parentId: lv0.id,
+      start: [0, 0],
+      end: [0, 4],
+    })
+    const wallB = WallNode.parse({
+      id: 'wall_tx_b',
+      parentId: lv0.id,
+      start: [10, 0],
+      end: [10, 4],
+    })
+    const itemA = ItemNode.parse({
+      id: 'item_tx_a',
+      parentId: lv0.id,
+      position: [2, 0, 2],
+      asset: {
+        id: 'chair',
+        category: 'furniture',
+        name: 'Chair',
+        dimensions: [1, 1, 1],
+        src: '/chair.glb',
+        thumbnail: '/chair.png',
+      },
+    })
+    const itemB = ItemNode.parse({
+      id: 'item_tx_b',
+      parentId: lv0.id,
+      position: [8, 0, 2],
+      asset: {
+        id: 'table',
+        category: 'furniture',
+        name: 'Table',
+        dimensions: [1, 1, 1],
+        src: '/table.glb',
+        thumbnail: '/table.png',
+      },
+    })
+    const nodes = Object.fromEntries(
+      [bldg, lv0, lv1, zoneA, zoneB, wallA, wallB, itemA, itemB].map((n) => [n.id, n]),
+    ) as Record<AnyNodeId, AnyNode>
+    useScene.setState({ nodes } as never)
+
+    const scene = new Scene()
+    const lv0Obj = new Group()
+    const lv1Obj = new Group()
+    const zoneAObj = new Group()
+    const zoneBObj = new Group()
+    const wallAObj = new Mesh()
+    const wallBObj = new Mesh()
+    const itemAObj = new Mesh()
+    lv0Obj.add(zoneAObj, zoneBObj, wallAObj, wallBObj, itemAObj)
+    scene.add(lv0Obj, lv1Obj)
+
+    // Wire RenderCompiler owning item_tx_b on level_tx0 and a compiled node on level_tx1.
+    const compiledRoot = new Group()
+    scene.add(compiledRoot)
+    const compiler = new RenderCompiler(compiledRoot)
+    const disconnect = compiler.connectRegistry(sceneRegistry)
+    const box = new BoxGeometry(1, 1, 1)
+    const pos = box.getAttribute('position')
+    const norm = box.getAttribute('normal')
+    const idx = box.getIndex()
+    const mat = new MeshStandardMaterial()
+    const rev = { epoch: 'tx', sequence: 1 }
+    compiler.expectRevision(rev)
+    compiler.apply({
+      revision: rev,
+      upsert: [
+        {
+          key: 'item_tx_b#0',
+          nodeId: 'item_tx_b',
+          nodeType: 'item',
+          storeyId: 'level_tx0',
+          address: 'body',
+          geometryHash: 'tx-box',
+          material: mat,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'body',
+            materialSlot: 'default',
+            positions: new Float32Array(pos.array),
+            normals: new Float32Array(norm.array),
+            indices: idx ? new Uint16Array(idx.array) : undefined,
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            castShadow: true,
+            receiveShadow: true,
+          },
+        },
+        {
+          key: 'upper_tx#0',
+          nodeId: 'upper_tx',
+          nodeType: 'item',
+          storeyId: 'level_tx1',
+          address: 'body',
+          geometryHash: 'tx-box',
+          material: mat,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'body',
+            materialSlot: 'default',
+            positions: new Float32Array(pos.array),
+            normals: new Float32Array(norm.array),
+            indices: idx ? new Uint16Array(idx.array) : undefined,
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            castShadow: true,
+            receiveShadow: true,
+          },
+        },
+      ],
+    })
+
+    const reg: Record<string, Object3D> = {
+      level_tx0: lv0Obj,
+      level_tx1: lv1Obj,
+      zone_tx_a: zoneAObj,
+      zone_tx_b: zoneBObj,
+      wall_tx_a: wallAObj,
+      wall_tx_b: wallBObj,
+      item_tx_a: itemAObj,
+    }
+    for (const [id, obj] of Object.entries(reg)) sceneRegistry.nodes.set(id, obj)
+
+    const stopSync = registerCompiledFrameSync({
+      pending: () => 0,
+      settle: async () => {},
+      sync: () => {
+        for (const [storeyId] of compiler.storeys) {
+          const source = sceneRegistry.nodes.get(storeyId)
+          if (!source) continue
+          compiler.setVisibility('storey', storeyId, {
+            visible: source.visible,
+            mask: sceneMaskIgnoring(source, ['isolated', 'xray']),
+          })
+        }
+      },
+      storeyGroup: (id) => compiler.storeys.get(id),
+      compiledRoot: () => compiledRoot,
+    })
+
+    const controller = createRoomIsolationController()
+    const standInB = compiler.standIns.get('item_tx_b')!
+    const compilerVis = compiler as unknown as {
+      nodeVisibility: Map<string, { mask?: number }>
+      storeyVisibility: Map<string, { mask?: number }>
+    }
+
+    const assertManualRoomAState = () => {
+      expect(lv1Obj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+      expect(compilerVis.storeyVisibility.get('level_tx1')?.mask).toBe(0)
+      expect(wallAObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+      expect(wallBObj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+      expect(heldReasons(wallBObj)?.has('room-isolated')).toBe(true)
+      expect(itemAObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+      expect(standInB.layers.isEnabled(SCENE_LAYER)).toBe(false)
+      expect(compilerVis.nodeVisibility.get('item_tx_b')?.mask).toBe(0)
+    }
+
+    try {
+      // User manually isolates Room A with `/`.
+      controller.reconcile('zone_tx_a', nodes)
+      assertManualRoomAState()
+
+      // 1. Capture Room B isolated interior while Room A is manually isolated.
+      await captureSnapshotScene((restore) => {
+        restore(temporarilyLiftManualRoomIsolation(scene))
+        interiorCutaway({ levelId: 'level_tx0', roomId: 'zone_tx_b', isolate: true }, restore)
+        expect(itemAObj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+        expect(wallAObj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+        expect(wallBObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(standInB.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(compilerVis.nodeVisibility.get('item_tx_b')?.mask).toBe(1 << SCENE_LAYER)
+        expect(compilerVis.storeyVisibility.get('level_tx1')?.mask).toBe(0)
+        // Compiled storey for level_tx0 receives a ClippingGroup too!
+        const compiledStorey0 = compiler.storeys.get('level_tx0')!
+        expect(compiledStorey0.children).toHaveLength(1)
+        expect(compiledStorey0.children[0]).toBeInstanceOf(ClippingGroup)
+        return 'ok-room-b'
+      })
+      assertManualRoomAState()
+
+      // 2. Capture posed exterior while Room A is manually isolated.
+      await captureSnapshotScene((restore) => {
+        restore(() => viewer.syncCompiledFrames())
+        restore(temporarilyLiftManualRoomIsolation(scene))
+        viewer.syncCompiledFrames()
+        expect(lv1Obj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(compilerVis.storeyVisibility.get('level_tx1')?.mask).toBe(1 << SCENE_LAYER)
+        expect(itemAObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(standInB.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(compilerVis.nodeVisibility.get('item_tx_b')?.mask).toBe(1 << SCENE_LAYER)
+        return 'ok-exterior'
+      })
+      assertManualRoomAState()
+
+      // 3. Capture Room A isolated interior while Room A is manually isolated.
+      await captureSnapshotScene((restore) => {
+        restore(temporarilyLiftManualRoomIsolation(scene))
+        interiorCutaway({ levelId: 'level_tx0', roomId: 'zone_tx_a', isolate: true }, restore)
+        expect(itemAObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(wallAObj.layers.isEnabled(SCENE_LAYER)).toBe(true)
+        expect(wallBObj.layers.isEnabled(SCENE_LAYER)).toBe(false)
+        expect(standInB.layers.isEnabled(SCENE_LAYER)).toBe(false)
+        return 'ok-room-a'
+      })
+      assertManualRoomAState()
+
+      // 4. A failed tile unwinds cleanly and restores manual Room A isolation + compiled state.
+      await expect(
+        captureSnapshotScene((restore) => {
+          restore(temporarilyLiftManualRoomIsolation(scene))
+          interiorCutaway({ levelId: 'level_tx0', roomId: 'zone_tx_b', isolate: true }, restore)
+          throw new Error('simulated tile draw failure')
+        }),
+      ).rejects.toThrow('simulated tile draw failure')
+      assertManualRoomAState()
+      expect(compiler.storeys.get('level_tx0')!.children[0]).not.toBeInstanceOf(ClippingGroup)
+    } finally {
+      controller.restoreAll()
+      stopSync()
+      compiler.clear()
+      disconnect()
+      for (const id of Object.keys(reg)) sceneRegistry.nodes.delete(id)
+      useScene.setState(previousScene, true)
+    }
   })
 })
 
@@ -868,6 +1154,30 @@ test.each([
         expect(failures.splice(0)).toEqual([
           expect.objectContaining({ error: 'pending compiler sentinel' }),
         ])
+        // A built scene is awaited again once every model is held at its full detail.
+        const count = spyOn(viewer, 'pendingSceneBuildCount').mockReturnValue(0)
+        settle.mockClear()
+        settle.mockResolvedValueOnce(undefined)
+        const lod0 = Promise.withResolvers<void>()
+        const unregister = viewer.registerVisualOwner(() => lod0.promise)
+        try {
+          request('detail-wait')
+          for (let i = 0; i < 60 && !viewer.lod0Locked(); i++) await Promise.resolve()
+          expect(viewer.lod0Locked()).toBe(true)
+          expect(settle).toHaveBeenCalledTimes(1)
+          expect(failures).toEqual([])
+          lod0.resolve()
+          for (let i = 0; i < 30 && !failures.length; i++) await Promise.resolve()
+          expect(settle).toHaveBeenCalledTimes(2)
+          expect(failures.splice(0)).toEqual([
+            expect.objectContaining({ error: 'pending compiler sentinel' }),
+          ])
+          expect(viewer.lod0Locked()).toBe(false)
+        } finally {
+          lod0.resolve()
+          unregister()
+          count.mockRestore()
+        }
       }
     } finally {
       await renderer.unmount()
@@ -966,5 +1276,163 @@ test('a picture is of the view as the shutter was pressed, whatever moves while 
     pipeline.mockRestore()
     settle.mockRestore()
     Object.assign(globalThis, Object.fromEntries(previous))
+  }
+})
+
+const orthoView = {
+  position: [3, 3, 3] as [number, number, number],
+  target: [0, 0, 0] as [number, number, number],
+  viewWidth: 10,
+}
+const perspectiveView = {
+  position: [3, 3, 3] as [number, number, number],
+  target: [0, 0, 0] as [number, number, number],
+  fov: 35,
+}
+const authoredPose = {
+  position: [0, 1.6, 0] as [number, number, number],
+  quaternion: [0, 0, 0, 1] as [number, number, number, number],
+  fov: 50,
+}
+
+describe('which pictures bring the scene to full detail first', () => {
+  // [what asks, the request, full detail first, batches kept through the picture]
+  test.each([
+    [
+      'view_scene, outside',
+      { ephemeral: true, captureMode: 'standard', ortho: orthoView },
+      false,
+      true,
+    ],
+    ['view_scene, a perspective', { ephemeral: true, perspective: perspectiveView }, false, true],
+    [
+      'view_scene, inside a floor',
+      { ephemeral: true, ortho: orthoView, interior: { levelId: 'level_a' } },
+      false,
+      false,
+    ],
+    [
+      'view_scene, a presentation',
+      { ephemeral: true, ortho: orthoView, presentation: { levelId: 'level_a' } },
+      false,
+      false,
+    ],
+    [
+      'view_scene, node types hidden',
+      { ephemeral: true, ortho: orthoView, hideTypes: ['roof'] },
+      false,
+      false,
+    ],
+    ['a saved snapshot of the same view', { ortho: orthoView }, true, false],
+    ['the project thumbnail', { captureMode: 'standard' }, true, false],
+    ["a snapshot of the person's view", { ephemeral: true, captureMode: 'viewport' }, true, false],
+    [
+      'a point-and-ask crop with its id pass',
+      { ephemeral: true, captureMode: 'area', cropRegion: { x: 0, y: 0, width: 1, height: 1 } },
+      true,
+      false,
+    ],
+    ['the hero shot', { ephemeral: true, snapLevels: true }, true, false],
+    ['an authored pose', { ephemeral: true, cameraPose: authoredPose }, true, false],
+    [
+      'a print-scale sheet view',
+      { ephemeral: true, ortho: orthoView, supersample: 4 },
+      true,
+      false,
+    ],
+    [
+      'a sectioned sheet view',
+      { ephemeral: true, ortho: orthoView, clip: [{ normal: [1, 0, 0], constant: 0 }] },
+      true,
+      false,
+    ],
+    [
+      'a diagnostic that asks for full detail',
+      { ephemeral: true, ortho: orthoView, preserveLod: false },
+      true,
+      false,
+    ],
+    [
+      'a saved view that asks to keep the scene as drawn',
+      { ortho: orthoView, preserveLod: true },
+      false,
+      true,
+    ],
+  ] as const)('%s', (_name, request, lod0, batches) => {
+    expect(captureRequiresLod0(request as never)).toBe(lod0)
+    expect(captureKeepsBatches(request as never)).toBe(batches)
+  })
+})
+
+test('a view_scene look holds its own view and never takes the full-detail lock', async () => {
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  const previousRaf = globalThis.requestAnimationFrame
+  const previousCancel = globalThis.cancelAnimationFrame
+  Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame() {} })
+  Object.assign(globalThis, {
+    window: { requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
+    document: undefined,
+  })
+  const pipeline = spyOn(viewer, 'createSnapshotPipeline').mockResolvedValue(null)
+  const settle = spyOn(viewer, 'settleCompiledFrames')
+    .mockRejectedValue(new Error('pending compiler sentinel'))
+    .mockResolvedValueOnce(undefined)
+  const calls: string[] = []
+  // A unit box half a kilometre to the side: outside the person's view.
+  const local = new Box3(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5))
+  const far = new Matrix4().makeTranslation(500, 0, 0)
+  const viewport = new PerspectiveCamera(50, 1, 0.1, 100)
+  viewport.updateMatrixWorld()
+  const unregister = viewer.registerVisualOwner(
+    async () => void calls.push('lod0'),
+    () => void calls.push('wake'),
+    async () => {
+      calls.push(
+        `view:${viewer.projectedLevel(local, far, viewport, 800, 2)}:${viewer.lod0Locked()}:${settle.mock.calls.length}`,
+      )
+    },
+  )
+  const failures: unknown[] = []
+  const failed = (failure: unknown) => {
+    failures.push(failure)
+  }
+  emitter.on('snapshot:capture-failed', failed)
+  const renderer = await create(
+    createElement(ThumbnailGenerator, {
+      onThumbnailCapture: () => {
+        throw new Error('captured incomplete scene')
+      },
+    }),
+  )
+  try {
+    expect(viewer.projectedLevel(local, far, viewport, 800, 2)).toBe(2)
+    emitter.emit('camera-controls:generate-thumbnail', {
+      projectId: 'test',
+      requestId: 'view-scene',
+      ephemeral: true,
+      captureMode: 'standard',
+      perspective: { position: [500, 0, 4], target: [500, 0, 0], fov: 50 },
+    })
+    for (let i = 0; i < 200 && !failures.length; i++) await new Promise((r) => setTimeout(r, 0))
+    // The picture's camera, 4 m from the box, asked for its full detail before the scene was
+    // awaited for it; no owner stood down, and the release handed the viewport its own tiers back.
+    expect(calls).toEqual(['view:0:false:1', 'wake'])
+    expect(settle).toHaveBeenCalledTimes(2)
+    expect(failures).toEqual([expect.objectContaining({ error: 'pending compiler sentinel' })])
+    expect(viewer.projectedLevel(local, far, viewport, 800, 2)).toBe(2)
+    expect(viewer.lod0Locked()).toBe(false)
+  } finally {
+    unregister()
+    await renderer.unmount()
+    emitter.off('snapshot:capture-failed', failed)
+    pipeline.mockRestore()
+    settle.mockRestore()
+    Object.assign(globalThis, {
+      window: previousWindow,
+      document: previousDocument,
+      requestAnimationFrame: previousRaf,
+      cancelAnimationFrame: previousCancel,
+    })
   }
 })

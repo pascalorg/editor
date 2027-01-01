@@ -130,8 +130,8 @@ export type PressSpec = Partial<Omit<GestureSpec, 'onCancel' | 'drives'>> & {
   onStart?: () => boolean
   onClick?: (event?: PointerEvent) => void
   onMove?: (event: PointerEvent) => void
-  /** Only the newest move of each frame is told. */
-  everyFrame?: boolean
+  /** Coalesce to the latest move. A view with its own draw loop can schedule it before drawing. */
+  everyFrame?: boolean | ((show: () => void) => () => void)
   /**
    * Writes what was last shown, never something new. 'carry': it stays in hand without a button,
    * until a click puts it down.
@@ -274,7 +274,7 @@ export function holdPress({
   let pending: PointerEvent | null = null
   /** Where what is carried was last shown for. */
   let at: [number, number] | null = null
-  let frame = 0
+  let cancelFrame: (() => void) | null = null
   const travelled = from ? pressTravel(from) : () => true
   // The other pointers that went down meanwhile: their release and click are kept back with them.
   const kept = new Set<number>()
@@ -288,8 +288,8 @@ export function holdPress({
       useViewer.getState().setInputDragging(on)
   }
   const dropFrame = () => {
-    if (frame) globalThis.window?.cancelAnimationFrame?.(frame)
-    frame = 0
+    cancelFrame?.()
+    cancelFrame = null
     pending = null
   }
   const watch = (): GestureHandle =>
@@ -353,17 +353,22 @@ export function holdPress({
     return false
   }
   const show = () => {
-    frame = 0
+    cancelFrame = null
     const event = pending
     pending = null
     if (event && !over) onMove?.(event)
   }
   const move = (event: PointerEvent) => {
-    if (!everyFrame || typeof window.requestAnimationFrame !== 'function') return onMove?.(event)
+    if (!everyFrame) return onMove?.(event)
     pending = event
-    if (frame) return
-    const next = window.requestAnimationFrame(show)
-    frame = pending ? next || 1 : 0
+    if (cancelFrame) return
+    if (typeof everyFrame === 'function') {
+      const cancel = everyFrame(show)
+      if (pending) cancelFrame = cancel
+    } else if (typeof window.requestAnimationFrame === 'function') {
+      const next = window.requestAnimationFrame(show)
+      if (pending) cancelFrame = () => window.cancelAnimationFrame?.(next)
+    } else show()
   }
   /** The canvas makes a click of its own from this release unless a drag is on. */
   const passOn = (event?: PointerEvent) => {

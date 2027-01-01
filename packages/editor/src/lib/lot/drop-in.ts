@@ -24,10 +24,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  emitter,
   generateId,
   nodeAt,
   placeBuildingPose,
   SiteNode,
+  type SiteSurroundDem,
   siteBrief,
   useScene,
 } from '@pascal-app/core'
@@ -57,8 +59,10 @@ import {
   sitePatchFromParcel,
 } from './lot-patch'
 import { getParcelProvider, NO_PARCEL_SERVICE, type ParcelProvider } from './parcel-provider'
+import { sampleSurroundDem, surroundPatch } from './surround-dem'
 import {
   describeTerrainSample,
+  METRES_PER_FOOT,
   sampleLotTerrain,
   type TerrainSampleResult,
   type TerrainSampleSummary,
@@ -285,6 +289,7 @@ export async function dropInLot(
   let terrain: TerrainSampleSummary | null = null
   let terrainFailure = ''
   let terrainRead: TerrainSampleResult | null = null
+  let surroundDem: SiteSurroundDem | null = null
   if (options.terrain !== false) {
     terrainRead = data.originLngLat
       ? await sampleLotTerrain(geometry.patch.polygon?.points ?? [], data.originLngLat, {
@@ -294,6 +299,14 @@ export async function dropInLot(
       : { ok: false, reason: 'no parcel origin' }
     if (terrainRead.ok && terrainRead.summary) terrain = terrainRead.summary
     else terrainFailure = terrainRead.reason ?? 'no terrain'
+    if (terrain && !terrain.flat && data.originLngLat) {
+      surroundDem = await sampleSurroundDem(
+        geometry.patch.polygon?.points ?? [],
+        data.originLngLat,
+        terrain.datumFt * METRES_PER_FOOT,
+        { provider, deadlineMs: options.terrainDeadlineMs },
+      )
+    }
   } else {
     terrainFailure = 'skipped'
   }
@@ -322,11 +335,43 @@ export async function dropInLot(
     >
     patch.terrain = terrainRead.ok ? terrainRead.terrain : undefined
     patch.metadata = terrain ? { ...metadata, terrainSample: terrain } : metadata
+    Object.assign(
+      patch,
+      surroundPatch(site, surroundDem, terrain ? terrain.datumFt * METRES_PER_FOOT : undefined),
+    )
   }
   if (site) scene.updateNode(site.id as AnyNodeId, patch as Partial<AnyNode>)
   else {
     site = SiteNode.parse({ id: generateId('site'), type: 'site', name: 'Site', ...patch })
     scene.createNodes([{ node: site as AnyNode }])
+  }
+
+  // Frame the camera onto the newly dropped-in parcel so the user immediately sees the whole lot
+  // (instead of staying zoomed into the old starter origin, potentially inside a new hillside).
+  const ringPts = computed.patch.polygon?.points
+  if (ringPts && ringPts.length >= 3) {
+    let minX = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let minZ = Number.POSITIVE_INFINITY
+    let maxZ = Number.NEGATIVE_INFINITY
+    for (const [px, pz] of ringPts) {
+      if (px < minX) minX = px
+      if (px > maxX) maxX = px
+      if (pz < minZ) minZ = pz
+      if (pz > maxZ) maxZ = pz
+    }
+    if (Number.isFinite(minX) && Number.isFinite(maxX)) {
+      const cx = (minX + maxX) / 2
+      const cz = (minZ + maxZ) / 2
+      emitter.emit('camera-controls:fit-scene', {
+        bounds: {
+          min: [minX, minZ],
+          max: [maxX, maxZ],
+          center: [cx, cz],
+          size: [Math.max(10, maxX - minX), Math.max(10, maxZ - minZ)],
+        },
+      })
+    }
   }
 
   // A house the new lot leaves past its lines stands centred on the buildable area again, facing

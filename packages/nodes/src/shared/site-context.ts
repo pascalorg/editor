@@ -2,13 +2,13 @@ import {
   type AnyNode,
   type AnyNodeId,
   type GeometryContext,
+  isImmutableNodeRecord,
   SITE_GROUND_DEPENDENCY_TYPES,
 } from '@pascal-app/core'
 
 const SITE_LANDSCAPE_DEPENDENCY_TYPES = new Set<string>([
   ...SITE_GROUND_DEPENDENCY_TYPES,
   'planting',
-  'rock',
   'lawn',
   'hedge',
 ])
@@ -40,12 +40,38 @@ export function collectSiteLandscapeNodes(
   return slice
 }
 
-/** Geometry and export callers can supply either a snapshot or a resolver. */
+/**
+ * The snapshot of a captured build. The viewport hands its committed record as both `sceneNodes`
+ * and `frameNodes`: that captures nothing, and a live stroke is still the builder's to follow.
+ */
+export function capturedNodes(
+  ctx?: Partial<GeometryContext>,
+): Readonly<Record<AnyNodeId, AnyNode>> | undefined {
+  return ctx?.sceneNodes === ctx?.frameNodes ? undefined : ctx?.sceneNodes
+}
+
+/**
+ * Geometry and export callers can supply either a snapshot or a resolver. The viewport's frame
+ * record is returned as it is when it already holds this node and its Site, so that the reads
+ * cached per record (ground, level elevations) are shared by every Site node built from it instead
+ * of being recomputed for a copy made per node. Only a committed record is shared: one its owner
+ * may still edit in place is walked, as a record without a frame is.
+ */
 export function siteContextNodes(
   node: AnyNode,
   ctx?: Partial<GeometryContext>,
 ): Record<string, AnyNode> {
-  const nodes: Record<string, AnyNode> = { ...ctx?.sceneNodes, [node.id]: node }
+  const captured = capturedNodes(ctx)
+  const frame = captured ? undefined : ctx?.frameNodes
+  if (
+    frame &&
+    isImmutableNodeRecord(frame) &&
+    ctx?.parent?.type === 'site' &&
+    frame[node.id as AnyNodeId] === node &&
+    frame[ctx.parent.id] === ctx.parent
+  )
+    return frame as Record<string, AnyNode>
+  const nodes: Record<string, AnyNode> = { ...captured, [node.id]: node }
   const site = ctx?.parent?.type === 'site' ? ctx.parent : undefined
   if (site) {
     const pending: AnyNode[] = [site]

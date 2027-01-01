@@ -6,6 +6,7 @@ import {
   DEFAULT_GRID_N,
   describeTerrainSample,
   fieldFromSamples,
+  fillHolesFromNeighbors,
   gridOver,
   localMetresToLngLat,
   MIN_RELIEF_M,
@@ -157,5 +158,15 @@ describe('sampleLotTerrain', () => {
         '',
       ),
     ).toBe('ground flat within 2" (USGS)')
+  })
+
+  test('fills holes from neighboring cells rather than a flat global mean on steep slopes', () => {
+    const g = gridOver(LOT, 3)
+    // Steep slope: row 0 = 0 ft, row 1 = 50 ft, row 2 = 100 ft. Missing top-middle (row 0, col 1).
+    const elev: (number | null)[] = [0, null, 0, 50, 50, 50, 100, 100, 100]
+    const filled = fillHolesFromNeighbors(g, elev, 50)
+    // Top-middle has two 0 ft immediate neighbors and one 50 ft neighbor → well below global mean 50 ft.
+    expect(filled[1]!).toBeLessThan(28)
+    expect(filled[1]!).toBeGreaterThanOrEqual(0)
   })
 })

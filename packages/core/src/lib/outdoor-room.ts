@@ -1,6 +1,14 @@
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, ZoneNode } from '../schema'
 import { DEFAULT_DECK_BOARDS, deckBoardThickness } from './deck-boards'
+import {
+  isOutdoorRoom,
+  isOutdoorRoomType,
+  OUTDOOR_ROOM_TYPES,
+  type OutdoorRoomType,
+} from './outdoor-room-types'
+
+export { isOutdoorRoom, isOutdoorRoomType, OUTDOOR_ROOM_TYPES, type OutdoorRoomType }
 
 /**
  * Rooms outside the house, the outdoor room types: a porch (a covered floor a step
@@ -13,9 +21,6 @@ import { DEFAULT_DECK_BOARDS, deckBoardThickness } from './deck-boards'
  */
 
 const IN = 0.0254
-
-export const OUTDOOR_ROOM_TYPES = ['porch', 'deck', 'patio'] as const
-export type OutdoorRoomType = (typeof OUTDOOR_ROOM_TYPES)[number]
 
 /** A porch or patio slab steps down from the house's finish floor by 1.5 in at most. */
 export const PORCH_FLOOR_DROP = 1.5 * IN
@@ -61,15 +66,6 @@ export const OUTDOOR_ROOM_DEFAULTS: Record<OutdoorRoomType, OutdoorRoomDefaults>
     covered: false,
     floorTag: 'porch-slab',
   },
-}
-
-export function isOutdoorRoomType(value: unknown): value is OutdoorRoomType {
-  return typeof value === 'string' && (OUTDOOR_ROOM_TYPES as readonly string[]).includes(value)
-}
-
-/** Whether a room is one of the outdoor room types. */
-export function isOutdoorRoom(zone: Pick<ZoneNode, 'roomType'>): boolean {
-  return isOutdoorRoomType(zone.roomType)
 }
 
 /** A room zone, as the lighting enclosure tests read it (type, placement and boundary separators). */

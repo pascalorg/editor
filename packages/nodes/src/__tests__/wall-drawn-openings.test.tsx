@@ -11,7 +11,7 @@ import {
 import { useEditor } from '@pascal-app/editor'
 import { RenderCompiler, type ViewerEngine } from '@pascal-app/viewer/engine'
 import { act } from '@react-three/test-renderer'
-import { Box3, Group, Matrix4, type Mesh, Vector3 } from 'three'
+import { Box3, Group, Matrix4, type Mesh, PerspectiveCamera, Vector3 } from 'three'
 import { HandleDrafts3D } from '../../../editor/src/components/editor/handles/handle-readout'
 import {
   getActiveRoomHandleDrag,
@@ -122,6 +122,7 @@ test('in 3D', async () => {
   const engine = {
     compiler,
     compiledRoot,
+    camera: new PerspectiveCamera(),
     requestFrame() {},
     onFrame: () => () => {},
     invalidateShadows() {},

@@ -7,6 +7,9 @@ export type PascalTextureMap =
   | 'roughness'
   | 'metalness'
   | 'height'
+  | 'ao'
+  | 'pomHeight'
+  | 'metallicRoughness'
   | 'other'
 
 export type PascalTextureColorSpace = 'srgb' | 'linear'
@@ -68,6 +71,9 @@ const TEXTURE_MAPS = new Set<PascalTextureMap>([
   'roughness',
   'metalness',
   'height',
+  'ao',
+  'pomHeight',
+  'metallicRoughness',
   'other',
 ])
 
@@ -96,6 +102,8 @@ export function textureMapForSlot(slot: string): PascalTextureMap {
     case 'displacementMap':
     case 'bumpMap':
       return 'height'
+    case 'aoMap':
+      return 'ao'
     default:
       return 'other'
   }

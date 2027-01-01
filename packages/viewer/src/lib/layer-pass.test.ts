@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
+  Color,
   DirectionalLight,
   Group,
   Layers,
@@ -12,9 +13,16 @@ import {
 } from 'three'
 import { pass } from 'three/tsl'
 import { NodeFrame, PassNode } from 'three/webgpu'
-import { LayerPassIndex, LayerPassNode } from './layer-pass'
-import { OVERLAY_LAYER, SCENE_LAYER, ZONE_LAYER } from './layers'
+import {
+  getLayoutRevision,
+  LayerPassIndex,
+  LayerPassNode,
+  onlyCullingHooks,
+  withSuppressedLayoutRevision,
+} from './layer-pass'
+import { OVERLAY_LAYER, SCENE_LAYER, SHADOW_ONLY_LAYER, ZONE_LAYER } from './layers'
 import { attachOcclusionCuller, createOcclusionCuller } from './occlusion-culler'
+import { renderWithSceneMatrices } from './scene-matrices'
 
 function fixture() {
   const scene = new Scene()
@@ -132,7 +140,15 @@ test('private pass orders the main update, retains scene properties, and clears 
   let width = 100
   let target: unknown = null
   let mrt: unknown = null
+  const clearColor = new Color(0x123456)
+  let alpha = 0.75
   const renderer = {
+    getClearColor: (out: Color) => out.copy(clearColor),
+    getClearAlpha: () => alpha,
+    setClearColor: (color: Color | number, a: number) => {
+      clearColor.set(color)
+      alpha = a
+    },
     getOutputRenderTarget: () => null,
     getDrawingBufferSize: (size: { set: (x: number, y: number) => void }) => size.set(width, 100),
     getRenderTarget: () => target,
@@ -145,6 +161,8 @@ test('private pass orders the main update, retains scene properties, and clears 
     },
     clear: () => {
       calls.push('clear')
+      expect(clearColor.getHex()).toBe(0)
+      expect(alpha).toBe(0)
       expect(target).toBe(layer.renderTarget)
     },
     render: (root: Scene) => {
@@ -161,6 +179,8 @@ test('private pass orders the main update, retains scene properties, and clears 
     layer.updateBefore(frame)
     expect(target).toBeNull()
     expect(mrt).toBeNull()
+    expect(clearColor.getHex()).toBe(0x123456)
+    expect(alpha).toBe(0.75)
   }
   tick()
   tick()
@@ -327,7 +347,15 @@ function renderFixture() {
   const renders: { root: Scene; mask: number; positions: number[]; matrices: Matrix4[] }[] = []
   let target: unknown = null
   let mrt: unknown = null
+  const clearColor = new Color(0x123456)
+  let alpha = 0.75
   const renderer = {
+    getClearColor: (out: Color) => out.copy(clearColor),
+    getClearAlpha: () => alpha,
+    setClearColor: (color: Color | number, a: number) => {
+      clearColor.set(color)
+      alpha = a
+    },
     getOutputRenderTarget: () => null,
     getDrawingBufferSize: (size: { set(x: number, y: number): void }) => size.set(100, 100),
     getRenderTarget: () => target,
@@ -641,6 +669,7 @@ test('baked culling alone does not draw empty layers, while new overlays and cal
     f.dispose()
   }
 })
+
 test('baked culling preserves a pre-existing callback that populates an empty layer', () => {
   const f = renderFixture()
   f.scene.onBeforeRender = (_renderer, _scene, camera) => {
@@ -660,5 +689,76 @@ test('baked culling preserves a pre-existing callback that populates an empty la
     detach()
     culler.dispose()
     f.dispose()
+  }
+})
+
+test('setting shadow-only content aside counts as culling, unless it covers an application callback', () => {
+  const scene = new Scene()
+  const camera = new PerspectiveCamera()
+  const shadowOnly = new Mesh()
+  shadowOnly.layers.set(SHADOW_ONLY_LAYER)
+  scene.add(new Mesh(), shadowOnly)
+  const installed = () =>
+    renderWithSceneMatrices(scene, () => ({
+      hooked: scene.onBeforeRender !== Scene.prototype.onBeforeRender,
+      filters: onlyCullingHooks(scene),
+    }))
+  expect(installed()).toEqual({ hooked: true, filters: true })
+  const culler = createOcclusionCuller(scene)
+  const detach = attachOcclusionCuller({
+    scene,
+    pipeline: { isCulled: () => false },
+    culler,
+    getCamera: () => camera,
+  })
+  expect(installed()).toEqual({ hooked: true, filters: true })
+  expect(onlyCullingHooks(scene)).toBe(true)
+  detach()
+  scene.onBeforeRender = () => {}
+  expect(installed()).toEqual({ hooked: true, filters: false })
+  culler.dispose()
+})
+
+test('callback-backed empty layer skips WebGPU draw-list traversal after the callback', () => {
+  const f = renderFixture()
+  f.main.updateBefore = () => undefined
+  const projected: number[] = []
+  const pipeline = {
+    project: (_scene: Scene, camera: PerspectiveCamera) => {
+      projected.push(camera.layers.mask)
+    },
+  }
+  Object.assign(f.renderer, { drawingPipeline: pipeline })
+  const project = pipeline.project
+  f.renderer.render = (scene, camera) => {
+    scene.onBeforeRender(f.renderer as never, scene, camera, f.renderer.getRenderTarget() as never)
+    pipeline.project(scene, camera)
+  }
+  f.scene.onBeforeRender = (_renderer, _scene, camera) => {
+    if (camera.layers.isEnabled(OVERLAY_LAYER)) f.mesh.layers.enable(OVERLAY_LAYER)
+  }
+  f.tick()
+  expect(projected).toEqual([1 << OVERLAY_LAYER])
+  expect(pipeline.project).toBe(project)
+  f.dispose()
+})
+
+test('removing objects inside withSuppressedLayoutRevision does not bump layoutRevision', () => {
+  const scene = new Scene()
+  const meshA = new Mesh()
+  const meshB = new Mesh()
+  scene.add(meshA, meshB)
+  const index = new LayerPassIndex(scene, [SCENE_LAYER])
+  try {
+    const revBefore = getLayoutRevision()
+    withSuppressedLayoutRevision(() => {
+      scene.remove(meshA)
+    })
+    expect(getLayoutRevision()).toBe(revBefore)
+
+    scene.remove(meshB)
+    expect(getLayoutRevision()).toBe(revBefore + 1)
+  } finally {
+    index.dispose()
   }
 })

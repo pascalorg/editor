@@ -19,7 +19,10 @@ import { useEffect } from 'react'
 import * as THREE from 'three'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { markLiveOverridesDirty } from '../../lib/live-override-changes'
-import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
+import {
+  bumpLegacyGeometryRevision,
+  notifyNodeGeometryRebuilt,
+} from '../geometry/geometry-rebuild-notifications'
 import {
   applyStraightStairMaterialGroups,
   createEmptyGeometry,
@@ -174,6 +177,7 @@ function updateStairSegmentGeometry(node: StairSegmentNode, mesh: THREE.Mesh) {
     return
   }
 
+  bumpLegacyGeometryRevision()
   notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
   mesh.geometry = nextGeometry
@@ -233,6 +237,7 @@ function syncStairGroupElevation(
     rotation: stairNode.rotation,
   })
   if (group.position.y !== visualPosition[1]) {
+    bumpLegacyGeometryRevision()
     notifyNodeGeometryRebuilt(stairNode.id)
     group.position.y = visualPosition[1]
   }
@@ -339,6 +344,7 @@ function replaceMeshGeometry(
     nextGeometry.dispose()
     return
   }
+  bumpLegacyGeometryRevision()
   notifyNodeGeometryRebuilt(nodeId)
   mesh.geometry.dispose()
   mesh.geometry = nextGeometry

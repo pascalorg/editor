@@ -17,7 +17,7 @@ import { guardBatchUpload } from '../shared/node-batch/batch-upload'
 import { collectTintedNodes } from '../shared/node-batch/candidates'
 import { type TreeDetail, treeDetailFor, treeDetailMesh, treeScreenShare } from './detail'
 import { createTreeMaterial, treeDetailLevels } from './geometry'
-import { treeAtlas } from './sprig-atlas'
+import { type TreeSheet, treeAtlas } from './sprig-atlas'
 import type { TreeMaterial } from './weather'
 
 /**
@@ -44,8 +44,9 @@ type Member = {
   heightM: number
   bark: TreeBark
   weather: TreeWeather
+  sheet: TreeSheet
   world: Float64Array
-  /** Ground tile, plus the bark and weather when not the defaults: one batch draws one material. */
+  /** Ground tile, plus the bark, weather and atlas when not the defaults: one batch draws one material. */
   tile: string
   /** Instance in its tile's batch, or -1 until the tile is rebuilt with it. */
   instance: number
@@ -123,10 +124,11 @@ export class TreeBatches {
         member.near !== levels.near ||
         member.far !== levels.far ||
         member.weather !== levels.weather ||
+        member.sheet !== levels.sheet ||
         !sameMatrix(member.world, world)
       ) {
         if (member) this.drop(id)
-        const look = `${levels.bark === 'pear' ? '' : `:${levels.bark}`}${levels.weather === 'none' ? '' : `:${levels.weather}`}`
+        const look = `${levels.bark === 'pear' ? '' : `:${levels.bark}`}${levels.weather === 'none' ? '' : `:${levels.weather}`}${levels.sheet === 'palm' ? ':palm' : ''}`
         const tile = `${tileOf(world)}${look}`
         this.members.set(id, {
           id,
@@ -136,6 +138,7 @@ export class TreeBatches {
           heightM: levels.heightM,
           bark: levels.bark,
           weather: levels.weather,
+          sheet: levels.sheet,
           world: Float64Array.from(world),
           tile,
           instance: -1,
@@ -225,15 +228,15 @@ export class TreeBatches {
     this.dirtyTiles.set(member.tile, this.now)
   }
 
-  private sharedMaterial(bark: TreeBark, weather: TreeWeather): TreeMaterial {
-    const key = `${bark}:${weather}`
+  private sharedMaterial({ bark, weather, sheet }: Member): TreeMaterial {
+    const key = `${bark}:${weather}:${sheet}`
     let material = this.materials.get(key)
-    if (material && material.map !== treeAtlas(bark)) {
+    if (material && material.map !== treeAtlas(bark, sheet)) {
       material.dispose()
       material = undefined
     }
     if (!material) {
-      material = createTreeMaterial(bark, weather)
+      material = createTreeMaterial(bark, weather, sheet)
       this.materials.set(key, material)
     }
     return material
@@ -263,7 +266,7 @@ export class TreeBatches {
       members.length,
       vertices,
       indices,
-      this.sharedMaterial(members[0]!.bark, members[0]!.weather),
+      this.sharedMaterial(members[0]!),
     )
     batched.name = 'tree-batch'
     guardBatchUpload(batched)

@@ -64,6 +64,7 @@ import {
   outlineParent,
   refreshCompiledSource,
 } from '../engine/compiler/stand-in'
+import { drawEffectWhenCompiled } from './deferred-programs'
 import { hasDrawableGeometry } from './drawable-geometry'
 import { enterGpuPass, leaveGpuPass } from './gpu-pass-timing'
 import { BATCHED_LAYER, SCENE_LAYER } from './layers'
@@ -425,12 +426,8 @@ export class MergedOutlineNode extends TempNode {
       return
     }
 
-    renderer.setClearColor(0xff_ff_ff, 1)
     this._wroteGroupALastFrame = hasPrimary
     this._wroteGroupBLastFrame = hasSecondary
-
-    const savedName = scene.name
-
     if (!this._sceneDepthNode) {
       renderer.setRenderTarget(this._depthRT)
       renderer.setRenderObjectFunction(
@@ -447,17 +444,20 @@ export class MergedOutlineNode extends TempNode {
     }
 
     // The fallback depth render may have updated source matrices since sync.
-    if (hasPrimary) this._renderMask(renderer, 'A', useProxiesA)
-    if (hasSecondary) this._renderMask(renderer, 'B', useProxiesB)
-
-    renderer.setRenderObjectFunction(_rendererState.renderObjectFunction)
-    scene.name = savedName
-
-    // ── 3–7. Edge detect + blur + composite per active group ──────────────────
-    if (hasPrimary) this._runEdgePipeline(renderer, 'A')
-    if (hasSecondary) this._runEdgePipeline(renderer, 'B')
-
+    if (hasPrimary) this._renderGroup(renderer, 'A', useProxiesA)
+    if (hasSecondary) this._renderGroup(renderer, 'B', useProxiesB)
     this._pruneCutoutMasks()
+  }
+
+  private _renderGroup(renderer: any, group: 'A' | 'B', useProxies: boolean) {
+    const { composite } = group === 'A' ? this._groupA : this._groupB
+    renderer.setClearColor(0xff_ff_ff, 1)
+    // The first outline needs five programs: a frame that waits for them stops an orbit.
+    drawEffectWhenCompiled(renderer, composite, () => {
+      this._renderMask(renderer, group, useProxies)
+      renderer.setRenderObjectFunction(_rendererState.renderObjectFunction)
+      this._runEdgePipeline(renderer, group)
+    })
   }
 
   private _renderMask(renderer: any, group: 'A' | 'B', useProxies: boolean) {

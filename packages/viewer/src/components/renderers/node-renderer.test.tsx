@@ -14,6 +14,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
+import { Suspense } from 'react'
 import { NodeRenderer } from '../../index'
 import { ViewerEngineContext } from '../viewer/viewer-island'
 
@@ -321,5 +322,92 @@ test('a compiled-geometry node mounts no React group before its publication, and
     await renderer?.unmount()
     restoreRegistry()
     useScene.setState(scene)
+  }
+})
+
+test('a renderer that suspends on its own model hides neither its sibling nor their host', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  env.IS_REACT_ACT_ENVIRONMENT = true
+  let loaded = false
+  let land = () => {}
+  const model = new Promise<void>((resolve) => {
+    land = () => {
+      loaded = true
+      resolve()
+    }
+  })
+  function Wall({ node }: { node: AnyNode }) {
+    if (node.id === 'wall_slow' && !loaded) throw model
+    return <group name={node.id} />
+  }
+  function Level({ node }: { node: AnyNode }) {
+    return (
+      <group name={node.id}>
+        {useChildIds(node.id).map((id) => (
+          <NodeRenderer key={id} nodeId={id} />
+        ))}
+      </group>
+    )
+  }
+  const parametric = (component: unknown) => ({
+    kind: 'parametric',
+    module: async () => ({ default: component }),
+  })
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    await loadPlugin({
+      id: 'fixture:suspends',
+      apiVersion: 1,
+      nodes: [
+        {
+          kind: 'wall',
+          elementBase: true,
+          schemaVersion: 13,
+          schema: WallNode,
+          defaults: () => ({}),
+          renderer: parametric(Wall),
+        },
+        {
+          kind: 'level',
+          schemaVersion: 1,
+          schema: LevelNode,
+          defaults: () => ({}),
+          renderer: parametric(Level),
+        },
+      ] as unknown as AnyNodeDefinition[],
+    })
+    const walls = ['wall_slow', 'wall_ready'].map((id, i) =>
+      WallNode.parse({ id, parentId: 'level_suspends', start: [i, 0], end: [i, 1] }),
+    )
+    const level = LevelNode.parse({ id: 'level_suspends', children: walls.map(({ id }) => id) })
+    useScene.setState({
+      nodes: Object.fromEntries([level, ...walls].map((node) => [node.id, node])),
+      rootNodeIds: [level.id],
+      installedPlugins: ['fixture:suspends'],
+    })
+    // The viewer's own boundary, around the whole scene.
+    renderer = await create(
+      <Suspense fallback={<group name="whole-scene-fallback" />}>
+        <NodeRenderer nodeId={level.id} />
+      </Suspense>,
+    )
+    await act(async () => {})
+    const shown = () => {
+      const names: string[] = []
+      renderer!.scene.instance.traverseVisible((object) => {
+        if (object.name) names.push(object.name)
+      })
+      return names
+    }
+    expect(shown()).toEqual(['level_suspends', 'wall_ready'])
+    await act(async () => land())
+    expect(shown().sort()).toEqual(['level_suspends', 'wall_ready', 'wall_slow'])
+  } finally {
+    await renderer?.unmount()
+    restoreRegistry()
+    useScene.setState(scene)
+    delete env.IS_REACT_ACT_ENVIRONMENT
   }
 })

@@ -1,216 +1,163 @@
-/**
- * Ray → terrain intersection.
- *
- * This is the function that replaces `t = -oy / dy` (the flat-ground plane
- * solve) everywhere the editor asks "where on the ground is the pointer?".
- * It lives in `core` with no Three.js so the 2D view, the tools, the placement
- * coordinator, and the tests all call the same code — the failure mode this
- * avoids is each surface having its own idea of where the ground is, which on
- * flat ground is invisible and on a slope is a perspective-skewed offset that
- * only some tools correct for.
- *
- * Method: march the ray in `spacing`-sized steps, watching the sign of
- * `rayY - terrainY`, then bisect the bracketing interval. Marching (rather than
- * per-triangle intersection over the whole grid) is what keeps this O(path
- * length) instead of O(samples) — a 129² field is 32 768 triangles, and testing
- * all of them per pointer-move is not affordable at 50 FPS.
- *
- * The bisection is exact to `spacing / 2^ITERATIONS`; at 0.5 m spacing and 20
- * iterations that is under half a micrometre, i.e. far below the quantization
- * ladder, so the returned point is on the same rendered triangle plane
- * `heightAt` reports.
- */
-
-import { heightAt, type TerrainField } from './terrain-field'
+import { heightAt, heightAtGrid, sampleCoordinate, type TerrainField } from './terrain-field'
 
 export type TerrainHit = {
-  /** Distance along the (unnormalized) direction vector. */
+  /** Parameter along the (unnormalized) direction vector. */
   readonly t: number
   readonly x: number
   readonly y: number
   readonly z: number
 }
 
-/** Bisection depth. 20 halvings of one cell is sub-micrometre at any sane spacing. */
-const REFINE_ITERATIONS = 20
-
-/**
- * How far to march before giving up, in multiples of `spacing`.
- *
- * A ray aimed just above a distant ridge can travel a long way before it dips
- * below the surface, but an unbounded march is a hang risk if a caller passes a
- * near-horizontal ray. The bound is generous relative to any site: at 0.5 m
- * spacing this is 4 km of travel.
- */
-const MAX_STEPS = 8192
-
-/**
- * World-XZ bounds of the field, in metres. The march is clipped to this so a ray
- * pointing away from the site terminates immediately instead of stepping
- * MAX_STEPS times through empty space.
- */
-function fieldBounds(field: TerrainField): {
-  minX: number
-  minZ: number
-  maxX: number
-  maxZ: number
-} {
-  return {
-    minX: field.origin[0],
-    minZ: field.origin[1],
-    maxX: field.origin[0] + (field.cols - 1) * field.spacing,
-    maxZ: field.origin[1] + (field.rows - 1) * field.spacing,
-  }
-}
-
-/**
- * Min/max height in metres, cached per `heights` buffer.
- *
- * The vertical extent is what bounds the march for rays that never leave the
- * field in XZ — a straight-down pointer ray, which is the single most common
- * case, has `dx = dz = 0` and therefore an infinite XZ exit. Without a Y bound
- * such a ray relies on `MAX_STEPS` to terminate, and an *upward* one burns all
- * 8192 steps before returning null.
- *
- * The scan is O(samples), so it is cached on the buffer rather than repeated per
- * ray. `applyHeightPatch` allocates a new `Int16Array` for every mutation, which
- * makes the buffer identity a correct version key: a patched field misses the
- * cache and rescans exactly once, and a stale entry is unreachable. `WeakMap`
- * keeps it from retaining fields past their use.
- */
-const heightRangeCache = new WeakMap<Int16Array, { minY: number; maxY: number }>()
-
-function heightRange(field: TerrainField): { minY: number; maxY: number } {
-  const cached = heightRangeCache.get(field.heights)
+// Patches replace the buffer. Cache sample units so rescaling step stays valid.
+const ranges = new WeakMap<Int16Array, { min: number; max: number }>()
+function heightRange(heights: Int16Array) {
+  const cached = ranges.get(heights)
   if (cached) return cached
-  let min = 0
-  let max = 0
-  if (field.heights.length > 0) {
-    min = field.heights[0] ?? 0
-    max = min
-    for (let i = 1; i < field.heights.length; i++) {
-      const h = field.heights[i] ?? 0
-      if (h < min) min = h
-      if (h > max) max = h
-    }
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i] ?? 0
+    if (h < min) min = h
+    if (h > max) max = h
   }
-  const range = { minY: min * field.step, maxY: max * field.step }
-  heightRangeCache.set(field.heights, range)
+  const range = { min, max }
+  ranges.set(heights, range)
   return range
 }
 
-/**
- * Slab-method clip of the ray against the field's bounding box, returning the
- * `[tEnter, tExit]` interval to march. Null when the ray misses the box.
- *
- * All three axes are clipped, not just XZ. The Y slab is what bounds a
- * straight-down ray — `dx = dz = 0` makes both XZ slabs "parallel and inside",
- * so an XZ-only clip returns an infinite exit and the march has to fall back on
- * `MAX_STEPS`. The Y slab is padded because the surface is bilinear between
- * samples and a tangent ray must not be clipped exactly at the extremum.
- */
-function clipToField(
-  field: TerrainField,
-  origin: readonly [number, number, number],
-  direction: readonly [number, number, number],
-): { tEnter: number; tExit: number } | null {
-  const bounds = fieldBounds(field)
-  const { minY, maxY } = heightRange(field)
-  const pad = field.spacing
-  let tEnter = 0
-  let tExit = Number.POSITIVE_INFINITY
+type Vec3 = readonly [number, number, number]
 
-  const axes: Array<[number, number, number, number]> = [
-    [origin[0], direction[0], bounds.minX, bounds.maxX],
-    [origin[1], direction[1], minY - pad, maxY + pad],
-    [origin[2], direction[2], bounds.minZ, bounds.maxZ],
-  ]
+function hitAt(field: TerrainField, origin: Vec3, direction: Vec3, t: number): TerrainHit {
+  const x = origin[0] + direction[0] * t
+  const z = origin[2] + direction[2] * t
+  return { t, x, y: heightAt(field, x, z), z }
+}
 
-  for (const [o, d, lo, hi] of axes) {
-    if (Math.abs(d) < 1e-12) {
-      // Parallel to this slab: either always inside or never.
-      if (o < lo || o > hi) return null
-      continue
-    }
-    const t1 = (lo - o) / d
-    const t2 = (hi - o) / d
-    tEnter = Math.max(tEnter, Math.min(t1, t2))
-    tExit = Math.min(tExit, Math.max(t1, t2))
-    if (tEnter > tExit) return null
-  }
+// Two coincident grid crossings can differ by a few ulps after division
+// by spacing. Snap in sample coordinates, independent of ray speed.
+function snapLine(value: number, start: number) {
+  const line = Math.round(value)
+  return Math.abs(value - line) <= 8 * Number.EPSILON * (1 + Math.abs(start) + Math.abs(value))
+    ? line
+    : value
+}
 
-  return { tEnter, tExit }
+function nextLine(p: number, d: number) {
+  return d > 0 ? Math.floor(p) + 1 : Math.ceil(p) - 1
 }
 
 /**
- * First intersection of a ray with the terrain surface, or `null` if it misses.
- *
- * `direction` need not be normalized; `t` is in units of `direction`'s length,
- * matching `Ray.at(t)` semantics so a viewer-side caller can pass a three.js ray
- * through unchanged.
- *
- * The march tracks the *sign change* of `rayY - surfaceY` rather than assuming
- * the ray starts above the ground, so a ray fired from inside a hill or from a
- * basement finds the surface it exits through. A ray whose origin is already
- * exactly on the surface returns `t = 0`.
+ * First contact from either side, in Ray.at(t) units. A coplanar ray hits
+ * at entry. In grid coordinates the mesh edges are exactly the lines where
+ * u, v or u + v is an integer. Merge the three sequences of crossings in
+ * ray order. Between crossings the signed gap is linear, so even two roots
+ * in the same cell are separated and the nearer one wins.
  */
 export function raycastTerrain(
   field: TerrainField,
-  origin: readonly [number, number, number],
-  direction: readonly [number, number, number],
+  origin: Vec3,
+  direction: Vec3,
 ): TerrainHit | null {
-  const dirLength = Math.hypot(direction[0], direction[1], direction[2])
-  if (dirLength < 1e-12) return null
-
-  const clip = clipToField(field, origin, direction)
-  if (!clip) return null
-  const { tEnter, tExit } = clip
-
-  // Step in world-space multiples of one cell, converted into t units. Half a
-  // cell, not a full one, so a ray crossing a single-cell spike cannot step over
-  // its peak and report the ground beyond it.
-  const stepT = field.spacing / 2 / dirLength
-  const at = (t: number) => ({
-    x: origin[0] + direction[0] * t,
-    y: origin[1] + direction[1] * t,
-    z: origin[2] + direction[2] * t,
-  })
-  const surfaceGap = (t: number) => {
-    const p = at(t)
-    return p.y - heightAt(field, p.x, p.z)
-  }
-  const hitAt = (t: number): TerrainHit => {
-    const p = at(t)
-    return { t, x: p.x, y: heightAt(field, p.x, p.z), z: p.z }
+  const x = origin[0]
+  const y = origin[1]
+  const z = origin[2]
+  const dx = direction[0]
+  const dy = direction[1]
+  const dz = direction[2]
+  const { cols, rows, spacing, step, heights } = field
+  if (cols < 2 || rows < 2 || !(spacing > 0) || !(step > 0) || heights.length !== cols * rows)
+    return null
+  if (!Number.isFinite(x + y + z) || !Number.isFinite(dx + dy + dz)) return null
+  const x0 = field.origin[0]
+  const z0 = field.origin[1]
+  const maxX = x0 + (cols - 1) * spacing
+  const maxZ = z0 + (rows - 1) * spacing
+  // The most common case needs one height query and no scan of the field.
+  if (dx === 0 && dz === 0) {
+    if (dy === 0 || x < x0 || x > maxX || z < z0 || z > maxZ) return null
+    const h = heightAt(field, x, z)
+    const t = (h - y) / dy
+    return t >= 0 && Number.isFinite(t) ? { x, y: h, z, t: Math.max(0, t) } : null
   }
 
+  let tEnter = 0
+  let tExit = Infinity
+  function clip(p: number, d: number, lo: number, hi: number) {
+    if (d === 0) return p >= lo && p <= hi
+    const a = (lo - p) / d
+    const b = (hi - p) / d
+    tEnter = Math.max(tEnter, Math.min(a, b))
+    tExit = Math.min(tExit, Math.max(a, b))
+    return tEnter <= tExit
+  }
+  if (!clip(x, dx, x0, maxX) || !clip(z, dz, z0, maxZ)) return null
+  // Skip empty air. One height step of padding keeps grazes inside the slab.
+  const { min, max } = heightRange(heights)
+  if (!clip(y, dy, (min - 1) * step, (max + 1) * step) || !Number.isFinite(tExit)) return null
+
+  // Work in sample coordinates to avoid adding a large site offset at each edge.
+  const ou = sampleCoordinate(x, x0, spacing)
+  const ov = sampleCoordinate(z, z0, spacing)
+  const ow = ou + ov
+  const du = dx / spacing
+  const dv = dz / spacing
+  const dw = du + dv
+
+  // At a graze both gaps can have the same sign. Allow roundoff relative
+  // to the heights being compared, never a fixed distance above the ground.
+  const gapAt = (t: number, u: number, v: number) => {
+    const ground = heightAtGrid(field, u, v)
+    const ray = y + dy * t
+    const gap = ray - ground
+    const tolerance = 16 * Number.EPSILON * (Math.abs(y) + Math.abs(ray) + Math.abs(ground))
+    return Math.abs(gap) <= tolerance ? 0 : gap
+  }
   let prevT = tEnter
-  let prevGap = surfaceGap(tEnter)
-  // Entering exactly on the surface counts as a hit — a pointer ray grazing the
-  // ground plane must not fall through to the caller's flat-plane fallback.
-  if (prevGap === 0) return hitAt(tEnter)
+  const entryU = snapLine(ou + du * tEnter, ou)
+  const entryV = snapLine(ov + dv * tEnter, ov)
+  let prevGap = gapAt(prevT, entryU, entryV)
+  if (prevGap === 0) return hitAt(field, origin, direction, tEnter)
   const startedAbove = prevGap > 0
 
-  for (let step = 1; step <= MAX_STEPS; step++) {
-    const t = Math.min(tExit, tEnter + step * stepT)
-    const gap = surfaceGap(t)
+  // Next line of each family, and the t at which the ray reaches it. Each t is
+  // derived from its integer line, so error does not accumulate along the ray.
+  let ku = nextLine(entryU, du)
+  let kv = nextLine(entryV, dv)
+  let kw = nextLine(entryU + entryV, dw)
+  let tu = du === 0 ? Infinity : (ku - ou) / du
+  let tv = dv === 0 ? Infinity : (kv - ov) / dv
+  let tw = dw === 0 ? Infinity : (kw - ow) / dw
 
-    // A crossing in either direction is a surface hit.
-    if (gap === 0 || gap > 0 !== startedAbove) {
-      let lo = prevT
-      let hi = t
-      for (let i = 0; i < REFINE_ITERATIONS; i++) {
-        const mid = (lo + hi) / 2
-        if (surfaceGap(mid) > 0 === startedAbove) lo = mid
-        else hi = mid
-      }
-      return hitAt(hi)
+  // There are fewer than 2 * (cols + rows) grid lines, including diagonals.
+  // This also bounds work if two successive lines round to the same t.
+  for (let left = 2 * (cols + rows); left >= 0; left--) {
+    const t = Math.min(tu, tv, tw, tExit)
+    // Use the known integer coordinate at an edge, including a zero-height
+    // crest. Reconstructing both coordinates from t can round off the crest.
+    const u = t === tu ? ku : snapLine(ou + du * t, ou)
+    const v = t === tv ? kv : t === tw ? kw - u : snapLine(ov + dv * t, ov)
+    const gap = gapAt(t, u, v)
+    if (gap === 0) return hitAt(field, origin, direction, t)
+    if (gap > 0 !== startedAbove) {
+      const root = prevT + (t - prevT) * (prevGap / (prevGap - gap))
+      return hitAt(field, origin, direction, root)
     }
-
+    if (t === tExit) return null
+    // A vertex can advance all three sequences together.
+    if (t === tu) {
+      ku += du > 0 ? 1 : -1
+      tu = (ku - ou) / du
+    }
+    if (t === tv) {
+      kv += dv > 0 ? 1 : -1
+      tv = (kv - ov) / dv
+    }
+    if (t === tw) {
+      kw += dw > 0 ? 1 : -1
+      tw = (kw - ow) / dw
+    }
     prevT = t
     prevGap = gap
-    if (t >= tExit) break
   }
-
   return null
 }

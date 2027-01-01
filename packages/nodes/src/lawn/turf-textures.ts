@@ -22,23 +22,42 @@ function makeTufts(): DataTexture {
   const tile = size / 2
   const pixels = new Uint8Array(size * size * 2)
   const random = seededStream(217)
-  for (let i = 0; i < pixels.length; i += 2) pixels[i] = 145
+  for (let i = 0; i < pixels.length; i += 2) pixels[i] = 148
   for (let patch = 0; patch < 4; patch++) {
     const rough = patch >= 2
     const ox = (patch % 2) * tile
     const oy = Math.floor(patch / 2) * tile
-    for (let leaf = 0; leaf < 29; leaf++) {
-      const root = 0.065 + random() * 0.87
-      const side = (root - 0.5) * 0.25 + (random() - 0.5) * 0.36
-      const tip = Math.max(0.025, Math.min(0.975, root + side))
-      const height = (rough ? 0.32 + random() * 0.65 : 0.53 + random() * 0.39) * tile
-      const bow = (random() - 0.5) * 0.14
-      const width = (0.014 + random() * 0.019) * tile
-      const face = 0.69 + random() * 0.38
+    // Continuous root thatch cushion across the base of each tuft so crossed cards
+    // lock together cleanly without sparse bare holes between blades.
+    const rootTop = Math.round(tile * 0.22)
+    for (let y = 1; y <= rootTop; y++) {
+      const vt = y / rootTop
+      const taperX = 0.03 + 0.08 * vt
+      const x0 = Math.max(1, Math.round(tile * taperX))
+      const x1 = Math.min(tile - 2, Math.round(tile * (1 - taperX)))
+      for (let x = x0; x <= x1; x++) {
+        const edge = Math.min((x - x0) / 6, (x1 - x) / 6, 1)
+        const crest = 1 - Math.max(0, vt - 0.55) / 0.45
+        const cover = Math.min(1, Math.max(0, edge * crest * (0.85 + random() * 0.15)))
+        if (cover <= 0.05) continue
+        const i = ((oy + y) * size + ox + x) * 2
+        const tone = (72 + 48 * vt) * (0.85 + random() * 0.28)
+        pixels[i] = Math.round((pixels[i] ?? 0) * (1 - cover) + tone * cover)
+        pixels[i + 1] = Math.max(pixels[i + 1] ?? 0, Math.round(255 * cover))
+      }
+    }
+    for (let leaf = 0; leaf < 68; leaf++) {
+      const root = 0.025 + random() * 0.95
+      const side = (root - 0.5) * 0.42 + (random() - 0.5) * 0.48
+      const tip = Math.max(0.015, Math.min(0.985, root + side))
+      const height = (rough ? 0.44 + random() * 0.54 : 0.6 + random() * 0.38) * tile
+      const bow = (random() - 0.5) * 0.18
+      const width = (0.022 + random() * 0.026) * tile
+      const face = 0.72 + random() * 0.36
       for (let y = 1; y <= height; y++) {
         const t = y / height
         const center = (root + (tip - root) * t * t + bow * t * (1 - t)) * tile
-        const half = width * (rough ? 1 - t * t : 1 - t * 0.62)
+        const half = width * (rough ? 1 - t * t * 0.88 : 1 - t * 0.56)
         for (
           let x = Math.max(1, Math.floor(center - half));
           x <= Math.min(tile - 2, Math.ceil(center + half));
@@ -46,7 +65,7 @@ function makeTufts(): DataTexture {
         ) {
           const cover = Math.min(1, Math.max(0, half + 0.5 - Math.abs(x - center)))
           const i = ((oy + y) * size + ox + x) * 2
-          const tone = (74 + 115 * t + (x > center ? 19 : -9)) * face
+          const tone = (80 + 114 * t + (x > center ? 18 : -8)) * face
           pixels[i] = (pixels[i] ?? 0) * (1 - cover) + tone * cover
           pixels[i + 1] = Math.max(pixels[i + 1] ?? 0, Math.round(255 * cover))
         }
@@ -62,27 +81,27 @@ function makeSward(): DataTexture {
   const size = 256
   const pixels = new Uint8Array(size * size)
   const random = seededStream(913)
-  for (let i = 0; i < pixels.length; i++) pixels[i] = 63 + random() * 64
-  for (let tuft = 0; tuft < 1450; tuft++) {
+  for (let i = 0; i < pixels.length; i++) pixels[i] = 104 + random() * 34
+  for (let tuft = 0; tuft < 2800; tuft++) {
     const x = random() * size,
       z = random() * size,
       yaw = random() * Math.PI * 2
     for (let leaf = 0; leaf < 6; leaf++) {
       const angle = yaw + (random() - 0.5) * 4.2
-      const length = 4 + random() * 13,
-        width = 0.48 + random() * 0.76
+      const length = 6 + random() * 14,
+        width = 0.72 + random() * 0.92
       const dx = Math.cos(angle),
         dz = Math.sin(angle),
         bend = (random() - 0.5) * 4
-      const value = 87 + random() * 120
+      const value = 108 + random() * 78
       for (let step = 0; step <= length; step++) {
         const t = step / length
         const cx = x + dx * step - dz * bend * t * t,
           cz = z + dz * step + dx * bend * t * t
-        const radius = width * (1 - 0.78 * t)
+        const radius = width * (1 - 0.72 * t)
         const falloff = radius + 0.5
         const limit = falloff * falloff
-        const shade = value * (0.67 + 0.5 * t)
+        const shade = value * (0.72 + 0.44 * t)
         for (let iz = Math.floor(cz - 1); iz <= Math.ceil(cz + 1); iz++)
           for (let ix = Math.floor(cx - 1); ix <= Math.ceil(cx + 1); ix++) {
             const dx = ix - cx,

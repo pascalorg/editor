@@ -90,6 +90,15 @@ export function heightAtSample(field: TerrainField, col: number, row: number): n
   return (field.heights[r * field.cols + c] ?? 0) * field.step
 }
 
+/** Invert the mesh vertex calculation. A decimal spacing can round the
+ * quotient to either side of a grid line, especially far from the origin.
+ * Only snap if that exact vertex would produce this world coordinate. */
+export function sampleCoordinate(position: number, origin: number, spacing: number) {
+  const value = (position - origin) / spacing
+  const line = Math.round(value)
+  return origin + line * spacing === position ? line : value
+}
+
 /**
  * The ground height in metres at a world XZ, on the rendered triangle plane.
  *
@@ -100,20 +109,35 @@ export function heightAtSample(field: TerrainField, col: number, row: number): n
 export function heightAt(field: TerrainField, x: number, z: number): number {
   if (field.cols < 2 || field.rows < 2) return heightAtSample(field, 0, 0)
 
-  const u = Math.min(field.cols - 1, Math.max(0, (x - field.origin[0]) / field.spacing))
-  const v = Math.min(field.rows - 1, Math.max(0, (z - field.origin[1]) / field.spacing))
+  return heightAtGrid(
+    field,
+    sampleCoordinate(x, field.origin[0], field.spacing),
+    sampleCoordinate(z, field.origin[1], field.spacing),
+  )
+}
+
+/** Interpolation in fractional sample coordinates. Keep rays in this local frame. */
+export function heightAtGrid(field: TerrainField, gridX: number, gridZ: number) {
+  const u = Math.min(field.cols - 1, Math.max(0, gridX))
+  const v = Math.min(field.rows - 1, Math.max(0, gridZ))
   const col = Math.min(field.cols - 2, Math.floor(u))
   const row = Math.min(field.rows - 2, Math.floor(v))
   const tc = u - col
   const tr = v - row
 
-  const h00 = heightAtSample(field, col, row)
-  const h10 = heightAtSample(field, col + 1, row)
-  const h01 = heightAtSample(field, col, row + 1)
-  const h11 = heightAtSample(field, col + 1, row + 1)
-
-  if (tc + tr <= 1) return h00 + (h10 - h00) * tc + (h01 - h00) * tr
-  return h11 + (h01 - h11) * (1 - tc) + (h10 - h11) * (1 - tr)
+  const { heights, cols, step } = field
+  const i = row * cols + col
+  // Interpolate in sample units before scaling. At a zero-height crest,
+  // scaling the endpoints separately can round the edge below the ray.
+  const h10 = heights[i + 1] ?? 0
+  const h01 = heights[i + cols] ?? 0
+  if (tc + tr === 1) return (h10 * tc + h01 * tr) * step
+  if (tc + tr < 1) {
+    const h00 = heights[i] ?? 0
+    return (h00 + (h10 - h00) * tc + (h01 - h00) * tr) * step
+  }
+  const h11 = heights[i + cols + 1] ?? 0
+  return (h11 + (h01 - h11) * (1 - tc) + (h10 - h11) * (1 - tr)) * step
 }
 
 /**

@@ -12,13 +12,21 @@ import {
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
-import { Box3, type Object3D, type Raycaster, ShapeUtils, Vector2, Vector3 } from 'three'
+import {
+  Box3,
+  type Matrix4,
+  type Object3D,
+  type Raycaster,
+  ShapeUtils,
+  Vector2,
+  Vector3,
+} from 'three'
 import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { subscribeRoomGeometryInvalidations } from '../../systems/geometry/geometry-rebuild-notifications'
 import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 import type { MapWalls } from './room-map'
 
-export type DocumentRoomWall = RoomWallInput & { levelIndex: number }
+export type DocumentRoomWall = RoomWallInput & { levelIndex: number; toPrototype?: Matrix4 }
 export type DocumentFootprints = Map<
   string,
   { revision: string; mapFootprints: [number, number][][]; value: MapWalls[] }
@@ -37,6 +45,58 @@ function sameMapFootprints(a: [number, number][][], b: [number, number][][]): bo
     }
   }
   return true
+}
+
+// A finish on just one side of an opaque wall does not transmit daylight. Keep
+// glazed guards and interior partitions out of the exterior mirror/culling path.
+export function glazedFacade(wall: AnyNode | undefined): wall is WallNode {
+  if (!isNativeWall(wall)) return false
+  const glass = (ref?: string) => /^library:preset-glass(?:-tinted|-frosted)?$/.test(ref ?? '')
+  return (
+    wall.visible !== false &&
+    (!wall.wallType || wall.wallType === 'standard') &&
+    (wall.frontSide === 'exterior' || wall.backSide === 'exterior') &&
+    glass(wall.slots?.a) &&
+    glass(wall.slots?.b)
+  )
+}
+
+/** Keep the original curve and station domain, including for mirrored cuts and sloping tops. */
+export function placeRoomWall(
+  wall: DocumentRoomWall,
+  levelIndex: number,
+  id: string,
+  transform: Matrix4,
+): DocumentRoomWall {
+  const offset = transform.elements[13]!
+  const point = new Vector3()
+  const ring = (points: [number, number][]) =>
+    points.map(([x, z]): [number, number] => {
+      point.set(x, 0, z).applyMatrix4(transform)
+      return [point.x, point.z]
+    })
+  return {
+    ...wall,
+    id: `${id}:${wall.id}`,
+    levelIndex,
+    revision: JSON.stringify([wall.revision, transform.elements]),
+    footprint: ring(wall.footprint),
+    mapFootprints: wall.mapFootprints.map(ring),
+    baseSpans: wall.baseSpans.map((span) => ({ ...span, elevation: span.elevation + offset })),
+    bodySections: wall.bodySections.map((section) => ({
+      bottom: section.bottom + offset,
+      footprints: section.footprints.map(ring),
+    })),
+    openings: wall.openings.map((cut) => ({
+      ...cut,
+      band: ring(cut.band),
+      sill: cut.sill + offset,
+      head: cut.head + offset,
+    })),
+    bottom: wall.bottom + offset,
+    top: [wall.top[0] + offset, wall.top[1] + offset],
+    toPrototype: transform.clone().invert(),
+  }
 }
 
 const itemCutters = new WeakMap<
@@ -168,6 +228,7 @@ export function documentWallBlocks(
 ): boolean {
   const { origin, direction } = ray.ray
   const point = new Vector3()
+  const local = new Vector3()
   for (const wall of walls) {
     if (origin.y < wall.bottom || origin.y > Math.max(...wall.top)) continue
     const body = wall.bodySections.find((section) => section.bottom <= origin.y)?.footprints ?? []
@@ -196,7 +257,8 @@ export function documentWallBlocks(
         if (distance < ray.near || distance > ray.far || along < 0 || along > 1) continue
         point.copy(origin).addScaledVector(direction, distance)
         if (cut && !body.some((footprint) => insideFootprint(point.x, point.z, footprint))) continue
-        const station = roomWallStation(wall, point.x, point.z)
+        const source = wall.toPrototype ? local.copy(point).applyMatrix4(wall.toPrototype) : point
+        const station = roomWallStation(wall, source.x, source.z)
         if (point.y > wall.top[0] + (wall.top[1] - wall.top[0]) * station) continue
         if (
           wall.openings.some(

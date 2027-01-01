@@ -198,15 +198,26 @@ function build(input: RockFormInput, level: RockLevel): RockMesh | null {
       : input.form === 'weathered'
         ? 0.55 + weather * 0.4
         : weather * 0.55
+  const river = input.rockType === 'river'
+  const fjord = input.rockType === 'fjord'
+  const angularCrown = fjord || input.rockType === 'granite'
+  const k = (angularCrown ? 0.025 : 0.06) * rounded
+  const rough = river ? 0.012 : input.rockType === 'volcanic' ? 0.07 : 0.025
+  const strength = river ? 0.015 : fjord ? 0.12 : 0.07
+  const width = river ? 0.018 + weather * 0.025 : 0.022 + weather * 0.018
   let vertex = 0
   let face = 0
   const push = (x: number, y: number, z: number) => {
-    position.set([x, y, z], vertex * 3)
+    const offset = vertex * 3
+    position[offset] = x
+    position[offset + 1] = y
+    position[offset + 2] = z
     return vertex++
   }
   const tri = (a: number, b: number, c: number) => {
-    index.set([a, b, c], face)
-    face += 3
+    index[face++] = a
+    index[face++] = b
+    index[face++] = c
   }
   layout.cells.forEach((cell, cellIndex) => {
     const seed = input.seed + cellIndex * 137
@@ -218,36 +229,71 @@ function build(input: RockFormInput, level: RockLevel): RockMesh | null {
     const extent = Math.max(
       ...cell.map((p) => Math.sqrt((p[0] - centre[0]) ** 2 + (p[1] - centre[1]) ** 2)),
     )
-    const angularCrown = input.rockType === 'fjord' || input.rockType === 'granite'
     const planes = planesOf(seed, angularCrown ? rounded * 0.45 : rounded)
-    const boundary = cell.flatMap((a, i) => {
+    const counts = layout.counts[cellIndex]!
+    const samples = counts.reduce((sum, n) => sum + n, 0)
+    // Keep interpolation in double precision until the final position write.
+    const boundary = new Float64Array(2 * samples)
+    let offset = 0
+    for (let i = 0; i < cell.length; i++) {
+      const a = cell[i]!
       const b = cell[(i + 1) % cell.length]!
-      return Array.from({ length: layout.counts[cellIndex]![i]! }, (_, j): RockPoint => {
-        const u = j / layout.counts[cellIndex]![i]!
-        return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]
-      })
-    })
-    const samples = boundary.length
+      const count = counts[i]!
+      for (let j = 0; j < count; j++) {
+        const u = j / count
+        boundary[offset++] = a[0] + (b[0] - a[0]) * u
+        boundary[offset++] = a[1] + (b[1] - a[1]) * u
+      }
+    }
     const start = vertex
     const peakShift = input.rockType === 'fjord' ? 0.38 : input.rockType === 'granite' ? 0.24 : 0.11
     const topX = centre[0] + (peak[0] - centre[0]) * peakShift
     const topZ = centre[1] + (peak[1] - centre[1]) * peakShift
-    const joints = [0.28 + rockNoise(seed, 32) * 0.16, 0.59 + rockNoise(seed, 33) * 0.18]
+    const tilt = rockNoise(seed, 31) * 2 - 1
+    const crossTilt = 1 - Math.abs(tilt)
+    const firstJoint = river ? 0.32 + rockNoise(seed, 32) * 0.08 : 0.28 + rockNoise(seed, 32) * 0.16
+    const secondJoint = river
+      ? 0.64 + rockNoise(seed, 33) * 0.07
+      : 0.59 + rockNoise(seed, 33) * 0.18
+    const broadNoise = rockNoise(seed, 81)
+    const pitches = new Float64Array(angularCrown ? 4 : 0)
+    const ceilings = new Float64Array(pitches.length)
+    const reaches = new Float64Array(planes.length)
+    for (let side = 0; side < pitches.length; side++) {
+      const noise = rockNoise(seed, side, 91)
+      pitches[side] = fjord ? 0.16 + noise * 0.38 : 0.1 + noise * 0.18
+    }
     for (let ring = 0; ring < layout.rings; ring++) {
       const t = ring / layout.rings
       const shift = peakShift * smooth(0, 0.85, t)
       const cx = centre[0] + (peak[0] - centre[0]) * shift
       const cz = centre[1] + (peak[1] - centre[1]) * shift
-      for (const [bx, bz] of boundary) {
-        const dx = bx - cx
-        const dz = bz - cz
+      const y = input.footY + (input.topY - input.footY) * t
+      const ringProfile = profile(input, t)
+      for (let i = 0; i < planes.length; i++) {
+        const plane = planes[i]!
+        reaches[i] = plane.d - plane.y * (t - 0.35)
+      }
+      for (let side = 0; side < pitches.length; side++) {
+        const plane = planes[side * 3]!
+        ceilings[side] =
+          1 - t + (pitches[side]! * (plane.x * (topX - cx) + plane.z * (topZ - cz))) / extent
+      }
+      for (let i = 0; i < boundary.length; i += 2) {
+        const dx = boundary[i]! - cx
+        const dz = boundary[i + 1]! - cz
+        if (ring === 0) {
+          // The buried footprint always uses the full cell boundary.
+          push(cx + dx, y, cz + dz)
+          continue
+        }
         let hull = 1
-        for (const plane of planes) {
+        for (let p = 0; p < planes.length; p++) {
+          const plane = planes[p]!
           const denominator = (plane.x * dx + plane.z * dz) / extent
           if (denominator > 1e-9) {
-            const reach = (plane.d - plane.y * (t - 0.35)) / denominator
+            const reach = reaches[p]! / denominator
             // Smooth minimum rounds plane intersections without ever growing outside the hull.
-            const k = (angularCrown ? 0.025 : 0.06) * rounded
             const h = k > 0 ? Math.max(k - Math.abs(hull - reach), 0) / k : 0
             hull = Math.min(hull, reach) - h * h * k * 0.25
           }
@@ -255,48 +301,34 @@ function build(input: RockFormInput, level: RockLevel): RockMesh | null {
         const length = Math.sqrt(dx * dx + dz * dz)
         const nx = dx / length
         const nz = dz / length
-        const broad = (nx * nx - nz * nz) * (nx * nz * 2) * (rockNoise(seed, 81) - t)
-        const rough =
-          input.rockType === 'river' ? 0.012 : input.rockType === 'volcanic' ? 0.07 : 0.025
-        let radius = clamp(hull) * profile(input, t) * (1 - rough * (1 + broad))
+        const broad = (nx * nx - nz * nz) * (nx * nz * 2) * (broadNoise - t)
+        let radius = clamp(hull) * ringProfile * (1 - rough * (1 + broad))
         if (angularCrown) {
           // Four tilted crown half-spaces share the off-centre summit. Their linear
           // intersections make broad, unequal faces instead of an ellipsoidal dome.
           for (let side = 0; side < 4; side++) {
             const plane = planes[side * 3]!
-            const pitch =
-              input.rockType === 'fjord'
-                ? 0.16 + rockNoise(seed, side, 91) * 0.38
-                : 0.1 + rockNoise(seed, side, 91) * 0.18
-            const denominator = (pitch * (plane.x * dx + plane.z * dz)) / extent
-            if (denominator > 1e-9) {
-              const ceiling =
-                1 - t + (pitch * (plane.x * (topX - cx) + plane.z * (topZ - cz))) / extent
-              radius = Math.min(radius, ceiling / denominator)
-            }
+            const denominator = (pitches[side]! * (plane.x * dx + plane.z * dz)) / extent
+            if (denominator > 1e-9) radius = Math.min(radius, ceilings[side]! / denominator)
           }
         }
         // Two finite joint sets: an oblique seam with widened, weathered lips. The
         // river's old joints are nearly erased; stacked contacts come from the lobes.
         if (input.rockType !== 'stacked') {
-          const tilt = rockNoise(seed, 31) * 2 - 1
-          const river = input.rockType === 'river'
-          const seams = river
-            ? [0.32 + rockNoise(seed, 32) * 0.08, 0.64 + rockNoise(seed, 33) * 0.07]
-            : joints
-          for (const [jointIndex, joint] of seams.entries()) {
-            const jx = jointIndex === 0 ? tilt : 1 - Math.abs(tilt)
-            const jz = jointIndex === 0 ? 1 - Math.abs(tilt) : -tilt
+          const facing = nx * tilt - nz * crossTilt
+          for (let jointIndex = 0; jointIndex < 2; jointIndex++) {
+            const joint = jointIndex === 0 ? firstJoint : secondJoint
+            const jx = jointIndex === 0 ? tilt : crossTilt
+            const jz = jointIndex === 0 ? crossTilt : -tilt
             const x = (cx + dx * radius - centre[0]) / extent
             const z = (cz + dz * radius - centre[1]) / extent
             const axis = river
-              ? t + 0.045 * (nx * tilt + nz * (1 - Math.abs(tilt)))
+              ? t + 0.045 * (nx * tilt + nz * crossTilt)
               : t + (jointIndex === 0 ? 0.29 : -0.34) * (x * jx + z * jz)
             const distance = Math.abs(axis - joint)
-            const width = river ? 0.018 + weather * 0.025 : 0.022 + weather * 0.018
+            if (distance >= width + 0.035) continue
             const lip = 1 - smooth(0, width + 0.035, distance)
             const cut = 1 - smooth(0, width, distance)
-            const facing = nx * tilt - nz * (1 - Math.abs(tilt))
             const along = x * jz - z * jx
             // End the seam on a face and taper its tip, rather than girdling the
             // whole rock with two horizontal grooves that read as three bulges.
@@ -304,15 +336,13 @@ function build(input: RockFormInput, level: RockLevel): RockMesh | null {
               ? 0.3 + 0.7 * smooth(-0.5, 0.5, facing)
               : smooth(-0.35, 0.2, facing) *
                 (1 - smooth(0.3, 0.8, Math.abs(along - (jointIndex === 0 ? -0.18 : 0.23))))
-            const strength =
-              input.rockType === 'river' ? 0.015 : input.rockType === 'fjord' ? 0.12 : 0.07
             radius -= gate * strength * (cut + weather * lip * 0.6)
           }
         }
         // Full footprint is buried. All other points are convex combinations of
         // an interior centre and their cell boundary; triangle interiors stay contained.
-        radius = ring === 0 ? 1 : clamp(radius, 0.04, 0.99999)
-        push(cx + dx * radius, input.footY + (input.topY - input.footY) * t, cz + dz * radius)
+        radius = clamp(radius, 0.04, 0.99999)
+        push(cx + dx * radius, y, cz + dz * radius)
       }
     }
     const foot = push(centre[0], input.footY, centre[1])

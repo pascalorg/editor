@@ -175,6 +175,8 @@ export function documentMatrix(
 }
 
 export function applyElementGroupTransform(group: Group, id: AnyNodeId, support?: DocumentSupport) {
+  // A group outlives its node by a commit: it stays where it was instead of jumping to the origin.
+  if (!liveFrameNodes()[id]) return
   documentMatrix(id, true, true, true, support).decompose(
     group.position,
     group.quaternion,

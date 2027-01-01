@@ -841,6 +841,7 @@ export function GlbScene({
     const pipeline = (renderer as { drawingPipeline?: CullingPipeline }).drawingPipeline
     // Per-draw ghost overrides can make nominally opaque walls transparent.
     if (!occlusionEnabled || !pipeline || inspectionGhosts) return
+    rootScene.userData.__glbOcclusionActive = true
     const culler = createOcclusionCuller(gltf.scene)
     const detach = attachOcclusionCuller({
       scene: rootScene,
@@ -850,6 +851,7 @@ export function GlbScene({
       isEnabled: () => !sectionActive(useViewer.getState()) && !xrayActive(useViewer.getState()),
     })
     return () => {
+      delete rootScene.userData.__glbOcclusionActive
       detach()
       culler.dispose()
     }

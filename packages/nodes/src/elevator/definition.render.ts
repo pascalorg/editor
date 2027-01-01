@@ -45,6 +45,16 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
   },
   capabilities: {
     ...coreDefinitions['elevator'],
+    transversal: (raw, nodes) => {
+      const elevator = raw as ElevatorNodeType
+      const shaft = resolveElevatorLevels(elevator, nodes)
+      return {
+        bottomY: elevator.position[1] + shaft.shaftBaseY,
+        topY: elevator.position[1] + shaft.shaftTopY,
+        exploded: 'whole',
+        sliceable: true,
+      }
+    },
     surfacePlacement: 'floor-only',
     selectable: { hitVolume: 'bbox' },
     // Generic XZ translate so the floating action menu's Move button

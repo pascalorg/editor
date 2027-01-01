@@ -5,6 +5,7 @@ import {
   nodeRegistry,
   type SceneGraph,
 } from '@pascal-app/core'
+import { viewerContribution } from './viewer-contribution'
 
 export const VIEWER_FAMILIES = [
   'site',
@@ -28,7 +29,7 @@ export const VIEWER_FAMILIES = [
  */
 export function familyForNode(node: AnyNode, draws?: boolean): string | undefined {
   const definition = nodeRegistry.forNode(node)
-  const viewer = definition?.extensions?.['pascal:viewer'] as { family?: string | null } | undefined
+  const viewer = viewerContribution(node)
   if (viewer?.family === null) return undefined
   if (typeof viewer?.family === 'string') return viewer.family
   return (draws ?? (!definition || Boolean(definition.geometry || definition.renderer)))

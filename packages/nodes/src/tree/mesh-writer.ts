@@ -2,6 +2,7 @@ import {
   randomStream,
   TREE_HABITS,
   type TreeBranch,
+  type TreeForm,
   type TreeMesh,
   type TreeParameters,
   type TreeShoot,
@@ -15,7 +16,7 @@ import {
   writeTriangle,
   writeVertex,
 } from '../shared/foliage'
-import { along, branchRadius, treeCircle, treeUnit } from './branches'
+import { along, branchRadius, treeCircle, treeUnit } from './limb'
 
 type TreeWriter = MeshWriter & {
   barkUV: Float32Array
@@ -50,6 +51,78 @@ export function finishTreeMesh(out: TreeWriter): TreeMesh {
     sprigs: out.sprigs,
     sprigCorners: out.sprigCorners,
   }
+}
+
+export type CardCorner = { point: Rgb; normal: Rgb; color: Rgb }
+
+/** One leaf card, its corners in the order of the tile: root edge, then the edge across it. */
+export function writeTreeCard(out: TreeWriter, sprig: number, corners: readonly CardCorner[]) {
+  const first = out.vertices
+  out.sprigs[out.cards++] = sprig
+  const [a, b, c] = corners.map(({ point }) => point) as [Rgb, Rgb, Rgb]
+  const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+  let facing = 0
+  for (const { point, normal, color } of corners) {
+    writeVertex(out, ...point, ...normal, ...color)
+    facing +=
+      (uy * vz - uz * vy) * normal[0] +
+      (uz * vx - ux * vz) * normal[1] +
+      (ux * vy - uy * vx) * normal[2]
+  }
+  // Two-sided lighting turns the normal with the face, so the front must look along it.
+  for (let last = 2; last < corners.length; last++)
+    if (facing >= 0) writeTriangle(out, first, first + last - 1, first + last)
+    else writeTriangle(out, first, first + last, first + last - 1)
+}
+
+type TubeRing = {
+  center: Rgb
+  radius: number
+  /** Upward lean of the ring's normals, for a profile that swells or steps. */
+  rise: number
+  color: Rgb
+  /** Bark phase along the trunk, in tiles; a fold must fall on a ring. */
+  grain: number
+}
+
+/** A tube of level rings around a centreline. */
+export function writeTreeTube(
+  out: TreeWriter,
+  rows: number,
+  sides: number,
+  ring: (row: number) => TubeRing,
+) {
+  const first = out.vertices
+  for (let row = 0; row <= rows; row++) {
+    const { center, radius, rise, color, grain } = ring(row)
+    for (let side = 0; side < sides; side++) {
+      // Turning clockwise seen from above puts the front of each face outside.
+      const [x, z] = treeCircle(-side / sides)
+      const index = writeVertex(
+        out,
+        center[0] + x * radius,
+        center[1],
+        center[2] + z * radius,
+        ...treeUnit(x, rise, z),
+        ...color,
+      )
+      // The tile lies on its side: its long plates become fibre that rings the trunk.
+      out.barkUV[2 * index] = mirror(grain)
+      out.barkUV[2 * index + 1] = 0.2 * mirror(barkAround(side, sides))
+    }
+  }
+  writeTubeFaces(out, first, rows, sides)
+}
+
+function writeTubeFaces(out: TreeWriter, first: number, rows: number, sides: number) {
+  for (let row = 0; row < rows; row++)
+    for (let side = 0; side < sides; side++) {
+      const a = first + row * sides + side
+      const b = first + row * sides + ((side + 1) % sides)
+      writeTriangle(out, a, b, b + sides)
+      writeTriangle(out, a, b + sides, a + sides)
+    }
 }
 
 /** The painted bark's tone, carried by every wood vertex. */
@@ -126,13 +199,7 @@ export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false
       out.barkUV[2 * index + 1] = mirror(grain[row] as number)
     }
   }
-  for (let row = 0; row < segments; row++)
-    for (let side = 0; side < sides; side++) {
-      const a = first + row * sides + side
-      const b = first + row * sides + ((side + 1) % sides)
-      writeTriangle(out, a, b, b + sides)
-      writeTriangle(out, a, b + sides, a + sides)
-    }
+  writeTubeFaces(out, first, segments, sides)
 }
 
 // The bark tile sits in an atlas and repeats by mirroring, so every fold must land on
@@ -218,8 +285,25 @@ function ringFrame(previous: Rgb | undefined, dx: number, dy: number, dz: number
  * only slowly with the tree; broadleaf cards carry whole sprigs. */
 export function treeSprigLength(input: TreeParameters): number {
   if (input.form === 'conifer') return 0.24 + 0.014 * input.heightM + 0.004 * input.spreadM
-  const formScale = input.form === 'weeping' ? 1.34 : input.form === 'multistem' ? 0.97 : 1.09
-  return (0.044 * input.heightM + 0.018 * input.spreadM) * formScale
+  return (0.044 * input.heightM + 0.018 * input.spreadM) * (SPRIG_SCALE[input.form] ?? 1.09)
+}
+
+const SPRIG_SCALE: Partial<Record<TreeForm, number>> = {
+  weeping: 1.34,
+  multistem: 0.97,
+  cypress: 1.28,
+  umbrella: 1.16,
+  olive: 1.04,
+}
+
+/** How far a form's reflected green leans blue: needles, silver olive leaves and the undersides
+ * of willow foliage are cooler than a plain leaf. */
+const COOL_TONE: Partial<Record<TreeForm, number>> = {
+  conifer: 0.17,
+  cypress: 0.16,
+  umbrella: 0.12,
+  olive: 0.15,
+  weeping: 0.11,
 }
 
 export function writeTreeSprigs(
@@ -238,8 +322,12 @@ export function writeTreeSprigs(
   )
   const habit = TREE_HABITS[input.form]
   const pine = input.form === 'conifer'
+  const cypress = input.form === 'cypress'
+  const umbrella = input.form === 'umbrella'
   const radius = input.spreadM / 2
   const length = treeSprigLength(input)
+  // The needle photos are dark: sunlit Mediterranean needles are drawn brighter over them.
+  const shine = pine ? 0.73 : cypress || umbrella ? 1.1 : 0.83
   // A leader shoot climbs; a bough or twig runs out sideways.
   const flat = Math.sqrt(sx * sx + sz * sz)
   let tuft: { root: Rgb; axis: Rgb; roll: number; size: number; sprig: number } | undefined
@@ -295,22 +383,39 @@ export function writeTreeSprigs(
         cross[2] * cos + up[2] * sin,
       )
     } else {
-      const t = random()
+      // A cypress shoot is clothed evenly, or gaps would open its closed column.
+      const t = cypress ? (i + 0.35 + 0.3 * random()) / count : random()
       root = along(shoot.start, shoot.end, t)
       const [x, z] = treeCircle(random())
-      axis = treeUnit(
-        sx * 0.75 + x * 0.85,
-        sy * 0.38 + (random() - 0.31) * 1.4 - habit.pendulous * 1.7,
-        sz * 0.75 + z * 0.85,
-      )
+      axis = cypress
+        ? // Scale-leaf sprays hug the column and climb.
+          treeUnit(
+            sx * 0.55 + x * 0.38,
+            sy * 0.65 + 0.72 + (random() - 0.25) * 0.45,
+            sz * 0.55 + z * 0.38,
+          )
+        : umbrella
+          ? // Needle tufts sit up on the parasol instead of hanging through it.
+            treeUnit(
+              sx * 0.72 + x * 0.72,
+              sy * 0.32 + 0.24 + (random() - 0.45) * 0.55,
+              sz * 0.72 + z * 0.72,
+            )
+          : treeUnit(
+              sx * 0.75 + x * 0.85,
+              sy * 0.38 + (random() - 0.31) * 1.4 - habit.pendulous * 1.7,
+              sz * 0.75 + z * 0.85,
+            )
       const cross = treeUnit(axis[2], 0, -axis[0])
-      const roll = (random() - 0.5) * 1.65
+      const roll = (random() - 0.5) * (cypress ? 1.2 : 1.65)
       widthAxis = treeUnit(
         cross[0] - axis[1] * cross[2] * roll,
         (axis[0] * cross[2] - axis[2] * cross[0]) * roll,
         cross[2] + axis[1] * cross[0] * roll,
       )
-      size = length * input.leafScale * (0.68 + 0.58 * random()) * (far ? 2.28 : 1)
+      // Sprays shorten toward the flame's tip.
+      const taper = cypress ? Math.max(0.45, 1.15 - (0.65 * root[1]) / input.heightM) : 1
+      size = length * input.leafScale * (0.68 + 0.58 * random()) * (far ? 2.28 : 1) * taper
     }
     const outward = treeUnit(
       root[0] / radius,
@@ -336,10 +441,8 @@ export function writeTreeSprigs(
         (0.42 * root[1]) / input.heightM,
     )
     const tint = (pine ? 0.13 : 0.27) + 0.3 * exposure + 0.25 * random()
-    const tone = foliageTone(palette, tint, (pine ? 0.73 : 0.83) + 0.15 * exposure)
-    // Needles and the undersides of willow foliage carry a cooler reflected tone.
-    const cool = pine ? 0.17 : input.form === 'weeping' ? 0.11 : 0
-    tone[2] += (tone[1] - tone[2]) * cool
+    const tone = foliageTone(palette, tint, shine + 0.15 * exposure)
+    tone[2] += (tone[1] - tone[2]) * (COOL_TONE[input.form] ?? 0)
     const first = out.vertices
     out.sprigs[out.cards++] = far ? 3 : pine && tuft ? tuft.sprig : Math.floor(random() * 3)
     for (let corner = 0; corner < out.sprigCorners; corner++) {

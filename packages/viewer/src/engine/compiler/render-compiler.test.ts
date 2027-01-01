@@ -9,6 +9,7 @@ import {
   DoubleSide,
   Frustum,
   Group,
+  InstancedMesh,
   type Material,
   Matrix4,
   Mesh,
@@ -26,12 +27,13 @@ import { LightsNode, MeshStandardNodeMaterial, WebGPURenderer } from 'three/webg
 import { LayerPassIndex } from '../../lib/layer-pass'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
-import { requestShadowUpdate } from '../../lib/shadow-cache'
+import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
 import { worldBounds } from '../../lib/world-bounds'
 import { buildPlainDoorGeometry } from '../../systems/door/door-recipe'
 import { buildPlainWindowGeometry } from '../../systems/window/window-recipe'
+import { COMPILER_CELL_SIZE } from './cell-grid'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
-import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
+import { RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
 
 const revision = { epoch: 'test', sequence: 1 }
@@ -94,7 +96,7 @@ test('cell pages share geometry and preserve bidirectional semantic and GPU iden
   expect(c.pages.size).toBe(2)
   const slot = c.identity.slots.get(entry(1).key)!
   const page = c.pages.get(slot.pageId)!
-  expect(page.mesh).toBeInstanceOf(BatchedMesh)
+  expect(page.mesh).toBeInstanceOf(InstancedMesh)
   expect(page.mesh.geometry.attributes.position!.count).toBe(part.positions.length / 3)
   expect(c.identity.fromGpu(slot.pageId, slot.instanceId)).toBe(slot)
   expect(page.mesh.userData.subIds[slot.instanceId]).toBe(entry(1).address)
@@ -127,6 +129,7 @@ test('opaque buffers merge independently of glass and active parts', () => {
 test('edits update only affected pages atomically, reject stale results and restore exact undo poses', () => {
   const c = compiler()
   c.apply({ revision, upsert: [entry(0), entry(1, 40 * S)] })
+  const original = c.pages.get(c.identity.slots.get(entry(0).key)!.pageId)!.mesh
   const sibling = c.pages.get(c.identity.slots.get(entry(1).key)!.pageId)!.mesh
   const next = { epoch: 'test', sequence: 2 }
   c.expectRevision(next)
@@ -135,6 +138,7 @@ test('edits update only affected pages atomically, reject stale results and rest
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements[12]).toBe(0)
   c.apply({ revision: next, upsert: [entry(0, 2)] })
   expect(c.stats.rebuiltPages).toBe(0)
+  expect(c.pages.get(c.identity.slots.get(entry(0).key)!.pageId)!.mesh).toBe(original)
   expect(c.pages.get(c.identity.slots.get(entry(1).key)!.pageId)!.mesh).toBe(sibling)
   c.apply({ revision: next, upsert: [entry(0)] })
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements).toEqual(
@@ -174,7 +178,8 @@ test('BVH picking and outline proxies follow transient poses without releasing o
   expect(hit.object.userData.subId).toBe(entry(0).address)
   expect(hit.object.userData.slotId).toBe('body')
   expect(hit.distance).toBeCloseTo(4.5)
-  expect(c.outline(entry(0).address)).toEqual([hit.object])
+  const outline: (typeof hit.object)[] = c.outline(entry(0).address)
+  expect(outline).toEqual([hit.object])
   c.preview(entry(0).key, new Matrix4().makeTranslation(80, 0, 0))
   expect(c.pick(ray)).toHaveLength(0)
   ray.ray.origin.x = 80
@@ -197,7 +202,7 @@ test('10k placements and 50k elements keep edits and drag work bounded', () => {
       nodeId: count === 50_000 ? `element_${i}` : 'element_table',
     }))
     c.apply({ revision, upsert: entries })
-    expect(c.pages.size).toBe(Math.ceil(count / 512))
+    expect(c.pages.size).toBe(Math.ceil(count / 4096))
     const edits: number[] = [],
       drags: number[] = []
     for (let i = 0; i < 25; i++) {
@@ -258,7 +263,7 @@ test('unique shapes use one merged draw per material page and matrix-only update
       geometryHash: `unique-${i}`,
     })),
   })
-  expect(c.pages.size).toBe(2)
+  expect(c.pages.size).toBe(1)
   const slot = c.identity.slots.get(entry(0).key)!
   const page = c.pages.get(slot.pageId)!
   expect(page.mesh.userData.compilerMerged).toBe(true)
@@ -271,7 +276,7 @@ test('unique shapes use one merged draw per material page and matrix-only update
   c.preview(entry(0).key, new Matrix4().makeTranslation(41, 0, 0))
   expect(page.mesh.geometry.index!.version).toBe(indexVersion)
   expect(c.identity.slots.size).toBe(before)
-  expect(c.pages.size).toBe(2)
+  expect(c.pages.size).toBe(1)
   c.preview(entry(0).key, null)
   expect(page.mesh.geometry.index!.array).toEqual(original)
   c.clear()
@@ -448,7 +453,22 @@ test('cell culling preserves off-camera shadow casters, storey visibility and se
 
 test('page and per-instance frusta use each pass camera without hiding semantic instances', () => {
   const c = compiler()
-  c.apply({ revision, upsert: Array.from({ length: 100 }, (_, i) => entry(i, i * 0.3)) })
+  const boxB = new BoxGeometry(0.8, 0.8, 0.8)
+  const partB: PlainMeshPart = {
+    partId: 'box_b',
+    materialSlot: 'body',
+    positions: boxB.attributes.position!.array as Float32Array,
+    normals: boxB.attributes.normal!.array as Float32Array,
+    indices: boxB.index!.array as Uint16Array,
+    bounds: [-0.4, -0.4, -0.4, 0.4, 0.4, 0.4],
+    castShadow: true,
+  }
+  c.apply({
+    revision,
+    upsert: Array.from({ length: 100 }, (_, i) =>
+      i < 50 ? entry(i, i * 0.3) : { ...entry(i, i * 0.3), part: partB, geometryHash: 'box_b' },
+    ),
+  })
   c.root.updateMatrixWorld(true)
   const page = [...c.pages.values()][0]!.mesh as BatchedMesh
   expect(page.frustumCulled).toBe(true)
@@ -463,7 +483,15 @@ test('page and per-instance frusta use each pass camera without hiding semantic 
   const shadow = new OrthographicCamera(-40, 40, 40, -40, 0.1, 100)
   shadow.position.z = 20
   shadow.updateMatrixWorld(true)
-  page.onBeforeShadow({} as never, page, camera, shadow, page.geometry, material, null as never)
+  page.onBeforeShadow(
+    {} as never,
+    new Scene(),
+    camera,
+    shadow,
+    page.geometry,
+    material,
+    null as never,
+  )
   expect((page as unknown as { _multiDrawCount: number })._multiDrawCount).toBe(100)
   expect(page.getVisibleAt(99)).toBe(true)
   c.preview(entry(99).key, new Matrix4().makeTranslation(1000, 0, 0))
@@ -551,6 +579,7 @@ test('opaque pages are drawn from the nearest to the farthest, also while a part
   camera.updateMatrixWorld()
   const at = (index: number, z: number, own: MeshStandardMaterial, x = 0): CompilerPrimitive => ({
     ...entry(index),
+    nodeType: 'wall',
     material: own,
     alternateMaterial: film,
     repeated: true,
@@ -1046,7 +1075,7 @@ test.each(['batched', 'merged', 'separate'])(
           { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' },
         ],
       })
-      frame()
+      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
       c.setOverride(entry(0).address, tint)
       expect(frame()).toBe(false)
       c.setOverride(entry(0).address, null)
@@ -1083,7 +1112,7 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
   try {
     c.apply({ revision, upsert: [entry(0), entry(1), entry(2)] })
     expect(c.takeShadowChange()).toBe(true)
-    frame()
+    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
     // Painted red: a new page for the part, the same shadow.
     c.apply({ revision, upsert: [{ ...entry(1), material: red }] })
     expect(c.takeShadowChange()).toBe(false)
@@ -1106,11 +1135,12 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
   }
 })
 
-for (const mode of ['merged', 'batched', 'separate'] as const) {
+for (const mode of ['merged', 'instanced', 'batched', 'separate'] as const) {
   test(`${mode} overrides, reverts and preview poses explicitly invalidate cached shadows`, () => {
     const c = compiler()
-    const first = { ...entry(0), animated: mode === 'separate' }
-    const second = { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' }
+    const kind = mode === 'batched' ? { nodeType: 'door', repeated: true } : {}
+    const first = { ...entry(0), ...kind, animated: mode === 'separate' }
+    const second = { ...entry(1), ...kind, geometryHash: mode === 'merged' ? 'unique' : 'box' }
     c.apply({ revision, upsert: [first, second] })
     const changes = spyOn(c, 'onShadowsChanged')
     const tint = material.clone()
@@ -1215,7 +1245,7 @@ test('separate compiled pages invalidate shadows when their local matrix moves',
     })
   try {
     c.apply({ revision, upsert: [{ ...entry(0), animated: true }] })
-    frame()
+    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
     const page = [...c.pages.values()][0]!.mesh
     page.matrix.makeTranslation(2, 0, 0)
     expect(frame()).toBe(true)
@@ -1287,6 +1317,7 @@ test('resting leaves, sashes and glass share draws, depth sort in both passes an
   const transmission = Object.assign(new MeshStandardMaterial(), { transmission: 0.8 })
   const entries = Array.from({ length: 96 }, (_, i) => ({
     ...entry(i, i),
+    nodeType: 'door',
     nodeId: `opening_${Math.floor(i / 4)}`,
     material: [material, material, blend, transmission][i % 4]!,
     part: { ...part, partId: ['leaf', 'sash', 'pane', 'glass'][i % 4]!, mutable: i % 4 < 2 },
@@ -1374,6 +1405,7 @@ test('camera, idle and edit walks exclude semantic frames and reuse unchanged st
     })
     frame()
     expect(c.stats.boundsPages).toBe(9)
+    // A part that only moves keeps its page.
     expect(c.stats.rebuiltPages).toBe(0)
     expect(walk).not.toHaveBeenCalled()
     expect(c.root.children.length).toBe(8)
@@ -1405,6 +1437,7 @@ test('actual hinge and casement groups promote their moving meshes and return to
           if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
           const slot = result.materialSlots.find((slot) => slot.slotId === part.materialSlot)!
           return {
+            nodeType: 'door',
             nodeId: `opening_${i}`,
             key,
             address: key,
@@ -1658,12 +1691,15 @@ test('the scene raycaster reaches the compiled selection under exact layer isola
   }
 })
 
-for (const mode of ['merged', 'batched', 'separate'] as const) {
+for (const mode of ['merged', 'instanced', 'batched', 'separate'] as const) {
   test(`${mode} isolation drops hidden draw objects and restores geometry and paint`, () => {
     const c = compiler()
-    const first = { ...entry(0), animated: mode === 'separate' }
+    // Only walls and openings draw from a batch.
+    const kind = mode === 'batched' ? { nodeType: 'door', repeated: true } : {}
+    const first = { ...entry(0), ...kind, animated: mode === 'separate' }
     const second = {
       ...entry(1),
+      ...kind,
       nodeId: 'element_peer',
       geometryHash: mode === 'merged' ? 'other' : 'box',
     }
@@ -1675,6 +1711,7 @@ for (const mode of ['merged', 'batched', 'separate'] as const) {
       const extra = () => page.cell.group.children.filter((o) => o.userData.compilerPage && !o.name)
       expect(!!page.ranges).toBe(mode === 'merged')
       expect(page.mesh instanceof BatchedMesh).toBe(mode === 'batched')
+      expect(page.mesh instanceof InstancedMesh).toBe(mode === 'instanced')
       c.setVisibility('node', first.nodeId, { mask: 0 })
       expect(extra()).toHaveLength(0)
       expect(page.mesh.visible).toBe(mode !== 'separate')
@@ -1902,5 +1939,53 @@ test('a recut leaves static wall peers in place and releases each retired render
   } finally {
     c.clear()
     film.dispose()
+  }
+})
+
+test('retained batches preserve shadow and layout neutrality for unchanged instances and tier swaps', () => {
+  const c = compiler()
+  try {
+    const a = { ...entry(0, 1), part: { ...entry(0, 1).part, castShadow: false } }
+    const b = { ...entry(1, 4), part: { ...entry(1, 4).part, castShadow: false } }
+    const swap = {
+      ...entry(2, 8),
+      geometryHash: 'tier-a',
+      part: { ...entry(2, 8).part, castShadow: false },
+    }
+    c.apply({ revision, upsert: [a, b, swap] })
+    c.takeShadowChange()
+
+    const swapNext = { ...swap, geometryHash: 'tier-b' }
+    c.apply({
+      revision,
+      tierOnly: true,
+      upsert: [{ ...a }, { ...b }, swapNext],
+    })
+    expect(c.takeShadowChange()).toBe(false)
+
+    // Equivalent opaque update on retained instances keeps shadows clean.
+    c.apply({ revision, upsert: [{ ...a }, { ...b }] })
+    expect(c.takeShadowChange()).toBe(false)
+
+    // Moving a retained shadow-casting instance dirties shadows.
+    const casterA = {
+      ...entry(3, 12),
+      geometryHash: 'cast-shared',
+      part: { ...entry(3, 12).part, castShadow: true },
+    }
+    const casterB = {
+      ...entry(4, 16),
+      geometryHash: 'cast-shared',
+      part: { ...entry(4, 16).part, castShadow: true },
+    }
+    c.apply({ revision, upsert: [casterA, casterB] })
+    c.takeShadowChange()
+    c.apply({
+      revision,
+      upsert: [{ ...casterA, matrix: new Matrix4().makeTranslation(13, 0, 0) }, { ...casterB }],
+    })
+    expect(c.takeShadowChange()).toBe(true)
+  } finally {
+    c.clear()
   }
 })

@@ -176,6 +176,8 @@ export function updateWindowMesh(
     mesh.userData.__windowHitboxKey = hitboxKey
   }
   mesh.material = hitboxMaterial
+  mesh.castShadow = mesh.receiveShadow = false
+  mesh.userData.shadowBoundsSource = false
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
@@ -274,6 +276,7 @@ function syncWindowCutout(node: WindowNode, mesh: THREE.Mesh, wallThickness: num
   if (!cutout) {
     cutout = new THREE.Mesh()
     cutout.name = 'cutout'
+    cutout.userData.shadowBoundsSource = false
     mesh.add(cutout)
   }
   const depth = getOpeningCutoutProxyDepth(wallThickness)

@@ -120,7 +120,8 @@ registerEditorHostPanel(mintHostPanel)
 extendPluginDiscovery(async () => {
   const { poolHostPanel, poolPlugin } = await import('@pascal-app/plugin-pool')
   registerEditorHostPanel(poolHostPanel)
-  return [poolPlugin]
+  const { withPoolWaterBodies } = await import('./pool-water')
+  return [withPoolWaterBodies(poolPlugin)]
 })
 extendPluginDiscovery(async () => {
   const { landscapeHostPanel, landscapePlugin } = await import('@pascal-app/plugin-landscape')
