@@ -3,6 +3,7 @@ import {
   canCreateSessionGroup,
   createSessionGroup,
   expandSessionGroupMembers,
+  liveSceneIds,
   liveSessionGroups,
   nextSessionGroupId,
   resetSessionGroupIdSerial,
@@ -17,6 +18,21 @@ function group(id: string, memberIds: string[], label = id): SessionSelectionGro
 }
 
 describe('session-groups', () => {
+  test('group membership reads selected ids without enumerating unrelated nodes', () => {
+    const groups = [group('g1', ['a', 'b'])]
+    const restored = new Proxy(
+      { a: {}, b: {} },
+      {
+        ownKeys() {
+          throw new Error('unexpected scene enumeration')
+        },
+      },
+    )
+    expect(liveSessionGroups(groups, liveSceneIds({ a: {} }))).toEqual([])
+    expect(liveSessionGroups(groups, liveSceneIds(restored))).toEqual(groups)
+    expect(liveSceneIds(restored).has('constructor')).toBe(false)
+  })
+
   test('createSessionGroup requires two live members', () => {
     resetSessionGroupIdSerial()
     expect(

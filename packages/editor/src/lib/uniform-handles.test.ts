@@ -250,7 +250,13 @@ function three() {
   } as unknown as Parameters<typeof startHandleDrag>[2]
 }
 
-function drag3D(descriptor: CanonicalHandleDescriptor, from: Vector3, to: Vector3, release = true) {
+function drag3D(
+  descriptor: CanonicalHandleDescriptor,
+  from: Vector3,
+  to: Vector3,
+  release = true,
+  engine?: Parameters<typeof startHandleDrag>[2]['engine'],
+) {
   startHandleDrag(
     {
       kind: 'drag',
@@ -274,7 +280,7 @@ function drag3D(descriptor: CanonicalHandleDescriptor, from: Vector3, to: Vector
         clientY: from.z,
       },
     } as unknown as ThreeEvent<PointerEvent>,
-    three(),
+    { ...three(), engine },
     { current: null },
   )
   fire('pointermove', { clientX: to.x, clientY: to.z, altKey: false, shiftKey: false })
@@ -334,6 +340,52 @@ function expectEdit(node: ColumnNode, edit: Partial<ColumnNode>) {
     } else expect(node[key as keyof ColumnNode] as number).toBeCloseTo(value as number, 6)
   }
 }
+
+test('an externally driven viewer still previews mouse drags without engine callbacks', () => {
+  const before = column()
+  const [from, to] = travelFor(extent)
+  drag3D(extent, from, to, true, {
+    getFrameDemandState: () => ({ mode: null, resting: false, rests: 0, wakes: {} }),
+    onFrame() {
+      throw new Error('external loop does not run engine callbacks')
+    },
+    requestFrame() {},
+  })
+  expectEdit(column(), expected.extent(before))
+})
+
+test('3D handle previews take the latest move before drawing, and release drops unsampled motion', () => {
+  const before = column()
+  const [from, to] = travelFor(extent)
+  const frames = new Set<() => void>()
+  let requests = 0
+  const engine = {
+    getFrameDemandState: () => ({ mode: 'on-demand' as const, resting: true, rests: 1, wakes: {} }),
+    onFrame(phase: string, fn: (dt: number, now: number) => void) {
+      expect(phase).toBe('pre')
+      const run = () => fn(1 / 60, 0)
+      frames.add(run)
+      return () => frames.delete(run)
+    },
+    requestFrame() {
+      requests++
+    },
+  }
+  drag3D(extent, from, from.clone().lerp(to, 0.5), false, engine)
+  fire('pointermove', { clientX: to.x, clientY: to.z })
+  expect(useLiveNodeOverrides.getState().get(columnId)).toBeUndefined()
+  expect(requests).toBe(1)
+  expect(frames.size).toBe(1)
+  for (const draw of [...frames]) draw()
+  expect(column()).toBe(before)
+  const preview = useLiveNodeOverrides.getState().get(columnId) as Partial<ColumnNode>
+  expect(preview.width).toBeCloseTo(expected.extent(before).width!, 6)
+  fire('pointermove', { clientX: from.x, clientY: from.z })
+  fire('pointerup')
+  expect(frames.size).toBe(0)
+  expectEdit(column(), expected.extent(before))
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+})
 
 describe.each([
   ['extent', extent],
