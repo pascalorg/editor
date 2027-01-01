@@ -51,4 +51,5 @@ export {
   type ViewerEngineContract,
   type ViewerEngineOptions,
 } from './types'
+export { isCameraMoving } from './view-motion'
 export { createViewerEngine, DEFAULT_MAX_DPR, ViewerEngine } from './viewer-engine'

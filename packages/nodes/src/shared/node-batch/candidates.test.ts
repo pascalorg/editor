@@ -6,6 +6,7 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { linkedVisualSources } from '@pascal-app/viewer'
 import {
   Bone,
   BoxGeometry,
@@ -18,7 +19,7 @@ import {
   Skeleton,
   SkinnedMesh,
 } from 'three'
-import { robotBatchable } from './batchable'
+import { itemBatchable, robotBatchable } from './batchable'
 import { collectBatchCandidate, compositeDescendantsBusy, getBatchableNodeIds } from './candidates'
 
 /**
@@ -156,5 +157,58 @@ test('steady frames list mounted batch sources once and follow mount and documen
     expect(getBatchableNodeIds().size).toBe(0)
   } finally {
     keys.mockRestore()
+  }
+})
+
+test('collectBatchCandidate marks linkedVisual for catalog items carrying asset.visualLods', () => {
+  nodeRegistry._register({
+    kind: 'item',
+    schemaVersion: 1,
+    capabilities: { batchable: itemBatchable },
+  } as never)
+  const level = new Group()
+  const itemGroup = new Group()
+  itemGroup.userData.itemModelSettled = true
+  const holder = new Group()
+  linkedVisualSources.set(holder, {} as never)
+  const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  holder.add(mesh)
+  itemGroup.add(holder)
+  level.add(itemGroup)
+  sceneRegistry.nodes.set('level_v', level)
+  sceneRegistry.nodes.set('item_v', itemGroup)
+  useScene.setState({
+    nodes: {
+      level_v: { id: 'level_v', type: 'level', children: ['item_v'] },
+      item_v: {
+        id: 'item_v',
+        type: 'item',
+        parentId: 'level_v',
+        visible: true,
+        scale: [1, 1, 1],
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        asset: {
+          id: 'cat',
+          category: 'chair',
+          name: 'Cat',
+          thumbnail: '',
+          src: '/base.glb',
+          dimensions: [1, 1, 1],
+          visualLods: {
+            version: 1,
+            bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+            base: { url: '/base.glb', hash: 'a'.repeat(64), triangles: 1000 },
+            far: { url: '/far.glb', hash: 'b'.repeat(64), triangles: 40 },
+          },
+        },
+      },
+    },
+  } as never)
+  try {
+    const candidate = collectBatchCandidate('item_v')
+    expect(candidate?.entries.map((entry) => entry.linkedVisual)).toEqual([true])
+  } finally {
+    linkedVisualSources.delete(holder)
   }
 })

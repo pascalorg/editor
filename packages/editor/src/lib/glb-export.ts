@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   bakePolicyOf,
   type DoorNode,
-  emitter,
   findLevelAncestorId,
   type GeometryContext,
   getLevelDisplayName,
@@ -36,7 +35,6 @@ import {
   restoreWindowRollerShutter,
   SCENE_LAYER,
   settleCompiledFrames,
-  snapLevelsToTruePositions,
   type ViewerPresentationContribution,
   viewerPresentationRegistry,
 } from '@pascal-app/viewer'
@@ -50,6 +48,8 @@ import {
   type GLTFWriter,
 } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { atFullDetail, captureBuilding } from './export-capture'
+import { referenceMetalRoughness } from './export-metal-roughness'
 import { createExportTextureUtils, type ExportTextureUtils } from './export-texture-utils'
 import { cloneExportUserData } from './export-user-data'
 import { isIfcRolePart } from './ifc-parts'
@@ -366,6 +366,7 @@ export async function exportSceneToGlb(
     if (!options.textureUtils) await textureUtils.dispose()
   }
 }
+
 /**
  * Capture the live renderer synchronously, restore editor presentation, then do
  * async offscreen material/presentation work against only the owned clone.
@@ -376,19 +377,14 @@ export async function preparePortableSceneFromViewer(
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
-  await settleCompiledFrames(options.signal)
-  emitter.emit('thumbnail:before-capture', undefined)
-  const restoreLevels = snapLevelsToTruePositions()
-  let preparation: SceneExportPreparation
-  try {
-    preparation = startSceneExportPreparation(sceneGroup, nodes, {
-      ...options,
-      purpose: options.purpose ?? 'portable',
-    })
-  } finally {
-    restoreLevels()
-    emitter.emit('thumbnail:after-capture', undefined)
-  }
+  const preparation = await captureBuilding(
+    () =>
+      startSceneExportPreparation(sceneGroup, nodes, {
+        ...options,
+        purpose: options.purpose ?? 'portable',
+      }),
+    options.signal,
+  )
   options.onCopied?.()
   return completeSceneExportPreparation(preparation, format)
 }
@@ -480,11 +476,14 @@ export async function prepareSceneForExportAsync(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
 ): Promise<GlbExport> {
-  await settleCompiledFrames(options.signal)
-  const preparation = startSceneExportPreparation(source, nodes, {
-    ...options,
-    purpose: options.purpose ?? 'portable',
-  })
+  const preparation = await atFullDetail(
+    () =>
+      startSceneExportPreparation(source, nodes, {
+        ...options,
+        purpose: options.purpose ?? 'portable',
+      }),
+    options.signal,
+  )
   return completeSceneExportPreparation(preparation)
 }
 
@@ -1006,7 +1005,7 @@ function cloneSceneForExport(
   // LOD.copy clones every level even when called through clone(false). Export
   // walks the children itself, and plugin LOD constructors may require inputs.
   const clone =
-    source instanceof THREE.LOD || source.userData.compilerStandIn
+    source instanceof THREE.LOD || source.userData.compilerStandIn || source.userData.linkedVisual
       ? new THREE.Group().copy(source, false)
       : source.clone(false)
   clone.userData = cloneExportUserData(source.userData)
@@ -1480,7 +1479,10 @@ function replaceReferencedTextures(
   placeholderCache: Map<THREE.Texture, THREE.Texture>,
 ) {
   const textureMaterial = material as THREE.Material & Record<string, unknown>
+
+  const metalRoughnessDone = referenceMetalRoughness(material, createReferencePlaceholder)
   for (const slot of REFERENCE_MAP_SLOTS) {
+    if (metalRoughnessDone && (slot === 'roughnessMap' || slot === 'metalnessMap')) continue
     const texture = textureMaterial[slot]
     if (!(texture instanceof THREE.Texture) || !getPascalTextureRef(texture)) continue
 
@@ -1515,8 +1517,10 @@ function createPlaceholderCanvas(): OffscreenCanvas | HTMLCanvasElement | null {
   return canvas
 }
 
-function createReferencePlaceholder(texture: THREE.Texture): THREE.Texture {
-  const ref = getPascalTextureRef(texture)
+function createReferencePlaceholder(
+  texture: THREE.Texture,
+  ref = getPascalTextureRef(texture),
+): THREE.Texture {
   if (!ref) throw new Error('Cannot create a placeholder for an invalid Pascal texture reference')
 
   const canvas = createPlaceholderCanvas()

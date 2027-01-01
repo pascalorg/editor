@@ -63,6 +63,31 @@ function lerpStops(el: number, key: keyof Omit<Stop, 'el'>, out: Color) {
   return out.set(last[key])
 }
 
+/** Light a vertical window with this inward normal takes in: about half sky, half ground. */
+export function windowOutlook(
+  skyRadiance: (dir: Vector3) => Color,
+  sunDir: Vector3,
+  sunColor: Color,
+  sunIrradiance: number,
+) {
+  // Sunlit and skylit grass and paving, warm-ish.
+  const ground = sunColor
+    .clone()
+    .multiplyScalar((sunIrradiance * Math.max(sunDir.y, 0)) / Math.PI)
+    .add(skyRadiance(new Vector3(0, 1, 0)).multiplyScalar(0.8))
+    .multiplyScalar(0.3)
+    .multiply(new Color(1.0, 0.95, 0.85))
+  return (normal: Vector3) => {
+    const out = normal.clone().negate()
+    const up = skyRadiance(out.clone().setY(0.5).normalize())
+    const horizon = skyRadiance(out.clone().setY(0.08).normalize())
+    return up
+      .multiplyScalar(0.3)
+      .add(horizon.multiplyScalar(0.25))
+      .add(ground.clone().multiplyScalar(0.45))
+  }
+}
+
 export function createDaylightSky() {
   const top = uniform(new Color())
   const horizon = uniform(new Color())

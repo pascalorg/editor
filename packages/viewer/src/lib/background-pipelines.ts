@@ -27,7 +27,8 @@ const RELEASE_HOLD_MS = 5 * 60_000
 const UNTRACKED_BUILD_WAIT_MS = 100
 
 type Counted = { usedTimes: number }
-type RenderObjectLike = { pipeline?: object | null }
+type Pipeline = Counted & { cacheKey: string }
+type RenderObjectLike = { pipeline?: object | null; object?: object }
 type Backend = {
   isWebGPUBackend?: boolean
   get: (key: object) => { pipeline?: unknown; error?: boolean }
@@ -38,7 +39,8 @@ type Backend = {
 }
 type Pipelines = {
   isReady?: (renderObject: RenderObjectLike) => boolean
-  _releasePipeline?: (pipeline: Counted) => void
+  caches?: Map<string, Pipeline>
+  _releasePipeline?: (pipeline: Pipeline) => void
   _releaseProgram?: (program: Counted) => void
 }
 type RendererLike = { backend?: Partial<Backend>; _pipelines?: Pipelines }
@@ -48,6 +50,8 @@ type State = {
   builds: Promise<unknown>[] | null
   /** The pipelines a warm frame found not ready, so their objects left out; null outside one. */
   missing: Set<object> | null
+  /** Objects submitted only for their pipelines, and never drawn; null outside such a frame. */
+  ahead: ReadonlySet<object> | null
   /** The background builds still running, by pipeline. */
   building: Map<object, Promise<unknown>>
   held: Map<Counted, ReturnType<typeof setTimeout>>
@@ -58,7 +62,7 @@ type State = {
 
 const states = new WeakMap<object, State>()
 
-function hold(state: State, entry: Counted, release: (entry: Counted) => void): void {
+function hold<T extends Counted>(state: State, entry: T, release: (entry: T) => void): void {
   const waiting = state.held.get(entry)
   if (waiting !== undefined) clearTimeout(waiting)
   state.held.set(
@@ -92,6 +96,7 @@ export function installBackgroundPipelines(renderer: unknown): void {
   const state: State = {
     builds: null,
     missing: null,
+    ahead: null,
     building: new Map(),
     held: new Map(),
     failed: (pipeline) => get.call(backend, pipeline).error === true,
@@ -106,7 +111,8 @@ export function installBackgroundPipelines(renderer: unknown): void {
 
   // Three passes a list only from `compileAsync()`; a background warm frame lends its own.
   backend.createRenderPipeline = (renderObject, promises) => {
-    const list = promises ?? state.builds
+    const ahead = renderObject.object && state.ahead?.has(renderObject.object)
+    const list = promises ?? (ahead ? [] : state.builds)
     const before = list ? list.length : 0
     createRenderPipeline.call(backend, renderObject, list)
     const pipeline = renderObject.pipeline
@@ -121,17 +127,26 @@ export function installBackgroundPipelines(renderer: unknown): void {
 
   // Three asks this before every draw and leaves the object out on a no.
   pipelines.isReady = (renderObject) => {
+    if (renderObject.object && state.ahead?.has(renderObject.object)) return false
     const ready = isReady.call(pipelines, renderObject)
     if (!ready && state.missing && renderObject.pipeline) state.missing.add(renderObject.pipeline)
     return ready
   }
 
-  if (typeof releasePipeline === 'function')
+  if (typeof releasePipeline === 'function') {
+    const release = (pipeline: Pipeline) => {
+      // Three forgets whichever pipeline is under the key. By the end of a hold that can be another
+      // one, which its next user would then build again.
+      const current = pipelines.caches?.get(pipeline.cacheKey)
+      releasePipeline.call(pipelines, pipeline)
+      if (current && current !== pipeline) pipelines.caches!.set(pipeline.cacheKey, current)
+    }
     pipelines._releasePipeline = (pipeline) => {
       // One that failed to build is never drawn: keeping it only keeps the failure.
-      if (state.failed(pipeline)) releasePipeline.call(pipelines, pipeline)
-      else hold(state, pipeline, (entry) => releasePipeline.call(pipelines, entry))
+      if (state.failed(pipeline)) release(pipeline)
+      else hold(state, pipeline, release)
     }
+  }
   if (typeof releaseProgram === 'function')
     pipelines._releaseProgram = (program) =>
       hold(state, program, (entry) => releaseProgram.call(pipelines, entry))
@@ -180,12 +195,29 @@ export function warmRenderPipelines(
   render: () => void,
   { background = true }: { background?: boolean } = {},
 ): Promise<void> | null {
+  const owed = shadowsOwedRedraw(scene)
+  const built = drawWithPipelines(renderer, render, background)
+  if (!built) return null
+  // The frame took the shadow maps' redraw with casters missing: the complete one owes it still.
+  for (const shadow of owed) shadow.needsUpdate = true
+  // The viewport may have left the same objects out meanwhile.
+  return built.then(() => requestViewerFrame('pipelines-built'))
+}
+
+/**
+ * {@link warmRenderPipelines} for draws that share no pipeline with the viewport and redraw no
+ * shadow map: nothing on screen waits for these pipelines, so no frame is asked for.
+ */
+export function drawWithPipelines(
+  renderer: unknown,
+  render: () => void,
+  background = true,
+): Promise<void> | null {
   const state = states.get(renderer as object)
   if (!state || state.missing) {
     render()
     return null
   }
-  const owed = shadowsOwedRedraw(scene)
   const missing = new Set<object>()
   state.missing = missing
   state.builds = background ? [] : null
@@ -196,8 +228,6 @@ export function warmRenderPipelines(
     state.builds = null
   }
   if (missing.size === 0) return null
-  // The frame took the shadow maps' redraw with casters missing: the complete one owes it still.
-  for (const shadow of owed) shadow.needsUpdate = true
   const lacking = [...missing]
   const builds = lacking.flatMap((pipeline) => state.building.get(pipeline) ?? [])
   // A pipeline nothing here is building (three's own `compileAsync`, say) gives no promise to
@@ -212,7 +242,29 @@ export function warmRenderPipelines(
       throw new Error(
         `${failed} render pipeline${failed === 1 ? '' : 's'} could not be built: the frame cannot be drawn complete.`,
       )
-    // The viewport may have left the same objects out meanwhile.
-    requestViewerFrame('pipelines-built')
   })
+}
+
+/**
+ * Runs `render`, one synchronous frame, and has the pipelines of `objects` built in the background
+ * for a later one. `submit` puts them in the scene for the length of the frame, which leaves them
+ * out of the picture whether their pipelines are ready or not. Where nothing can tell the two
+ * apart they are not submitted.
+ */
+export function buildPipelinesAhead<T>(
+  renderer: unknown,
+  objects: ReadonlySet<object>,
+  render: () => T,
+  submit: () => () => void,
+): T {
+  const state = states.get(renderer as object)
+  if (!state || state.ahead || !objects.size) return render()
+  const withdraw = submit()
+  state.ahead = objects
+  try {
+    return render()
+  } finally {
+    state.ahead = null
+    withdraw()
+  }
 }

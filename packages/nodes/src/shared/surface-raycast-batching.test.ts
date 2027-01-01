@@ -43,7 +43,7 @@ test('wall paint resolves a batched trim before hover release', () => {
   root.updateMatrixWorld(true)
   sceneRegistry.nodes.set(node.id, root)
   try {
-    hideFromScene(mesh, 'wall-batched')
+    hideFromScene(mesh, 'batched')
     expect(
       resolveWallRole({
         node,

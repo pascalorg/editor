@@ -12,6 +12,11 @@ import type * as THREE from 'three'
 // every caller to defend against an impossible undefined.
 type ByTypeMap = { [kind: string]: Set<string> }
 const byTypeStore = new Map<string, Set<string>>()
+const registryListeners = new Set<(nodeId?: string) => void>()
+
+function notifyRegistryListeners(nodeId?: string) {
+  for (const listener of registryListeners) listener(nodeId)
+}
 
 // Compiler frames are addressable, but only mounted renderer objects participate in frame systems.
 const mounted = new Map<string, THREE.Object3D>()
@@ -38,6 +43,7 @@ class RevisionedMap extends Map<string, THREE.Object3D> {
     super.set(key, value)
     mountChanged(key, value)
     this.revision += 1
+    notifyRegistryListeners(String(key))
     return this
   }
 
@@ -46,6 +52,7 @@ class RevisionedMap extends Map<string, THREE.Object3D> {
     if (deleted) {
       this.revision += 1
       mountChanged(key)
+      notifyRegistryListeners(String(key))
     }
     return deleted
   }
@@ -55,6 +62,7 @@ class RevisionedMap extends Map<string, THREE.Object3D> {
     super.clear()
     for (const id of mounted.keys()) mountChanged(id)
     this.revision += 1
+    notifyRegistryListeners(undefined)
   }
 }
 
@@ -103,6 +111,13 @@ export const sceneRegistry = {
   // Categorized lookups: Kind -> Set of IDs. Backed by a Proxy so any kind
   // gets a Set on first touch — no hardcoded list.
   byType: byTypeProxy,
+
+  subscribe(listener: (nodeId?: string) => void): () => void {
+    registryListeners.add(listener)
+    return () => {
+      registryListeners.delete(listener)
+    }
+  },
 
   /** Remove all entries. Call when unloading a scene to prevent stale 3D refs. */
   clear() {

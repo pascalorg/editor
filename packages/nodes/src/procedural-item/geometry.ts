@@ -1,23 +1,33 @@
 import type { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { type Batch, type BuiltItem, buildProceduralRecipe } from './recipe'
+import { type Batch, type BuiltItem, buildProceduralRecipe, type ProceduralTier } from './recipe'
 
 export type { Batch, BuiltItem } from './recipe'
 export const proceduralMetrics = { builds: 0, cacheHits: 0, lastBuildMs: 0, liveEntries: 0 }
 const cache = new Map<string, { value: BuiltItem; users: number }>()
-export const geometrySignature = (node: ProceduralItemNode) =>
-  JSON.stringify([node.recipe, node.parameters])
-export function buildProceduralGeometry(node: ProceduralItemNode): BuiltItem {
-  const built = buildProceduralRecipe(node)
+export const geometrySignature = (node: ProceduralItemNode, tier: ProceduralTier = 0) =>
+  JSON.stringify([
+    node.recipe,
+    Object.fromEntries(
+      node.recipe.parameters.map((p) => [p.id, node.parameters[p.id] ?? p.default]),
+    ),
+    1,
+    tier,
+  ])
+export function buildProceduralGeometry(
+  node: ProceduralItemNode,
+  tier: ProceduralTier = 0,
+): BuiltItem {
+  const built = buildProceduralRecipe(node, tier)
   proceduralMetrics.builds++
   proceduralMetrics.lastBuildMs = built.milliseconds
   return built
 }
-export function acquireProceduralGeometry(node: ProceduralItemNode) {
-  const key = geometrySignature(node)
+export function acquireProceduralGeometry(node: ProceduralItemNode, tier: ProceduralTier = 0) {
+  const key = geometrySignature(node, tier)
   let entry = cache.get(key)
   if (entry) proceduralMetrics.cacheHits++
   else {
-    entry = { value: buildProceduralGeometry(node), users: 0 }
+    entry = { value: buildProceduralGeometry(node, tier), users: 0 }
     cache.set(key, entry)
   }
   entry.users++

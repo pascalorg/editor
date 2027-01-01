@@ -10,10 +10,11 @@ test('the scene pass blends its material attachments as it does its colour', () 
     diffuseColor,
     normal: packNormalToRGB(normalView),
     lighting: sceneLightingMask(),
+    bloomMask: sceneLightingMask(),
   })
   // A bare mrt() overwrites every attachment but `output` whatever a draw's alpha: a transparent
   // sprite then stamps its whole quad into the normals the ink reads.
-  for (const name of ['output', 'diffuseColor', 'normal', 'lighting']) {
+  for (const name of ['output', 'diffuseColor', 'normal', 'lighting', 'bloomMask']) {
     expect(target.getBlendMode(name).blending).toBe(MaterialBlending)
   }
   expect(target.getBlendMode('depth').blending).toBe(NoBlending)

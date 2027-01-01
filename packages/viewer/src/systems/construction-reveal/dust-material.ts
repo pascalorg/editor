@@ -1,6 +1,7 @@
 import type { InstancedBufferAttribute } from 'three'
-import { color, float, instancedDynamicBufferAttribute, mrt, output, uv, vec4 } from 'three/tsl'
+import { color, float, instancedDynamicBufferAttribute, output, uv, vec4 } from 'three/tsl'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { spritePassThroughMrt } from '../../lib/scene-pass-mrt'
 
 const DUST_COLOR = '#d9cdb8'
 
@@ -15,6 +16,6 @@ export function createDustMaterial(alpha: InstancedBufferAttribute) {
   material.colorNode = color(DUST_COLOR)
   const edge = float(1).sub(uv().sub(0.5).length().mul(2)).clamp(0, 1)
   material.opacityNode = edge.mul(edge).mul(instancedDynamicBufferAttribute(alpha, 'float'))
-  material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  material.mrtNode = spritePassThroughMrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
   return material
 }

@@ -1,6 +1,7 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // include Bun ambient types in its production declaration build.
-import { describe, expect, mock, test } from 'bun:test'
+import { describe, expect, mock, spyOn, test } from 'bun:test'
+import { supportsRoomProbes } from './daylight/room-context'
 import {
   initializeGpuRenderer,
   type RendererBackendParameters,
@@ -336,5 +337,150 @@ describe('GPU renderer capability and initialization', () => {
     expect(result.status).toBe('unsupported')
     if (result.status === 'unsupported') expect(result.error).toBeInstanceOf(TypeError)
     expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  test('room lighting checks the granted sampled texture budget independently of samplers', () => {
+    const supports = (maxSampledTexturesPerShaderStage?: number) =>
+      supportsRoomProbes({
+        backend: {
+          device: { limits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage: 16 } },
+        },
+      })
+    expect(supportsRoomProbes({})).toBe(false)
+    expect(supportsRoomProbes({ backend: { device: {} } })).toBe(true)
+    expect(supports()).toBe(true)
+    expect(supports(16)).toBe(false)
+    expect(supports(19)).toBe(false)
+    expect(supports(20)).toBe(true)
+    expect(supports(32)).toBe(true)
+  })
+
+  test('requests higher shader-stage texture and sampler limits up to 32 when supported', async () => {
+    const requestDevice = mock(async () => ({}))
+    const result = await initializeGpuRenderer({
+      createRenderer: () => ({ init: async () => undefined }),
+      gpu: {
+        requestAdapter: async () => ({
+          features: ['timestamp-query'],
+          limits: {
+            maxSampledTexturesPerShaderStage: 48,
+            maxSamplersPerShaderStage: 48,
+          },
+          requestDevice,
+        }),
+      },
+    })
+    expect(result.status).toBe('ready')
+    expect(requestDevice).toHaveBeenCalledWith({
+      requiredFeatures: ['timestamp-query'],
+      requiredLimits: {
+        maxSampledTexturesPerShaderStage: 32,
+        maxSamplersPerShaderStage: 32,
+      },
+    })
+  })
+})
+
+describe('WebGPU descriptor negotiation and fallback diagnostics', () => {
+  const limits = { maxSampledTexturesPerShaderStage: 24, maxSamplersPerShaderStage: 32 }
+  const features = new Set([
+    'chromium-experimental-test',
+    'timestamp-query',
+    'unknown',
+    'core-features-and-limits',
+  ])
+  const probeCanvas = canvasWithContexts({ webgl2: {} })
+  const createRenderer = () => ({ init: async () => undefined })
+
+  test('requests only recognized features, including core features for MSAA', async () => {
+    const requestDevice = mock(async () => ({}))
+    await initializeGpuRenderer({
+      createRenderer,
+      gpu: { requestAdapter: async () => ({ features, limits, requestDevice }) },
+    })
+    expect(requestDevice).toHaveBeenCalledTimes(1)
+    expect(requestDevice).toHaveBeenCalledWith({
+      requiredLimits: limits,
+      requiredFeatures: ['timestamp-query', 'core-features-and-limits'],
+    })
+  })
+
+  test('retries core, limits only, then default without a spurious WebGL fallback', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const failures of [1, 2, 3]) {
+        const calls: unknown[] = []
+        const requestDevice = async (descriptor?: unknown) => {
+          calls.push(descriptor)
+          if (calls.length <= failures) throw new Error('Rejected descriptor')
+          return {}
+        }
+        const result = await initializeGpuRenderer({
+          createRenderer,
+          probeCanvas,
+          gpu: { requestAdapter: async () => ({ features, limits, requestDevice }) },
+        })
+        expect(result.status === 'ready' && result.backend).toBe('webgpu')
+        expect(calls).toEqual(
+          [
+            {
+              requiredLimits: limits,
+              requiredFeatures: ['timestamp-query', 'core-features-and-limits'],
+            },
+            { requiredLimits: limits, requiredFeatures: ['core-features-and-limits'] },
+            { requiredLimits: limits },
+            undefined,
+          ].slice(0, failures + 1),
+        )
+      }
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test('warns once per actual fallback, including Three internal fallback, never for a forced backend', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const prefix = '[viewer] WebGPU unavailable, falling back to WebGL2:'
+      await initializeGpuRenderer({ createRenderer, probeCanvas, forceWebGL: true })
+      expect(warn).not.toHaveBeenCalled()
+      await initializeGpuRenderer({
+        createRenderer,
+        probeCanvas,
+        gpu: { requestAdapter: async () => null },
+      })
+      expect(warn).toHaveBeenCalledWith(prefix, 'No WebGPU adapter or device')
+      await initializeGpuRenderer({
+        createRenderer: () => ({ ...createRenderer(), backend: { isWebGLBackend: true } }),
+        probeCanvas,
+        gpu: { requestAdapter: async () => ({ requestDevice: async () => ({}) }) },
+      })
+      expect(warn).toHaveBeenCalledWith(prefix, 'Three.js initialized its WebGL backend')
+      await initializeGpuRenderer({
+        createRenderer,
+        probeCanvas,
+        webgpuTimeoutMs: 5,
+        gpu: { requestAdapter: () => new Promise<never>(() => {}) },
+      })
+      expect(warn.mock.calls[2][1].message).toContain('timed out')
+      const failure = new Error('init failed')
+      await initializeGpuRenderer({
+        createRenderer: ({ device }) =>
+          device
+            ? {
+                init: async () => {
+                  throw failure
+                },
+              }
+            : createRenderer(),
+        probeCanvas,
+        gpu: { requestAdapter: async () => ({ requestDevice: async () => ({}) }) },
+      })
+      expect(warn).toHaveBeenCalledWith(prefix, failure)
+      expect(warn).toHaveBeenCalledTimes(4)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

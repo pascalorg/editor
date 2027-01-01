@@ -13,7 +13,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { STATIC_RENDER_LIVE_USER_DATA, useViewer } from '@pascal-app/viewer'
 import { createPortal, type ThreeEvent, useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -326,6 +326,7 @@ function SelectedSlabHoleHighlights({ slabId }: { slabId: string }) {
         rig.current = group
         if (group) poseInFrame(group, slabId, frameId)
       }}
+      userData={STATIC_RENDER_LIVE_USER_DATA}
     >
       {holes.map((hole, holeIndex) => {
         if (hole.length < 3) return null

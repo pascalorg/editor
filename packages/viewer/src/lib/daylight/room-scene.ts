@@ -1,8 +1,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  findLevelAncestorId,
   getLevelElevations,
+  getStairFloorPlacedFootprints,
   isNativeDoor,
+  isNativeSlab,
+  isNativeStair,
   isNativeWall,
   isNativeWindow,
   openAirRoomIds,
@@ -12,21 +16,20 @@ import {
   useInteractive,
   useScene,
 } from '@pascal-app/core'
-import { Box3, Color, type Material, MathUtils, Mesh, Object3D, Vector3 } from 'three'
-import { materialEmissive, smoothstep, uniform, vec3 } from 'three/tsl'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { Box3, Color, MathUtils, Mesh, Object3D, Vector3 } from 'three'
 import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { poseDoorMovingParts } from '../../systems/door/door-recipe'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
 import { poseWindowMovingParts } from '../../systems/window/window-pose'
-import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
+import { bakedFootprint } from './baked-footprint'
 import { documentRoomOpening } from './document-openings'
 import { DocumentWallCache } from './document-wall-cache'
-import { usesDocumentRoomGeometry } from './document-walls'
+import { glazedFacade, placeRoomWall, usesDocumentRoomGeometry } from './document-walls'
+import { type LinkedFloor, linkedFloors, transformRing } from './linked-floors'
+import type { VerticalOpening } from './room-capture-bounds'
 import type { MapLevel } from './room-map'
 import type { RoomLamp, RoomOpeningRoot, RoomSceneInput, RoomZone } from './rooms'
-import { daylightUniforms } from './runtime'
 
 /**
  * Builds the room system's input from a scene: the live parametric graph (scene registry +
@@ -44,6 +47,8 @@ export type LampFeedLight = {
   /** The lamp's item: its node id (live) or object (baked). */
   nodeId?: string
   object?: Object3D
+  /** Single-object harvested sources can use the daylight per-draw emission uniform. */
+  managedEmitter?: boolean
   /** A spotlight's cone (angle in degrees, full cone; softness = penumbra) and its aim. */
   spot?: { direction?: readonly [number, number, number]; angle?: number; softness?: number }
   getWorldDirection?: (out: Vector3) => void
@@ -85,11 +90,13 @@ const COVER_TYPES = {
   'roof-segment': 'roof',
   slab: 'slab',
 } as const
+/** A lamp's reach in m: what one without a distance has, and the shortest and longest it can be. */
+const LAMP_REACH = { default: 5.5, min: 2.5, max: 32 } as const
 const documentWallCache = new DocumentWallCache()
 const OPENING_TYPES = ['window', 'door'] as const
 
 /** Lamps from every registered feed, in the room system's units. */
-export function feedLamps(): RoomLamp[] {
+export function feedLamps(onLamp?: (light: LampFeedLight, lamp: RoomLamp) => void): RoomLamp[] {
   const lamps: RoomLamp[] = []
   const position = new Vector3()
   for (const feed of lampFeeds) {
@@ -105,10 +112,15 @@ export function feedLamps(): RoomLamp[] {
         color: new Color(light.color || '#ffe6c4'),
         intensity: 4 + 3 * Math.log2(1 + Math.max(0, peak)),
         candela: Math.max(0, peak),
-        range: MathUtils.clamp(light.distance || 5.5, 2.5, 9),
+        range: MathUtils.clamp(
+          light.distance || LAMP_REACH.default,
+          LAMP_REACH.min,
+          LAMP_REACH.max,
+        ),
         on: feed.intensity(light) > 0,
         spot: light.spot ? lampSpot(light) : undefined,
       })
+      onLamp?.(light, lamps[lamps.length - 1]!)
     }
   }
   return lamps
@@ -150,6 +162,7 @@ function compiledRoomObject(frame: CompilerStandIn) {
     frame.nodeId,
     (geometry, matrix, part, material) => {
       const mesh = new Mesh(geometry, material)
+      mesh.uuid = `${frame.uuid}:${root.children.length}`
       mesh.matrixAutoUpdate = false
       mesh.matrix.multiplyMatrices(inverse, matrix)
       mesh.name = part.name ?? ''
@@ -193,6 +206,52 @@ function liveLevels(): { ids: string[]; levels: MapLevel[] } {
   return { ids, levels }
 }
 
+/** Stairwells and authored floor openings, per level: where daylight passes between storeys. */
+function* liveVerticalOpenings(
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelIndex: ReadonlyMap<string, number>,
+): Generator<void, VerticalOpening[]> {
+  const openings: VerticalOpening[] = []
+  for (const node of queryNodes(nodes, { type: ['floor-opening', 'stair'] })) {
+    yield
+    const index = levelIndex.get(node.parentId ?? '')
+    const frame = node.parentId && sceneRegistry.nodes.get(node.parentId)
+    if (index === undefined || !frame) continue
+    frame.updateWorldMatrix(true, false)
+    const add = (ring: [number, number][], direction: 1 | -1) =>
+      openings.push({
+        levelIndex: index,
+        polygon: transformRing(frame.matrixWorld, ring),
+        direction,
+      })
+    if (node.type === 'floor-opening') {
+      if (!node.hostZoneId && node.cutsPrimary && node.cutsAdjacent)
+        add(node.polygon, node.drawnOn === 'ceiling' ? 1 : -1)
+    } else if (isNativeStair(node)) {
+      for (const f of getStairFloorPlacedFootprints(node, nodes)) {
+        const position = f.position ?? node.position
+        const c = Math.cos(f.rotation[1]),
+          s = Math.sin(f.rotation[1])
+        const ring = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ] as const
+        add(
+          ring.map(([i, j]) => {
+            const x = (i * f.dimensions[0]) / 2,
+              z = (j * f.dimensions[2]) / 2
+            return [position[0] + x * c + z * s, position[2] - x * s + z * c]
+          }),
+          1,
+        )
+      }
+    }
+  }
+  return openings
+}
+
 /** The live parametric scene (registry + node data), or null while it has no zones. */
 export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   const steps = liveRoomSceneSteps(virtualLampsOn)
@@ -209,6 +268,9 @@ export function* liveRoomSceneSteps(
   const { nodes } = useScene.document.retainedView()
   const { ids, levels } = liveLevels()
   const levelIndex = new Map<string, number>(ids.map((id, index) => [id, index]))
+  const links = linkedFloors(nodes, levelIndex)
+  const ownerLevel = (id: string) =>
+    levelIndex.get(findLevelAncestorId(id as AnyNodeId, nodes) ?? '')
 
   const zoneNodes = Object.fromEntries(
     queryNodes(nodes, { type: 'zone' }).map((node) => [node.id, node]),
@@ -246,22 +308,76 @@ export function* liveRoomSceneSteps(
   }
   if (!zones.length) return null
 
+  for (const zone of zones.slice()) {
+    for (const link of links.get(zone.levelIndex) ?? []) {
+      yield
+      zones.push({
+        ...zone,
+        id: `${link.linkedLevelId}:${zone.id}`,
+        group: zone.group ? `${link.linkedLevelId}:${zone.group}` : undefined,
+        polygon: link.ring(zone.polygon),
+        holes: zone.holes?.map(link.ring),
+        levelIndex: link.levelIndex,
+      })
+    }
+  }
+
+  const verticalOpenings = yield* liveVerticalOpenings(nodes, levelIndex)
   const covers: RoomSceneInput['covers'] = []
   for (const [type, kind] of Object.entries(COVER_TYPES)) {
     for (const id of sceneRegistry.byType[type] ?? []) {
       yield
-      const object = sceneRegistry.nodes.get(id)
-      if (object)
+      const registered = sceneRegistry.nodes.get(id)
+      if (!registered) continue
+      const object = registered.userData.compilerStandIn
+        ? compiledRoomObject(registered as CompilerStandIn)
+        : registered
+      const index = ownerLevel(id)
+      const node = nodes[id as AnyNodeId]
+      const cuts = isNativeSlab(node) || node?.type === 'ceiling' ? node.holes : undefined
+      const frame = index === undefined ? undefined : sceneRegistry.nodes.get(ids[index]!)
+      let holes: [number, number][][] | undefined
+      if (cuts?.length && frame && index !== undefined) {
+        frame.updateWorldMatrix(true, false)
+        holes = cuts
+          .filter((ring) => ring.length >= 3)
+          .map((ring) => transformRing(frame.matrixWorld, ring))
+        for (const polygon of holes)
+          verticalOpenings.push({ levelIndex: index, direction: kind === 'slab' ? -1 : 1, polygon })
+      }
+      covers.push({ object, kind, levelIndex: index, holes })
+      if (index === undefined) continue
+      for (const link of links.get(index) ?? []) {
+        yield
         covers.push({
-          object: object.userData.compilerStandIn
-            ? compiledRoomObject(object as CompilerStandIn)
-            : object,
+          object,
           kind,
+          instance: link,
+          levelIndex: link.levelIndex,
+          holes: holes?.map(link.ring),
         })
+      }
+    }
+  }
+  for (const opening of verticalOpenings.slice()) {
+    for (const link of links.get(opening.levelIndex) ?? []) {
+      yield
+      verticalOpenings.push({
+        ...opening,
+        levelIndex: link.levelIndex,
+        polygon: link.ring(opening.polygon),
+        holes: opening.holes?.map(link.ring),
+      })
     }
   }
   const documentWalls = yield* documentWallCache.readSteps(nodes, ids)
   const documentWallIds = new Set(documentWalls.map((wall) => wall.id))
+  for (const wall of documentWalls.slice()) {
+    for (const link of links.get(wall.levelIndex) ?? []) {
+      yield
+      documentWalls.push(placeRoomWall(wall, link.levelIndex, link.linkedLevelId, link.transform))
+    }
+  }
   const walls: RoomSceneInput['walls'] = []
   for (const id of sceneRegistry.byType.wall ?? []) {
     yield
@@ -275,6 +391,12 @@ export function* liveRoomSceneSteps(
     // Doors, windows and items hang under their wall: a closed leaf mustn't close its doorway.
     for (const mesh of meshesOf(object, (child) => registered.has(child)))
       walls.push({ object: mesh, levelIndex: wallLevel })
+  }
+  for (const wall of walls.slice()) {
+    for (const link of links.get(wall.levelIndex) ?? []) {
+      yield
+      walls.push({ object: wall.object, levelIndex: link.levelIndex, instance: link })
+    }
   }
   const openings: RoomOpeningRoot[] = []
   for (const node of queryNodes(nodes, { type: ['door', 'window'] })) {
@@ -315,19 +437,52 @@ export function* liveRoomSceneSteps(
         })
     }
   }
+  for (const opening of openings.slice()) {
+    for (const link of links.get(ownerLevel(opening.id) ?? -1) ?? []) {
+      yield
+      openings.push({
+        id: opening.id,
+        kind: opening.kind,
+        instance: link,
+        get object() {
+          return opening.object
+        },
+      })
+    }
+  }
 
+  // Repeated lights share the prototype switch key, never its position or spotlight direction.
+  const repeats: { lamp: RoomLamp; link: LinkedFloor }[] = []
+  const lamps = feedLamps((light, lamp) => {
+    if (!links.size) return
+    for (const link of links.get(ownerLevel(light.nodeId ?? light.key) ?? -1) ?? [])
+      repeats.push({ lamp, link })
+  })
+  for (const { lamp, link } of repeats) {
+    yield
+    lamps.push({
+      ...lamp,
+      position: lamp.position.clone().applyMatrix4(link.transform),
+      spot: lamp.spot && {
+        ...lamp.spot,
+        direction: lamp.spot.direction.clone().transformDirection(link.transform),
+      },
+    })
+  }
   const bounds = new Box3()
   for (const zone of zones)
     for (const [x, z] of zone.polygon) bounds.expandByPoint(point.set(x, 0, z))
   return {
     bounds,
     levels,
+    verticalOpenings,
     zones,
     covers,
     walls,
     documentWalls,
+    glazedWalls: documentWalls.filter(({ wall }) => glazedFacade(wall)),
     openings,
-    lamps: feedLamps(),
+    lamps,
     virtualLampsOn,
     configureRaycaster: (raycaster) => setSurfaceRaycastLayers(raycaster.layers),
   }
@@ -457,6 +612,7 @@ type BakedExtras = {
   kind?: string
   pascalId?: string
   polygon?: [number, number][]
+  drawnOn?: 'floor' | 'ceiling'
   holes?: [number, number][][]
   /** Open to the outside — stamped by the GLB export (core `isOpenAirRoom`). */
   open?: boolean
@@ -468,11 +624,16 @@ type BakedExtras = {
 export function bakedRoomScene(root: Object3D, virtualLampsOn: boolean): RoomSceneInput | null {
   const zoneObjects: Object3D[] = []
   const covers: RoomSceneInput['covers'] = []
+  const verticalObjects: Object3D[] = []
   const wallRoots: Object3D[] = []
   const openings: RoomOpeningRoot[] = []
   root.traverse((object) => {
     const extras = object.userData as BakedExtras
     switch (extras.kind) {
+      case 'stair':
+      case 'floor-opening':
+        verticalObjects.push(object)
+        break
       case 'zone':
         zoneObjects.push(object)
         break
@@ -501,6 +662,42 @@ export function bakedRoomScene(root: Object3D, virtualLampsOn: boolean): RoomSce
     return { index: 0, frame: null }
   }
   const point = new Vector3()
+  const verticalOpenings: VerticalOpening[] = []
+  for (const cover of covers) {
+    const { object, kind } = cover
+    const { index, frame } = levelOf(object)
+    if (frame) cover.levelIndex = index
+    if (kind === 'roof') continue
+    const level = levels.levels[index]
+    const direction = kind === 'slab' ? -1 : 1
+    if (
+      !level ||
+      !levels.levels.some(
+        (other) => other.building === level.building && (other.y - level.y) * direction > 0,
+      )
+    )
+      continue
+    for (const piece of bakedFootprint(object))
+      for (const polygon of piece.holes)
+        verticalOpenings.push({ levelIndex: index, direction, polygon })
+  }
+  for (const object of verticalObjects) {
+    const { index, frame } = levelOf(object)
+    const extras = object.userData as BakedExtras
+    if (extras.kind === 'stair') {
+      for (const { outer, holes } of bakedFootprint(object))
+        verticalOpenings.push({ levelIndex: index, direction: 1, polygon: outer, holes })
+    } else if (frame && extras.polygon) {
+      verticalOpenings.push({
+        levelIndex: index,
+        direction: extras.drawnOn === 'ceiling' ? 1 : -1,
+        polygon: extras.polygon.map(([x, z]) => {
+          point.set(x, 0, z).applyMatrix4(frame.matrixWorld)
+          return [point.x, point.z]
+        }),
+      })
+    }
+  }
   const zones: RoomZone[] = []
   for (const object of zoneObjects) {
     const { polygon, holes } = object.userData as BakedExtras
@@ -537,6 +734,7 @@ export function bakedRoomScene(root: Object3D, virtualLampsOn: boolean): RoomSce
   return {
     bounds,
     levels: levels.levels,
+    verticalOpenings,
     zones,
     covers,
     walls,
@@ -545,166 +743,4 @@ export function bakedRoomScene(root: Object3D, virtualLampsOn: boolean): RoomSce
     virtualLampsOn,
     configureRaycaster: (raycaster) => setSurfaceRaycastLayers(raycaster.layers),
   }
-}
-
-type EmitterMaterial = Material & {
-  emissive?: { getHex(): number }
-  emissiveIntensity?: number
-}
-
-function isEmitter(material: EmitterMaterial): boolean {
-  return (
-    !material.transparent &&
-    // An editor highlight's tint isn't a glow: a selected lamp's frame must not light up.
-    !isHighlight(material) &&
-    !!material.emissive &&
-    material.emissive.getHex() !== 0 &&
-    (material.emissiveIntensity ?? 1) > 0
-  )
-}
-
-function emissiveMeshes(root: Object3D): Mesh[] {
-  const out: Mesh[] = []
-  root.traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh || !mesh.material) return
-    const materials = (
-      Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    ) as EmitterMaterial[]
-    if (materials.some(isEmitter)) out.push(mesh)
-  })
-  return out
-}
-
-/**
- * A lamp's private emitter material: the exported hue at a fixed display brightness (× display
- * white, ÷ exposure) while its lamp is on — always reads as lit and blooms; dark when off, even
- * by day. Dark emissive parts (cords, trims) stay dark.
- */
-function lampEmitterMaterial(source: EmitterMaterial, on: { value: number }): Material {
-  const material = new MeshStandardNodeMaterial()
-  for (const key of Object.keys(source)) {
-    if (key === 'type' || key === 'uuid' || key === 'id' || key === 'defines') continue
-    ;(material as unknown as Record<string, unknown>)[key] = (
-      source as unknown as Record<string, unknown>
-    )[key]
-  }
-  material.name = source.name
-  material.userData = { ...source.userData, daylightLampMaterial: true }
-  const emissive: any = materialEmissive
-  const lum = emissive.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
-  material.emissiveNode = emissive
-    .div(lum)
-    .mul(smoothstep(0.02, 0.08, lum))
-    .mul(on)
-    .mul(daylightUniforms.emitterDisplay)
-    .mul(daylightUniforms.emitterExpInv)
-  return material
-}
-
-type LampEmitter = {
-  original: Material | Material[]
-  installed: Material | Material[]
-  clones: Material[]
-  on: ReturnType<typeof uniform>
-}
-const lampEmitters = new Map<Mesh, LampEmitter>()
-const compiledLamps = new Map<
-  CompilerStandIn,
-  { parts?: object; on: ReturnType<typeof uniform>; release: () => void }
->()
-
-/** What a lamp can be a part of. A storey or a wall only carries it, beside other lamps. */
-const LAMP_HOSTS = ['item', 'door', 'window'] as const
-function isLampHost(object: Object3D): boolean {
-  const id = object.userData.compilerStandIn
-    ? (object as CompilerStandIn).nodeId
-    : sceneRegistry.mountedId(object)
-  return !!id && LAMP_HOSTS.some((kind) => sceneRegistry.byType[kind]?.has(id))
-}
-
-/**
- * Lamp shades and bulbs follow their own lamp (the enhanced viewer's isolated emitters): each
- * lamp's emissive meshes get private materials whose emission follows that lamp's switch. A light
- * can sit on a child item while the glowing mesh belongs to its parent item: search the item, then
- * its nearest item ancestor. Re-installed if the item swaps its materials.
- */
-export function syncLampEmitters(): void {
-  const active = new Set<CompilerStandIn>()
-  for (const feed of lampFeeds) {
-    for (const light of feed.lights()) {
-      const root =
-        light.object ?? (light.nodeId ? sceneRegistry.nodes.get(light.nodeId) : undefined)
-      if (!root) continue
-      if (root.userData.compilerStandIn) {
-        const frame = root as CompilerStandIn
-        const parts = frame.compiler.identity.nodes.get(frame.nodeId)
-        active.add(frame)
-        let lamp = compiledLamps.get(frame)
-        if (!lamp || lamp.parts !== parts) {
-          lamp?.release()
-          const on = uniform(0)
-          const release = frame.compiler.previewDraws(frame.nodeId, (_, entry) => {
-            if (!isEmitter(entry.material as EmitterMaterial)) return
-            const material = lampEmitterMaterial(entry.material as EmitterMaterial, on)
-            return { material, dispose: () => material.dispose() }
-          })
-          lamp = { parts, release, on }
-          compiledLamps.set(frame, lamp)
-        }
-        lamp.on.value = feed.intensity(light) > 0 ? 1 : 0
-        continue
-      }
-      let meshes = emissiveMeshes(root)
-      for (let parent = root.parent; !meshes.length && parent; parent = parent.parent) {
-        const extras = parent.userData as { pascalId?: string; kind?: string }
-        if (extras.pascalId || isLampHost(parent)) {
-          if (extras.kind === undefined || extras.kind === 'item') meshes = emissiveMeshes(parent)
-          break
-        }
-      }
-      const on = feed.intensity(light) > 0 ? 1 : 0
-      for (const mesh of meshes) {
-        let emitter = lampEmitters.get(mesh)
-        if (emitter && mesh.material !== emitter.installed) {
-          for (const clone of emitter.clones) clone.dispose()
-          emitter = undefined
-        }
-        if (!emitter) {
-          const lit = uniform(on)
-          const originals = (
-            Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-          ) as EmitterMaterial[]
-          const clones: Material[] = []
-          const next = originals.map((material) => {
-            if (!isEmitter(material)) return material
-            const clone = lampEmitterMaterial(material, lit)
-            clones.push(clone)
-            return clone
-          })
-          const installed = Array.isArray(mesh.material) ? next : next[0]!
-          emitter = { original: mesh.material, installed, clones, on: lit }
-          lampEmitters.set(mesh, emitter)
-          mesh.material = installed
-        }
-        emitter.on.value = on
-      }
-    }
-  }
-  for (const [frame, lamp] of compiledLamps)
-    if (!active.has(frame)) {
-      lamp.release()
-      compiledLamps.delete(frame)
-    }
-}
-
-/** The lamps' own materials back (the daylight look left). */
-export function restoreLampEmitters(): void {
-  for (const lamp of compiledLamps.values()) lamp.release()
-  compiledLamps.clear()
-  for (const [mesh, emitter] of lampEmitters) {
-    if (mesh.material === emitter.installed) mesh.material = emitter.original
-    for (const clone of emitter.clones) clone.dispose()
-  }
-  lampEmitters.clear()
 }

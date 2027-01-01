@@ -2,8 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { debugColors, formatDebugCount } from '../../lib/optimization-debug-view'
 import { usePerfActionReceipts } from '../../lib/perf-actions'
-import { type PerfStats, readPerfStats, subscribePerfStats } from '../../lib/perf-panel-store'
+import {
+  type LodCounts,
+  type LodTier,
+  OPT_VIEW_MODES,
+  type OptimizationDebugMode,
+  type OptimizationStatus,
+  type PerfStats,
+  readOptimizationView,
+  readPerfStats,
+  setOptView,
+  subscribeOptimizationView,
+  subscribePerfStats,
+} from '../../lib/perf-panel-store'
 
 function usePerfStats(): PerfStats | null {
   return useSyncExternalStore(subscribePerfStats, readPerfStats, () => null)
@@ -109,6 +122,231 @@ const LastAction = () => {
   )
 }
 
+const legend: Record<
+  Exclude<OptimizationDebugMode, 'lod'>,
+  [keyof typeof debugColors, string][]
+> = {
+  off: [],
+  bundles: [
+    ['bundle', 'Bundle'],
+    ['instance', 'Instanced / merged'],
+    ['batch', 'BatchedMesh'],
+    ['single', 'Single'],
+  ],
+  culling: [
+    ['kept', 'Drawn'],
+    ['hidden', 'Culled / hidden'],
+    ['frustum', 'Frozen'],
+  ],
+  shading: [
+    ['physical', 'Tier 4'],
+    ['standard', 'Standard'],
+  ],
+}
+const lodLegend: [LodTier, string][] = [
+  ['lod0', 'LOD0'],
+  ['lod1', 'LOD1'],
+  ['lod2', 'LOD2'],
+  ['proxy', 'Proxy'],
+  ['linked', 'Linked pool'],
+  ['noLod', 'No-LOD'],
+]
+
+function LodReadout({ counts }: { counts?: LodCounts }) {
+  return (
+    <div style={{ ...wrap, display: 'grid', gridTemplateColumns: 'auto 1fr 1fr', rowGap: 2 }}>
+      {/* i18n-ignore: developer diagnostics */}
+      <span style={label}>Visible</span>
+      {/* i18n-ignore: developer diagnostics */}
+      <span style={{ ...label, textAlign: 'right' }}>Meshes</span>
+      {/* i18n-ignore: developer diagnostics */}
+      <span style={{ ...label, textAlign: 'right' }}>Triangles</span>
+      {lodLegend.map(([key, name]) => (
+        <div key={key} style={{ display: 'contents' }}>
+          <span
+            style={{ background: `${debugColors[key]}18`, borderRadius: 999, padding: '1px 6px' }}
+          >
+            <span style={{ color: debugColors[key] }}>■</span> {name}
+          </span>
+          <span style={value}>{counts?.[key].meshes.toLocaleString() ?? '—'}</span>
+          <span style={value}>{formatDebugCount(counts?.[key].triangles)}</span>
+        </div>
+      ))}
+      <span style={{ ...label, gridColumn: '1 / -1' }}>
+        {/* i18n-ignore: developer diagnostics */}
+        Green has a lower tier. Rose has none. Linked pools stay violet.
+      </span>
+    </div>
+  )
+}
+
+const wrap: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '4px 6px',
+  marginTop: 6,
+  fontSize: 10,
+}
+const tone = { green: '#73e5a5', amber: '#ffc562', red: '#ff8388' }
+function Pill({
+  title,
+  state,
+  children,
+}: {
+  title: string
+  state: keyof typeof tone
+  children: React.ReactNode
+}) {
+  const color = tone[state]
+  return (
+    <span
+      title={title}
+      style={{ color, background: `${color}14`, borderRadius: 999, padding: '1px 6px' }}
+    >
+      {children}
+    </span>
+  )
+}
+function compact(n: number) {
+  if (!Number.isSafeInteger(n) || n < 0) return '—'
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}m` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n
+}
+
+const probeState = (probes: { published: number; paused: boolean; pending: boolean }) =>
+  // i18n-ignore: developer diagnostics
+  `${probes.published} pub${probes.paused ? ' · paused' : probes.pending ? ' · pending' : ''}`
+
+function Status({ status }: { status: OptimizationStatus }) {
+  const { bundles, drs, shadowRate, shadowFailures, probes, aoInvalidations, counts } = status
+  const reason = bundles.reason
+  return (
+    <div style={wrap}>
+      <Pill
+        state={reason === 'failed' ? 'red' : bundles.draws ? 'green' : 'amber'}
+        // i18n-ignore: developer diagnostics
+        title={`${bundles.draws} bundled / ${bundles.total} opaque draws`}
+      >
+        {/* i18n-ignore: developer diagnostics */}
+        Bundles{' '}
+        {reason ?? (bundles.total ? `${Math.round((100 * bundles.draws) / bundles.total)}%` : '—')}
+      </Pill>
+      <Pill
+        state={!drs || drs.gpuBound ? 'amber' : 'green'}
+        // i18n-ignore: developer diagnostics
+        title="Dynamic resolution scale and GPU pressure"
+      >
+        {/* i18n-ignore: developer diagnostics */}
+        DRS{' '}
+        {drs ? `${Math.round(drs.scale * 100)}%${drs.gpuBound ? ' GPU bound' : ' GPU ok'}` : '—'}
+      </Pill>
+      <Pill
+        state={shadowFailures ? 'red' : shadowRate ? 'amber' : 'green'}
+        // i18n-ignore: developer diagnostics
+        title={`${shadowFailures} shadow failures this interval`}
+      >
+        {/* i18n-ignore: developer diagnostics */}
+        Shadows {shadowRate.toFixed(1)} inv/s
+      </Pill>
+      <Pill
+        state={!probes || probes.pending ? 'amber' : 'green'}
+        // i18n-ignore: developer diagnostics
+        title="Published room reflections. Pause inferred from pending work and movement or edits."
+      >
+        {/* i18n-ignore: developer diagnostics */}
+        Probes {/* i18n-ignore: developer diagnostics */}
+        {probes ? probeState(probes) : '—'}
+      </Pill>
+      <Pill
+        state={aoInvalidations ? 'amber' : 'green'}
+        // i18n-ignore: developer diagnostics
+        title="Ambient occlusion history invalidations for this camera"
+      >
+        {/* i18n-ignore: developer diagnostics */}
+        {`AO ${aoInvalidations} inv`}
+      </Pill>
+      {counts && (
+        <>
+          <Pill
+            state={counts.visibleMeshes ? 'green' : 'amber'}
+            // i18n-ignore: developer diagnostics
+            title="Drawn / culled or hidden, including off-screen meshes"
+          >
+            {/* i18n-ignore: developer diagnostics */}
+            Culling {compact(counts.visibleMeshes)}/{compact(counts.hiddenMeshes)} mesh
+            <br />
+            {formatDebugCount(counts.visibleTriangles)}/{formatDebugCount(counts.hiddenTriangles)}{' '}
+            {/* i18n-ignore: developer diagnostics */}
+            tri
+          </Pill>
+        </>
+      )}
+    </div>
+  )
+}
+
+const control: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 10,
+  padding: '3px 5px',
+  border: 0,
+  borderRadius: 999,
+  cursor: 'pointer',
+  background: '#ffffff0d',
+  color: '#c3c7d4',
+}
+const active = { ...control, color: '#121721', background: '#a9ceff' }
+
+function OptimizationControls({ status }: { status?: OptimizationStatus }) {
+  const { mode, freeze } = useSyncExternalStore(
+    subscribeOptimizationView,
+    readOptimizationView,
+    readOptimizationView,
+  )
+  return (
+    <div style={{ padding: '8px 10px', borderBottom: '1px solid #ffffff12' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+        {OPT_VIEW_MODES.map((name) => (
+          <button
+            type="button"
+            key={name}
+            aria-pressed={mode === name}
+            style={mode === name ? active : control}
+            onClick={() => setOptView(name)}
+          >
+            {/* i18n-ignore: developer diagnostics */}
+            {name === 'lod' ? 'LOD' : name[0]!.toUpperCase() + name.slice(1)}
+          </button>
+        ))}
+      </div>
+      {mode === 'lod' ? <LodReadout counts={status?.counts?.lod} /> : null}
+      {mode !== 'off' && mode !== 'lod' && (
+        <div style={wrap}>
+          {legend[mode].map(([key, text]) =>
+            key === 'frustum' && !freeze ? null : (
+              <span key={key} style={{ whiteSpace: 'nowrap' }}>
+                <span style={{ color: debugColors[key] }}>■</span> {text}
+              </span>
+            ),
+          )}
+          {mode === 'culling' && (
+            <button
+              type="button"
+              style={freeze ? active : control}
+              aria-pressed={freeze}
+              onClick={() => setOptView('culling', !freeze)}
+            >
+              {/* i18n-ignore: developer diagnostics */}
+              {freeze ? 'Release frustum' : 'Freeze frustum'}
+            </button>
+          )}
+        </div>
+      )}
+      {status && <Status status={status} />}
+    </div>
+  )
+}
+
 export const PerfPanel = () => {
   const stats = usePerfStats()
   const [placement, setPlacement] = useState<PanelPlacement>(loadPlacement)
@@ -195,7 +433,7 @@ export const PerfPanel = () => {
       style={{
         position: 'fixed',
         left: placement.x,
-        top: placement.y,
+        top: Math.max(0, Math.min(placement.y, window.innerHeight - 132)),
         width: PANEL_WIDTH,
         zIndex: 1000,
         borderRadius: 12,
@@ -207,7 +445,9 @@ export const PerfPanel = () => {
         font: '11px ui-monospace, SFMono-Regular, Menlo, monospace',
         lineHeight: 1.6,
         userSelect: 'none',
-        overflow: 'hidden',
+        maxHeight: 'calc(100dvh - 16px)',
+        overflowY: 'auto',
+        boxSizing: 'border-box',
       }}
     >
       <div
@@ -250,6 +490,7 @@ export const PerfPanel = () => {
           ×
         </button>
       </div>
+      <OptimizationControls status={stats?.optimization} />
       {stats ? (
         <div style={{ padding: '8px 10px' }}>
           <div style={grid}>

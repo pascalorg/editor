@@ -4,19 +4,34 @@ import { useInteractive } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackSide, Color, MathUtils, Mesh, Scene, SphereGeometry, Vector3 } from 'three'
-import { pmremTexture, positionWorldDirection, vec3 } from 'three/tsl'
+import { Fn, float, pmremTexture, positionWorldDirection, vec3 } from 'three/tsl'
 import {
   MeshBasicNodeMaterial,
   PMREMGenerator,
   type RenderTarget,
   type WebGPURenderer,
 } from 'three/webgpu'
-import { daylightAdaptationAlpha } from '../../lib/daylight/adaptation'
+import { bumpRenderImmutabilityEpoch } from '../../engine/static-render-immutability'
+import {
+  adaptAndSnapDaylightValue,
+  adaptDaylightValue,
+  DAYLIGHT_EV_SETTLE_EPS,
+  DAYLIGHT_LAMP_VIEW_SETTLE_EPS,
+  DAYLIGHT_WB_SETTLE_EPS_SQ,
+  daylightAdaptationAlpha,
+} from '../../lib/daylight/adaptation'
+import { invalidateHistory } from '../../lib/daylight/frame-history'
+import { restoreLampEmitters } from '../../lib/daylight/lamp-emitters'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { installDaylightMaterialHooks } from '../../lib/daylight/material-hooks'
-import { restoreLampEmitters } from '../../lib/daylight/room-scene'
+import { restoreOpeningGlassMaterials } from '../../lib/daylight/opening-glass'
+import { ENV_INTENSITY, indoorEV, meterEV, skyIrradiance } from '../../lib/daylight/photometry'
 import { daylightRooms } from '../../lib/daylight/rooms'
-import { daylightUniforms, setDaylightRenderer } from '../../lib/daylight/runtime'
+import {
+  daylightUniforms,
+  setActiveDaylightAtmosphere,
+  setDaylightRenderer,
+} from '../../lib/daylight/runtime'
 import { createDaylightSky, WEATHER_COVER } from '../../lib/daylight/sky'
 import {
   presetInstant,
@@ -30,10 +45,6 @@ import useViewer, { type RenderQuality } from '../../store/use-viewer'
 import { SceneAtmosphere } from './scene-atmosphere'
 import { useDaylightRooms } from './use-daylight-rooms'
 
-/** Irradiance that renders at exposure 1 (≈ a clear afternoon exterior). */
-const METER_REF = 3.2
-/** Image-based lighting gain on the sky environment. */
-const ENV_INTENSITY = 1.15
 const MOON_COLOR = new Color('#9fb4ff')
 /** Ground fog range (m), capped by the camera's far plane (the grounds add a horizon haze). */
 const FOG_START = 250
@@ -45,34 +56,28 @@ const WHITE_BALANCE = 0.75
  * indoor exposure (0 none … 1 all; a little is kept, so lit windows still read as glowing).
  */
 const LAMP_VIEW_COMP = 0.8
-/** Maximum metered exposure boost with the camera inside a room. */
-const INTERIOR_EV = 2.4
-/**
- * Indoors the eye opens up a little past the meter's partial adaptation (EV): rooms read airy
- * rather than dim, by day and by lamplight alike.
- */
-const INTERIOR_BIAS_EV = 0.35
 /** Sun shadow map per quality tier. */
 const SHADOW_MAP: Record<RenderQuality, number> = { high: 4096, medium: 2048, low: 1024 }
 /** EON rough diffuse per quality tier. */
 const EON: Record<RenderQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
 const luminance = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
-/** Cosine-weighted hemisphere probes for the sky irradiance colour. */
-const HEMISPHERE = [
-  new Vector3(0, 1, 0),
-  ...Array.from({ length: 6 }, (_, i) =>
-    new Vector3(Math.cos((i * Math.PI) / 3), 0.6, Math.sin((i * Math.PI) / 3)).normalize(),
-  ),
-  ...Array.from({ length: 6 }, (_, i) =>
-    new Vector3(
-      Math.cos((i * Math.PI) / 3 + 0.5),
-      0.15,
-      Math.sin((i * Math.PI) / 3 + 0.5),
-    ).normalize(),
-  ),
-]
-const UP = new Vector3(0, 1, 0)
+/**
+ * Reflection radiance for water and mirrors: samples mip 0 of the cached 256²×6 sky PMREM
+ * cubemap instead of re-evaluating 10-octave procedural cloud fbm per reflected pixel, falling
+ * back to analytic `skyRadiance` only when no GPU PMREM target exists (e.g. headless tests).
+ */
+export function daylightReflectionRadiance(
+  target: RenderTarget | null,
+  sky: ReturnType<typeof createDaylightSky>,
+  dir: any,
+) {
+  return (
+    target
+      ? pmremTexture(target.texture, dir, float(0)).mul(ENV_INTENSITY)
+      : sky.skyRadiance(dir, { disc: false }).mul(ENV_INTENSITY)
+  ) as any
+}
 
 /**
  * The colored appearance's built-in sun and sky: real sun position for the site (or a fallback
@@ -82,6 +87,7 @@ const UP = new Vector3(0, 1, 0)
  * still takes precedence.
  */
 export function DaylightAtmosphere() {
+  const getThree = useThree((s) => s.get)
   const renderer = useThree((s) => s.gl) as unknown as WebGPURenderer
   const timeOfDay = useViewer((s) => s.timeOfDay)
   const timeOfDayMinutes = useViewer((s) => s.timeOfDayMinutes)
@@ -106,25 +112,42 @@ export function DaylightAtmosphere() {
     // The viewer mounts its scene once the GPU renderer is initialized; anything else (a test
     // double) renders without the sky environment.
     const ready = (renderer as { hasInitialized?: () => boolean }).hasInitialized?.() === true
-    if (!ready) return { dome, pmrem: null, target: null, capture: () => {} }
-    const pmrem = new PMREMGenerator(renderer)
-    const capture = (into: RenderTarget | null) =>
-      pmrem.fromScene(scene, 0, 0.1, 100, {
-        size: 256,
-        renderTarget: into,
-      } as never) as RenderTarget
-    const target = capture(null)
-    return { dome, pmrem, target, capture: () => capture(target) }
+    // Wait for the selected sun and weather. Capturing here would render the default
+    // sky during React render, then run the entire PMREM chain again on commit.
+    let target: ReturnType<PMREMGenerator['fromScene']> | null = null
+    let pmrem: PMREMGenerator | null = null
+    return {
+      get target() {
+        return target
+      },
+      capture() {
+        if (!ready) return
+        pmrem ??= new PMREMGenerator(renderer)
+        const previous = target
+        target = pmrem.fromScene(scene, 0, 0.1, 100, { size: 256, renderTarget: target })
+        // Another sky in the same target reaches the materials by itself.
+        if (target !== previous) bumpRenderImmutabilityEpoch('environment')
+      },
+      dispose() {
+        target?.dispose()
+        pmrem?.dispose()
+        target = null
+        pmrem = null
+        dome.geometry.dispose()
+        material.dispose()
+        bumpRenderImmutabilityEpoch('environment')
+      },
+    }
   }, [renderer, sky])
   const source = useMemo<DaylightAtmosphereSource>(
     () => ({
       skyRadiance: (dir) => sky.skyRadiance(dir),
-      reflectionRadiance: (dir) => sky.skyRadiance(dir, { disc: false }).mul(ENV_INTENSITY),
+      reflectionRadiance: (dir) => daylightReflectionRadiance(environment.target, sky, dir),
       // Just above the horizon in the view's heading: what the ground fog and the backdrop meet at.
       fogRadiance: (dir) => sky.horizonRadiance(vec3(dir.x, 0.004, dir.z)),
-      environmentNode: (environment.target
-        ? pmremTexture(environment.target.texture).mul(ENV_INTENSITY)
-        : vec3(0)) as any,
+      environmentNode: Fn(() =>
+        environment.target ? pmremTexture(environment.target.texture).mul(ENV_INTENSITY) : vec3(0),
+      )(),
       sunDirection: new Vector3(0, 1, 0),
       sunColor: new Color(1, 1, 1),
       sunIntensity: 3,
@@ -139,38 +162,50 @@ export function DaylightAtmosphere() {
       fogStart: FOG_START,
       fogEnd: FOG_END,
       whiteBalance: new Vector3(1, 1, 1),
-      shadow: { mapSize: SHADOW_MAP.high, bias: -0.0002, normalBias: 0.035, radius: 2 },
+      // normalBias caps the world-space offset for the fitted shadow texel.
+      shadow: { mapSize: SHADOW_MAP.high, bias: -0.0002, normalBias: 0.08, radius: 2 },
       elevation: 45,
     }),
     [environment, sky],
   )
 
   const solar = useRef<SolarLight | null>(null)
-  const meter = useRef({ ev: 0, keyE: 0, night: 0, skyLum: 0, outdoor: new Color(1, 1, 1) })
+  const meter = useRef({
+    ev: 0,
+    keyE: 0,
+    night: 0,
+    skyLum: 0,
+    outdoor: new Color(1, 1, 1),
+  })
   const wbTarget = useMemo(() => new Vector3(1, 1, 1), [])
   const easingRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
   easingRef.current ??= pendingPerfWork('daylight-easing')
   const easing = easingRef.current
   useEffect(() => () => easing.set(false), [easing])
-  useDaylightRooms()
+  const skyRevision = useRef(0)
+  useDaylightRooms(skyRevision)
 
   // Materials attach their daylight hooks for this renderer only (thumbnail canvases elsewhere
   // keep their plain look); the uniforms go back to neutral when the look leaves.
   useLayoutEffect(() => {
     installDaylightMaterialHooks()
     setDaylightRenderer(renderer, true)
+    setActiveDaylightAtmosphere(source)
     daylightUniforms.albedoClamp.value = 1
     return () => {
       restoreLampEmitters()
+      restoreOpeningGlassMaterials()
+      setActiveDaylightAtmosphere(null)
       setDaylightRenderer(renderer, false)
       daylightUniforms.albedoClamp.value = 0
       daylightUniforms.eon.value = 0
       daylightUniforms.lampLevel.value = 0
       daylightUniforms.glowComp.value = 1
       daylightUniforms.emitterExpInv.value = 1
+      daylightUniforms.cameraOutside.value = 1
       daylightRooms.lampView.value = 1
     }
-  }, [renderer])
+  }, [renderer, source])
 
   useEffect(() => {
     daylightUniforms.eon.value = EON[quality]
@@ -196,7 +231,7 @@ export function DaylightAtmosphere() {
   // Sun, sky and lights follow the time of day: the live clock, an exact time, or a preset
   // (pinned to a neutral fair midday for transparent captures).
   // biome-ignore lint/correctness/useExhaustiveDependencies: clockTick re-runs the live sky.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const cover = transparent ? WEATHER_COVER.fair : WEATHER_COVER[weather]
     const today = new Date()
     const when = transparent
@@ -236,13 +271,7 @@ export function DaylightAtmosphere() {
     meter.current.night = sun.night
 
     // The outdoor illuminant (sky irradiance + the key light), for the white balance.
-    const skyIrr = new Color(0, 0, 0)
-    let weight = 0
-    for (const d of HEMISPHERE) {
-      skyIrr.add(sky.radianceCpu(d).multiplyScalar(d.y))
-      weight += d.y
-    }
-    skyIrr.multiplyScalar((Math.PI / weight) * ENV_INTENSITY)
+    const skyIrr = skyIrradiance(sky.radianceCpu)
     source.skyColor.copy(skyIrr).multiplyScalar(1 / Math.PI)
     meter.current.skyLum = luminance(skyIrr)
     meter.current.outdoor
@@ -255,6 +284,7 @@ export function DaylightAtmosphere() {
       sun.direction,
       sun.color,
       source.sunIntensity,
+      daylightRooms.skyAffectedRooms(),
     )
 
     // Lamps follow the light: a smooth level for the room lamps, on/off for the lamp switches.
@@ -268,8 +298,11 @@ export function DaylightAtmosphere() {
 
     // Re-capture the sky environment.
     environment.capture()
+    invalidateHistory(getThree().camera, 'lighting')
+    skyRevision.current++
   }, [
     clockTick,
+    getThree,
     location,
     northRotation,
     environment,
@@ -302,88 +335,96 @@ export function DaylightAtmosphere() {
     })
   }, [])
 
-  useEffect(
-    () => () => {
-      environment.target?.dispose()
-      environment.pmrem?.dispose()
-      environment.dome.geometry.dispose()
-      ;(environment.dome.material as MeshBasicNodeMaterial).dispose()
-    },
-    [environment],
-  )
+  useEffect(() => () => environment.dispose(), [environment])
 
   useFrame(({ camera, invalidate }, delta) => {
-    try {
-      const dt = Math.min(delta, 0.1)
-      const adaptation = daylightAdaptationAlpha(delta)
-      // The ground must be fully fogged before the far plane clips it (no hard horizon line).
-      source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
-      source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
-      ;(sky.cloudTime.value as number) += dt
-      // Metered exposure: the irradiance where the camera stands — outside: sun + sky; inside a
-      // room: its windows + bounce + lamps — exposed towards mid-grey with partial adaptation (dark
-      // scenes stay a bit dark), up to +2 EV indoors.
-      const { room, inside } = daylightRooms.isEnclosedAt(camera.position)
-      daylightUniforms.cameraOutside.value = inside ? 0 : 1
-      const skyE = Math.PI * 0.45 * luminance(sky.radianceCpu(UP)) * ENV_INTENSITY
-      // Outside, the lit rooms in view count too: a cutaway of lamplit rooms exposes for them.
-      const viewed = inside
-        ? { sceneE: daylightRooms.meter(room, skyE), roomsE: 0, illuminant: null }
-        : daylightRooms.viewedMeter(
-            camera,
-            meter.current.keyE + skyE,
-            skyE,
-            meter.current.outdoor,
-            meter.current.skyLum,
-          )
-      const meterEV = (E: number, max: number, bias = 0) =>
-        MathUtils.clamp(Math.log2(METER_REF / Math.max(E, 1e-4)) * 0.6 + bias, -0.5, max)
-      const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
-      const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
-      meter.current.ev += (target - meter.current.ev) * adaptation
-      source.exposure = 2 ** meter.current.ev
-      // Glows (window panes, lamp shades) stay out of the night exposure lift.
-      daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
-      daylightUniforms.emitterExpInv.value = 1 / source.exposure
-      // Lamp light seen from outside gives back most of the exposure it gets above what those rooms
-      // meter at from inside (back to 1 indoors), so lit rooms look from out there as they do in them.
-      const lampView =
-        inside || viewed.roomsE <= 0
-          ? 1
-          : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
-      const shown = daylightRooms.lampView.value as number
-      daylightRooms.lampView.value = shown + (lampView - shown) * adaptation
-      // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
-      // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
-      // at night (moonlight stays blue-ish).
-      // Outside, the eye adapts towards the lit rooms in view too (by their pull on the meter).
-      const illum =
-        (inside
-          ? daylightRooms.roomIlluminant(room, meter.current.outdoor, meter.current.skyLum)
-          : viewed.illuminant) ?? meter.current.outdoor
-      const L = luminance(illum)
-      if (L > 1e-5) {
-        const k = WHITE_BALANCE * (1 - 0.35 * meter.current.night)
-        wbTarget.set(
-          MathUtils.lerp(1, L / Math.max(illum.r, 1e-4), k),
-          MathUtils.lerp(1, L / Math.max(illum.g, 1e-4), k),
-          MathUtils.lerp(1, L / Math.max(illum.b, 1e-4), k),
+    const dt = Math.min(delta, 0.1)
+    // The ground must be fully fogged before the far plane clips it (no hard horizon line).
+    source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
+    source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
+    ;(sky.cloudTime.value as number) += dt
+    // Metered exposure: the irradiance where the camera stands — outside: sun + sky; inside a
+    // room: its windows + bounce + lamps — exposed towards mid-grey with partial adaptation (dark
+    // scenes stay a bit dark).
+    const { room, inside } = daylightRooms.isEnclosedAt(camera.position)
+    const outside = inside ? 0 : 1
+    const gain = daylightAdaptationAlpha(delta)
+    // Keep glass and window gains in step with the meter at a doorway.
+    daylightUniforms.cameraOutside.value = adaptDaylightValue(
+      Number(daylightUniforms.cameraOutside.value),
+      outside,
+      gain,
+    )
+    const skyE = meter.current.skyLum
+    // Outside, the lit rooms in view count too: a cutaway of lamplit rooms exposes for them.
+    const viewed = inside
+      ? { sceneE: daylightRooms.meter(room, skyE), roomsE: 0, illuminant: null }
+      : daylightRooms.viewedMeter(
+          camera,
+          meter.current.keyE + skyE,
+          skyE,
+          meter.current.outdoor,
+          meter.current.skyLum,
         )
-        wbTarget.clampScalar(0.5, 2)
-        wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
-      }
-      source.whiteBalance.lerp(wbTarget, adaptation)
-      // An on-demand loop keeps drawing until exposure, lamp compensation and white balance settle.
-      const adapting =
-        Math.abs(target - meter.current.ev) > 0.01 ||
-        Math.abs(lampView - (daylightRooms.lampView.value as number)) > 0.005 ||
-        source.whiteBalance.distanceToSquared(wbTarget) > 1e-5
-      easing.set(adapting)
-      if (adapting) invalidate()
-    } catch (error) {
-      easing.set(false)
-      throw error
+    const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE)
+    meter.current.ev = adaptAndSnapDaylightValue(
+      meter.current.ev,
+      target,
+      gain,
+      DAYLIGHT_EV_SETTLE_EPS,
+    )
+    const { ev } = meter.current
+    source.exposure = 2 ** ev
+    // Glows (window panes, lamp shades) stay out of the night exposure lift.
+    daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, ev - 0.5)
+    daylightUniforms.emitterExpInv.value = 1 / source.exposure
+    // Lamp light seen from outside gives back most of the exposure it gets above what those rooms
+    // meter at from inside (back to 1 indoors), so lit rooms look from out there as they do in them.
+    const lampView =
+      inside || viewed.roomsE <= 0
+        ? 1
+        : 2 ** (-LAMP_VIEW_COMP * Math.max(0, ev - indoorEV(viewed.roomsE)))
+    const shown = daylightRooms.lampView.value as number
+    daylightRooms.lampView.value = adaptAndSnapDaylightValue(
+      shown,
+      lampView,
+      gain,
+      DAYLIGHT_LAMP_VIEW_SETTLE_EPS,
+    )
+    // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
+    // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
+    // at night (moonlight stays blue-ish).
+    // Outside, the eye adapts towards the lit rooms in view too (by their pull on the meter).
+    const illum =
+      (inside
+        ? daylightRooms.roomIlluminant(room, meter.current.outdoor, meter.current.skyLum)
+        : viewed.illuminant) ?? meter.current.outdoor
+    const L = luminance(illum)
+    if (L > 1e-5) {
+      const k = WHITE_BALANCE * (1 - 0.5 * meter.current.night)
+      wbTarget.set(
+        MathUtils.lerp(1, L / Math.max(illum.r, 1e-4), k),
+        MathUtils.lerp(1, L / Math.max(illum.g, 1e-4), k),
+        MathUtils.lerp(1, L / Math.max(illum.b, 1e-4), k),
+      )
+      wbTarget.clampScalar(0.5, 2)
+      wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
     }
+    if (source.whiteBalance.distanceToSquared(wbTarget) <= DAYLIGHT_WB_SETTLE_EPS_SQ) {
+      source.whiteBalance.copy(wbTarget)
+    } else {
+      source.whiteBalance.lerp(wbTarget, gain)
+      if (source.whiteBalance.distanceToSquared(wbTarget) <= DAYLIGHT_WB_SETTLE_EPS_SQ) {
+        source.whiteBalance.copy(wbTarget)
+      }
+    }
+    const adapting =
+      Math.abs(outside - Number(daylightUniforms.cameraOutside.value)) > 0.0001 ||
+      Math.abs(target - meter.current.ev) > DAYLIGHT_EV_SETTLE_EPS ||
+      Math.abs(lampView - Number(daylightRooms.lampView.value)) > DAYLIGHT_LAMP_VIEW_SETTLE_EPS ||
+      source.whiteBalance.distanceToSquared(wbTarget) > DAYLIGHT_WB_SETTLE_EPS_SQ
+    easing.set(adapting)
+    if (adapting) invalidate()
   }, -2)
 
   return <SceneAtmosphere source={source} />

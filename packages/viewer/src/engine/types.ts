@@ -1,6 +1,6 @@
 import type { SceneDocument } from '@pascal-app/core/document'
 import type { AnyNodeId } from '@pascal-app/core/schema'
-import type { Camera, Group, Object3D, Scene, ToneMapping } from 'three'
+import type { Camera, Group, Material, Object3D, Scene, ToneMapping } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import type { SceneAtmosphereSource } from '../components/viewer/scene-atmosphere'
 import type { EdgeMode } from '../lib/edge-style'
@@ -10,6 +10,7 @@ import type {
   RendererPowerPreference,
 } from '../lib/renderer-capability'
 import type { SceneTheme } from '../lib/scene-themes'
+import type { ShadowUrgency } from '../lib/shadow-urgency'
 import type {
   SnapshotCaptureMode,
   SnapshotCaptureResult,
@@ -19,6 +20,7 @@ import type {
   StudioBackdrop,
 } from '../lib/snapshot-pipeline'
 import type { ViewportTelemetryCollector } from '../lib/viewport-telemetry'
+import type { RestWork } from './rest-loop'
 
 export const ENGINE_FRAME_PHASES = ['pre', 'update', 'build', 'compile', 'render', 'post'] as const
 
@@ -182,6 +184,42 @@ export type EnginePerfCounters = {
   frameDemand: EngineFrameDemandState
 }
 
+/** Optional island resources. The plain engine never loads scene stores. */
+export interface StaticSceneGuard {
+  nodesRef: object
+  geometryRevision: number
+  hasDirtyNodes: boolean
+  interactiveBypass: boolean
+  sectionActive: boolean
+  walkthroughMode: boolean
+  /** Levels currently edited via live transforms, overrides, or dirty nodes (including linked copies). */
+  liveLevelIds?: ReadonlySet<string>
+  /** True when a live transform, override, or dirty node belongs outside any level. */
+  hasGlobalLiveEdit?: boolean
+  /** Levels hidden from color passes while still casting shadows (`hideLevelsAboveSelection` / `solo`). */
+  shadowOnlyLevels?: { has(obj: Object3D): boolean }
+  /** Whether the compiler draws a node: an edit of it brings its own pages, and no bake holds it. */
+  compilerDraws?: (node: object) => boolean
+  /** Live sceneRegistry mapping from level `Object3D` to Pascal `levelId`. */
+  levelIdByObject?: ReadonlyMap<Object3D, string>
+  /** Prototype `levelId` -> dependent linked `levelId`s so edits invalidate linked copies too. */
+  linkedDependentsByProto?: ReadonlyMap<string, readonly string[]>
+  /** False while the document has not loaded any root nodes yet (prevents premature empty-scene bake). */
+  hasNodes?: boolean
+  /** Currently hovered/selected scene objects so batched furniture released by NodeBatchSystem stays visible. */
+  interactiveObjects?: readonly Object3D[]
+}
+
+export interface EngineRenderResources {
+  materialMapsSettled(material: Material): boolean
+  hasPendingTexturePrewarm(renderer?: unknown): boolean
+  drainTexturePrewarmQueue(renderer: unknown, maxCount: number): number
+  enforceHarvestedLightLayers(): void
+  cullDistantTransmissiveParticles(scene: Scene, camera: Camera): Object3D[]
+  restoreCulledTransmissiveParticles(hidden: Object3D[]): void
+  readSceneGuard?(): StaticSceneGuard
+}
+
 export type ViewerEngineOptions = {
   canvas: HTMLCanvasElement
   document?: Pick<SceneDocument, 'subscribe' | 'transient'>
@@ -190,6 +228,7 @@ export type ViewerEngineOptions = {
   controls?: unknown
   backend?: EngineBackendPreference
   renderMode?: EngineRenderMode
+  staticScene?: boolean
   maxFps?: number
   maxDpr?: number
   width?: number
@@ -233,7 +272,16 @@ export type ViewerEngineOptions = {
   onFrameError?: (cause: unknown) => void
 }
 
+/** Last engine submission. A new GPU recording is counted only in groups. */
+export type RenderBundleStats = Readonly<{
+  groups: number
+  bundledDraws: number
+  replayedGroups: number
+  skippedReason?: 'unavailable' | 'bypassed' | 'no-beauty-pass' | 'no-stable-cell' | 'failed'
+}>
+
 export interface ViewerEngineContract {
+  readonly renderBundleStats?: RenderBundleStats
   readonly canvas: HTMLCanvasElement
   readonly renderer: WebGPURenderer
   readonly scene: Scene
@@ -260,11 +308,28 @@ export interface ViewerEngineContract {
   requestFrame(reason?: string): void
   holdFrames(reason?: string): () => void
   onFrame(phase: EngineFramePhase, fn: EngineFrameCallback): () => void
+  /** Steps `work` between frames while an on-demand loop rests, until it returns false. */
+  onRest(work: RestWork): () => void
   step(nowMs?: number): void
-  invalidateShadows(): void
+  invalidateShadows(urgency?: ShadowUrgency): void
   pick(ndcX: number, ndcY: number): PickHit[]
   getFrameDemandState(): EngineFrameDemandState
   getPerfCounters(): EnginePerfCounters
   captureSnapshot(opts?: SnapshotCaptureOptions): Promise<SnapshotCaptureResult>
   dispose(): Promise<void>
 }
+
+export type {
+  FrameWorkBudget,
+  Lease,
+  ReadyView,
+  ResidencyHandle,
+  ResidencyProducer,
+  RunSlice,
+  SceneEpoch,
+  SupportBounds,
+  ViewerMode,
+  ViewPose,
+  ViewRequest,
+  WorkPriority,
+} from './stream-contracts'

@@ -16,6 +16,14 @@
 export const FRAME_SETTLE_MS = 1500
 
 /**
+ * How much of the settle period one frame can use up. A frame that compiles cold pipelines holds
+ * the browser for seconds: counted whole, it would be the last one drawn, before what the request
+ * was for (a texture that landed, an exposure easing in) is on screen. A viewport that is always
+ * slow still rests, after `FRAME_SETTLE_MS / FRAME_SETTLE_SHARE_MS` frames.
+ */
+export const FRAME_SETTLE_SHARE_MS = 100
+
+/**
  * Pending build work that stops moving for this long no longer keeps the loop
  * awake: a mark no system will ever clear must not cost frames for the session.
  */
@@ -81,6 +89,8 @@ export function flushAfterViewerFrame(): void {
 export type FrameDemand = {
   /** Something changed at `now`: frames are wanted for the settle period. */
   request(now: number): void
+  /** The last frame took `ms`, up to the next one: what exceeds its share does not count. */
+  frameTook(ms: number): void
   /**
    * Whether the frame at `now` should be drawn. `pendingWork` counts the scene
    * builds still to run; it keeps frames coming while it moves, and stops
@@ -99,6 +109,9 @@ export function createFrameDemand(
   return {
     request(now) {
       if (now + settleMs > activeUntil) activeUntil = now + settleMs
+    },
+    frameTook(ms) {
+      if (ms > FRAME_SETTLE_SHARE_MS) activeUntil += ms - FRAME_SETTLE_SHARE_MS
     },
     wanted(now, pendingWork, held) {
       if (pendingWork !== lastWork) {

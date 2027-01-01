@@ -11,6 +11,7 @@ import {
   subscribeViewerFrameRequests,
 } from '../lib/frame-demand'
 import { createEngineFrameClock, type EngineFrameClock } from './frame-clock'
+import { RestLoop, type RestWork } from './rest-loop'
 import type { EngineFrameDemandState, EngineRenderMode, EngineWakeSource } from './types'
 
 export const DEFAULT_MAX_FPS = 50
@@ -183,13 +184,17 @@ export class FrameScheduler {
   private disposed = false
 
   private demand: FrameDemand | null = null
+  private interaction = false
   private holds = 0
   private rafId: number | null = null
   private intervalId: ReturnType<typeof setInterval> | null = null
   private restPollId: ReturnType<typeof setInterval> | null = null
 
   private resting = false
+  private readonly restLoop: RestLoop
   private resumeFromRest = false
+  /** When the frame drawn last began, until the next tick reads it. */
+  private drawnAt: number | null = null
   private restCount = 0
   private readonly wakeCounts: Record<string, number> = {}
   private lastStepWallMs: number | null = null
@@ -215,6 +220,12 @@ export class FrameScheduler {
     this.now = options.now
     this.onBreakFrameRun = options.onBreakFrameRun
     this.onTick = options.onTick
+    this.restLoop = new RestLoop(this.now)
+  }
+
+  /** Steps `work` while the on-demand loop rests, until it wants no more. */
+  onRest(work: RestWork): () => void {
+    return this.restLoop.add(work)
   }
 
   get currentTime(): number {
@@ -312,8 +323,17 @@ export class FrameScheduler {
     return cleanup
   }
 
+  /** Consume input once, independently of demand. Loading and background holds are not motion. */
+  consumeInteraction(): boolean {
+    const active = this.interaction
+    this.interaction = false
+    return active
+  }
+
   requestFrame(reason = 'request'): void {
     if (this.disposed) return
+    if (reason === 'pointer' || reason === 'key' || reason === 'interactive')
+      this.interaction = true
     if (!this.demand) return
     this.demand.request(this.now())
     if (!this.canSchedule() || this.rafId !== null) return
@@ -385,6 +405,8 @@ export class FrameScheduler {
   private setResting(next: boolean): void {
     if (next && !this.resting) this.restCount += 1
     this.resting = next
+    if (next) this.restLoop.start()
+    else this.restLoop.stop()
     if (this.publishGlobalDiagnostics) noteFrameRest(next)
   }
 
@@ -408,6 +430,7 @@ export class FrameScheduler {
     }
 
     this.installResumeListeners()
+    this.installInputWatchers()
     if (useOnDemand) {
       this.installDemandWatchers()
       // Match FrameLimiter: start with an initial settle window (`start`) and
@@ -439,10 +462,15 @@ export class FrameScheduler {
     this.rafId = null
     if (!this.canSchedule()) return
 
-    if (this.demand && !this.demand.wanted(this.now(), this.pendingWork(), this.isHeld())) {
-      this.resumeFromRest = true
-      this.setResting(true)
-      return
+    if (this.demand) {
+      const now = this.now()
+      if (this.drawnAt !== null) this.demand.frameTook(now - this.drawnAt)
+      this.drawnAt = null
+      if (!this.demand.wanted(now, this.pendingWork(), this.isHeld())) {
+        this.resumeFromRest = true
+        this.setResting(true)
+        return
+      }
     }
 
     this.scheduleRaf()
@@ -455,6 +483,7 @@ export class FrameScheduler {
     if (frameTime === null) return
 
     const dt = Math.max(0, frameTime - previousTime)
+    this.drawnAt = this.now()
     this.onTick(dt, frameTime, wallTimeMs)
   }
 
@@ -491,15 +520,7 @@ export class FrameScheduler {
     }
   }
 
-  private installDemandWatchers(): void {
-    if (this.bridgeGlobalDemand) {
-      this.stopWatchers.push(subscribeViewerFrameRequests((reason) => this.requestFrame(reason)))
-    }
-
-    for (const source of this.wakeSources) {
-      this.stopWatchers.push(source.subscribe(() => this.requestFrame(source.reason)))
-    }
-
+  private installInputWatchers(): void {
     const onPointer = () => this.requestFrame('pointer')
     if (this.inputTarget && typeof this.inputTarget.addEventListener === 'function') {
       for (const type of POINTER_WAKE_EVENTS) {
@@ -520,6 +541,16 @@ export class FrameScheduler {
         window.removeEventListener('keydown', onKey)
         window.removeEventListener('keyup', onKey)
       })
+    }
+  }
+
+  private installDemandWatchers(): void {
+    if (this.bridgeGlobalDemand) {
+      this.stopWatchers.push(subscribeViewerFrameRequests((reason) => this.requestFrame(reason)))
+    }
+
+    for (const source of this.wakeSources) {
+      this.stopWatchers.push(source.subscribe(() => this.requestFrame(source.reason)))
     }
 
     this.stopWatchers.push(subscribeDefaultLoadingManager(() => this.requestFrame('asset')))
@@ -553,6 +584,7 @@ export class FrameScheduler {
     this.stopTimers()
     for (const stop of this.stopWatchers) stop()
     this.stopWatchers = []
+    this.drawnAt = null
     this.resumeFromRest = false
     this.setResting(false)
     if (this.publishGlobalDiagnostics) noteFrameMode(null)

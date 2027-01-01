@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core'
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
@@ -8,16 +8,23 @@ import {
   Frustum,
   Group,
   Matrix4,
+  type Object3D,
   PerspectiveCamera,
   type PointLight,
+  Scene,
   type SpotLight,
   Vector3,
 } from 'three'
-import type { SpriteNodeMaterial } from 'three/webgpu'
+import type { Node, SpriteNodeMaterial } from 'three/webgpu'
+import PostProcessingPasses from '../../components/viewer/post-processing'
+import { LayerPassIndex } from '../../lib/layer-pass'
+import { LAMP_GLOW_LAYER } from '../../lib/layers'
+import { PostProcessingResources } from '../../lib/post-processing-resources'
+import { LampGlowPass } from '../../lib/scene-pass-mrt'
 import { useItemLightPool } from '../../store/use-item-light-pool'
 import useViewer from '../../store/use-viewer'
 import { ItemLightSystem } from './item-light-system'
-import { glowDarkness, itemLightsForCapture, lightContribution } from './pooled-lights'
+import { createGlows, glowDarkness, itemLightsForCapture, lightContribution } from './pooled-lights'
 
 let previousViewerState = useViewer.getState()
 
@@ -346,11 +353,76 @@ test('a glow sits at its bulb, and writes nothing into the normals and diffuse c
       .array
     expect([...positions.slice(0, 3)]).toEqual([0, 1, 0])
     expect(Object.keys(material.mrtNode?.outputNodes ?? {}).sort()).toEqual([
+      '',
+      'PascalLayer',
+      'bloomMask',
       'diffuseColor',
+      'lighting',
       'normal',
       'output',
     ])
   } finally {
     await renderer.unmount()
+  }
+})
+
+test('the glow pass takes the halos from the live scene, and nothing while none shows', () => {
+  const scene = new Scene()
+  const { sprite } = createGlows()
+  scene.add(sprite)
+  const index = new LayerPassIndex(scene, [LAMP_GLOW_LAYER])
+  const roots: Object3D[] = []
+  expect(index.prepare(LAMP_GLOW_LAYER, roots).drawable).toBe(false)
+  sprite.visible = true
+  expect(index.prepare(LAMP_GLOW_LAYER, roots).drawable).toBe(true)
+  expect(roots).toEqual([sprite])
+  index.dispose()
+})
+
+test.each([
+  ['ultra', true],
+  ['high', true],
+  ['medium', true],
+  // No attachment to spare: the halos draw in the scene pass.
+  ['low', false],
+] as const)('the %s picture adds the glow pass to its colour: %s', async (renderQuality, added) => {
+  const previous = useViewer.getState()
+  const globals = globalThis as Record<string, unknown>
+  const names = ['navigator', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT']
+  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globals, name))
+  const values = [{ gpu: {} }, globals.cancelAnimationFrame ?? (() => {}), true]
+  names.forEach((name, i) => {
+    Object.defineProperty(globals, name, { configurable: true, writable: true, value: values[i] })
+  })
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  let effects: Node[] = []
+  const { dispose } = PostProcessingResources.prototype
+  const release = spyOn(PostProcessingResources.prototype, 'dispose').mockImplementation(function (
+    this: PostProcessingResources,
+  ) {
+    effects = [...this.effects] as unknown as Node[]
+    dispose.call(this)
+  })
+  try {
+    useViewer.setState({ renderQuality })
+    const view = await create(createElement(PostProcessingPasses), { width: 64, height: 32 })
+    await view.unmount()
+    const used = new Set<string>()
+    for (const effect of effects)
+      effect.traverse((node) => {
+        const split = node as unknown as { node?: unknown; components?: string }
+        if (split.components && split.node instanceof LampGlowPass) used.add(split.components)
+      })
+    // Its light over the resolved surfaces, and its coverage over the open sky.
+    expect([...used].sort()).toEqual(added ? ['w', 'xyz'] : [])
+  } finally {
+    release.mockRestore()
+    log.mockRestore()
+    useViewer.setState(previous, true)
+    names.forEach((name, i) => {
+      const descriptor = saved[i]
+      if (descriptor) Object.defineProperty(globals, name, descriptor)
+      else Reflect.deleteProperty(globals, name)
+    })
   }
 })

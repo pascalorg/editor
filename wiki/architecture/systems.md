@@ -66,6 +66,16 @@ sources until settled; a playing procedural motion releases its item, and part
 lights keep it out. Level mode/selected-level changes re-offer sources rejected while
 shadow-only.
 
+Nothing joins undeclared: a plugin kind without `batchable` draws itself. One whose renderer
+mounts static React parts, with a material and a geometry of its own per mesh, can opt in with
+`batchable: { scope: 'level', watched: true }`. Its parts then share a batch by look, and since the
+kind announces no change, the batch reads the node's root and parts back and releases the node
+when one changed with no edit; a node that keeps changing is left alone for the session.
+
+A batch draws copies that are not in their sources' subtrees, so whoever hides a source for
+isolation (`isolated`, `room-isolated`, a capture's `capture-hidden`) calls `syncIsolationBatches` once
+its holds are set, and again once they are lifted.
+
 ### Scene hydration and the initial wall build
 
 **Where.** `setScene` gives each load a non-persisted hydration identity and publishes
