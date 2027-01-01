@@ -10,6 +10,7 @@ import { isItemExteriorGlazing } from './exterior-glazing'
 import { buildItemFloorplan } from './floorplan'
 import { itemFurnishes } from './furnishes'
 import { itemFurniture } from './furniture'
+import { itemInteractBounds } from './interact-bounds'
 import { itemLabels } from './labels'
 import { ItemNode } from './schema'
 import { itemVehicle } from './vehicle'
@@ -63,6 +64,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
       furniture: itemFurniture,
       solidMeshes: true,
       vehicle: itemVehicle,
+      interactBounds: itemInteractBounds,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['item'],

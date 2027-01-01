@@ -27,6 +27,7 @@ import { act } from '@react-three/test-renderer'
 import { createRef, type ReactNode } from 'react'
 import {
   AnimationClip,
+  Box3,
   BoxGeometry,
   BufferGeometry,
   Euler,
@@ -844,6 +845,18 @@ test('live: distant identification has a kind, prompt and distance, never activa
 })
 
 test('live: off-ray items skip child raycasts and distant scans yield to in-reach activation', async () => {
+  // The kind says how far it reaches, as `packages/nodes` has it do.
+  afterUnmount(nodeRegistry._snapshot())
+  nodeRegistry._register({
+    kind: 'item',
+    schemaVersion: 1,
+    capabilities: {},
+    extensions: {
+      'pascal:viewer': {
+        interactBounds: () => new Box3(new Vector3(-1, -1.5, -1), new Vector3(1, 1.5, 1)),
+      },
+    },
+  } as never)
   await mountWalk('live', true, { seeDistance: 12 })
   const item = ItemNode.parse({
     id: 'item_heavy',

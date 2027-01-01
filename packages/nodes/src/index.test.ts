@@ -322,6 +322,7 @@ test.each([
             'vehicle',
             'carArrival',
             'garage',
+            'interactBounds',
             'drivenThrough',
             'framing',
           ]).toContain(key)

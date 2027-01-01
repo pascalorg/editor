@@ -164,6 +164,11 @@ export type ViewerContribution = {
   carArrival?: (node: AnyNode) => CarArrival | null
   /** The garage that it is the door of, if it is one. */
   garage?: (node: AnyNode) => Garage | null
+  /**
+   * Where a visitor can reach for it with a look, in the metres of its own object and in any pose
+   * that its parts can take. Without it, or with null, every look is tried at its meshes.
+   */
+  interactBounds?: (node: AnyNode, nodes: Nodes) => Box3 | null
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

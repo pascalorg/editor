@@ -5,29 +5,20 @@ import {
   emitter,
   getDisplayedDoorValue,
   getDisplayedWindowValue,
-  getElevatorShaftDepth,
-  getElevatorShaftWidth,
   getLevelDisplayName,
   type InteractionSound,
   isNativeDoor,
-  isNativeElevator,
   isNativeWindow,
   isOperationDoorType,
   itemPrompt,
   nodeMechanism,
   type PascalI18n,
-  resolveElevatorLevels,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
-import {
-  evaluateRecipe,
-  jointReach,
-  operableParts,
-  type ProceduralItemNode,
-  shapeBounds,
-} from '@pascal-app/core/procedural-items'
+import { operableParts, type ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import { Box3, type Intersection, Matrix4, type Object3D, type Raycaster, Vector3 } from 'three'
+import { installedContribution } from '../../../lib/viewer-contribution'
 import type { WalkthroughInteract } from '../../../store/use-first-person-hud'
 import useViewer from '../../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../../systems/interactive/opening-settled'
@@ -35,33 +26,32 @@ import { mechanismHudInteract } from './mechanism-targets'
 
 export const DOOR_INTERACTION_DISTANCE = 2.5
 
-const targetBounds = new WeakMap<
-  AnyNode,
-  { matrix: Matrix4; bounds: Box3; levels?: ReturnType<typeof useScene.getState>['nodes'] }
->()
+type Nodes = ReturnType<typeof useScene.getState>['nodes']
+const targetBounds = new WeakMap<AnyNode, { matrix: Matrix4; bounds: Box3; nodes: Nodes }>()
 const targetRayHit = new Vector3()
 const rayHits: Intersection[] = []
 export function targetHits(ray: Raycaster, object: Object3D) {
   rayHits.length = 0
   return ray.intersectObject(object, true, rayHits)
 }
-const proceduralExtents = new WeakMap<ProceduralItemNode, Box3>()
 
 export function targetWithinRay(object: Object3D, node: AnyNode, caster: Raycaster): boolean {
   object.updateWorldMatrix(true, false)
   // Reuse the broad phase through camera motion. Object transforms can change
   // independently of the immutable node, including while a door is in view.
+  // What a kind answers may depend on other nodes: the storeys that a lift stops at.
+  const { nodes } = useScene.getState()
   let cached = targetBounds.get(node)
-  const levels = isNativeElevator(node) ? useScene.getState().nodes : undefined
-  if (!cached || cached.levels !== levels || !cached.matrix.equals(object.matrixWorld)) {
+  if (!cached || cached.nodes !== nodes || !cached.matrix.equals(object.matrixWorld)) {
     if (!cached) {
-      cached = { matrix: new Matrix4(), bounds: new Box3() }
+      cached = { matrix: new Matrix4(), bounds: new Box3(), nodes }
       targetBounds.set(node, cached)
     }
-    cached.levels = levels
+    cached.nodes = nodes
     cached.matrix.copy(object.matrixWorld)
-    updateTargetBounds(node, cached.bounds)
-    cached.bounds.applyMatrix4(object.matrixWorld)
+    const bounds = installedContribution(node)?.interactBounds?.(node, nodes)
+    if (bounds) cached.bounds.copy(bounds).applyMatrix4(object.matrixWorld)
+    else cached.bounds.makeEmpty()
   }
   const targetBox = cached.bounds
   if (targetBox.isEmpty() || targetBox.containsPoint(caster.ray.origin)) return true
@@ -69,49 +59,6 @@ export function targetWithinRay(object: Object3D, node: AnyNode, caster: Raycast
     caster.ray.intersectBox(targetBox, targetRayHit) !== null &&
     targetRayHit.distanceToSquared(caster.ray.origin) <= caster.far * caster.far
   )
-}
-
-function updateTargetBounds(node: AnyNode, targetBox: Box3) {
-  if (isNativeDoor(node) || isNativeWindow(node)) {
-    // Include a fully swung leaf, shutters, fixed lights and frame projections.
-    const width =
-      node.width +
-      (node.type === 'door'
-        ? (node.sidelightLeft ?? 0) + (node.sidelightRight ?? 0)
-        : (node.shutterWidth ?? node.width))
-    const height = node.height + (node.type === 'door' ? (node.transomHeight ?? 0) : 0)
-    targetBox.max.set(width + 0.3, height + 0.3, Math.max(width, height) + 0.3)
-    targetBox.min.copy(targetBox.max).negate()
-  } else if (isNativeElevator(node)) {
-    const { shaftBaseY, shaftTopY } = resolveElevatorLevels(node, useScene.getState().nodes)
-    const w = getElevatorShaftWidth(node) / 2 + 0.6
-    const d = getElevatorShaftDepth(node) / 2 + 0.6
-    targetBox.min.set(-w, shaftBaseY - 0.5, -d)
-    targetBox.max.set(w, shaftTopY + 0.5, d)
-  } else if (node.type === 'item') {
-    const [w, h, d] = node.asset.dimensions
-    targetBox.max.set(
-      Math.abs(w * node.scale[0]),
-      Math.abs(h * node.scale[1]),
-      Math.abs(d * node.scale[2]),
-    )
-    targetBox.min.copy(targetBox.max).negate()
-    targetBox.expandByScalar(0.35)
-  } else if (node.type === 'procedural-item') {
-    let bounds = proceduralExtents.get(node)
-    if (!bounds) {
-      const evaluation = evaluateRecipe(node.recipe, node.parameters)
-      bounds = new Box3(new Vector3(...evaluation.min), new Vector3(...evaluation.max))
-      // Include a slide at full travel and nested hinges at any pose.
-      for (const joint of jointReach(evaluation.motions, evaluation.shapes, shapeBounds)) {
-        bounds.expandByPoint(targetRayHit.fromArray(joint.bounds.min))
-        bounds.expandByPoint(targetRayHit.fromArray(joint.bounds.max))
-      }
-      bounds.expandByScalar(0.3)
-      proceduralExtents.set(node, bounds)
-    }
-    targetBox.copy(bounds)
-  } else targetBox.makeEmpty()
 }
 
 export type FirstPersonInteractableTarget = (

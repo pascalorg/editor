@@ -22,6 +22,7 @@ import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildDoorFloorplan } from './floorplan'
 import { doorGarage } from './garage'
+import { doorInteractBounds } from './interact-bounds'
 import { doorMechanism } from './mechanism'
 import {
   buildPlainDoorGeometry,
@@ -59,6 +60,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
       family: 'openings',
       opens: true,
       garage: doorGarage,
+      interactBounds: doorInteractBounds,
     } satisfies ViewerContribution,
   },
   elementBase: true,
