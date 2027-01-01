@@ -4,67 +4,6 @@ import { FIRST_PERSON_YOKE } from './first-person-body'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 
-/** Two motors a fifth apart, their inverter's whine and the road, all following the speed. */
-export function createEvAudio() {
-  const Context = globalThis.AudioContext
-  if (!Context) return { update() {}, resume() {}, latch() {}, hush() {}, dispose() {} }
-  const ctx = new Context()
-  const master = new GainNode(ctx, { gain: 0 })
-  master.connect(ctx.destination)
-  const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
-  const samples = noise.getChannelData(0)
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-  const voice = (type: OscillatorType, base: number, perMs: number) => {
-    const osc = new OscillatorNode(ctx, { type, frequency: base })
-    const gain = new GainNode(ctx, { gain: 0 })
-    osc.connect(gain).connect(master)
-    osc.start()
-    return { gain: gain.gain, pitch: osc.frequency, base, perMs }
-  }
-  const voices = [voice('sine', 74, 11), voice('triangle', 111, 16.5), voice('sine', 520, 88)]
-  const road = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true })
-  const tyres = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 260 })
-  const roadGain = new GainNode(ctx, { gain: 0 })
-  road.connect(tyres).connect(roadGain).connect(master)
-  road.start()
-  const glide = (param: AudioParam, value: number, time = 0.08) =>
-    param.setTargetAtTime(value, ctx.currentTime, time)
-  const tick = (delay: number, frequency: number, level: number) => {
-    const at = ctx.currentTime + delay
-    const source = new AudioBufferSourceNode(ctx, { buffer: noise })
-    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency, Q: 2.5 })
-    const gain = new GainNode(ctx, { gain: level })
-    gain.gain.setValueAtTime(level, at)
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.09)
-    source.connect(band).connect(gain).connect(ctx.destination)
-    source.start(at, 0, 0.1)
-  }
-  return {
-    update(speed: number, load: number, on: boolean) {
-      const pace = Math.abs(speed)
-      glide(master.gain, on ? 0.16 : 0, on ? 0.15 : 0.12)
-      for (const { pitch, base, perMs } of voices) glide(pitch, base + perMs * pace)
-      const push = 0.35 + 0.65 * load
-      glide(voices[0]!.gain, 0.28 + 0.3 * push * Math.min(1, pace / 6))
-      glide(voices[1]!.gain, 0.2 * push * Math.min(1, pace / 4))
-      glide(voices[2]!.gain, 0.05 * push * Math.min(1, pace / 9))
-      glide(roadGain.gain, 0.5 * Math.min(1, pace / 26))
-    },
-    resume: () => void ctx.resume().catch(() => {}),
-    hush: () => glide(master.gain, 0, 0.03),
-    /** The latch lets go, then the door meets its stop. */
-    latch() {
-      tick(0, 2600, 0.35)
-      tick(0.045, 1500, 0.25)
-      tick(0.38, 170, 0.6)
-    },
-    dispose() {
-      glide(master.gain, 0, 0.04)
-      setTimeout(() => void ctx.close().catch(() => {}), 250)
-    },
-  }
-}
-
 /** Curves a plane around the driver, its edges `radius` away like its middle. */
 function bend(geometry: THREE.BufferGeometry, radius: number) {
   const at = geometry.getAttribute('position')

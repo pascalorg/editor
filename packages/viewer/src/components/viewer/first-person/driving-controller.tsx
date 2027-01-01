@@ -24,7 +24,8 @@ import { createProbe } from './drive-probe'
 import { claimCar, holdDriver, hud, objectOf, parkCar, settleClaim } from './driven-car'
 import { createDriverPointer } from './driver-pointer'
 import { createDriversHead } from './drivers-head'
-import { createCockpit, createEvAudio } from './driving-cockpit'
+import { createEvAudio } from './driving-audio'
+import { createCockpit } from './driving-cockpit'
 import { createDrivingEffects } from './driving-effects'
 import * as Drive from './driving-physics'
 import { createExitPrewarm } from './exit-prewarm'
@@ -486,7 +487,7 @@ function createDrivingSession({
     keyup: ({ code }) => keys.delete(code),
   })
   window.addEventListener('blur', () => keys.clear(), { signal })
-  document.addEventListener('visibilitychange', () => document.hidden && audio.hush(), { signal })
+  document.addEventListener('visibilitychange', () => audio.hide(document.hidden), { signal })
   const pointer = createDriverPointer({
     canvas,
     covered: () => !!props.current.externalOverlayActive,
