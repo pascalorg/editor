@@ -1,3 +1,4 @@
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, ElevatorNode } from '../../schema'
 import { type ElevatorInteractiveState, useInteractive } from '../../store/use-interactive'
 import useScene from '../../store/use-scene'
@@ -322,16 +323,17 @@ const runtimeConfigurations = new WeakMap<
 function elevatorConfigurations(nodes: Record<string, AnyNode>) {
   let configurations = runtimeConfigurations.get(nodes)
   if (!configurations) {
-    configurations = Object.values(nodes)
-      .filter((node): node is ElevatorNode => node.type === 'elevator')
-      .map((node) => ({ node, levels: resolveElevatorLevels(node, nodes) }))
+    configurations = queryNodes<ElevatorNode>(nodes, { type: 'elevator' }).map((node) => ({
+      node,
+      levels: resolveElevatorLevels(node, nodes),
+    }))
     runtimeConfigurations.set(nodes, configurations)
   }
   return configurations
 }
 
 export function stepElevatorRuntimes(now: number, delta: number) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const interactive = useInteractive.getState()
 
   for (const elevatorId of Object.keys(interactive.elevators)) {

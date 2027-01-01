@@ -19,7 +19,7 @@ import { triggerSFX } from '../../../lib/sfx-bus'
 import { writeWindowChanges } from '../../../lib/window-changes'
 import { collectSelectableCandidateIds } from '../../tools/select/select-candidates'
 import {
-  canCreateSessionGroup,
+  canCreateSessionGroup, liveSceneIds,
   selectionIntersectsSessionGroup,
   selectionMatchesSessionGroup,
 } from '../../../lib/session-groups'
@@ -204,7 +204,7 @@ export function MultiSelectionActions() {
   const selectedIds = useViewer((s) => s.selection.selectedIds)
   const sessionGroups = useSessionGroups((s) => s.groups)
   const sceneNodes = useScene((s) => s.nodes)
-  const liveIds = useMemo(() => new Set(Object.keys(sceneNodes)), [sceneNodes])
+  const liveIds = useMemo(() => liveSceneIds(sceneNodes), [sceneNodes])
   const showGroup = useMemo(
     () => canCreateSessionGroup(sessionGroups, selectedIds, liveIds),
     [sessionGroups, selectedIds, liveIds],
@@ -274,7 +274,7 @@ export function MultiSelectionPanel({ footer }: { footer?: React.ReactNode }) {
     formatSelectionBreakdown(selectedIds.map((id) => s.nodes[id as AnyNodeId]?.type)),
   )
   const sceneNodes = useScene((s) => s.nodes)
-  const liveIds = useMemo(() => new Set(Object.keys(sceneNodes)), [sceneNodes])
+  const liveIds = useMemo(() => liveSceneIds(sceneNodes), [sceneNodes])
   const matchedGroup = useMemo(
     () => selectionMatchesSessionGroup(sessionGroups, selectedIds, liveIds),
     [sessionGroups, selectedIds, liveIds],
