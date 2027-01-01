@@ -4,9 +4,9 @@ import {
   type DownspoutNode,
   downspoutMount,
   type GutterNode,
-  type RoofSegmentNode,
+  gutterSegment,
   resolveGutterOutletById,
-  useDrawnOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -14,6 +14,7 @@ import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useMemo, useRef } from 'react'
 import type * as THREE from 'three'
+import { useGutterEaveY } from '../gutter/use-gutter-eave-y'
 import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
 import {
   useNotifyBatchOnChange,
@@ -42,41 +43,19 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useDrawnOverrides(
-    (s) => s.get(storeNode.id as AnyNodeId) as Partial<DownspoutNode> | undefined,
-  )
-  const node: DownspoutNode = overrides
-    ? ({ ...storeNode, ...overrides } as DownspoutNode)
-    : storeNode
-
+  const node = useLiveNode(storeNode)
   const { gutterId, outletId } = downspoutMount(node)
   const gutter = useScene((s) =>
     gutterId ? (s.nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined,
   )
-  const gutterOverrides = useDrawnOverrides((s) =>
-    gutterId ? (s.get(gutterId as AnyNodeId) as Partial<GutterNode> | undefined) : undefined,
+  const effectiveGutter = useLiveNode(gutter)
+  const effectiveSegment = useLiveNode(
+    useScene(({ nodes }) =>
+      gutter?.roofSegmentId && !effectiveGutter?.roofSegmentId
+        ? undefined
+        : gutterSegment(effectiveGutter, nodes),
+    ),
   )
-  const effectiveGutter: GutterNode | undefined = gutter
-    ? gutterOverrides
-      ? ({ ...gutter, ...gutterOverrides } as GutterNode)
-      : gutter
-    : undefined
-
-  const segment = useScene((s) =>
-    effectiveGutter?.roofSegmentId
-      ? (s.nodes[effectiveGutter.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-  const segmentOverrides = useDrawnOverrides((s) =>
-    effectiveGutter?.roofSegmentId
-      ? (s.get(effectiveGutter.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = segment
-    ? segmentOverrides
-      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
-      : segment
-    : undefined
 
   const outletsKey = effectiveGutter ? JSON.stringify(effectiveGutter.outlets) : undefined
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
@@ -98,12 +77,13 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
     () => (effectiveGutter ? resolveGutterOutletById(effectiveGutter, outletId) : null),
     [effectiveGutter, outletId],
   )
+  const sharedEaveY = useGutterEaveY(effectiveGutter, effectiveSegment)
   const pose = useMemo(
     () =>
       effectiveGutter && effectiveSegment && outlet
-        ? downspoutSegmentLocalPose(effectiveGutter, effectiveSegment, outlet)
+        ? downspoutSegmentLocalPose(effectiveGutter, effectiveSegment, outlet, sharedEaveY)
         : null,
-    [effectiveGutter, effectiveSegment, outlet],
+    [effectiveGutter, effectiveSegment, outlet, sharedEaveY],
   )
 
   const trimKey = segmentTrimKey(effectiveSegment)
@@ -124,6 +104,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
                 segment: effectiveSegment as unknown as JsonValue,
                 gutter: effectiveGutter as unknown as JsonValue,
                 outlet: { x: outlet.x, y: outlet.y, z: outlet.z },
+                ...(sharedEaveY !== undefined ? { sharedEaveY } : {}),
               }
             : {}),
         },
