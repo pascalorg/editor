@@ -1,11 +1,13 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  DoorNode,
   emitter,
   type InteractiveState,
   nodeRegistry,
   registerNode,
+  toggleDoorOpenState,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
@@ -46,6 +48,7 @@ function openable(settles: boolean): AnyNode {
 afterEach(() => {
   emitter.off('interaction:sound', onSound)
   sounds.length = 0
+  useInteractive.setState({ doors: {}, doorAnimations: {} })
   for (const id of Object.keys(useInteractive.getState().mechanisms))
     useInteractive.getState().removeMechanism(id as AnyNodeId)
   useScene.setState({ nodes: {} } as never)
@@ -104,4 +107,83 @@ test('close, open, close before landing: one latch, when the last close lands', 
   emitter.emit('mechanism:settled', { nodeId: gate.id as AnyNodeId })
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(sounds).toEqual(['door-swing', 'door-open', 'door-swing', 'door-close'])
+})
+
+function walkthroughDoor(doorType: 'hinged' | 'sliding' = 'hinged') {
+  const door = DoorNode.parse({ doorType })
+  const id = door.id
+  const field = doorType === 'sliding' ? 'operationState' : 'swingAngle'
+  useScene.setState({ nodes: { [id]: door } })
+  emitter.on('interaction:sound', onSound)
+  const pose = (value: number) => useInteractive.getState().setDoorOpenState(id, { [field]: value })
+  function press(value: number) {
+    pose(value)
+    // Walkthrough chooses the sound before it starts the transient motion.
+    playTargetSound({ id, type: 'door' })
+    toggleDoorOpenState(id, { persist: false })
+    return useInteractive.getState().doorAnimations[id]?.to
+  }
+  async function land() {
+    const state = useInteractive.getState()
+    const motion = state.doorAnimations[id]
+    if (!motion) throw new Error('Expected a door in motion')
+    state.cancelDoorAnimation(id)
+    pose(motion.to)
+    emitter.emit('door:animation-completed', { doorId: id, field })
+    await Promise.resolve()
+  }
+  return { id, press, land, pose }
+}
+
+for (const [kind, open] of [
+  ['hinged', Math.PI / 2],
+  ['sliding', 1],
+] as const) {
+  test(`a ${kind} door reopening just below halfway never latches`, async () => {
+    const door = walkthroughDoor(kind)
+    expect(door.press(open)).toBe(0)
+    expect(door.press(open / 2 - 0.001)).toBe(open)
+    await door.land()
+    expect(sounds).toEqual(['door-swing', 'door-open'])
+  })
+
+  test(`a ${kind} door toggled shut at halfway latches only its last close`, async () => {
+    const door = walkthroughDoor(kind)
+    door.press(open)
+    door.press(open / 4)
+    expect(door.press(open / 2)).toBe(0)
+    expect(sounds).toEqual(['door-swing', 'door-open', 'door-swing'])
+    await door.land()
+    expect(sounds).toEqual(['door-swing', 'door-open', 'door-swing', 'door-close'])
+  })
+}
+
+test('reopening a door without a second sound request also cancels the latch', async () => {
+  const door = walkthroughDoor()
+  door.press(Math.PI / 2)
+  door.pose(Math.PI / 8)
+  toggleDoorOpenState(door.id, { persist: false })
+  await door.land()
+  expect(sounds).toEqual(['door-swing'])
+})
+
+test('a deleted door cannot latch on a late completion', async () => {
+  const door = walkthroughDoor()
+  door.press(Math.PI / 2)
+  useScene.setState({ nodes: {} })
+  await door.land()
+  expect(sounds).toEqual(['door-swing'])
+})
+
+test('a stalled door cannot latch on the sound timeout', async () => {
+  jest.useFakeTimers()
+  try {
+    const door = walkthroughDoor()
+    door.press(Math.PI / 2)
+    jest.advanceTimersByTime(3000)
+    await Promise.resolve()
+    expect(sounds).toEqual(['door-swing'])
+  } finally {
+    jest.useRealTimers()
+  }
 })
