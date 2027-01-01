@@ -8,12 +8,13 @@ import type {
   RoofSegmentNode,
 } from '@pascal-app/core'
 import {
+  computeGutterMitres,
+  type GutterWithSegment,
   getRoofShapeEaveOverhang,
   outletDims,
   outletShapeForProfile,
   profileFloorMidZ,
 } from '@pascal-app/core'
-import { computeGutterMitres, type GutterWithSegment } from './corner-mitre'
 import { EAVE_TUCK_INWARD } from './eave-snap'
 import { GUTTER_MAX_HANGERS } from './geometry'
 
