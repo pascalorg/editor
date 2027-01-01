@@ -13,6 +13,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type { Vector3 } from 'three'
 import { isCaptureHoldActive, isLiveFrameHeld } from '../../../lib/live-frame-hold'
+import { hasActiveCapturePresentation } from '../../../systems/level/level-utils'
 import type { BVHEcctrlApi } from '../bvh-ecctrl'
 import type { useViewerEngine } from '../viewer-island'
 import type { WalkWorld } from './build-collider-world'
@@ -73,7 +74,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
 
   /** The ground under the walker is of a scene that was edited since: no step, and nothing to use. */
   const isStale = useCallback(() => {
-    if (isLiveFrameHeld() || !editGate.isCurrent()) return true
+    if (isLiveFrameHeld() || hasActiveCapturePresentation() || !editGate.isCurrent()) return true
     const installed = installedLease.current
     if (!installed) return true
     // Require publication of a replacement ground that reflects both the current document revision
@@ -84,8 +85,8 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
     )
   }, [editGate, leaseSatisfiesRequiredSources])
 
-  /** A capture may have the scene dressed up: defer initial and subsequent reads while it holds the frame. */
-  const isHeld = useCallback(() => isCaptureHoldActive(), [])
+  /** A capture may have the scene dressed up: defer initial and subsequent reads until restored. */
+  const isHeld = useCallback(() => isCaptureHoldActive() || hasActiveCapturePresentation(), [])
 
   /** Whether an edit that is still being built leaves the ground around `position` as it was. */
   const isClear = useCallback(
@@ -95,6 +96,7 @@ export function useStreamedColliderWorld(options: StreamedWorld) {
         !!installed &&
         !installed.behind &&
         !isLiveFrameHeld() &&
+        !hasActiveCapturePresentation() &&
         !mechanisms.elevators.meshes().length &&
         clearance.permits(installed.revision, position, reach)
       )

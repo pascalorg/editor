@@ -685,6 +685,13 @@ export function snapLevelsToTruePositions({
   }
 }
 
+let activeCapturePresentations = 0
+
+/** True while `presentLevelsForCapture` has temporarily rearranged levels for a capture. */
+export function hasActiveCapturePresentation(): boolean {
+  return activeCapturePresentations > 0
+}
+
 /** The viewer's settled level presentation for one render, without changing saved preferences. */
 export function presentLevelsForCapture(presentation: SceneViewPresentation): () => void {
   const nodes = useScene.getState().nodes
@@ -695,71 +702,91 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
   )
     throw new Error('The level to capture is not ready in this renderer. Try again.')
   const restores = [snapLevelsToTruePositions({ readOnly: true })]
-  for (const levelId of sceneRegistry.byType.level ?? []) {
-    const obj = sceneRegistry.nodes.get(levelId)
-    const level = nodes[levelId as LevelNode['id']]
-    if (!obj || level?.type !== 'level') continue
-    obj.position.y = getLevelPresentationY(levelId, nodes, presentation.mode)
-    const { visible, shadowOnly } = resolveLevelVisibility({
+  activeCapturePresentations += 1
+  try {
+    for (const levelId of sceneRegistry.byType.level ?? []) {
+      const obj = sceneRegistry.nodes.get(levelId)
+      const level = nodes[levelId as LevelNode['id']]
+      if (!obj || level?.type !== 'level') continue
+      obj.position.y = getLevelPresentationY(levelId, nodes, presentation.mode)
+      const { visible, shadowOnly } = resolveLevelVisibility({
+        levelMode: presentation.mode,
+        hideAbove: false,
+        hasSelectedLevel: Boolean(selected),
+        isSelected: level.id === selected?.id,
+        index: level.level,
+        selectedIndex: selected?.type === 'level' ? selected.level : undefined,
+        nodeVisible: level.visible !== false,
+        revealing: false,
+      })
+      obj.visible = visible
+      restores.push(
+        level.id === selected?.id
+          ? temporarilyShowPresentation(obj)
+          : temporarilyShowShadowOnly(obj),
+      )
+      if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
+    }
+    const levelPresentation = {
       levelMode: presentation.mode,
       hideAbove: false,
-      hasSelectedLevel: Boolean(selected),
-      isSelected: level.id === selected?.id,
-      index: level.level,
-      selectedIndex: selected?.type === 'level' ? selected.level : undefined,
-      nodeVisible: level.visible !== false,
-      revealing: false,
-    })
-    obj.visible = visible
-    restores.push(
-      level.id === selected?.id ? temporarilyShowPresentation(obj) : temporarilyShowShadowOnly(obj),
-    )
-    if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
-  }
-  const levelPresentation = {
-    levelMode: presentation.mode,
-    hideAbove: false,
-    selectedLevelId: selected?.id ?? null,
-  }
-  if (presentation.mode !== 'stacked') {
-    const slices = new StoreyPresentation()
-    slices.update(nodes, getLevelElevations(nodes), levelPresentation, [], true)
-    restores.push(() => slices.dispose())
-  }
-  for (const itemId of transversalIds()) {
-    const item = nodes[itemId as AnyNodeId]
-    if (!item) continue
-    const span = transversalSpanOf(item, nodes)
-    if (!span) continue
-    const obj = sceneRegistry.nodes.get(itemId)
-    if (!obj || mountedDisplays.has(obj)) continue
-    const clipGroup = transversalClipGroup(obj)
-    if (!clipGroup) {
-      if (levelPresentation.levelMode === 'exploded') {
-        obj.visible = item.visible !== false && span.exploded === 'whole'
+      selectedLevelId: selected?.id ?? null,
+    }
+    if (presentation.mode !== 'stacked') {
+      const slices = new StoreyPresentation()
+      slices.update(nodes, getLevelElevations(nodes), levelPresentation, [], true)
+      restores.push(() => slices.dispose())
+    }
+    for (const itemId of transversalIds()) {
+      const item = nodes[itemId as AnyNodeId]
+      if (!item) continue
+      const span = transversalSpanOf(item, nodes)
+      if (!span) continue
+      const obj = sceneRegistry.nodes.get(itemId)
+      if (!obj || mountedDisplays.has(obj)) continue
+      const clipGroup = transversalClipGroup(obj)
+      if (!clipGroup) {
+        if (levelPresentation.levelMode === 'exploded') {
+          obj.visible = item.visible !== false && span.exploded === 'whole'
+          continue
+        }
+        if (!span.unclippedRole) continue
+        const hidden = isUnclippedTransversalHidden(
+          span.unclippedRole,
+          item.parentId,
+          span.bottomY,
+          span.topY,
+          nodes,
+          levelPresentation,
+        )
+        obj.visible = item.visible !== false && !hidden
         continue
       }
-      if (!span.unclippedRole) continue
-      const hidden = isUnclippedTransversalHidden(
-        span.unclippedRole,
-        item.parentId,
-        span.bottomY,
-        span.topY,
-        nodes,
-        levelPresentation,
-      )
-      obj.visible = item.visible !== false && !hidden
-      continue
+      const pres = resolveTransversalPresentation(item, nodes, levelPresentation)
+      const prevClip = readClipState(clipGroup)
+      restores.push(() => writeClipState(clipGroup, prevClip))
+      obj.visible = item.visible !== false && pres.visible
+      writeClipState(clipGroup, transversalClipState(pres))
     }
-    const pres = resolveTransversalPresentation(item, nodes, levelPresentation)
-    const prevClip = readClipState(clipGroup)
-    restores.push(() => writeClipState(clipGroup, prevClip))
-    obj.visible = item.visible !== false && pres.visible
-    writeClipState(clipGroup, transversalClipState(pres))
-  }
-  syncCompiledFrames()
-  return () => {
-    for (const restore of restores.reverse()) restore()
     syncCompiledFrames()
+  } catch (error) {
+    try {
+      for (const restore of restores.reverse()) restore()
+      syncCompiledFrames()
+    } finally {
+      activeCapturePresentations -= 1
+    }
+    throw error
+  }
+  let restored = false
+  return () => {
+    if (restored) return
+    restored = true
+    try {
+      for (const restore of restores.reverse()) restore()
+      syncCompiledFrames()
+    } finally {
+      activeCapturePresentations -= 1
+    }
   }
 }
