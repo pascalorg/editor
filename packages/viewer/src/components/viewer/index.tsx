@@ -111,20 +111,7 @@ const DIRTY_BUILD_KINDS = new Set([
   'window',
 ])
 
-/**
- * Monitors the WebGPU device for loss / uncaptured errors and logs them.
- * WebGPU device loss can happen when:
- *  - Tab is backgrounded and OS reclaims GPU
- *  - Driver crash or GPU reset
- *  - Browser security policy kills the context
- */
-type WebGPUDeviceLossInfo = {
-  reason?: string
-  message?: string
-}
-
 type WebGPUDeviceLike = {
-  lost: Promise<WebGPUDeviceLossInfo>
   label?: string
   features?: Set<string>
   addEventListener?: (type: string, listener: EventListener) => void
@@ -162,13 +149,6 @@ function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boo
     console.log('[viewer] WebGPU device ready', {
       label: device.label,
       features: Array.from(device.features ?? []),
-    })
-
-    device.lost.then((info: WebGPUDeviceLossInfo) => {
-      console.error(
-        `[viewer] WebGPU device lost: reason="${info.reason ?? 'unknown'}", message="${info.message ?? ''}". ` +
-          'The page must be reloaded to recover the GPU context.',
-      )
     })
 
     // Uncaptured errors are normally silent (only console-warned by Chrome at
@@ -837,7 +817,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         mountHidden={mountHidden}
         onFrameError={frameErrorHandler}
         onRendererFailed={(cause) => {
-          console.error('[viewer] WebGPURenderer init failed', cause)
+          console.error('[viewer] Renderer unavailable', cause)
           setRendererInitFailed(true)
         }}
         onRendererReady={onRendererReady}
