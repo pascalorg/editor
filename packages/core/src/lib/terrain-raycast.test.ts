@@ -257,4 +257,19 @@ describe('raycastTerrain — first contact on the rendered triangles', () => {
     expect(raycastTerrain(field, [11, 0, 13], [1, 0, -1])?.t).toBeCloseTo(1, 12)
     expect(raycastTerrain(field, [11, 0, 13.000001], [1, 0, -1])).toBeNull()
   })
+
+  test('recognizes a vertex at entry even when spacing does not divide back exactly', () => {
+    for (const offset of [0, 1_000_000]) {
+      const field = createTerrainField({ origin: [offset, offset], cols: 9, rows: 9, spacing: 0.1 })
+      field.heights.fill(-100)
+      field.heights[3 * field.cols + 3] = 0
+      field.heights[3] = 0
+      const p = offset + 3 * field.spacing
+      expect(heightAt(field, p, p)).toBe(0)
+      expect(raycastTerrain(field, [p, 0, p], [1, 0, 0])?.t).toBe(0)
+      expect(raycastTerrain(field, [p, 0, p], [0, 1, 0])?.t).toBe(0)
+      expect(raycastTerrain(field, [p, 0, offset - 1], [0, 0, 1])?.t).toBe(1)
+      expect(raycastTerrain(field, [p + 1e-6, 0, p], [1, 0, 0])).toBeNull()
+    }
+  })
 })
