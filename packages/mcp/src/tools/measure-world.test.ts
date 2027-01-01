@@ -594,8 +594,11 @@ describe('measure in world space', () => {
     const cabinet = CabinetNode.parse({ position: [5, 0, 5] })
     const stair = StairNode.parse({ position: [-5, 0, -5] })
     const building = Object.values(bridge.getNodes()).find((node) => node.type === 'building')!
-    // Ramps, breaks and tiles are of the second terrain model.
-    bridge.updateNode(site.id, { terrainVersion: 2 })
+    // Ramps, breaks and tiles are of the second terrain model, which a site is loaded with.
+    bridge.setScene(
+      { ...bridge.getNodes(), [site.id]: { ...site, terrainVersion: 2 } },
+      bridge.getRootNodeIds(),
+    )
     const hosts: Record<string, AnyNode> = {
       site,
       building,

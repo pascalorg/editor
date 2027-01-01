@@ -1,7 +1,7 @@
+import { ungradedRampRefusal } from '@pascal-app/core'
 import { withoutPlannedFields } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { AnyNode } from '@pascal-app/core/schema'
-import { ungradedRampRefusal } from '../bridge/patch-fold'
 import type { Patch } from '../bridge/scene-bridge'
 import { type PatchRefusalCode, PatchRefusedError, registerPatchGuard } from './patch-guards'
 

@@ -948,6 +948,7 @@ export {
   planRampTerrain,
   planRampWrite,
   rampsGoingWith,
+  ungradedRampRefusal,
 } from './lib/ramp-terrain'
 export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'

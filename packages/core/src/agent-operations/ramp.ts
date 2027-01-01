@@ -3,7 +3,7 @@ import { addRampTool } from '../agent-tools/ramp'
 import { refuse } from '../agent-tools/refusal'
 import { rampDefaultTransitionLength } from '../lib/ramp'
 import { rampFacts } from '../lib/ramp-facts'
-import { planRampCreation } from '../lib/ramp-terrain'
+import { planRampCreation, ungradedRampRefusal } from '../lib/ramp-terrain'
 import { queryNodes } from '../runtime/node-queries'
 import { RampNode } from '../schema/nodes/ramp'
 import { applySceneChanges } from './apply-changes'
@@ -13,6 +13,8 @@ const inputSchema = z.strictObject(addRampTool.input)
 
 /** One atomic scene plan: only the new ramp and localized Site terrain change. */
 export const addRamp: AgentOperation<z.output<typeof inputSchema>> = (nodes, rawInput) => {
+  const ungraded = ungradedRampRefusal(rawInput)
+  if (ungraded) refuse('invalid_input', ungraded)
   const parsed = inputSchema.safeParse(rawInput)
   if (!parsed.success) refuse('invalid_input', parsed.error.message)
   const input = parsed.data

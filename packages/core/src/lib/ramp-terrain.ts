@@ -387,8 +387,19 @@ export function planRampEdit(ramp: RampNode, nodes: SceneNodes): SceneChanges {
 }
 
 /**
+ * Why a ramp is not written with `grade: false`; null for any other. Its schema would drop the field
+ * in silence, and the ground be graded against what was asked.
+ */
+export const ungradedRampRefusal = (fields: object): string | null =>
+  (fields as { grade?: unknown }).grade === false
+    ? 'A ramp has no "grade" field. To leave the ground as it is, give it terrainMode: "none".'
+    : null
+
+/**
  * A plain write of `data` to node `id`, as the ramp edit it is: the ground moves with the profile.
- * Null where it is no ramp, or nothing the ground follows.
+ * Null where it is no ramp, or nothing the ground follows. A write that would leave a ramp its schema
+ * cannot read is refused: nobody could tell whether the ground follows it, and the write that mends
+ * it would find the profile already changed.
  */
 export function planRampWrite(
   id: string,
@@ -398,8 +409,14 @@ export function planRampWrite(
   const previous = rampAt(nodes, id)
   if (!previous) return null
   const merged = Object.entries({ ...previous, ...data }).filter(([, value]) => value !== undefined)
-  const { data: next } = RampNode.safeParse(Object.fromEntries(merged))
-  return next && rampGroundInputsChanged(previous, next) ? planRampEdit(next, nodes) : null
+  const { data: next, error } = RampNode.safeParse(Object.fromEntries(merged))
+  if (!next) {
+    const issues = error.issues
+      .slice(0, 4)
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+    refuse('invalid_update', `Invalid update for ramp "${id}": ${issues.join('; ')}`, { id })
+  }
+  return rampGroundInputsChanged(previous, next) ? planRampEdit(next, nodes) : null
 }
 
 /** Each node must fit; the shared authority splits a multi-node edit into operations. */
