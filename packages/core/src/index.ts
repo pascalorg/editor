@@ -941,7 +941,14 @@ export {
   type RampWarning,
   rampFacts,
 } from './lib/ramp-facts'
-export { planRampCreation, planRampEdit, planRampTerrain } from './lib/ramp-terrain'
+export {
+  planDeletedRampReleases,
+  planRampCreation,
+  planRampEdit,
+  planRampTerrain,
+  planRampWrite,
+  rampsGoingWith,
+} from './lib/ramp-terrain'
 export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'
 export { rockHolesIn, rockSlabHoles, rocksOf } from './lib/rock-cuts'
@@ -1490,8 +1497,8 @@ export * from './services/port-links'
 export * from './services/ports'
 export * from './services/project-file-sink'
 export * from './services/scene-index'
+export { collectionIdsOf } from './store/actions/collection-members'
 export {
-  collectionIdsOf,
   getPendingNodeUpdateCount,
   joinCollections,
   type NodeDeletionPlan,

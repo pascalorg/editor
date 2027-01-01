@@ -34,7 +34,8 @@ import {
 } from '@pascal-app/core/schema'
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
-import { coreNodeKinds, parseRegisteredNode } from './parse-registered-node'
+import { parseRegisteredNode } from './parse-registered-node'
+import { foldPatches, patchedNodes } from './patch-fold'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {
@@ -552,51 +553,14 @@ export class SceneBridge {
       }
     }
 
-    const createOps = new Map<AnyNodeId, { node: AnyNode; parentId?: AnyNodeId }>()
-    const updateOps = new Map<AnyNodeId, Partial<AnyNode>>()
-    const deleteIds = new Set<AnyNodeId>()
-    // A plugin schema may transform its input, so a plugin node created and then
-    // updated in one patch is re-parsed from its raw input, never from parsed output.
-    const pluginCreateInputs = new Map<AnyNodeId, Record<string, unknown>>()
-    for (const [index, patch] of patches.entries()) {
-      if (patch.op === 'create') {
-        const node = parsedCreateNodes.get(index)!
-        createOps.set(node.id, { node, parentId: patch.parentId })
-        if (!coreNodeKinds.has(node.type))
-          pluginCreateInputs.set(node.id, { ...patch.node, id: node.id, parentId: node.parentId })
-        deleteIds.delete(node.id)
-      } else if (patch.op === 'update') {
-        const created = createOps.get(patch.id)
-        const pluginInput = pluginCreateInputs.get(patch.id)
-        if (created && pluginInput) {
-          const input = { ...pluginInput, ...patch.data }
-          const res = parseRegisteredNode(input)
-          if (!res.success) {
-            throw new Error(
-              `invalid patch: patches[${index}] update node failed schema: ${res.error.message}`,
-            )
-          }
-          pluginCreateInputs.set(patch.id, input)
-          created.node = res.data
-          if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
-        } else if (created) {
-          created.node = { ...created.node, ...patch.data } as AnyNode
-          if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
-        } else
-          updateOps.set(patch.id, { ...updateOps.get(patch.id), ...patch.data } as Partial<AnyNode>)
-      } else if (patch.op === 'delete') {
-        deleteIds.add(patch.id)
-        createOps.delete(patch.id)
-        pluginCreateInputs.delete(patch.id)
-        updateOps.delete(patch.id)
-      }
-    }
+    const folded = foldPatches(nodes, patches, parsedCreateNodes)
+    const { creates: createOps, updates: updateOps, deletes: deleteIds } = folded
     if (deleteIds.size > 0) {
       const deleted = new Set<string>(deleteIds)
       for (const id of deleteIds)
         for (const descendant of this._collectDescendants(id)) deleted.add(descendant)
       const dependents = findSurvivingLinkedDependents(
-        patchedNodes(nodes, createOps, updateOps, new Set()),
+        patchedNodes(nodes, { creates: createOps, updates: updateOps }),
         deleted,
       )
       if (dependents.length > 0)
@@ -621,7 +585,7 @@ export class SceneBridge {
       deleteIds.size
         ? planWallDeletion(nodes, {
             nodeIds: [...deleteIds],
-            nextNodes: patchedNodes(nodes, createOps, updateOps, deleteIds),
+            nextNodes: patchedNodes(nodes, folded),
             mintId: generateId,
           }).changes
         : [],
@@ -849,18 +813,4 @@ export class SceneBridge {
     }
     return out
   }
-}
-
-/** The scene as a patch leaves it, for the deletion planner. */
-function patchedNodes(
-  nodes: Record<AnyNodeId, AnyNode>,
-  creates: ReadonlyMap<AnyNodeId, { node: AnyNode }>,
-  updates: ReadonlyMap<AnyNodeId, Partial<AnyNode>>,
-  deletes: ReadonlySet<AnyNodeId>,
-): Record<AnyNodeId, AnyNode> {
-  const next = { ...nodes }
-  for (const [id, data] of updates) next[id] = { ...next[id], ...data } as AnyNode
-  for (const [id, { node }] of creates) next[id] = node
-  for (const id of deletes) delete next[id]
-  return next
 }

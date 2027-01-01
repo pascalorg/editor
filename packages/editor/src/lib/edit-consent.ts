@@ -468,7 +468,7 @@ export function deleteByHand(ids: readonly AnyNodeId[]): void {
   const { nodes, deleteNodes } = useScene.getState()
   const edit = editOfWalls(nodes, { delete: ids })
   dropQuestion()
-  deleteNodes([...ids])
+  if (write(() => deleteNodes([...ids]))) return
   const said = edit && deletedRoomsNotice(edit.lost.filter(({ room }) => !ids.includes(room.id)))
   if (said) useFloorplanMode.getState().showNotice(said)
 }

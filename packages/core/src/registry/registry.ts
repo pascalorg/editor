@@ -128,7 +128,8 @@ function duplicateKindError(kind: string): Error {
  */
 function registered(def: AnyNodeDefinition): RegisteredNodeDefinition {
   const { handles, placement, schema } = def
-  const { movable, ...capabilities } = def.capabilities
+  // A plugin's definition is not checked by our compiler, and may leave its capabilities out.
+  const { movable, ...capabilities } = def.capabilities ?? {}
   const moves =
     placement &&
     movable === undefined &&

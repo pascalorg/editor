@@ -1,5 +1,6 @@
 import type { EditGuard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
+import { planRampWrite } from '../lib/ramp-terrain'
 import { AnyNode } from '../schema'
 import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../systems/wall/wall-curve'
@@ -104,7 +105,7 @@ export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, contex
   const lawnFacts = lawnPatchFacts(node, data, nodes)
   notes.push(...seatWrittenRoofs(ops, nodes))
 
-  const changes = opsToChanges(ops)
+  const changes = planRampWrite(id, written, nodes) ?? opsToChanges(ops)
   guardTransversalHosts(nodes, ops, context ?? {})
   guardSceneLoss(nodes, (scene) => applySceneChanges(scene, changes), input.acknowledge)
 

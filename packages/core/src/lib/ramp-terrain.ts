@@ -1,7 +1,8 @@
 import { applySceneChanges, mergeSceneChanges } from '../agent-operations/apply-changes'
 import type { SceneChanges, SceneNodes } from '../agent-operations/types'
 import { refuse } from '../agent-tools/refusal'
-import type { RampNode, SiteNode } from '../schema'
+import { queryNodes } from '../runtime/node-queries'
+import { type AnyNode, RampNode, type SiteNode } from '../schema'
 import { nodeAt } from './node-lookup'
 import { polygonsOverlap } from './polygon-relations'
 import {
@@ -46,6 +47,7 @@ export function rampGroundInputsChanged(before: RampNode, after: RampNode): bool
 
 const siteAt = (nodes: SceneNodes, id: string | null | undefined) => nodeAt(nodes, id, 'site')
 const rampAt = (nodes: SceneNodes, id: string) => nodeAt(nodes, id, 'ramp')
+const rampsOf = (nodes: SceneNodes) => queryNodes<RampNode>(nodes, { type: 'ramp' })
 
 function siteOf(ramp: RampNode, nodes: SceneNodes): SiteNode {
   const site = siteAt(nodes, ramp.parentId)
@@ -63,9 +65,8 @@ function corridor(ramp: RampNode) {
 }
 
 function requireSeparated(ramp: RampNode, nodes: SceneNodes): void {
-  const otherRamps = Object.values(nodes).filter(
-    (node): node is RampNode =>
-      node.type === 'ramp' && node.id !== ramp.id && node.parentId === ramp.parentId,
+  const otherRamps = rampsOf(nodes).filter(
+    (node) => node.id !== ramp.id && node.parentId === ramp.parentId,
   )
   if (otherRamps.length > 128)
     refuse(
@@ -277,21 +278,68 @@ function planRampGroundRelease(ramp: RampNode, nodes: SceneNodes): SceneChanges 
   return changes
 }
 
-/** The ground every deleted ramp gives back, one after the other, unless its Site goes with it. */
+/** The ramps that go with `deleted`, their Site staying: named there, or under a node that is. */
+export function rampsGoingWith(nodes: SceneNodes, deleted: ReadonlySet<string>) {
+  const goes = (id: string | null | undefined) => {
+    const seen = new Set<string>()
+    for (let at = id; at && !seen.has(at); at = nodes[at]?.parentId) {
+      if (deleted.has(at)) return true
+      seen.add(at)
+    }
+    return false
+  }
+  return rampsOf(nodes).filter((ramp) => goes(ramp.id) && !goes(ramp.terrainEffect?.site.target))
+}
+
+/**
+ * The ground every ramp deleted with `deletedIds` gives back, one after the other, unless its Site
+ * goes with it. `nodes` still holds them, with every other write of the same edit in.
+ */
 export function planDeletedRampReleases(
-  deletedIds: readonly string[],
+  deletedIds: Iterable<string>,
   nodes: SceneNodes,
 ): SceneChanges[] {
   let working = nodes
   const releases: SceneChanges[] = []
-  for (const id of deletedIds) {
-    const ramp = rampAt(nodes, id)
-    if (!ramp || deletedIds.includes(ramp.terrainEffect?.site.target ?? '')) continue
-    const release = planRampGroundRelease(ramp, working)
-    releases.push(release)
-    working = applySceneChanges(working, release)
+  for (const ramp of rampsGoingWith(nodes, new Set(deletedIds))) {
+    if (releases.length) working = applySceneChanges(working, releases.at(-1))
+    releases.push(planRampGroundRelease(ramp, working))
   }
   return releases
+}
+
+type DeletingChanges = Pick<SceneChanges, 'create' | 'update' | 'delete'>
+
+/**
+ * The same changes with the ground their deleted ramps give back. Terrain the changes write
+ * themselves, or wrote just before (`alreadyWritten`), is what it is to be: a release never writes
+ * over it.
+ */
+export function withReleasedRampGround<Changes extends DeletingChanges>(
+  nodes: SceneNodes,
+  changes: Changes,
+  alreadyWritten: Iterable<string> = [],
+): Changes & DeletingChanges {
+  if (!changes.delete?.length || !rampsGoingWith(nodes, new Set(changes.delete)).length)
+    return changes
+  const { create = [], update = [] } = changes
+  const written = new Set([
+    ...alreadyWritten,
+    ...create.map(({ node }) => node.id),
+    ...update.map(({ id }) => id),
+  ])
+  const releases = planDeletedRampReleases(
+    changes.delete,
+    applySceneChanges(nodes, { create, update }),
+  )
+  return {
+    ...changes,
+    create: [...create, ...releases.flatMap((release) => release.create ?? [])],
+    update: [
+      ...update,
+      ...releases.flatMap((release) => release.update ?? []).filter(({ id }) => !written.has(id)),
+    ],
+  }
 }
 
 export function planRampCreation(ramp: RampNode, nodes: SceneNodes): SceneChanges {
@@ -307,35 +355,51 @@ export function planRampCreation(ramp: RampNode, nodes: SceneNodes): SceneChange
   return changes
 }
 
+/** The fields of `next` that are not `previous`'s, one it dropped as `undefined`. */
+function changedFields(previous: RampNode, next: RampNode): Partial<AnyNode> {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]) as Set<keyof RampNode>
+  return Object.fromEntries(
+    [...keys]
+      .filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key]))
+      .map((key) => [key, next[key]]),
+  )
+}
+
 /** All surfaces apply the profile, released ground and new cut/fill in the same undo step. */
 export function planRampEdit(ramp: RampNode, nodes: SceneNodes): SceneChanges {
   const previous = rampAt(nodes, ramp.id)
   if (!previous) refuse('ramp_not_found', 'The ramp to edit is not in the scene.')
   rampLength(ramp)
+  const updated = (effect: RampNode['terrainEffect']): SceneChanges => {
+    const data = changedFields(previous, withEffect(ramp, effect))
+    return Object.keys(data).length ? { update: [{ id: ramp.id, data }] } : {}
+  }
   if (!rampGroundInputsChanged(previous, ramp)) {
-    const next = withEffect(ramp, previous.terrainEffect)
-    const data = Object.fromEntries(
-      [...new Set([...Object.keys(previous), ...Object.keys(next)])]
-        .filter(
-          (key) =>
-            JSON.stringify(previous[key as keyof RampNode]) !==
-            JSON.stringify(next[key as keyof RampNode]),
-        )
-        .map((key) => [key, next[key as keyof RampNode]]),
-    )
-    const changes = Object.keys(data).length ? { update: [{ id: ramp.id, data }] } : {}
+    const changes = updated(previous.terrainEffect)
     requireRampChangeBudget(changes, nodes)
     return changes
   }
   const released = planRampGroundRelease(previous, nodes)
   const { changes: terrain, effect } = gradeTerrain(ramp, applySceneChanges(nodes, released))
-  const changes = mergeSceneChanges([
-    released,
-    terrain,
-    { update: [{ id: ramp.id, data: { ...withEffect(ramp, effect), terrainEffect: effect } }] },
-  ])
+  const changes = mergeSceneChanges([released, terrain, updated(effect)])
   requireRampChangeBudget(changes, nodes)
   return changes
+}
+
+/**
+ * A plain write of `data` to node `id`, as the ramp edit it is: the ground moves with the profile.
+ * Null where it is no ramp, or nothing the ground follows.
+ */
+export function planRampWrite(
+  id: string,
+  data: Readonly<Record<string, unknown>>,
+  nodes: SceneNodes,
+): SceneChanges | null {
+  const previous = rampAt(nodes, id)
+  if (!previous) return null
+  const merged = Object.entries({ ...previous, ...data }).filter(([, value]) => value !== undefined)
+  const { data: next } = RampNode.safeParse(Object.fromEntries(merged))
+  return next && rampGroundInputsChanged(previous, next) ? planRampEdit(next, nodes) : null
 }
 
 /** Each node must fit; the shared authority splits a multi-node edit into operations. */
