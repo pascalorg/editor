@@ -36,7 +36,11 @@ export {
   buildGlbColliderWorld,
   type GlbColliderWorld,
 } from './components/viewer/first-person/baked-collider-world'
-export { stampWalkExtras } from './components/viewer/first-person/baked-walk-extras'
+export {
+  type BakedWalkExtras,
+  captureWalkExtras,
+  stampWalkExtras,
+} from './components/viewer/first-person/baked-walk-extras'
 export {
   buildFirstPersonColliderWorldFromRegistry,
   type FirstPersonColliderWorld,
@@ -52,10 +56,6 @@ export {
   useDrivingHudStore,
 } from './components/viewer/first-person/driving-physics'
 export { createFirstPersonBodyRig } from './components/viewer/first-person/first-person-body'
-export {
-  type BakedGroundOpening,
-  captureGroundOpenings,
-} from './components/viewer/first-person/ground-openings'
 export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
 export { createWindshieldRainRig } from './components/viewer/first-person/windshield-rain'
 export {

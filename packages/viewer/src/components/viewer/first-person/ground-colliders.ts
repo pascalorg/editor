@@ -50,9 +50,8 @@ function siteOf(level: LevelNode, nodes: SceneNodes): SiteNode | undefined {
   return nodes[(id && sites.has(id) ? id : first) as AnyNodeId] as SiteNode | undefined
 }
 
-export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneNodes) {
-  if (!isColliderVisible(level, nodes)) return null
-
+/** The plate that holds the walker on a level with no slab yet, in the plan of its `frame`. */
+export function levelFallbackPlate(level: LevelNode, nodes: SceneNodes) {
   const linked = level.instanceOf && resolveLinkedLevelPrototype(nodes, level)
   const footprint = linked?.prototype ?? level
   // Hiding an authored slab must not replace it with a synthetic floor.
@@ -76,15 +75,21 @@ export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneN
   const width = sizeFor(boundsWidth)
   const depth = sizeFor(boundsDepth)
 
-  const geometry = createBoxColliderGeometry(width, LEVEL_FALLBACK_FLOOR_THICKNESS, depth)
-
   levelObject.updateWorldMatrix(true, false)
-  geometry.applyMatrix4(
-    new THREE.Matrix4().makeTranslation(centerX, -LEVEL_FALLBACK_FLOOR_THICKNESS / 2, centerZ),
-  )
   const frame = linked
     ? levelObject.matrixWorld.clone().multiply(linkedPlanMatrix(linked))
     : levelObject.matrixWorld
+  return { center: [centerX, centerZ], size: [width, depth], frame, site, field } as const
+}
+
+export function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneNodes) {
+  const plate = isColliderVisible(level, nodes) ? levelFallbackPlate(level, nodes) : null
+  if (!plate) return null
+  const { center, size, frame, site, field } = plate
+  const geometry = createBoxColliderGeometry(size[0], LEVEL_FALLBACK_FLOOR_THICKNESS, size[1])
+  geometry.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(center[0], -LEVEL_FALLBACK_FLOOR_THICKNESS / 2, center[1]),
+  )
   applyWorldMatrixPreservingWinding(geometry, frame)
   const dug =
     site && isColliderVisible(site, nodes)

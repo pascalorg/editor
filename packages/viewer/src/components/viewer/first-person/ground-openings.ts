@@ -1,13 +1,12 @@
 import {
   type AnyNode,
+  groundOverFloor,
   heightAt,
   levelPlaneWorldY,
-  queryNodes,
+  type Ring,
   sceneRegistry,
   type TerrainField,
 } from '@pascal-app/core'
-import { type Object3D, Vector3 } from 'three'
-import { nodesOfSite } from '../../../lib/site-nodes'
 import type { GroundOpening, GroundOpeningContext } from '../../../lib/viewer-contribution'
 import { ownBounds } from './compiled-parts'
 import { contributingNodes } from './contributing-nodes'
@@ -37,57 +36,32 @@ function* toldOpenings(nodes: Nodes): Generator<[AnyNode, GroundOpening]> {
   }
 }
 
+/** A hole in the ground of a Site, and the height of the floor in it. */
+export type DugOpening = { ring: Ring; floor: GroundOpening['floor'] }
+
 /**
- * What is dug into the ground, as the kinds tell it: the Site is drawn open over it, and a sheet of
- * ground across it would hold the walker at its brim. The ground stays closed wherever no floor lies
- * under it to land on. `nodes` are those of the one Site whose ground it is (`nodesOfSite`).
+ * What is dug into the ground, as the kinds tell it, and as far as the ground stands over the floor
+ * in it (`groundOverFloor`): where no floor lies under it to land on it stays closed. `nodes` are
+ * those of the one Site whose ground it is (`nodesOfSite`).
  */
-export function dugGroundOpenings(nodes: Nodes, field: TerrainField | null): GroundHole[] {
-  const holes: GroundHole[] = []
-  for (const [, { outline, floor }] of toldOpenings(nodes)) {
+export function* openedGround(
+  nodes: Nodes,
+  field: TerrainField | null,
+): Generator<[AnyNode, DugOpening]> {
+  for (const [node, { outline, floor }] of toldOpenings(nodes)) {
     const ring = outline.map(([x, z]): [number, number] => [x, z])
-    const heights = ring.map(([x, z]) => (field ? heightAt(field, x, z) : 0))
-    if (typeof floor === 'number') {
-      if (floor < Math.min(...heights)) holes.push({ ring })
-    } else if (ring.some(([x, z], i) => floor(x, z) < heights[i]!))
-      holes.push({ ring, floorAt: floor })
+    if (typeof floor === 'number')
+      for (const open of groundOverFloor(ring, floor, field)) yield [node, { ring: open, floor }]
+    else if (ring.some(([x, z]) => floor(x, z) < (field ? heightAt(field, x, z) : 0)))
+      yield [node, { ring, floor }]
   }
-  return holes
-}
-
-/** An opening in the ground as a file carries it: its outline at the height of the floor in it. */
-export type BakedGroundOpening = [x: number, y: number, z: number][]
-
-/** Each Site with what stands on it; a scene that has none is read as one. */
-function grounds(nodes: Nodes): [own: Nodes, site: Object3D | undefined][] {
-  const sites = queryNodes(nodes, { type: 'site' })
-  if (sites.length === 0) return [[nodes, undefined]]
-  return sites.map(({ id }) => [nodesOfSite(nodes, id), sceneRegistry.nodes.get(id)])
 }
 
 /**
- * The openings of every node that is mounted, each in the metres of that node, so that they go with
- * it into a file and are left out where it is. They are read from the live scene: the floor of some
- * is known from how the node is drawn.
+ * {@link openedGround} as holes to cut: the Site is drawn open over them, and a sheet of ground across
+ * one would hold the walker at its brim.
  */
-export function captureGroundOpenings(nodes: Nodes): Map<string, BakedGroundOpening[]> {
-  const openings = new Map<string, BakedGroundOpening[]>()
-  const at = new Vector3()
-  for (const [own, site] of grounds(nodes)) {
-    site?.updateWorldMatrix(true, false)
-    for (const [node, { outline, floor }] of toldOpenings(own)) {
-      const root = sceneRegistry.nodes.get(node.id)
-      if (!root) continue
-      root.updateWorldMatrix(true, false)
-      const toNode = root.matrixWorld.clone().invert()
-      const ring = outline.map(([x, z]): BakedGroundOpening[number] => {
-        at.set(x, 0, z)
-        if (site) at.applyMatrix4(site.matrixWorld)
-        at.setY(typeof floor === 'number' ? floor : floor(x, z))
-        return at.applyMatrix4(toNode).toArray()
-      })
-      openings.set(node.id, [...(openings.get(node.id) ?? []), ring])
-    }
-  }
-  return openings
-}
+export const dugGroundOpenings = (nodes: Nodes, field: TerrainField | null): GroundHole[] =>
+  [...openedGround(nodes, field)].map(([, { ring, floor }]) =>
+    typeof floor === 'number' ? { ring } : { ring, floorAt: floor },
+  )

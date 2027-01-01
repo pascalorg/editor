@@ -1,0 +1,130 @@
+import type { Ring } from '@pascal-app/core'
+import { Box3, BoxGeometry, BufferGeometry, Matrix4, type Object3D, Vector3 } from 'three'
+import type { BakedOutline, BakedWalkExtras } from './baked-walk-extras'
+import type { GroundHole } from './ground-hole-rims'
+import { cutGroundCollider } from './ground-holes'
+
+const PLATE_THICKNESS = 0.08
+const GROUND_SIZE = 2000
+/** A floor within a millimetre of the ground is the ground. */
+const GROUND_TOLERANCE = 1e-3
+
+const extrasOf = (object: Object3D) => object.userData as BakedWalkExtras
+
+/** Effective visibility — an invisible ancestor hides the whole subtree. */
+export function isEffectivelyVisible(object: Object3D) {
+  let current: Object3D | null = object
+  while (current) {
+    if (!current.visible) return false
+    current = current.parent
+  }
+  return true
+}
+
+/** Where what stands under `root` is dug into the ground and has a floor there, in the metres of `frame`. */
+function openingsUnder(root: Object3D, frame: Matrix4): BakedOutline[] {
+  const openings: BakedOutline[] = []
+  const toFrame = frame.clone().invert()
+  root.traverse((object) => {
+    const { groundOpenings } = extrasOf(object)
+    if (!groundOpenings || !isEffectivelyVisible(object)) return
+    const matrix = toFrame.clone().multiply(object.matrixWorld)
+    for (const outline of groundOpenings)
+      openings.push(outline.map((at) => new Vector3(...at).applyMatrix4(matrix).toArray()))
+  })
+  return openings
+}
+
+const inPlan = (outline: BakedOutline): Ring => outline.map(([x, , z]) => [x, z])
+
+/** Those with a part below `y`: a plate at that height would hold a walker over their floor. */
+const below = (openings: readonly BakedOutline[], y: number): Ring[] =>
+  openings
+    .filter((outline) => outline.some(([, floor]) => floor < y - GROUND_TOLERANCE))
+    .map(inPlan)
+
+/**
+ * A thin position-only plate, open over `holes`. `shape` takes a square of one metre, at the height
+ * of the plate's top, to where it lies in the metres of `frame`, which the holes are in too.
+ */
+function plateGeometry(shape: Matrix4, holes: readonly Ring[], frame: Matrix4): BufferGeometry {
+  const box = new BoxGeometry(1, PLATE_THICKNESS, 1).toNonIndexed()
+  box.translate(0, -PLATE_THICKNESS / 2, 0).applyMatrix4(shape)
+  const cut = cutGroundCollider(
+    box,
+    holes.map((ring): GroundHole => ({ ring })),
+  )
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', cut.getAttribute('position'))
+  return geometry.applyMatrix4(frame)
+}
+
+/** The ground round `center`, a place in the world, at the height `y` of `frame`. */
+function groundPlate(center: Vector3, y: number, holes: readonly Ring[], frame: Matrix4) {
+  const { x, z } = center.clone().applyMatrix4(frame.clone().invert())
+  const shape = new Matrix4().makeScale(GROUND_SIZE, 1, GROUND_SIZE).setPosition(x, y, z)
+  return plateGeometry(shape, holes, frame)
+}
+
+/** The plate of a level that has no floor of its own, open over all that is dug into the ground. */
+function levelPlate(level: Object3D, outline: BakedOutline, scene: Object3D) {
+  const [a, b, c, d] = outline.map((at) => new Vector3(...at))
+  if (!a || !b || !c || !d) return null
+  const shape = new Matrix4()
+    .makeBasis(b.clone().sub(a), new Vector3(0, 1, 0), d.clone().sub(a))
+    .setPosition(a.add(c).multiplyScalar(0.5))
+  const frame = level.matrixWorld
+  return plateGeometry(shape, openingsUnder(scene, frame).map(inPlan), frame)
+}
+
+/**
+ * The ground that no mesh of the file is, as the live walk has it (`createSiteGroundColliderGeometry`):
+ * a wide plate at the datum of each Site. Ground with a shape is in the file as it is drawn, and a
+ * plate across it would bury whoever walks where it is low: there the plate lies under all of it, to
+ * catch who steps past its edge, and the datum goes on only past the lot.
+ *
+ * A file that says nothing of its ground, one written before it did or a building alone, has one plate
+ * at its lowest level, or at the Site's datum under a house that stands over that.
+ */
+export function bakedGroundPlates(
+  scene: Object3D,
+  geometries: readonly BufferGeometry[],
+): BufferGeometry[] {
+  const bounds = new Box3()
+  for (const geometry of geometries) {
+    geometry.computeBoundingBox()
+    if (geometry.boundingBox) bounds.union(geometry.boundingBox)
+  }
+  if (bounds.isEmpty()) return []
+  const center = bounds.getCenter(new Vector3())
+
+  const plates: BufferGeometry[] = []
+  let told = false
+  let lowest = Number.POSITIVE_INFINITY
+  scene.traverse((object) => {
+    const { kind } = object.userData as { kind?: string }
+    const { siteGround, floorPlate } = extrasOf(object)
+    if (kind === 'level' || kind === 'site')
+      lowest = Math.min(lowest, object.getWorldPosition(new Vector3()).y)
+    if (siteGround) told = true
+    if (!isEffectivelyVisible(object)) return
+    if (siteGround) {
+      const { y, open, lot } = siteGround
+      const openings = openingsUnder(object, object.matrixWorld)
+      const add = (height: number, holes: Ring[]) =>
+        plates.push(
+          groundPlate(center, height, [...holes, ...below(openings, height)], object.matrixWorld),
+        )
+      add(y, open)
+      if (lot) add(0, [...open, lot])
+    }
+    if (!floorPlate) return
+    const plate = levelPlate(object, floorPlate, scene)
+    if (plate) plates.push(plate)
+  })
+  if (told) return plates
+
+  const y = Number.isFinite(lowest) ? lowest : bounds.min.y
+  const world = new Matrix4()
+  return [...plates, groundPlate(center, y, below(openingsUnder(scene, world), y), world)]
+}

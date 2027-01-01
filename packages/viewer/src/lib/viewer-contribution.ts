@@ -63,7 +63,8 @@ export type GroundOpening = {
   outline: readonly Point2[]
   /**
    * Height in the world of the floor in it, or at each place for one that slopes up to the edge: the
-   * cut edge of the ground is closed against that. The ground stays closed where no part is lower.
+   * cut edge of the ground is closed against that. The ground stays closed where it does not stand
+   * over the floor.
    */
   floor: number | ((x: number, z: number) => number)
 }

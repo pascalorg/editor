@@ -97,6 +97,7 @@ test('ground cut queries stay indexed and only open the lowest recessed slab', (
     SlabNode.parse({
       parentId,
       recessed: true,
+      elevation: -0.5,
       polygon: [
         [x, 0],
         [x + 2, 0],
@@ -121,4 +122,26 @@ test('ground cut queries stay indexed and only open the lowest recessed slab', (
   } finally {
     useScene.document.load(previous)
   }
+})
+
+test('a recessed slab whose floor lies over the ground leaves it closed', () => {
+  const level = LevelNode.parse({ level: 0 })
+  const holes = (elevation?: number) => {
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      recessed: true,
+      ...(elevation === undefined ? {} : { elevation }),
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+        [0, 2],
+      ],
+    })
+    return getRecessedSlabGroundHoles({ [level.id]: level, [slab.id]: slab }).length
+  }
+  // As a slab is made, 0.05 m over its level: recessed in name, it is not dug into anything.
+  expect(holes()).toBe(0)
+  expect(holes(0)).toBe(0)
+  expect(holes(-0.5)).toBe(1)
 })

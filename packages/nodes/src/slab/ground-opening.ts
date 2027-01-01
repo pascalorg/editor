@@ -1,5 +1,6 @@
 import type { AnyNode, SlabNode } from '@pascal-app/core'
 import type { GroundOpening, GroundOpeningContext } from '@pascal-app/viewer'
+import { pitFloorY } from '../site/pit-floor'
 import { recessedGroundRing } from '../site/recessed-slab-ground-holes'
 
 /**
@@ -9,10 +10,10 @@ import { recessedGroundRing } from '../site/recessed-slab-ground-holes'
  */
 export function slabGroundOpenings(
   node: AnyNode,
-  { nodes, levelY }: GroundOpeningContext,
+  { nodes }: GroundOpeningContext,
 ): GroundOpening[] {
   const slab = node as SlabNode
   if (slab.recessed !== true || slab.holes.length > 0) return []
   const outline = recessedGroundRing(nodes, slab)
-  return outline ? [{ outline, floor: levelY(slab.parentId) + slab.elevation }] : []
+  return outline ? [{ outline, floor: pitFloorY(nodes, slab) }] : []
 }

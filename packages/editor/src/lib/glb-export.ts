@@ -25,8 +25,8 @@ import {
 } from '@pascal-app/core'
 import { evaluateRecipe } from '@pascal-app/core/procedural-items'
 import {
-  type BakedGroundOpening,
-  captureGroundOpenings,
+  type BakedWalkExtras,
+  captureWalkExtras,
   decorateProceduralEmission,
   getPascalTextureRef,
   isViewerPresentationTextureBorrowed,
@@ -439,7 +439,7 @@ type SelectedPresentation = {
 }
 
 type SceneExportPreparation = {
-  groundOpenings: Map<string, BakedGroundOpening[]>
+  walkExtras: Map<string, BakedWalkExtras>
   scene: THREE.Object3D
   nodes: Record<string, AnyNode>
   options: GlbExportOptions
@@ -572,7 +572,7 @@ function startSceneExportPreparation(
   }
 
   return {
-    groundOpenings: captureGroundOpenings(nodes),
+    walkExtras: captureWalkExtras(nodes),
     scene,
     nodes,
     options,
@@ -733,7 +733,7 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
     registryEntries,
     options.includeNodeMetadata === true,
   )
-  stampWalkExtras(retainedCloneByOriginal, registryEntries, nodes, preparation.groundOpenings)
+  stampWalkExtras(retainedCloneByOriginal, registryEntries, nodes, preparation.walkExtras)
 
   let disposed = false
   return {

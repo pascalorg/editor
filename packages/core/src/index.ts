@@ -565,8 +565,6 @@ export {
   nearestPointIn,
   resettledPosition,
 } from './lib/geometry-surfaces'
-export { groundCovers, type LevelGradeStanding, levelGradeStanding } from './lib/grade-standing'
-export { type GroundLevel, groundLevelOf, levelUnderNamedGround } from './lib/ground-level'
 export {
   FLAT_GROUND,
   type GroundRead,
@@ -580,6 +578,7 @@ export {
   gradeUnderLevel,
   groundSeat,
 } from './lib/ground-seat'
+export * from './lib/ground-standing'
 export {
   atGradeBuildingGroundBox,
   buildingGroundBox,

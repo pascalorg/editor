@@ -15,15 +15,15 @@ import {
 
 const LOT = rect(4, 4, 22, 22)
 
-/** An 18 × 18 m lot on one flat tile. */
-function lot(s: Scene) {
+/** An 18 × 18 m lot on one level tile. */
+function lot(s: Scene, height = 0) {
   const site = s.root(P.SiteNode, {
     terrainVersion: 2,
     polygon: { type: 'polygon', points: LOT },
   })
-  const { heights } = P.encodeTerrainField(
-    P.createTerrainField({ origin: [0, 0], cols: 65, rows: 65, spacing: 0.5 }),
-  )
+  const field = P.createTerrainField({ origin: [0, 0], cols: 65, rows: 65, spacing: 0.5 })
+  field.heights.fill(height / field.step)
+  const { heights } = P.encodeTerrainField(field)
   return { site, tile: s.at(site, P.TerrainTileNode, { ix: 0, iz: 0, heights }) }
 }
 
@@ -170,4 +170,38 @@ describe('what cuts the exported ground', () => {
       expect(open(0, 1)).toBe(true)
       expect(open(0, 2)).toBe(false)
     })
+
+  // The floor of the pit, and that of a pool of 1.35 m, over or under ground at 0 or at 3 m.
+  for (const [y, height, opens] of [
+    [0.45, 0, true],
+    [2, 0, false],
+    [2, 3, true],
+    [5, 3, false],
+  ] as const)
+    for (const degrees of [0, 45, 90])
+      test(`is ${opens ? '' : 'not '}a pit or a pool in a building at ${y} m turned ${degrees}°, over ground at ${height} m`, async () => {
+        const s = scene()
+        const { site, tile } = lot(s, height)
+        const turn = (degrees * Math.PI) / 180
+        const { house, slab } = pit(s, site, { position: [13, y, 13], rotation: [0, turn, 0] })
+        s.nodes[s.nodes.indexOf(slab)] = { ...slab, polygon: rect(1, 1, 4, 4) } as P.AnyNode
+        const pool = PoolNode.parse({
+          id: 'pool_a',
+          parentId: slab.parentId,
+          shape: 'custom',
+          polygon: rect(-1, -1, 1, 1),
+          position: [-3, 0, -3],
+          depth: 1.35,
+        }) as unknown as P.AnyNode
+        s.nodes.push(pool)
+        const [helper] = syncPoolGroundOpenings(record(s.nodes) as never).create
+        s.nodes.push(helper!)
+        const ground = (await exported(s)).get(tile.id)!
+        for (const [x, z] of [
+          [2.5, 2.5],
+          [-3, -3],
+        ] as const)
+          expect(planCovers(ground, P.levelLocalToWorldXZ(house, x, z))).toBe(!opens)
+        expect(planCovers(ground, P.levelLocalToWorldXZ(house, -3, 3))).toBe(true)
+      })
 })

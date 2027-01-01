@@ -1,4 +1,5 @@
 import { type AnyNode, type AnyNodeDefinition, isNativeSlab, type Plugin } from '@pascal-app/core'
+import { groundOpeningOwner, ownedPitFloorY } from '@pascal-app/nodes'
 import type { GroundOpening, GroundOpeningContext, ViewerContribution } from '@pascal-app/viewer'
 
 /** The plugin's water. It is only drawn: the basin under it is what a walker stands on. */
@@ -14,22 +15,18 @@ const WATER = new Set([
 const isWater = (name: string) => WATER.has(name) || name.startsWith('waterfall-bubble-cloud-')
 
 /**
- * The plugin mirrors the outline of each basin and channel into a recessed slab that has no floor,
- * and leaves in `metadata.poolGroundOpeningFor` of the slab whose it is: the id of a pool, or
- * `pool-connection:` and the id of a joint.
+ * The plugin mirrors the outline of each basin and channel into a recessed slab that has no floor
+ * (`groundOpeningOwner` tells whose it is). The floor is where the record of the pool has it, as the
+ * ground is drawn open over it, and where it is drawn for one that does not say.
  */
-function standsFor(slab: AnyNode, id: string) {
-  const owner = (slab.metadata as Record<string, unknown> | undefined)?.poolGroundOpeningFor
-  return owner === id || owner === `pool-connection:${id}`
-}
-
 function groundOpenings(node: AnyNode, { nodes, bottomOf }: GroundOpeningContext): GroundOpening[] {
   const openings: GroundOpening[] = []
   for (const slab of Object.values(nodes)) {
     if (!isNativeSlab(slab) || slab.recessed !== true || slab.visible === false) continue
-    if (slab.parentId !== node.parentId || !standsFor(slab, node.id)) continue
-    const floor = bottomOf(node.id)
-    if (floor !== null) openings.push({ outline: slab.polygon, floor })
+    if (slab.parentId !== node.parentId || groundOpeningOwner(slab) !== node.id) continue
+    const drawn = bottomOf(node.id)
+    if (drawn === null) continue
+    openings.push({ outline: slab.polygon, floor: ownedPitFloorY(nodes, slab) ?? drawn })
   }
   return openings
 }

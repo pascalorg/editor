@@ -38,13 +38,22 @@ export const rect = (x0: number, z0: number, x1: number, z1: number): Point[] =>
   [x0, z1],
 ]
 
-/** A 32 m lot round the origin with level ground, as a plane, one heightfield or four tiles. */
-export function lot(name: string, kind: GroundKind, height = 0): AnyNode[] {
+/** A 32 m lot round the origin, as a plane, one heightfield or four tiles; level but for a `height` by place. */
+export function lot(
+  name: string,
+  kind: GroundKind,
+  height: number | ((x: number, z: number) => number) = 0,
+): AnyNode[] {
   const id = `site_${name}`
   const polygon = { type: 'polygon', points: rect(-16, -16, 16, 16) }
   const level = (origin: Point, cols: number, spacing: number) => {
     const field = createTerrainField({ origin, cols, rows: cols, spacing })
-    field.heights.fill(height / field.step)
+    const heightAt = typeof height === 'number' ? () => height : height
+    for (let i = 0; i < field.heights.length; i++)
+      field.heights[i] = Math.round(
+        heightAt(origin[0] + (i % cols) * spacing, origin[1] + Math.floor(i / cols) * spacing) /
+          field.step,
+      )
     return encodeTerrainField(field)
   }
   if (kind === 'sculpted')
@@ -194,8 +203,8 @@ function covers(surface: Mesh, [x, z]: Point): boolean {
   return false
 }
 
-/** Draws the ground of one Site, and says of each place whether that ground lies there. */
-export async function drawnGround(site: AnyNode, places: Point[]): Promise<boolean[]> {
+/** Draws the ground of one Site, and reads what is drawn of it while it stands. */
+async function withDrawnGround<T>(site: AnyNode, read: (surfaces: Mesh[]) => T): Promise<T> {
   const renderer = await create(<SiteRenderer node={site as SiteNode} />)
   try {
     await act(async () =>
@@ -208,10 +217,34 @@ export async function drawnGround(site: AnyNode, places: Point[]): Promise<boole
     scene.traverse((object) => {
       if (object.userData[SITE_GROUND] === 'solid' && object.visible) surfaces.push(object as Mesh)
     })
-    return places.map((place) => surfaces.some((surface) => covers(surface, place)))
+    return read(surfaces)
   } finally {
     await renderer.unmount()
   }
+}
+
+/** Says of each place whether the drawn ground of a Site lies there. */
+export const drawnGround = (site: AnyNode, places: Point[]): Promise<boolean[]> =>
+  withDrawnGround(site, (surfaces) =>
+    places.map((place) => surfaces.some((surface) => covers(surface, place))),
+  )
+
+/** {@link mountScene} with the ground of its Site as the page draws it, to be written to a file. */
+export async function mountDrawnScene(nodes: Record<string, AnyNode>, siteId = 'site_a') {
+  const ground = await withDrawnGround(nodes[siteId]!, (surfaces) =>
+    surfaces
+      .filter(({ userData }) => userData.pascalExport !== 'strip')
+      .map((surface) => {
+        const geometry = surface.geometry.clone().applyMatrix4(surface.matrixWorld)
+        return new Mesh(geometry, new MeshStandardMaterial())
+      }),
+  )
+  if (ground.length === 0) throw new Error('no ground was drawn')
+  sceneRegistry.clear()
+  const scene = mountScene(nodes)
+  sceneRegistry.nodes.get(siteId)!.add(...ground)
+  scene.updateMatrixWorld(true)
+  return scene
 }
 
 export type World = { mesh: Mesh; dispose: () => void }
