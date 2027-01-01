@@ -2,19 +2,14 @@ import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
-  CeilingNode,
   ColumnNode,
   DoorNode,
   ElevatorNode,
-  elementBaseKind,
   emitter,
-  FenceGateNode,
-  FenceNode,
   GeometryArtifactManifest,
   ItemNode,
   LevelNode,
   nodeRegistry,
-  ShelfNode,
   SiteNode,
   SlabNode,
   SpawnNode,
@@ -27,10 +22,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
-// biome-ignore lint/style/noRestrictedImports: Public plugin renders the walkthrough obstacles.
-import { renderPlugin } from '@pascal-app/nodes/render'
 import { KeyboardControls, useGLTF } from '@react-three/drei'
-import { useFrame } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import { createRef, type ReactNode } from 'react'
 import {
@@ -53,7 +45,6 @@ import {
   BVHEcctrl,
   type BVHEcctrlApi,
   createWalkthroughInput,
-  DoorAnimationSystem,
   GlbScene,
   GlbWalkthroughController,
   LiveWalkthroughController,
@@ -67,9 +58,18 @@ import {
 } from '../../index'
 import { WalkthroughAudio, type WalkthroughAudioFrame } from '../../lib/walkthrough-audio'
 import { useAudioSettings } from '../../sfx/audio-settings'
-import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { useFirstPersonHud as uiHud, WalkthroughTouchControls } from '../../ui'
-import { mountStructure } from './__tests__/compiled-walls'
+import {
+  BUILDING,
+  box,
+  LEVEL,
+  mountLiveWalk,
+  registerObject,
+  registerStructure,
+  setNodes,
+  setStorey,
+  walkLane,
+} from './__tests__/walk-storey.fixture'
 import {
   afterUnmount,
   canvas,
@@ -91,42 +91,20 @@ import { acquireWalkColliderCells } from './first-person/walk-collider-cells'
 
 installWalkthroughHarness()
 
-function box(size: Vector3Tuple, at: Vector3Tuple = [0, 0, 0]) {
-  const mesh = new Mesh(new BoxGeometry(...size), new MeshBasicMaterial())
-  mesh.position.set(...at)
-  return mesh
-}
-
-/** Registers a structure kind of the plugin that is not loaded here; the harness takes it back. */
-function registerStructure(kind: Parameters<typeof elementBaseKind>[0], schema?: unknown) {
-  nodeRegistry._register({
-    kind,
-    elementBase: true,
-    schemaVersion: elementBaseKind(kind)!.version,
-    schema,
-    category: 'structure',
-    defaults: () => ({}),
-    capabilities: {},
-  } as never)
-}
-
-/** Registers kinds as the plugin that owns them has them. */
-function registerBuiltIn(...kinds: string[]) {
-  for (const definition of renderPlugin.nodes!)
-    if (kinds.includes(definition.kind)) nodeRegistry._register(definition)
-}
-
-/** Registers the object that stands for a node, as its renderer does when it mounts. */
-function registerObject({ id, type }: AnyNode, object: Object3D = new Group()) {
-  sceneRegistry.nodes.set(id, object)
-  sceneRegistry.byType[type]!.add(id)
-  return object
-}
-
-function setNodes(nodes: AnyNode[]) {
-  useScene.setState({
-    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
-    rootNodeIds: [nodes[0]!.id],
+/** Kinds that tell a walker the floor and the room they are in, as the slabs and zones of a host do. */
+function registerFloors() {
+  registerStructure('slab', undefined, {
+    walkFloor: (node) => {
+      const { polygon: outline, holes, holeMetadata } = node as SlabNode
+      const open = holeMetadata.some(({ source }) => source === 'manual')
+      return { plate: { outline, holes }, open }
+    },
+  })
+  registerStructure('zone', undefined, {
+    walkFloor: (node) => {
+      const { polygon: outline, name } = node as ZoneNode
+      return { room: { outline, name } }
+    },
   })
 }
 
@@ -253,29 +231,19 @@ async function mountWalk(
   seedScene = ground,
   systems?: ReactNode,
 ) {
+  if (kind === 'live') return mountLiveWalk(seedScene, systems, { touch, ...props })
   if (touch) useViewer.getState().setWalkthroughInputMode('touch')
   useViewer.getState().setWalkthroughMode(true)
   const camera = new PerspectiveCamera(47)
   camera.position.set(0, 1.65, 0)
-  if (kind === 'live') {
-    seedScene()
-    await render(
-      <>
-        {systems}
-        <LiveWalkthroughController {...props} />
-      </>,
-      camera,
-    )
-  } else {
-    const scene = new Group()
-    const floor = box([100, 0.1, 100], [0, -0.05, 0])
-    floor.userData.kind = 'slab'
-    scene.add(floor)
-    const url = `walkthrough-fixture-${touch}`
-    seedGltf(url, scene)
-    await render(<GlbWalkthroughController url={url} {...props} />, camera)
-    await settle(1)
-  }
+  const scene = new Group()
+  const floor = box([100, 0.1, 100], [0, -0.05, 0])
+  floor.userData.kind = 'slab'
+  scene.add(floor)
+  const url = `walkthrough-fixture-${touch}`
+  seedGltf(url, scene)
+  await render(<GlbWalkthroughController url={url} {...props} />, camera)
+  await settle(1)
   await settle(8)
   return camera
 }
@@ -484,99 +452,6 @@ test('live: the walker status follows the ground, the pause and the end of the w
     levelId: null,
   })
 })
-
-for (const variant of [
-  'every build settles',
-  'another node never settles',
-  'the scene root mounts after the walk started',
-  'the scene root mounts and the wall builds between two frames',
-  'item models keep settling',
-] as const) {
-  test(`live: walls that build after the walk started block the player (${variant})`, async () => {
-    const settling = variant === 'item models keep settling'
-    const stalled = variant !== 'every build settles' && !settling
-    const rootLater = variant.startsWith('the scene root mounts')
-    const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
-    const building = BuildingNode.parse({
-      id: 'building_late',
-      parentId: site.id,
-      children: ['level_late'],
-    })
-    const level = LevelNode.parse({ id: 'level_late', parentId: building.id, height: 3 })
-    const wall = WallNode.parse({ parentId: level.id, start: [1, -2], end: [1, 2], height: 3 })
-    // Nothing builds a ceiling in this test, so it stays pending for good.
-    const ceiling = CeilingNode.parse({
-      parentId: level.id,
-      polygon: [
-        [-3, -3],
-        [-2, -3],
-        [-2, -2],
-      ],
-    })
-    // Items hold their dirty mark until their model loads; these load one after another.
-    const items = Array.from({ length: settling ? 12 : 0 }, (_, index) =>
-      ItemNode.parse({
-        parentId: level.id,
-        position: [-2, 0, index - 6],
-        asset: { id: 'chair', name: 'Chair', category: 'seating', thumbnail: '', src: '/c.glb' },
-      }),
-    )
-    level.children = [wall.id, ...(stalled ? [ceiling.id] : []), ...items.map((item) => item.id)]
-    const mountGraph = () => {
-      for (const node of [site, building, level]) registerObject(node)
-    }
-    let now = 0
-    spyOn(performance, 'now').mockImplementation(() => now)
-    registerStructure('wall')
-    const camera = await mountWalk('live', true, {}, () => {
-      const nodes = [site, building, level, wall, ...(stalled ? [ceiling] : []), ...items]
-      useScene
-        .getState()
-        .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
-      if (!rootLater) mountGraph()
-    })
-    const buildWall = async () => {
-      const view = await mountStructure([], renderPlugin.nodes!)
-      afterUnmount(view.close)
-      await view.settle()
-      expect(view.compiler.standIns.get(wall.id)?.children).toHaveLength(0)
-      expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
-    }
-    if (rootLater) {
-      // Before the graph mounts the count reads 1, the same as the ceiling left pending later.
-      expect(pendingSceneBuildCount()).toBe(1)
-      mountGraph()
-      if (variant === 'the scene root mounts after the walk started') {
-        await settle(2)
-      } else {
-        // No frame sees the graph before the wall is built: the count goes from 1 to 1.
-        await buildWall()
-        expect(pendingSceneBuildCount()).toBe(1)
-      }
-    }
-    if (useScene.getState().dirtyNodes.has(wall.id)) {
-      expect(pendingSceneBuildCount()).toBe(1 + (stalled ? 1 : 0) + items.length)
-      await buildWall()
-    }
-    await settle(2)
-    if (stalled) {
-      now += 1500
-      await settle(2)
-    }
-    // A model loads every 400 ms, too soon for the count to stall, and two are still loading
-    // as the player walks.
-    for (const item of items.slice(0, -2)) {
-      now += 400
-      useScene.getState().clearDirty(item.id)
-      await settle(1)
-    }
-    expect(pendingSceneBuildCount()).toBe((stalled ? 1 : 0) + (settling ? 2 : 0))
-    createWalkthroughInput().setMove(1, 0)
-    await frames(90)
-    expect(camera.position.x).toBeGreaterThan(0.3)
-    expect(camera.position.x).toBeLessThan(0.9)
-  })
-}
 
 test('live: a stair merged frames after its dirty mark cleared blocks the player', async () => {
   const site = SiteNode.parse({ id: 'site_stairs', children: ['building_stairs'] })
@@ -1161,50 +1036,6 @@ test('shutters button and desktop F activate the same toggle and show only usabl
   expect(prompts()).toHaveLength(0)
 })
 
-/** The test renderer steps frames without moving their clock. */
-function FrameClock() {
-  useFrame(({ clock }, delta) => {
-    clock.elapsedTime += delta
-  }, -10)
-  return null
-}
-
-/** Walks at z = `toward` from the origin, in the lane at x. Returns how far the walker came. */
-async function walkLane(camera: PerspectiveCamera, x: number, toward = -2) {
-  emitter.emit('camera-controls:apply-pose', {
-    position: [x, 1.65, 0],
-    target: [x, 1.65, toward],
-    projection: 'perspective',
-  })
-  await frames(4)
-  createWalkthroughInput().setMove(0, 1)
-  await frames(90)
-  createWalkthroughInput().setMove(0, 0)
-  return camera.position.z
-}
-
-const BUILDING = 'building_storey'
-const LEVEL = 'level_storey'
-
-/** Puts `children` in the scene, in one building on one level. Returns what replaces them later. */
-function setStorey(children: AnyNode[]) {
-  const childIds = (parentId: string) =>
-    children.filter((node) => node.parentId === parentId).map((node) => node.id)
-  const site = SiteNode.parse({ id: 'site_storey', children: [BUILDING] })
-  const level = LevelNode.parse({ id: LEVEL, parentId: BUILDING, height: 3 })
-  level.children = childIds(LEVEL) as never
-  const building = BuildingNode.parse({
-    id: BUILDING,
-    parentId: site.id,
-    children: [LEVEL, ...childIds(BUILDING)],
-  })
-  const frame = [site, building, level]
-  const place = (nodes: AnyNode[]) => setNodes([...frame, ...nodes])
-  place(children)
-  for (const node of frame) registerObject(node)
-  return place
-}
-
 /** A walk among `children`, each of which stands in the scene as the object beside it. */
 async function mountStorey(children: [AnyNode, Object3D][], beforeWalk = () => {}) {
   const place = setStorey(children.map(([node]) => node))
@@ -1213,26 +1044,6 @@ async function mountStorey(children: [AnyNode, Object3D][], beforeWalk = () => {
     registerObject(node, object)
   }
   return { camera: await mountWalk('live', true, {}, beforeWalk), place }
-}
-
-/** A walk on a storey whose walls, doors and windows the compiler draws. */
-async function mountCompiledWalk(children: AnyNode[], systems?: ReactNode) {
-  const place = setStorey(children)
-  const view = await mountStructure([], renderPlugin.nodes!)
-  afterUnmount(view.close)
-  await view.settle()
-  const camera = await mountWalk('live', true, {}, () => {}, systems)
-  return {
-    camera,
-    view,
-    place,
-    /** Edits the scene and lets the compiler and the colliders follow. */
-    async edit(...nodes: AnyNode[]) {
-      place(nodes)
-      await view.settle()
-      await settle(16)
-    },
-  }
 }
 
 test('refreshes walkthrough collider BVH when a wall finishes building after entry while keeping player pose', async () => {
@@ -1260,25 +1071,6 @@ test('refreshes walkthrough collider BVH when a wall finishes building after ent
   createWalkthroughInput().setMove(0, 1)
   await frames(120)
   expect(camera.position.z).toBeGreaterThan(-1.45)
-})
-
-test('moves operable casement window collider with the compiled window, there and back', async () => {
-  const win = WindowNode.parse({
-    id: 'window_casement_move',
-    parentId: LEVEL,
-    windowType: 'casement',
-    width: 1.2,
-    height: 2.0,
-    position: [0, 1.0, -2],
-  })
-  const { camera, view, edit } = await mountCompiledWalk([win])
-  expect(sceneRegistry.nodes.get(win.id)?.children).toHaveLength(0)
-  expect(view.compiler.identity.nodes.get(win.id)?.size).toBeGreaterThan(0)
-  await edit(WindowNode.parse({ ...win, position: [3, 1.0, -2] }))
-  expect(await walkLane(camera, 3)).toBeGreaterThan(-1.9)
-  await edit(win)
-  expect(await walkLane(camera, 3)).toBeLessThan(-2.3)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.9)
 })
 
 test('animating roller shutter causes zero static BVH rebuilds and defers window collider until completion', async () => {
@@ -1338,108 +1130,6 @@ test('prunes static collider on registry-only removal without unrelated scene re
   expect(await walkLane(camera, 0)).toBeLessThan(-2.3)
 })
 
-test('moves, hides, and shows a standalone door collider, also when it is published late', async () => {
-  const door = DoorNode.parse({
-    id: 'door_standalone_move',
-    parentId: LEVEL,
-    doorType: 'hinged',
-    width: 1.0,
-    height: 2.1,
-    position: [0, 1.05, -2],
-  })
-  const { camera, view, place, edit } = await mountCompiledWalk([door])
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.8)
-
-  // Moved without a host wall that is built again.
-  const moved = DoorNode.parse({ ...door, position: [3, 1.05, -2] })
-  await edit(moved)
-  expect(await walkLane(camera, 0)).toBeLessThan(-2.3)
-  expect(await walkLane(camera, 3)).toBeGreaterThan(-1.8)
-
-  await edit(DoorNode.parse({ ...moved, visible: false }))
-  expect(await walkLane(camera, 3)).toBeLessThan(-2.3)
-
-  // The scene shows it frames before the compiler does.
-  place([moved])
-  await settle(6)
-  await view.settle()
-  await settle(15)
-  expect(await walkLane(camera, 3)).toBeGreaterThan(-1.8)
-})
-
-test('restores operable window collider when the compiler publishes it after the scene shows it', async () => {
-  const win = WindowNode.parse({
-    id: 'window_delayed_vis',
-    parentId: LEVEL,
-    windowType: 'casement',
-    width: 1.2,
-    height: 2.0,
-    position: [0, 1.0, -2],
-  })
-  const { camera, view, place, edit } = await mountCompiledWalk([win])
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.85)
-  await edit(WindowNode.parse({ ...win, visible: false }))
-  expect(await walkLane(camera, 0)).toBeLessThan(-2.3)
-
-  place([win])
-  await settle(8)
-  await view.settle()
-  await settle(15)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.85)
-})
-
-test('compiled walls block the walker, and their door as long as it is closed', async () => {
-  const wall = WallNode.parse({
-    id: 'wall_compiled',
-    parentId: LEVEL,
-    start: [-4, -2],
-    end: [4, -2],
-    height: 3,
-    children: ['door_compiled'],
-  })
-  const door = DoorNode.parse({
-    id: 'door_compiled',
-    parentId: wall.id,
-    wallId: wall.id,
-    doorType: 'hinged',
-    width: 1.0,
-    height: 2.1,
-    position: [4, 1.05, 0],
-  })
-  const { camera, view } = await mountCompiledWalk(
-    [wall, door],
-    <>
-      <FrameClock />
-      <DoorAnimationSystem />
-    </>,
-  )
-  const swing = async (from: number, to: number) => {
-    const swinging = {
-      field: 'swingAngle',
-      startedAt: null,
-      durationMs: 100,
-      persist: false,
-    } as const
-    useInteractive.getState().startDoorAnimation(door.id, { ...swinging, from, to })
-    await frames(12)
-    expect(useInteractive.getState().doorAnimations[door.id]).toBeUndefined()
-    await view.settle()
-    await frames(2)
-  }
-  for (const { id } of [wall, door]) {
-    expect(sceneRegistry.nodes.get(id)?.children).toHaveLength(0)
-    expect(view.compiler.identity.nodes.get(id)?.size).toBeGreaterThan(0)
-  }
-  expect(await walkLane(camera, 2.5)).toBeGreaterThan(-1.8)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.8)
-  await swing(0, Math.PI / 2)
-  expect(await walkLane(camera, 0)).toBeLessThan(-2.3)
-  // The opening is in the wall, and nowhere else.
-  expect(await walkLane(camera, 2.5)).toBeGreaterThan(-1.8)
-  await swing(Math.PI / 2, 0)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.8)
-})
-
 test('rebuilds operable window collider when registered root object is replaced at the same world matrix', async () => {
   const win = WindowNode.parse({
     id: 'window_root_swap',
@@ -1480,85 +1170,6 @@ test('wakes a sleeping player when a new overlapping collider swaps into the wor
   await frames(20)
   expect(camera.position.x).toBeGreaterThan(0.18)
   expect(camera.position.x).toBeCloseTo(0.2, 2)
-})
-
-test('a fence gate is walked into until it is open, and the ground is taken again once', async () => {
-  const site = SiteNode.parse({ id: 'site_gate', children: ['level_gate'] })
-  const level = LevelNode.parse({ id: 'level_gate', parentId: site.id })
-  const fence = FenceNode.parse({
-    id: 'fence_walk',
-    parentId: level.id,
-    start: [-3, -2],
-    end: [3, -2],
-    children: ['fence-gate_walk'],
-  })
-  const gate = FenceGateNode.parse({
-    id: 'fence-gate_walk',
-    parentId: fence.id,
-    center: 3,
-    width: 1.4,
-  })
-  const shelf = ShelfNode.parse({ id: 'shelf_gate', parentId: level.id })
-  level.children = [fence.id, shelf.id]
-  const nodes = [site, level, fence, gate, shelf]
-  registerBuiltIn('fence', 'fence-gate', 'shelf')
-  const { default: GateSystem } = (await nodeRegistry
-    .get('fence-gate')!
-    .system!.module()) as unknown as { default: () => null }
-  let now = 0
-  spyOn(performance, 'now').mockImplementation(() => now)
-  let settled = 0
-  const onSettled = () => {
-    settled += 1
-  }
-  emitter.on('mechanism:settled', onSettled)
-  afterUnmount(() => emitter.off('mechanism:settled', onSettled))
-  const camera = await mountWalk(
-    'live',
-    true,
-    {},
-    () => {
-      useScene
-        .getState()
-        .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
-      for (const node of nodes) {
-        const root = registerObject(node)
-        if (node === shelf) {
-          root.position.set(8, 0, 8)
-          root.updateMatrixWorld(true)
-        }
-      }
-    },
-    <>
-      <GateSystem />
-      <GeometrySystem />
-    </>,
-  )
-  const gateRoot = sceneRegistry.nodes.get(gate.id)!
-  expect(gateRoot.children.length).toBeGreaterThan(0)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.9)
-
-  const taken = spyOn(sceneRegistry.nodes.get(shelf.id)!, 'updateWorldMatrix')
-  const swing = async (on: boolean) => {
-    settled = 0
-    taken.mockClear()
-    const poses = new Set<unknown>()
-    useInteractive.getState().setMechanism(gate.id, on)
-    for (let frame = 0; frame < 60 && !settled; frame++) {
-      expect(taken).toHaveBeenCalledTimes(0)
-      poses.add(gateRoot.children[0])
-      now += 1000 / 60
-      await settle(1)
-    }
-    expect(settled).toBe(1)
-    expect(poses.size).toBeGreaterThan(20)
-    await settle(16)
-    expect(taken.mock.calls.length).toBeGreaterThan(0)
-  }
-  await swing(true)
-  expect(await walkLane(camera, 0)).toBeLessThan(-2.3)
-  await swing(false)
-  expect(await walkLane(camera, 0)).toBeGreaterThan(-1.9)
 })
 
 /** A scripted model, drawn as a box between `min` and `max`. */
@@ -1812,7 +1423,7 @@ test('elevator targeting preserves one-stop buttons and cab door controls and sk
 })
 
 test('E opens the cab from a landing and its menu only in the cab, which rides to a linked landing', async () => {
-  registerBuiltIn('slab', 'zone')
+  registerFloors()
   const building = BuildingNode.parse({
     id: 'building_lift',
     position: [10, 4, -3],
@@ -2077,7 +1688,7 @@ async function rideEngine(epochName: string, compiler: object) {
   const { ViewerEngineContext } = await import('./viewer-island')
   const { createLease, Residency } = await import('../../engine/residency')
   const { FrameWorkBudget } = await import('../../engine/frame-work-budget')
-  registerBuiltIn('slab', 'zone')
+  registerFloors()
   const epoch = { epoch: epochName, sequence: 1, generation: 1 }
   const residency = new Residency(epoch)
   const budget = new FrameWorkBudget(() => 0)
