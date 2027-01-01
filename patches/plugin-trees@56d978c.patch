@@ -1,0 +1,14 @@
+diff --git a/src/instanced.tsx b/src/instanced.tsx
+--- a/src/instanced.tsx
++++ b/src/instanced.tsx
+@@ -4,2 +4,3 @@
+   type AnyNodeId,
++  queryNodes,
+   sceneRegistry,
+@@ -72,4 +73,4 @@
+     const active = new Set(activeKey ? activeKey.split('|') : [])
+-    return Object.values(scene).filter(
+-      (n) => (n.type as string) === kind && !active.has(n.id as string),
++    return queryNodes(scene, { type: kind }).filter(
++      (n) => !active.has(n.id as string),
+     ) as unknown as N[]
