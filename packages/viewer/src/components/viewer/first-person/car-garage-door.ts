@@ -1,15 +1,13 @@
 import {
   type AnyNode,
-  type AnyNodeId,
-  type DoorNode,
   emitter,
-  getDisplayedDoorValue,
-  isNativeDoor,
+  getRegistryVersion,
   sceneRegistry,
-  useInteractive,
   useScene,
 } from '@pascal-app/core'
 import { Matrix4, type Object3D, Vector3 } from 'three'
+import type { Garage } from '../../../lib/viewer-contribution'
+import { contributingNodes } from './contributing-nodes'
 
 /** Metres ahead of the car's middle at which a garage opens to it. */
 export const OPENS_AT = 14
@@ -22,21 +20,15 @@ const FACING = 0.6
 /** Metres off the doorway's edge that the heading may miss it by, for each metre to go: it still turns. */
 const STILL_TURNING = 0.2
 
-type GarageDoor = Pick<DoorNode, 'width' | 'height'>
+type Doorway = Pick<Garage, 'width' | 'height'>
 const toDoor = new Matrix4()
 const [at, heading] = [new Vector3(), new Vector3()]
-
-const isGarageDoor = (node: AnyNode | undefined): node is DoorNode =>
-  !!node &&
-  isNativeDoor(node) &&
-  node.openingKind !== 'opening' &&
-  !!node.doorType?.startsWith('garage-')
 
 /**
  * Whether a car drives up to a door or stands in it. Both matrices are in the world: the door's
  * origin is the middle of its opening, across X, and a car's nose is at +Z.
  */
-export function isComingTo(car: Matrix4, door: Matrix4, { width, height }: GarageDoor): boolean {
+export function isComingTo(car: Matrix4, door: Matrix4, { width, height }: Doorway): boolean {
   toDoor.copy(door).invert()
   at.setFromMatrixPosition(car).applyMatrix4(toDoor)
   // On the storey of the door: neither on the terrace above it nor in a road below it.
@@ -49,7 +41,25 @@ export function isComingTo(car: Matrix4, door: Matrix4, { width, height }: Garag
   return Math.abs(at.x + heading.x * metres) < width / 2 + metres * STILL_TURNING
 }
 
-const opened = new Set<AnyNodeId>()
+type Garages = { nodes: unknown; plugins: unknown; registry: number; list: [string, Garage][] }
+let known: Garages | undefined
+
+/** The garages of the scene. Asked on each frame of a drive, and read again when the scene changes. */
+function garages() {
+  const { nodes, installedPlugins: plugins } = useScene.getState()
+  const registry = getRegistryVersion()
+  if (known?.nodes === nodes && known.plugins === plugins && known.registry === registry)
+    return known.list
+  const list: [string, Garage][] = []
+  for (const [node, garageOf] of contributingNodes(nodes as Record<string, AnyNode>, 'garage')) {
+    const garage = garageOf(node)
+    if (garage) list.push([node.id, garage])
+  }
+  known = { nodes, plugins, registry, list }
+  return list
+}
+
+const opened = new Map<string, Garage>()
 
 /**
  * Opens the garages that the car drives up to, and holds them open while it is in the doorway. True
@@ -57,34 +67,21 @@ const opened = new Set<AnyNodeId>()
  */
 export function openGaragesFor(car: Object3D): boolean {
   let opens = false
-  const { nodes } = useScene.getState()
   let pose: Matrix4 | null = null
-  for (const id of sceneRegistry.byType.door ?? []) {
-    const node = nodes[id as AnyNodeId]
+  for (const [id, garage] of garages()) {
     const door = sceneRegistry.nodes.get(id)
-    if (!(door && isGarageDoor(node))) continue
+    if (!door) continue
     if (!pose) {
       car.updateWorldMatrix(true, false)
       pose = car.matrixWorld
     }
     door.updateWorldMatrix(true, false)
-    if (!isComingTo(pose, door.matrixWorld, node)) continue
-    const interactive = useInteractive.getState()
-    const from = getDisplayedDoorValue(node.id, 'operationState', node.operationState)
-    const moving = interactive.doorAnimations[node.id]
-    if (moving ? moving.to === 1 : from >= 1) continue
-    opened.add(node.id)
+    if (!isComingTo(pose, door.matrixWorld, garage)) continue
+    const from = garage.opened()
+    if (from >= 1) continue
+    opened.set(id, garage)
     opens = true
-    // For this visit only: the scene keeps the door as it was left.
-    const durationMs = OPENING_MS * (1 - from)
-    interactive.startDoorAnimation(node.id, {
-      field: 'operationState',
-      from,
-      to: 1,
-      startedAt: null,
-      durationMs,
-      persist: false,
-    })
+    garage.open(OPENING_MS * (1 - from))
     emitter.emit('interaction:sound', 'garage')
   }
   return opens
@@ -92,10 +89,6 @@ export function openGaragesFor(car: Object3D): boolean {
 
 /** The garages that were opened for the car are again as the scene has them. */
 export function giveGaragesBack() {
-  const interactive = useInteractive.getState()
-  for (const id of opened) {
-    interactive.cancelDoorAnimation(id)
-    interactive.removeDoorOpenState(id)
-  }
+  for (const garage of opened.values()) garage.giveBack()
   opened.clear()
 }

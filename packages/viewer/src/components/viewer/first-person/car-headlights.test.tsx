@@ -1,17 +1,25 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { type Object3D, type Scene, SpotLight, Vector3 } from 'three'
 import { registerRoomShadowSpots } from '../../../lib/daylight/room-shadow-lighting'
 import { GatedSpotLightNode } from '../../../lib/daylight/room-spot-gate'
+import { registerCarKinds, standIn } from './__tests__/car-kinds.fixture'
 import { borrowHeadlights, CarHeadlights } from './car-headlights'
 
 const before = useScene.getState()
-afterEach(() => useScene.setState(before, true))
+let forget = () => {}
+beforeEach(() => {
+  forget = registerCarKinds()
+})
+afterEach(() => {
+  useScene.setState(before, true)
+  forget()
+})
 
-const asset = { name: 'Tesla Roadster', dimensions: [2, 1.178, 4.417] }
-const car = { id: 'item_car', type: 'item', asset, scale: [1, 1, 1] }
+const car = standIn('acme:kart', 'kart_car')
+const bench = { id: 'bench_a', type: 'acme:bench' }
 const load = (...nodes: { id: string }[]) =>
   useScene.setState({
     nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
@@ -49,7 +57,7 @@ const aimOf = (spot: SpotLight) => [
 ]
 
 test('the headlights shine through the dark room spots, and add no light to any program', async () => {
-  for (const nodes of [[car], [{ id: 'item_broken', type: 'item' }]]) {
+  for (const nodes of [[car], [bench]]) {
     load(...nodes)
     const renderer = await create(<CarHeadlights />)
     const scene = renderer.scene.instance as unknown as Object3D
@@ -131,7 +139,7 @@ test('without room spots, a drive in a scene that came with a car never changes 
 })
 
 test('without room spots, a scene without a car pays for no lights, whatever is placed in it later', async () => {
-  load({ id: 'item_broken', type: 'item' } as never)
+  load(bench)
   const renderer = await create(<CarHeadlights />)
   const scene = renderer.scene.instance as unknown as Object3D
   expect(lightsOf(scene)).toHaveLength(0)

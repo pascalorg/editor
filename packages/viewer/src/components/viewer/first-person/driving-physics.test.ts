@@ -14,7 +14,6 @@ import {
   MAX_SPEED,
   MAX_STEER,
   type Point,
-  parseArrivalWaypoints,
   SEAT_LEFT,
   SEATED_EYE_HEIGHT,
   STANDING_EYE_HEIGHT,
@@ -272,18 +271,6 @@ describe('Catmull-Rom arrival spline', () => {
 describe('arrival from a car-arrival spawn', () => {
   const car: CarPose = { position: [40, 3, 12], yaw: 0.7 }
   const gate = { position: [-20, 3, 60] as [number, number, number], yaw: -0.4 }
-
-  test('reads its waypoints, in either form and under either name, and drops what is no point', () => {
-    const waypoints = [[1, 2], [3, 9, 4], [5], ['6', 7], [8, Number.NaN], null, [1, 2, 3, 4]]
-    const points = [
-      [1, 2],
-      [3, 4],
-    ]
-    expect(parseArrivalWaypoints({ waypoints })).toEqual(points as never)
-    expect(parseArrivalWaypoints({ arrivalWaypoints: waypoints })).toEqual(points as never)
-    for (const metadata of [undefined, null, {}, { waypoints: 'x' }, { waypoints: {} }])
-      expect(parseArrivalWaypoints(metadata)).toEqual([])
-  })
 
   test('goes from the spawn, on its heading, through its waypoints, to the parked pose', () => {
     const waypoints: Point[] = [

@@ -1,9 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
-  ItemNode,
   LevelNode,
-  nodeRegistry,
   SpawnNode,
   sceneRegistry,
   useLiveTransforms,
@@ -24,8 +22,9 @@ import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { canCompileNode } from '../../../lib/compiler-ownership'
 import { liveTransformEdits } from '../../../lib/live-edits'
 import { hideFromScene } from '../../../lib/scene-visibility'
+import { registerCarKinds, standIn } from './__tests__/car-kinds.fixture'
 import { createProbe } from './drive-probe'
-import { isArrivalSpawn } from './driveable-car'
+import { arrivalOf } from './driveable-car'
 import { claimCar, locateArrival, releaseDrivenCar, settleClaim } from './driven-car'
 import { carPoint, HALF_TRACK, WHEELBASE } from './driving-physics'
 
@@ -187,48 +186,39 @@ describe('car-arrival spawn', () => {
   const place = (...nodes: AnyNode[]) =>
     useScene.setState({ nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) })
   const walker = SpawnNode.parse({ id: 'spawn_a', name: 'Spawn Point' })
-  const arrival = SpawnNode.parse({
-    id: 'spawn_b',
-    parentId: 'level_a',
-    position: [10, 0, 5],
-    rotation: 0.3,
-    metadata: {
-      kind: 'car-arrival',
+  const arrival = standIn(
+    'acme:gate',
+    'gate_b',
+    {
+      position: [10, 0, 5],
+      yaw: 0.3,
       waypoints: [
         [10, 0],
-        [8, 0.5, -20],
+        [8, -20],
       ],
     },
-  })
-  const car = ItemNode.parse({
-    id: 'item_car',
-    name: 'Tesla Roadster',
+    'level_a',
+  )
+  const car = standIn('acme:kart', 'kart_car', {
     position: [0, 0, 33],
     rotation: [0, -Math.PI / 2, 0],
-    asset: {
-      id: 'car',
-      name: 'Roadster',
-      category: 'vehicles',
-      thumbnail: '',
-      src: '/car.glb',
-      dimensions: [2, 1.2, 4.4],
-    },
+  })
+  let forget = () => {}
+  beforeEach(() => {
+    forget = registerCarKinds()
   })
   afterEach(() => {
     releaseDrivenCar()
     sceneRegistry.nodes.clear()
-    sceneRegistry.byType.item!.clear()
+    sceneRegistry.byType[car.type]!.clear()
     place()
+    forget()
   })
 
-  test("is told from the visitor's by its kind or by its name", () => {
-    expect(isArrivalSpawn(arrival)).toBe(true)
-    const names = ['Car Arrival Spawn — Causeway', 'drive-spawn', 'Arrivée voiture']
-    for (const name of [...names, 'Driving arrival'])
-      expect(isArrivalSpawn({ ...walker, name })).toBe(true)
-    for (const name of ['Spawn Point', 'Arrival court', undefined])
-      expect(isArrivalSpawn({ ...walker, name })).toBe(false)
-    expect(isArrivalSpawn({ ...arrival, visible: false })).toBe(false)
+  test('is one that its kind tells of, and that is not hidden', () => {
+    expect(arrivalOf(arrival)).toMatchObject({ position: [10, 0, 5], rotation: 0.3 })
+    expect(arrivalOf(walker)).toBeNull()
+    expect(arrivalOf({ ...arrival, visible: false })).toBeNull()
   })
 
   test('gives its pose and its waypoints in the world, wherever its level stands', () => {
@@ -252,7 +242,7 @@ describe('car-arrival spawn', () => {
     object.position.set(0, 0.02, 33)
     object.rotation.y = -Math.PI / 2
     sceneRegistry.nodes.set(car.id, object)
-    sceneRegistry.byType.item!.add(car.id)
+    sceneRegistry.byType[car.type]!.add(car.id)
     place(walker, arrival, car)
     const claimed = claimCar(null)!
     settleClaim(object)
@@ -266,14 +256,8 @@ describe('car-arrival spawn', () => {
   })
 
   test('is drawn by React from the first drive until it is released, and then compiled again', () => {
-    const restore = nodeRegistry._snapshot()
-    nodeRegistry._register({
-      kind: 'item',
-      schemaVersion: 1,
-      category: 'furnish',
-      capabilities: {},
-      compiledAsset: { eligible: () => true },
-    } as never)
+    forget()
+    forget = registerCarKinds({ compiledAsset: { eligible: () => true } })
     const islandNodes = new Set<string>()
     const told: string[] = []
     const engine = {
@@ -284,22 +268,18 @@ describe('car-arrival spawn', () => {
       },
       documentCompiler: { invalidateNode: (id: string) => told.push(id) },
     } as unknown as ViewerEngine
-    try {
-      sceneRegistry.nodes.set(car.id, new Group())
-      sceneRegistry.byType.item!.add(car.id)
-      place(car)
-      expect(canCompileNode(car, engine)).toBe(true)
-      claimCar(engine)
-      expect(canCompileNode(car, engine)).toBe(false)
-      expect(told).toEqual([car.id])
-      // Getting in again takes nothing twice.
-      claimCar(engine)
-      expect(told).toEqual([car.id])
-      releaseDrivenCar()
-      expect(canCompileNode(car, engine)).toBe(true)
-      expect(told).toEqual([car.id, 'ownership', car.id])
-    } finally {
-      restore()
-    }
+    sceneRegistry.nodes.set(car.id, new Group())
+    sceneRegistry.byType[car.type]!.add(car.id)
+    place(car)
+    expect(canCompileNode(car, engine)).toBe(true)
+    claimCar(engine)
+    expect(canCompileNode(car, engine)).toBe(false)
+    expect(told).toEqual([car.id])
+    // Getting in again takes nothing twice.
+    claimCar(engine)
+    expect(told).toEqual([car.id])
+    releaseDrivenCar()
+    expect(canCompileNode(car, engine)).toBe(true)
+    expect(told).toEqual([car.id, 'ownership', car.id])
   })
 })

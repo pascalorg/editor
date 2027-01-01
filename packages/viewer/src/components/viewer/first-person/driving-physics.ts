@@ -200,20 +200,6 @@ const SAME_POINT = 0.5
 /** Metres before the stop, and m/s there at most: it rolls through a gate or a tunnel. */
 const [HOME_STRETCH, HOME_SPEED] = [20, 5.8]
 
-/**
- * The waypoints a car-arrival spawn carries in its metadata, as plan points. An entry is [x, z] or
- * [x, y, z]; the ground gives the height, and what is no point is left out.
- */
-export function parseArrivalWaypoints(metadata: unknown): Point[] {
-  const { waypoints, arrivalWaypoints } = (metadata ?? {}) as Record<string, unknown>
-  const list = Array.isArray(waypoints) ? waypoints : arrivalWaypoints
-  if (!Array.isArray(list)) return []
-  return list.flatMap((entry): Point[] => {
-    const sized = Array.isArray(entry) && (entry.length === 2 || entry.length === 3)
-    return sized && entry.every(Number.isFinite) ? [[entry[0], entry.at(-1)]] : []
-  })
-}
-
 export type ArrivalSplineOptions = {
   /** Heading at the first point. Without it, the path sets off toward the second. */
   startYaw?: number

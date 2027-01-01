@@ -1,8 +1,8 @@
 import {
+  type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
   getFloorStackedPosition,
-  type ItemNode,
   sceneRegistry,
   useLiveTransforms,
   useScene,
@@ -13,10 +13,12 @@ import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { carryNode, putDownNode } from '../../../lib/carried-node'
 import { canCompileNode } from '../../../lib/compiler-ownership'
 import { requestShadowUpdate } from '../../../lib/shadow-cache'
+import type { Vehicle } from '../../../lib/viewer-contribution'
 import { worldBounds } from '../../../lib/world-bounds'
 import useViewer from '../../../store/use-viewer'
 import { giveGaragesBack, openGaragesFor } from './car-garage-door'
-import { carNameOf, isArrivalSpawn, isDriveable } from './driveable-car'
+import { contributingNodes } from './contributing-nodes'
+import { arrivalOf, driveableCars } from './driveable-car'
 import * as Drive from './driving-physics'
 import { leaveCarCollider } from './walk-ahead'
 
@@ -25,7 +27,7 @@ export const hud = () => Drive.useDrivingHudStore.getState()
 const euler = new THREE.Euler()
 const IDENTITY = new THREE.Matrix4()
 
-export type DriveableCar = { node: ItemNode; name: string; pose: Drive.CarPose }
+export type DriveableCar = { node: AnyNode; vehicle: Vehicle; pose: Drive.CarPose }
 
 function poseOf(world: THREE.Matrix4): Drive.CarPose {
   const [x, , z] = V().setFromMatrixColumn(world, 2).toArray()
@@ -42,47 +44,52 @@ function frameOf(node: { parentId: string | null }) {
   return parent?.matrixWorld ?? IDENTITY
 }
 
-/** The scene's car-arrival spawn, in world space with the waypoints it carries. */
+/** The start that the scene has for its car, in world space with the waypoints it carries. */
 export function locateArrival(): Drive.ArrivalStart | undefined {
   const { nodes } = useScene.getState()
-  const spawns = Object.values(nodes).filter(isArrivalSpawn)
-  const spawn = spawns.sort((a, b) => a.id.localeCompare(b.id))[0]
-  if (!spawn) return
-  const frame = frameOf(spawn)
-  const position = getFloorStackedPosition({ node: spawn, nodes, position: spawn.position })
-  // A spawn looks along -Z and a car's nose is at +Z.
-  const local = new THREE.Matrix4().makeRotationY(spawn.rotation + Math.PI)
-  const waypoints = Drive.parseArrivalWaypoints(spawn.metadata).map(([x, z]): Drive.Point => {
+  const starts = [...contributingNodes(nodes, 'carArrival')].flatMap(([node]) => {
+    const arrival = arrivalOf(node)
+    return arrival ? [{ node, ...arrival }] : []
+  })
+  const start = starts.sort((a, b) => a.node.id.localeCompare(b.node.id))[0]
+  if (!start) return
+  const frame = frameOf(start.node)
+  const position = getFloorStackedPosition({
+    node: start.node,
+    nodes,
+    position: [...start.position],
+  })
+  // A start looks along -Z and a car's nose is at +Z.
+  const local = new THREE.Matrix4().makeRotationY(start.rotation + Math.PI)
+  const waypoints = start.waypoints.map(([x, z]): Drive.Point => {
     const world = V(x, position[1], z).applyMatrix4(frame)
     return [world.x, world.z]
   })
-  const drawnAt = V(...spawn.position).applyMatrix4(frame).y
+  const drawnAt = V(...start.position).applyMatrix4(frame).y
   return { ...poseOf(local.setPosition(...position).premultiply(frame)), waypoints, drawnAt }
 }
 
 /** The best parked car of the scene: outside, on the ground, car-sized. */
 export function locateDriveableCar(): DriveableCar | null {
   const { nodes } = useScene.getState()
-  let best: { node: ItemNode; score: number } | null = null
-  for (const id of sceneRegistry.byType.item!) {
-    const node = nodes[id as AnyNodeId]
-    if (!isDriveable(node)) continue
+  let best: { node: AnyNode; vehicle: Vehicle; score: number } | null = null
+  for (const [node, vehicle] of driveableCars(nodes)) {
+    if (!sceneRegistry.nodes.has(node.id)) continue
     const level = nodes[findLevelAncestorId(node.id, nodes) as AnyNodeId]
     const outside = level?.type !== 'level' || level.level === 0
-    const kind = node.asset.category === 'vehicles' ? 1 : 0
-    const score = (outside ? 2 : 0) + kind
-    if (!best || score > best.score) best = { node, score }
+    const score = (outside ? 2 : 0) + (vehicle.filed ? 1 : 0)
+    if (!best || score > best.score) best = { node, vehicle, score }
   }
   if (!best) return null
-  const { node } = best
-  const local = new THREE.Matrix4().makeRotationFromEuler(euler.set(...node.rotation, 'XYZ'))
-  const pose = poseOf(local.setPosition(...node.position).premultiply(frameOf(node)))
+  const { node, vehicle } = best
+  const local = new THREE.Matrix4().makeRotationFromEuler(euler.set(...vehicle.rotation, 'XYZ'))
+  const pose = poseOf(local.setPosition(...vehicle.position).premultiply(frameOf(node)))
   // Its floor lift is only on the drawn object.
   const floor = worldBounds(sceneRegistry.nodes.get(node.id)!).min.y
   if (Number.isFinite(floor)) pose.position[1] = floor
   const arrival = locateArrival()
   if (arrival) pose.arrival = arrival
-  return { node, name: carNameOf(node), pose }
+  return { node, vehicle, pose }
 }
 
 /** Lets the walkthrough offer the car before it was ever driven. */
@@ -142,8 +149,10 @@ export function claimCar(engine: ViewerEngine | null): Claim | null {
     if (claim) giveToCompiler(claim)
     claim = locateDriveableCar()
     if (!claim) return null
-    const { id, position, rotation } = claim.node
-    useLiveTransforms.getState().set(id, { position, rotation: rotation[1] })
+    const { position, rotation } = claim.vehicle
+    useLiveTransforms
+      .getState()
+      .set(claim.node.id, { position: [...position], rotation: rotation[1] })
   }
   takeFromCompiler(claim, engine)
   return claim

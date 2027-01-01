@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { ItemNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import {
+  registerCarKinds,
+  standIn,
+} from '../../components/viewer/first-person/__tests__/car-kinds.fixture'
 import {
   type DrivingRequest,
   useDrivingHudStore,
@@ -19,8 +23,10 @@ let container: HTMLElement
 let root: Root
 let dom: Window
 let stopListening = () => {}
+let forget = () => {}
 
 beforeEach(() => {
+  forget = registerCarKinds()
   dom = new Window()
   Object.assign(globalThis, {
     window: dom,
@@ -38,6 +44,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   stopListening()
+  forget()
   useViewer.getState().setWalkthroughMode(false)
   useDrivingHudStore.setState(useDrivingHudStore.getInitialState(), true)
   useScene.setState({ nodes: {} })
@@ -48,18 +55,7 @@ afterEach(async () => {
   }
 })
 
-const car = ItemNode.parse({
-  id: 'item_roadster',
-  name: 'Tesla Roadster — Court',
-  asset: {
-    id: 'roadster',
-    name: 'Roadster',
-    category: 'vehicles',
-    src: 'asset://roadster',
-    thumbnail: '',
-    dimensions: [2, 1.18, 4.42],
-  },
-} as never)
+const car = standIn('acme:kart', 'kart_court', { name: 'Tesla Roadster' })
 const buttons = () => [...container.querySelectorAll('button')]
 const button = (text: string) => buttons().find((each) => each.textContent?.includes(text))
 const requests = () => useDrivingHudStore.getState().requests

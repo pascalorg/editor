@@ -110,6 +110,12 @@ function registerStructure(kind: Parameters<typeof elementBaseKind>[0], schema?:
   } as never)
 }
 
+/** Registers kinds as the plugin that owns them has them. */
+function registerBuiltIn(...kinds: string[]) {
+  for (const definition of renderPlugin.nodes!)
+    if (kinds.includes(definition.kind)) nodeRegistry._register(definition)
+}
+
 /** Registers the object that stands for a node, as its renderer does when it mounts. */
 function registerObject({ id, type }: AnyNode, object: Object3D = new Group()) {
   sceneRegistry.nodes.set(id, object)
@@ -1495,9 +1501,7 @@ test('a fence gate is walked into until it is open, and the ground is taken agai
   const shelf = ShelfNode.parse({ id: 'shelf_gate', parentId: level.id })
   level.children = [fence.id, shelf.id]
   const nodes = [site, level, fence, gate, shelf]
-  for (const definition of renderPlugin.nodes!)
-    if (['fence', 'fence-gate', 'shelf'].includes(definition.kind))
-      nodeRegistry._register(definition)
+  registerBuiltIn('fence', 'fence-gate', 'shelf')
   const { default: GateSystem } = (await nodeRegistry
     .get('fence-gate')!
     .system!.module()) as unknown as { default: () => null }
@@ -1808,7 +1812,7 @@ test('elevator targeting preserves one-stop buttons and cab door controls and sk
 })
 
 test('E opens the cab from a landing and its menu only in the cab, which rides to a linked landing', async () => {
-  registerStructure('slab', SlabNode)
+  registerBuiltIn('slab', 'zone')
   const building = BuildingNode.parse({
     id: 'building_lift',
     position: [10, 4, -3],
@@ -2073,7 +2077,7 @@ async function rideEngine(epochName: string, compiler: object) {
   const { ViewerEngineContext } = await import('./viewer-island')
   const { createLease, Residency } = await import('../../engine/residency')
   const { FrameWorkBudget } = await import('../../engine/frame-work-budget')
-  registerStructure('slab', SlabNode)
+  registerBuiltIn('slab', 'zone')
   const epoch = { epoch: epochName, sequence: 1, generation: 1 }
   const residency = new Residency(epoch)
   const budget = new FrameWorkBudget(() => 0)

@@ -1,38 +1,54 @@
+import { type AnyNode, useRegistryVersion, useScene } from '@pascal-app/core'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import {
-  type AnyNode,
-  getScaledDimensions,
-  type ItemNode,
-  type SpawnNode,
-  useNodesOfKind,
-} from '@pascal-app/core'
+  type CarArrival,
+  installedContribution,
+  type Vehicle,
+} from '../../../lib/viewer-contribution'
+import { contributingKinds, contributingNodes } from './contributing-nodes'
 
-const CAR = /\b(roadster|tesla|r8|cobra|camaro|car)\b/i
-const NOT_A_CAR = /\b(pad|rack|lift|canopy|cart|charger|connector|cover|port|park|powerwall)\b/i
+type Nodes = Readonly<Record<string, AnyNode>>
 
-/** By its size and its name: a scene has no kind of its own for what can be driven. */
-export function isDriveable(node: AnyNode | undefined): node is ItemNode {
-  if (node?.type !== 'item' || node.visible === false) return false
-  // The lights ask this of every scene, and one incomplete item must not cost it its lights.
-  if (!node.asset?.dimensions) return false
-  const [width, height, depth] = getScaledDimensions(node)
-  const [long, wide] = [Math.max(width, depth), Math.min(width, depth)]
-  const sized = long > 3 && long < 6.5 && wide > 1.3 && wide < 2.8 && height < 2.5
-  const name = `${node.name ?? ''} ${node.asset.name}`
-  return sized && CAR.test(name) && !NOT_A_CAR.test(name)
+/** The car that a node is, as its kind tells it. */
+export const vehicleOf = (node: AnyNode | undefined): Vehicle | null =>
+  (node && node.visible !== false && installedContribution(node)?.vehicle?.(node)) || null
+
+export const isDriveable = (node: AnyNode | undefined) => vehicleOf(node) !== null
+
+export function* driveableCars(nodes: Nodes): Generator<[AnyNode, Vehicle]> {
+  for (const [node] of contributingNodes(nodes, 'vehicle')) {
+    const vehicle = vehicleOf(node)
+    if (vehicle) yield [node, vehicle]
+  }
 }
-
-const CAR_ARRIVAL = /car[\s_-]*arrival|drive[\s_-]*spawn|voiture|driving[\s_-]*arrival/i
 
 /**
- * A spawn for the car rather than for the visitor on foot: the arrival starts there, heading its
- * way. Its `metadata.waypoints` draw the path from it to the parked car.
+ * The start of a car rather than of the visitor on foot: the arrival begins there, heading its way,
+ * and its waypoints draw the path from it to the parked car.
  */
-export function isArrivalSpawn(node: AnyNode | undefined): node is SpawnNode {
-  if (node?.type !== 'spawn' || node.visible === false) return false
-  return node.metadata?.kind === 'car-arrival' || CAR_ARRIVAL.test(node.name ?? '')
-}
+export const arrivalOf = (node: AnyNode): CarArrival | null =>
+  (node.visible !== false && installedContribution(node)?.carArrival?.(node)) || null
 
-export const carNameOf = (node: ItemNode) => (node.name || node.asset.name).split(' — ')[0]!
+export const hasDriveableCar = (nodes: Nodes) => !driveableCars(nodes).next().done
 
 /** Whether the scene has a car, for the controls that offer to drive it. */
-export const useHasDriveableCar = () => useNodesOfKind('item').some(isDriveable)
+export function useHasDriveableCar(): boolean {
+  const registry = useRegistryVersion()
+  const installed = useScene((state) => state.installedPlugins)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what the kinds tell follows both
+  const kinds = useMemo(() => contributingKinds('vehicle'), [registry, installed])
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const stops = kinds.map((kind) => useScene.document.subscribeKind(kind, notify))
+      return () => {
+        for (const stop of stops) stop()
+      }
+    },
+    [kinds],
+  )
+  const read = useCallback(
+    () => kinds.some((kind) => useScene.document.byKind(kind).some(isDriveable)),
+    [kinds],
+  )
+  return useSyncExternalStore(subscribe, read, read)
+}

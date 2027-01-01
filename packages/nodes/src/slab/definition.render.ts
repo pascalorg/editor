@@ -15,6 +15,7 @@ import { slabRainPlate } from './rain-plate'
 import { SlabNode } from './schema'
 import { slabSolidPlate } from './solid-plate'
 import { slabSupportHeightAt } from './support-height'
+import { slabWalkFloor } from './walk-floor'
 
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
@@ -24,6 +25,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
       rainShelter: slabRainPlate,
       solidPlate: slabSolidPlate,
       groundOpenings: slabGroundOpenings,
+      walkFloor: slabWalkFloor,
     } satisfies ViewerContribution,
   },
   elementBase: true,

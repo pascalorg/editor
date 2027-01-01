@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { emitter, ItemNode, LevelNode, SiteNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { emitter, LevelNode, SiteNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import {
   BoxGeometry,
@@ -12,6 +12,7 @@ import {
 } from 'three'
 import useViewer, { type WalkthroughSpawnPose } from '../../../store/use-viewer'
 import { LiveWalkthroughController, listenToWalkthroughPage } from '../live-walkthrough-controller'
+import { registerCarKinds, standIn } from './__tests__/car-kinds.fixture'
 import { createDriversHead } from './drivers-head'
 import { STANDING_EYE_HEIGHT, useDrivingHudStore } from './driving-physics'
 import {
@@ -246,9 +247,11 @@ const originals = KEYS.map(
 )
 let documentEvents: EventTarget
 let stopPage = () => {}
+let forget = () => {}
 let renderer: Awaited<ReturnType<typeof create>> | undefined
 
 beforeEach(() => {
+  forget = registerCarKinds()
   documentEvents = Object.assign(new EventTarget(), {
     activeElement: null,
     body: { style: {} },
@@ -276,6 +279,7 @@ afterEach(async () => {
   stopPage()
   stopPage = () => {}
   sceneRegistry.clear()
+  forget()
   useScene.setState({ nodes: {}, rootNodeIds: [], dirtyNodes: new Set() })
   useViewer.getState().setWalkthroughMode(false)
   useDrivingHudStore.setState(useDrivingHudStore.getInitialState(), true)
@@ -287,20 +291,7 @@ afterEach(async () => {
 
 const lot = SiteNode.parse({ id: 'site_lot' })
 const level = LevelNode.parse({ id: 'level_ground', level: 0, parentId: lot.id })
-const asset = {
-  id: 'roadster',
-  name: 'Tesla Roadster',
-  category: 'vehicles',
-  src: 'asset://roadster',
-  thumbnail: '',
-  dimensions: [2, 1.18, 4.42],
-}
-const car = ItemNode.parse({
-  id: 'item_roadster',
-  parentId: level.id,
-  position: [2, 0, 0],
-  asset,
-} as never)
+const car = standIn('acme:kart', 'kart_gate', { position: [2, 0, 0] }, level.id)
 
 function park() {
   useScene.setState({
@@ -310,7 +301,7 @@ function park() {
   const body = new Mesh(new BoxGeometry(2, 1.18, 4.42), new MeshBasicMaterial())
   body.position.y = 0.59
   const item = new Group().add(body)
-  item.position.set(...car.position)
+  item.position.set(2, 0, 0)
   for (const [node, object] of [
     [lot, new Group()],
     [level, new Group()],

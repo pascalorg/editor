@@ -5,17 +5,25 @@ import {
   ZoneNode as ZoneNodeSchema,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { buildZoneFloorplan } from './floorplan'
 import { zoneTopIntent } from './intent'
 import { zoneQuickMeasurement } from './quick-measurement'
 import { ZoneNode } from './schema'
+import { zoneWalkFloor } from './walk-floor'
 
 export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kind: 'zone' } = {
   kind: 'zone',
   intent: { top: zoneTopIntent },
-  extensions: { 'pascal:viewer': { family: null, drivenThrough: true } },
+  extensions: {
+    'pascal:viewer': {
+      family: null,
+      drivenThrough: true,
+      walkFloor: zoneWalkFloor,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['zone'],
   schema: ZoneNode,
   frame: storedPlacementFrame,

@@ -453,7 +453,7 @@ function createDrivingSession({
       autoArriving: state.phase === 'auto-arriving',
       canExit: !sequence && !leaving,
       nearCar: false,
-      carName: car.name,
+      carName: car.vehicle.name,
       ...switches,
     })
     if (state.phase !== 'exiting' || state.sequence < 1 || !sequence) return

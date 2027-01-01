@@ -8,7 +8,7 @@ import {
 } from '../../../lib/daylight/room-shadow-lighting'
 import { gateRoomSpot, roomSpotMode } from '../../../lib/daylight/room-spot-gate'
 import { createShadowPace, paceShadow } from '../../../lib/shadow-pace'
-import { isDriveable } from './driveable-car'
+import { hasDriveableCar } from './driveable-car'
 
 const INTENSITY = 28
 
@@ -145,7 +145,7 @@ export function CarHeadlights() {
   // The site of the scene: an edit can add a root, and only another scene changes the first.
   const site = useScene((state) => state.rootNodeIds[0])
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again when another scene is loaded
-  const hasCar = useMemo(() => Object.values(useScene.getState().nodes).some(isDriveable), [site])
+  const hasCar = useMemo(() => hasDriveableCar(useScene.getState().nodes), [site])
   const headlights = useMemo(() => (hasCar ? createHeadlights() : null), [hasCar])
   useLayoutEffect(() => {
     if (!headlights) return

@@ -2,7 +2,7 @@
 
 import { type AnyNodeId, usePascalI18n, useScene } from '@pascal-app/core'
 import type { MouseEvent, ReactNode } from 'react'
-import { carNameOf } from '../../components/viewer/first-person/driveable-car'
+import { vehicleOf } from '../../components/viewer/first-person/driveable-car'
 import { useDrivingHudStore } from '../../components/viewer/first-person/driving-physics'
 import { canFullscreen, toggleWalkthroughFullscreen, useFullscreen } from '../../lib/fullscreen'
 import useViewer from '../../store/use-viewer'
@@ -164,8 +164,9 @@ export function NearCarPrompt() {
   const nearCar = useDrivingHudStore((state) => state.nearCar)
   const carId = useDrivingHudStore((state) => state.parkedCar?.nodeId)
   const car = useScene((state) => (carId ? state.nodes[carId as AnyNodeId] : undefined))
+  const vehicle = vehicleOf(car)
   const onFoot = useViewer((state) => state.walkthroughMovement === 'walk')
-  if (!nearCar || !onFoot || car?.type !== 'item') return null
+  if (!nearCar || !onFoot || !vehicle) return null
   return (
     <div
       className="dark pointer-events-none absolute inset-0 z-30 text-foreground"
@@ -187,7 +188,7 @@ export function NearCarPrompt() {
         <span className="text-white/65">
           {i18n._({ id: 'viewer.drivingHud.enter', message: 'Enter' })}
         </span>
-        <span className="font-medium">{carNameOf(car)}</span>
+        <span className="font-medium">{vehicle.name}</span>
       </button>
     </div>
   )

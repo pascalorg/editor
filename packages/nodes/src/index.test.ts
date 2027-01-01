@@ -318,6 +318,10 @@ test.each([
             'walkObstacles',
             'excludedColliderMeshes',
             'groundOpenings',
+            'walkFloor',
+            'vehicle',
+            'carArrival',
+            'garage',
             'drivenThrough',
             'framing',
           ]).toContain(key)

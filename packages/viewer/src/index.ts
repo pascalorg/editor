@@ -548,12 +548,16 @@ export {
   type ViewerConfig,
 } from './lib/viewer-config'
 export {
+  type CarArrival,
+  type Garage,
   type GroundOpening,
   type GroundOpeningContext,
   type RainPlate,
   type ThingLabels,
+  type Vehicle,
   type ViewerContribution,
   viewerContribution,
+  type WalkFloor,
   type WalkObstacle,
   type WalkObstacleContext,
 } from './lib/viewer-contribution'

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, ItemNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three'
 import { registerWalkthroughKeys } from '../../../lib/walkthrough-keys'
@@ -18,6 +18,7 @@ import {
   LiveWalkthroughController,
   type LiveWalkthroughControllerProps,
 } from '../live-walkthrough-controller'
+import { registerCarKinds, standIn } from './__tests__/car-kinds.fixture'
 import { releaseDrivenCar } from './driven-car'
 import { type DrivingHudSnapshot, useDrivingHudStore } from './driving-physics'
 
@@ -47,25 +48,15 @@ const host = (props: LiveWalkthroughControllerProps, solids: Mesh[], car: Group)
 
 /** At the wheel of a car parked at the origin, its nose at -Z, in the walkthrough that hosts mount. */
 async function drive(solids: Mesh[] = [], props: LiveWalkthroughControllerProps = {}) {
-  const node = ItemNode.parse({
-    name: 'Roadster',
-    rotation: [0, Math.PI, 0],
-    asset: {
-      id: 'roadster',
-      category: 'vehicles',
-      name: 'Roadster',
-      thumbnail: '',
-      src: '/roadster.glb',
-      dimensions: [1.9, 1.2, 4.2],
-    },
-  })
+  registerCarKinds()
+  const node = standIn('acme:kart', 'kart_host', { rotation: [0, Math.PI, 0] })
   const car = new Group()
   car.rotation.y = Math.PI
   car.userData.itemModelSettled = true
   car.add(box([1.8, 1.2, 4], [0, 0.6, 0]))
-  useScene.setState({ nodes: { [node.id]: node as AnyNode }, rootNodeIds: [node.id] })
+  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
   sceneRegistry.nodes.set(node.id, car)
-  sceneRegistry.byType.item!.add(node.id)
+  sceneRegistry.byType[node.type]!.add(node.id)
   hud().setParkedCar({ nodeId: node.id, position: [0, 0, 0], yaw: 0, groundY: 0 })
   afterUnmount(() => {
     releaseDrivenCar()

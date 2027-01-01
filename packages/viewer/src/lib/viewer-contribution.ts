@@ -73,6 +73,45 @@ export type GroundOpeningContext = {
   bottomOf: (nodeId: string) => number | null
 }
 
+/** What a node is to the floors of a building, in the plan of its level. */
+export type WalkFloor = {
+  /** A plate to stand on. With any of them on a level, past them is no longer on that level. */
+  plate?: { outline: readonly Point2[]; holes: readonly (readonly Point2[])[] }
+  /** A room, and what the place is called. */
+  room?: { outline: readonly Point2[]; name: string }
+  /** One sees another storey through it, past the shafts that every storey has. */
+  open?: boolean
+}
+
+/** A car that a visitor may drive, in the metres of its parent and with its nose at +Z. */
+export type Vehicle = {
+  name: string
+  position: Point3
+  rotation: Point3
+  /** It is filed as a vehicle, and not only called and sized like one: it is taken first. */
+  filed: boolean
+}
+
+/** Where a car comes from, in the metres of its parent. It looks along -Z. */
+export type CarArrival = {
+  position: Point3
+  rotation: number
+  /** The way from there to the car, in plan. */
+  waypoints: readonly Point2[]
+}
+
+/** A way in for cars that opens. The middle of its opening is the origin of its object, across X. */
+export type Garage = {
+  width: number
+  height: number
+  /** How far it is open, or on its way to be: 1 is all the way. */
+  opened: () => number
+  /** Opens it for this visit: the scene keeps it as it was left. */
+  open: (durationMs: number) => void
+  /** Has it again as the scene has it. */
+  giveBack: () => void
+}
+
 /** What tells of a thing whether it is a plant: what it is called, filed under and made of. */
 export type ThingLabels = {
   names: readonly (string | undefined)[]
@@ -117,6 +156,14 @@ export type ViewerContribution = {
   groundOpenings?: (node: AnyNode, context: GroundOpeningContext) => Iterable<GroundOpening>
   /** A car neither stands on it nor stops at it: a lawn, a pond, the marks of a zone. */
   drivenThrough?: true
+  /** What it is to the floors of its building, which tell a walker where they are. */
+  walkFloor?: (node: AnyNode) => WalkFloor | null
+  /** The car that it is, if it is one. */
+  vehicle?: (node: AnyNode) => Vehicle | null
+  /** The start of the scene's car, if it is one and not where a visitor on foot begins. */
+  carArrival?: (node: AnyNode) => CarArrival | null
+  /** The garage that it is the door of, if it is one. */
+  garage?: (node: AnyNode) => Garage | null
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

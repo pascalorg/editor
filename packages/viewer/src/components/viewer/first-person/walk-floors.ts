@@ -2,21 +2,19 @@ import {
   type AnyNodeId,
   getLevelDisplayName,
   getLevelElevations,
-  isNativeSlab,
   type LevelNode,
   pointInPolygon2D,
-  queryNodes,
   resolveLinkedLevelPrototype,
-  type SlabNode,
   sceneRegistry,
   useScene,
-  type ZoneNode,
 } from '@pascal-app/core'
 import { type Box3, Vector3 } from 'three'
 import type { ViewerEngine } from '../../../engine'
 import type { Lease } from '../../../engine/stream-contracts'
+import type { WalkFloor } from '../../../lib/viewer-contribution'
 import { worldBounds } from '../../../lib/world-bounds'
 import { useFirstPersonHud } from '../../../store/use-first-person-hud'
+import { contributingNodes } from './contributing-nodes'
 
 type Nodes = ReturnType<typeof useScene.getState>['nodes']
 type Floor = {
@@ -25,16 +23,24 @@ type Floor = {
   baseY: number
   height: number
   linked: ReturnType<typeof resolveLinkedLevelPrototype>
-  slabs: SlabNode[]
-  zones: ZoneNode[]
+  plates: NonNullable<WalkFloor['plate']>[]
+  rooms: NonNullable<WalkFloor['room']>[]
   open: boolean
   bounds?: Box3
 }
 
+type Ring = readonly (readonly [number, number])[]
+const isIn = (point: [number, number], ring: Ring) =>
+  pointInPolygon2D(point, ring as [number, number][])
+
 function indexFloors(nodes: Nodes) {
   const buildings = new Map<string, Floor[]>()
   const byId = new Map<string, Floor>()
-  const surfaces = queryNodes(nodes, { type: ['slab', 'zone', 'floor-opening'] })
+  const surfaces: { id: string; parentId: string | null; tells: WalkFloor }[] = []
+  for (const [node, walkFloorOf] of contributingNodes(nodes, 'walkFloor')) {
+    const tells = walkFloorOf(node)
+    if (tells) surfaces.push({ id: node.id, parentId: node.parentId, tells })
+  }
   for (const [id, elevation] of getLevelElevations(nodes)) {
     const level = nodes[id as AnyNodeId]
     const { buildingId } = elevation
@@ -47,31 +53,15 @@ function indexFloors(nodes: Nodes) {
       ...elevation,
       buildingId,
       linked,
-      slabs: [],
-      zones: [],
+      plates: [],
+      rooms: [],
       open: false,
     }
-    for (const node of surfaces) {
-      if (node.parentId !== footprint.id && !children.has(node.id)) continue
-      if (node.type === 'zone' && node.polygon.length >= 3) floor.zones.push(node)
-      if (node.type === 'slab' && isNativeSlab(node) && node.polygon.length >= 3) {
-        floor.slabs.push(node)
-        // Service penetrations occur on every floor of a sealed tower.
-        if (
-          node.holes.some((_, i) => {
-            const source = node.holeMetadata?.[i]?.source
-            return source !== 'elevator' && source !== 'stair'
-          })
-        )
-          floor.open = true
-      }
-      if (
-        node.type === 'floor-opening' &&
-        node.source !== 'elevator' &&
-        node.source !== 'stair' &&
-        node.cutsPrimary
-      )
-        floor.open = true
+    for (const { id, parentId, tells } of surfaces) {
+      if (parentId !== footprint.id && !children.has(id)) continue
+      if (tells.plate) floor.plates.push(tells.plate)
+      if (tells.room) floor.rooms.push(tells.room)
+      if (tells.open) floor.open = true
     }
     let levels = buildings.get(buildingId)
     if (!levels) {
@@ -88,6 +78,7 @@ function indexFloors(nodes: Nodes) {
 /** Same floor selection feeds the HUD and page pins, including linked prototypes. */
 export class WalkFloors {
   private nodes?: Nodes
+  private plugins?: readonly string[]
   private index?: ReturnType<typeof indexFloors>
   private revision = -1
   private measured = -1
@@ -102,9 +93,15 @@ export class WalkFloors {
   constructor(private readonly engine: ViewerEngine | null) {}
 
   private graph() {
-    const nodes = useScene.getState().nodes
-    if (!this.index || this.nodes !== nodes || this.epoch !== this.engine?.residency.epoch) {
+    const { nodes, installedPlugins } = useScene.getState()
+    if (
+      !this.index ||
+      this.nodes !== nodes ||
+      this.plugins !== installedPlugins ||
+      this.epoch !== this.engine?.residency.epoch
+    ) {
       this.nodes = nodes
+      this.plugins = installedPlugins
       this.epoch = this.engine?.residency.epoch
       this.index = indexFloors(nodes)
     }
@@ -174,7 +171,7 @@ export class WalkFloors {
         if (y < level.baseY + level.height + 0.5) floor = level
       }
       if (!floor) continue
-      const { linked, slabs, zones } = floor
+      const { linked, plates, rooms } = floor
       const point = this.point
       point[0] = x
       point[1] = z
@@ -183,24 +180,23 @@ export class WalkFloors {
         point[0] = (x * Math.cos(rad) - z * Math.sin(rad)) * (linked.mirrorAxis === 'x' ? -1 : 1)
         point[1] = (x * Math.sin(rad) + z * Math.cos(rad)) * (linked.mirrorAxis === 'z' ? -1 : 1)
       }
-      const zone = zones.find((node) => pointInPolygon2D(point, node.polygon))
-      if (slabs.length) {
+      const room = rooms.find(({ outline }) => isIn(point, outline))
+      if (plates.length) {
         if (
-          !slabs.some(
-            (slab) =>
-              pointInPolygon2D(point, slab.polygon) &&
-              !slab.holes.some((hole) => pointInPolygon2D(point, hole)),
+          !plates.some(
+            ({ outline, holes }) =>
+              isIn(point, outline) && !holes.some((hole) => isIn(point, hole)),
           )
         )
           continue
-      } else if (!zone) {
+      } else if (!room) {
         const object = sceneRegistry.nodes.get(floor.level.id)
         if (!object) continue
         if (!floor.bounds || floor.bounds.isEmpty()) floor.bounds = worldBounds(object)
         const { min, max } = floor.bounds
         if (world.x < min.x || world.x > max.x || world.z < min.z || world.z > max.z) continue
       }
-      return { floor, zone, boundary }
+      return { floor, room, boundary }
     }
     return { boundary }
   }
@@ -212,24 +208,25 @@ export class WalkFloors {
 
   /** Follows the eye of the walker. Returns the level it is on. */
   update(world: Vector3, force = false): string | null {
-    const { nodes } = useScene.getState()
+    const { nodes, installedPlugins } = useScene.getState()
     if (
       !force &&
       this.revision === sceneRegistry.revision &&
       this.nodes === nodes &&
+      this.plugins === installedPlugins &&
       this.epoch === this.engine?.residency.epoch &&
       this.eye.distanceToSquared(world) <= 0.15 ** 2 &&
       (this.eye.y === world.y || Math.abs(this.eye.y - world.y) < this.floorBoundary)
     )
       return this.levelId
-    const { floor, zone, boundary } = this.locate(world)
+    const { floor, room, boundary } = this.locate(world)
     this.revision = sceneRegistry.revision
     this.eye.copy(world)
     this.floorBoundary = boundary
     this.levelId = floor?.level.id ?? null
     this.focus(floor)
     const floorLabel = floor ? getLevelDisplayName(floor.level) : null
-    const zoneLabel = zone?.name ?? null
+    const zoneLabel = room?.name ?? null
     const hud = useFirstPersonHud.getState()
     if (hud.floorLabel !== floorLabel || hud.zoneLabel !== zoneLabel)
       hud.setHud({ floorLabel, zoneLabel })

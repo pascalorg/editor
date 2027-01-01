@@ -1,12 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  type AnyNode,
-  type AnyNodeId,
-  DoorNode,
-  sceneRegistry,
-  useInteractive,
-  useScene,
-} from '@pascal-app/core'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import {
   BoxGeometry,
   Group,
@@ -19,6 +12,7 @@ import {
 } from 'three'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { openingHitMaterial } from '../../../systems/wall/opening-pick-volume'
+import { registerGarageKind, standIn } from './__tests__/car-kinds.fixture'
 import {
   giveGaragesBack,
   isComingTo,
@@ -34,7 +28,6 @@ import {
   carPoint,
   createDrivingState,
   type Point,
-  parseArrivalWaypoints,
   stepAutoArrival,
   WHEELBASE,
 } from './driving-physics'
@@ -71,73 +64,63 @@ describe('a garage that a car comes to', () => {
 })
 
 describe('the door of a garage', () => {
-  const id = 'door_garage' as AnyNodeId
   const car = new Group()
-  function build(doorType: string, operationState = 0) {
-    const node = DoorNode.parse({ id, doorType, operationState, ...PORTAL })
-    const door = new Mesh(new BoxGeometry(4.4, 2.75, 0.2), new MeshBasicMaterial())
+  let kind: ReturnType<typeof registerGarageKind>
+  function build(id = 'shut_a') {
+    const node = standIn('acme:shutter', id)
+    const door = new Group()
     door.applyMatrix4(portal)
-    door.updateMatrixWorld(true)
-    useScene.setState({ nodes: { [id]: node } as Record<AnyNodeId, AnyNode> })
-    sceneRegistry.nodes.set(id, door)
-    sceneRegistry.byType.door!.add(id)
-    return door
+    useScene.setState({ nodes: { [node.id]: node } })
+    sceneRegistry.nodes.set(node.id, door)
   }
   const at = (x: number) => {
     car.position.set(x, 32.4, 2.2)
     car.rotation.y = WEST + Math.PI
     return openGaragesFor(car)
   }
-  const animation = () => useInteractive.getState().doorAnimations[id]
-  /** What the viewer's frame loop does at the end of an animation that is not kept. */
-  function finish() {
-    useInteractive.getState().setDoorOpenState(id, { operationState: animation()!.to })
-    useInteractive.getState().cancelDoorAnimation(id)
-  }
+  beforeEach(() => {
+    kind = registerGarageKind(PORTAL)
+  })
   afterEach(() => {
     giveGaragesBack()
     sceneRegistry.nodes.clear()
-    sceneRegistry.byType.door!.clear()
     useScene.setState({ nodes: {} })
+    kind.forget()
   })
 
-  test.each(['garage-sectional', 'garage-rollup', 'garage-tiltup'])('%s opens once', (type) => {
-    build(type)
+  test('opens once to a car that comes near, whatever kind it is of', () => {
+    build()
     expect(at(40)).toBe(false)
-    expect(animation()).toBeUndefined()
+    expect(kind.state.openings).toEqual([])
     expect(at(27)).toBe(true)
-    const started = animation()!
-    expect(started).toMatchObject({ from: 0, to: 1, durationMs: OPENING_MS, persist: false })
     expect(at(26)).toBe(false)
-    expect(animation()).toBe(started)
-    finish()
     expect(at(20)).toBe(false)
-    expect(animation()).toBeUndefined()
+    expect(kind.state.openings).toEqual([OPENING_MS])
   })
 
-  test('is held open for the car in the doorway, and then is as the scene has it', () => {
-    build('garage-sectional')
+  test('is held open for the car in the doorway, and then is given back once', () => {
+    build()
     at(27)
-    finish()
     // Somebody closes it on the car.
-    const closing = { field: 'operationState', from: 1, to: 0, startedAt: null } as const
-    const { startDoorAnimation, setDoorOpenState } = useInteractive.getState()
-    startDoorAnimation(id, { ...closing, durationMs: 520, persist: false })
-    setDoorOpenState(id, { operationState: 0.6 })
+    kind.state.opened = 0.6
     expect(at(14)).toBe(true)
-    expect(animation()).toMatchObject({ from: 0.6, to: 1 })
-    finish()
+    expect(kind.state.openings[1]).toBeCloseTo(OPENING_MS * 0.4, 9)
     giveGaragesBack()
-    expect(useInteractive.getState().doors[id]).toBeUndefined()
-    expect((useScene.getState().nodes[id] as DoorNode).operationState).toBe(0)
+    giveGaragesBack()
+    expect(kind.state.givenBack).toBe(1)
   })
 
-  test('stays as it is when it is open already, or no garage', () => {
-    build('garage-sectional', 1)
+  test('stays as it is when it is open already, or no garage, or of a kind that is gone', () => {
+    build()
+    kind.state.opened = 1
     expect(at(20)).toBe(false)
-    build('hinged')
+    kind.state.opened = 0
+    build('window_a')
     expect(at(20)).toBe(false)
-    expect(animation()).toBeUndefined()
+    build()
+    kind.forget()
+    expect(at(20)).toBe(false)
+    expect(kind.state).toEqual({ opened: 0, openings: [], givenBack: 0 })
   })
 
   test('its opening, that the pointer finds, does not stop the car, and its panels do', () => {
@@ -248,11 +231,6 @@ describe('the way into a garage below the house', () => {
   const viaduct = route.slice(route.findIndex(({ x, z }) => x > 41.5 && z > -19.6))
   const sharpest = (points: ArrivalWaypoint[]) =>
     1 / Math.max(...points.map(({ curvature }) => Math.abs(curvature)))
-
-  test('is read from the spawn as it is written there', () => {
-    expect(parseArrivalWaypoints({ waypoints: WAYPOINTS })).toEqual(WAYPOINTS)
-    expect(WAYPOINTS).toHaveLength(39)
-  })
 
   test('keeps the whole car between the guardrails, with room to spare', () => {
     // Its parapets begin a tenth of the way down, and end at the wall of the portal, x = 14.

@@ -75,7 +75,7 @@ import {
 } from './first-person/build-collider-world'
 import { walkCellDependenciesReady } from './first-person/collider-invalidation'
 import { WalkCollisionIndex } from './first-person/collision-index'
-import { isArrivalSpawn } from './first-person/driveable-car'
+import { arrivalOf } from './first-person/driveable-car'
 import { isFirstPersonElevatorColliderEligible } from './first-person/elevator-colliders'
 import { type CabRider, carryCabRider, createCabRide } from './first-person/elevator-transit'
 import {
@@ -274,9 +274,8 @@ function LiveWalkthroughSession({
   const spawns = useNodesOfKind('spawn')
   const placedSpawnNode = useMemo(
     () =>
-      spawns
-        .filter((spawn): boolean => !isArrivalSpawn(spawn))
-        .sort((a, b) => a.id.localeCompare(b.id))[0] ?? null,
+      spawns.filter((spawn) => !arrivalOf(spawn)).sort((a, b) => a.id.localeCompare(b.id))[0] ??
+      null,
     [spawns],
   )
   const mix = useRef<WalkthroughAudio | undefined>(undefined)

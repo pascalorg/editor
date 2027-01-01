@@ -21,6 +21,7 @@ import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildDoorFloorplan } from './floorplan'
+import { doorGarage } from './garage'
 import { doorMechanism } from './mechanism'
 import {
   buildPlainDoorGeometry,
@@ -54,7 +55,11 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
 } = {
   kind: 'door',
   extensions: {
-    'pascal:viewer': { family: 'openings', opens: true } satisfies ViewerContribution,
+    'pascal:viewer': {
+      family: 'openings',
+      opens: true,
+      garage: doorGarage,
+    } satisfies ViewerContribution,
   },
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['door'],
