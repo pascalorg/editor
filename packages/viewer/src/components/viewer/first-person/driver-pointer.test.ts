@@ -34,6 +34,7 @@ function drive() {
   return createDriverPointer({
     canvas,
     covered: () => covered,
+    still: () => covered,
     staysOnUnlock: () => stays,
     turn: (dx, dy) => turned.push([dx, dy]),
     onPause: () => log.push('pause'),

@@ -7,11 +7,8 @@ import * as THREE from 'three'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
 import { deferNewPrograms } from '../../../lib/deferred-programs'
 import { holdViewerFrames } from '../../../lib/frame-demand'
-import { toggleWalkthroughFullscreen } from '../../../lib/fullscreen'
 import { requestShadowUpdate } from '../../../lib/shadow-cache'
 import { applyShadowOnly, clearShadowOnly } from '../../../lib/shadow-only'
-import { isTypingTarget } from '../../../lib/typing-target'
-import { onWalkthroughEvents } from '../../../lib/walkthrough-events'
 import { worldBounds } from '../../../lib/world-bounds'
 import useViewer from '../../../store/use-viewer'
 import { useDroneHandoff } from '../drone-controller'
@@ -27,6 +24,7 @@ import { createDriversHead } from './drivers-head'
 import { createEvAudio } from './driving-audio'
 import { createCockpit } from './driving-cockpit'
 import { createDrivingEffects } from './driving-effects'
+import { listenToDrivingKeys } from './driving-keys'
 import * as Drive from './driving-physics'
 import { createExitPrewarm } from './exit-prewarm'
 import { exitSide } from './exit-side'
@@ -78,21 +76,14 @@ export type DrivingControllerProps = {
   onExitToOrbit: () => void
   /** The host has something over the scene that needs the pointer. */
   externalOverlayActive?: boolean
+  /** The host renders a still: the car, the driver and the camera hold their pose. */
+  paused?: boolean
   /** A lost pointer lock pauses the driver instead of ending the drive. */
   suspendOnUnlock?: boolean
 }
 
 const ACTIONS = ['exit', 'camera', 'arrival', 'lights', 'wipers'] as const
 type Action = Drive.DrivingRequest
-const REQUESTS = {
-  KeyE: 'requestExitCar',
-  KeyC: 'requestToggleCamera',
-  KeyG: 'requestToggleAutoArrival',
-  KeyL: 'requestToggleHeadlights',
-  KeyR: 'requestToggleWipers',
-} as const
-const PEDALS = ['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown', 'KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']
-const HELD = new Set([...PEDALS, 'ShiftLeft', 'ShiftRight', 'Space'])
 /** Seconds given to the scene to hand the car over before the drive starts without its body. */
 const HAND_OVER = 6
 /** Seconds between two looks for a cabin in a car that has shown none. */
@@ -126,6 +117,9 @@ function createDrivingSession({
   const firstDrive = !car?.home
   const seen = { ...hud().requests }
   const keys = new Set<string>()
+  const covered = () => !!props.current.externalOverlayActive
+  const paused = () => !!props.current.paused
+  const onLeave = () => props.current.onExitToOrbit()
   const glance = { yaw: 0, pitch: 0, idle: 0 }
   const [cockpit, body, audio] = [createCockpit(), createFirstPersonBodyRig(), createEvAudio()]
   const effects = createDrivingEffects(scene)
@@ -203,7 +197,12 @@ function createDrivingSession({
 
   function getOut() {
     const lookAt = entranceNear(state)
-    const side = exitSide(state, { lookAt }, probe)
+    const side = exitSide(state, { lookAt }, probe, useViewer.getState().walkthroughScale)
+    // Walled in on both sides: the door stays shut, and the car can be driven to where it opens.
+    if (side === null) {
+      leaving = false
+      return
+    }
     const stand = probe.ground({ position: Drive.besideCar(state, 0, side), yaw: state.yaw })
     exit = { lookAt, side, standGroundY: stand.groundY }
     blend.t = 0
@@ -218,7 +217,8 @@ function createDrivingSession({
   function drive(dt: number) {
     const held = (...codes: string[]) => (codes.some((code) => keys.has(code)) ? 1 : 0)
     // A car whose driver let go of it stops, unless it drives itself.
-    const stopping = leaving || (pointer.paused && state.phase !== 'auto-arriving')
+    const letGo = pointer.paused || covered()
+    const stopping = leaving || (letGo && state.phase !== 'auto-arriving')
     const throttle = stopping ? 0 : held('KeyW', 'ArrowUp')
     const brake = stopping ? 0 : held('KeyS', 'ArrowDown')
     const steer = held('KeyA', 'ArrowLeft') - held('KeyD', 'ArrowRight')
@@ -362,6 +362,7 @@ function createDrivingSession({
 
   function step(camera: THREE.Camera, delta: number) {
     if (!car || finished) return
+    if (paused()) return audio.update(0, 0, false)
     const dt = Math.min(delta, 0.1)
     const object = objectOf(car.node.id)
     if (object?.userData.itemModelSettled !== true && waited < HAND_OVER) {
@@ -464,33 +465,14 @@ function createDrivingSession({
     props.current.onExitToWalk({ position, yaw: Drive.wrapAngle(yaw), pitch })
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey) return
-    const request = REQUESTS[event.code as keyof typeof REQUESTS]
-    const own = ['Escape', 'KeyF', 'KeyP'].includes(event.code)
-    if (!request && !HELD.has(event.code) && !own) return
-    event.preventDefault()
-    event.stopPropagation()
-    audio.resume()
-    if (!own && !event.repeat) pointer.take()
-    if (event.code === 'Escape') props.current.onExitToOrbit()
-    else if (event.code === 'KeyF') event.repeat || toggleWalkthroughFullscreen()
-    else if (event.code === 'KeyP') event.repeat || pointer.toggle()
-    else if (!request) pointer.paused || keys.add(event.code)
-    // Counted like the HUD's buttons, so that a press during the hand-over is not lost.
-    else if (!event.repeat) hud()[request]()
-  }
   const listeners = new AbortController()
   const { signal } = listeners
-  const stopKeys = onWalkthroughEvents({
-    keydown: onKeyDown,
-    keyup: ({ code }) => keys.delete(code),
-  })
   window.addEventListener('blur', () => keys.clear(), { signal })
   document.addEventListener('visibilitychange', () => audio.hide(document.hidden), { signal })
   const pointer = createDriverPointer({
     canvas,
-    covered: () => !!props.current.externalOverlayActive,
+    covered,
+    still: () => covered() || paused(),
     staysOnUnlock: () => !!props.current.suspendOnUnlock,
     turn(dx, dy) {
       glance.yaw = clamp(glance.yaw - dx * 0.0024, -2.1, 2.1)
@@ -498,7 +480,15 @@ function createDrivingSession({
       glance.idle = 0
     },
     onPause: () => keys.clear(),
-    onLeave: () => props.current.onExitToOrbit(),
+    onLeave,
+  })
+  const stopKeys = listenToDrivingKeys({
+    held: keys,
+    pointer,
+    covered,
+    paused,
+    onGesture: audio.resume,
+    onLeave,
   })
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   audio.resume()
@@ -508,6 +498,12 @@ function createDrivingSession({
     const object = car && objectOf(car.node.id)
     if (object) clearShadowOnly(object)
   })
+
+  /** An overlay opened: the pointer is its own, and keys held down may come up unheard. */
+  function yieldControls() {
+    keys.clear()
+    pointer.yield()
+  }
 
   function dispose() {
     release(finished)
@@ -524,7 +520,7 @@ function createDrivingSession({
     for (const part of [effects, standIn, cockpit, body, audio]) part.dispose()
     hud().setSnapshot(Drive.IDLE_DRIVING_HUD)
   }
-  return { car, step, dispose, yieldPointer: pointer.yield }
+  return { car, step, dispose, yieldControls }
 }
 
 /**
@@ -559,7 +555,7 @@ export function DrivingController(props: DrivingControllerProps) {
     }
   }, [scene, engine, canvas, webgpu])
   useEffect(() => {
-    if (props.externalOverlayActive) session.current?.yieldPointer()
+    if (props.externalOverlayActive) session.current?.yieldControls()
   }, [props.externalOverlayActive])
 
   useEffect(() => {

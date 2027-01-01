@@ -6,6 +6,8 @@ export type DriverPointerOptions = {
   canvas: HTMLCanvasElement
   /** Something lies over the scene, and the pointer is its own. */
   covered: () => boolean
+  /** The host holds the view as it is. */
+  still: () => boolean
   /** Whether a lost pointer only pauses the driver. Otherwise it ends the drive, as in a walk. */
   staysOnUnlock: () => boolean
   /** Pixels the mouse went, with the pointer locked or by dragging. */
@@ -38,7 +40,7 @@ export function takeDriverPointer() {
  * the page as a lost lock.
  */
 export function createDriverPointer(options: DriverPointerOptions) {
-  const { canvas, covered, staysOnUnlock, turn, onPause, onLeave } = options
+  const { canvas, covered, still, staysOnUnlock, turn, onPause, onLeave } = options
   const locked = () => document.pointerLockElement === canvas
   const touch = useViewer.getState().walkthroughInputMode === 'touch'
   /** Whether the drive has had the pointer, and so can lose it. */
@@ -72,7 +74,7 @@ export function createDriverPointer(options: DriverPointerOptions) {
 
   const stopLooking = touch
     ? () => {}
-    : listenToPointerLook({ canvas, still: covered, covered, turn, press: () => false })
+    : listenToPointerLook({ canvas, still, covered, turn, press: () => false })
   const stopWatching = onWalkthroughEvents({ pointerlockchange: onChange })
   lock()
 

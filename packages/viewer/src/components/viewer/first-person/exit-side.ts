@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import type { createProbe } from './drive-probe'
 import * as Drive from './driving-physics'
+import { walkSize } from './walk-scale'
 
 type Probe = Pick<ReturnType<typeof createProbe>, 'cast'>
 
@@ -13,11 +14,20 @@ const FLANK = 0.9
 const HEIGHTS = [0.35, 0.9, 1.4]
 /** Looked down on from `ABOVE`, the ground is within a `STEP` of the car's, every `HANDRAIL` metres. */
 const [ABOVE, STEP, HANDRAIL] = [1.6, 0.45, 0.07]
-const DOWN = new Vector3(0, -1, 0)
+const [DOWN, UP] = [new Vector3(0, -1, 0), new Vector3(0, 1, 0)]
+/** Metres of air around the body of who stands there. */
+const AIR = 0.03
+/** Ways to look from the middle of the walker, for what its body would be in. */
+const AROUND = 8
 
-/** How much of the room it takes there is where the driver would stand on that side: 1 is enough. */
-function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe) {
+/**
+ * How much of the room it takes there is where the driver would stand on that side: 1 is enough, and
+ * 0 is where the body of a walker has no place, or no floor to stand on.
+ */
+function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe, scale: number) {
   const { side = 1 } = exit
+  const { capsule, height } = walkSize(scale).stand
+  const body = capsule[0] + AIR
   const free = ([x, y, z]: Drive.Vec3, yaw: number, far: number) => {
     const [dx, dz] = Drive.forwardOf(yaw)
     const ahead = new Vector3(dx, 0, dz)
@@ -34,17 +44,32 @@ function roomBeside(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe
   const reach = Drive.SEAT_LEFT + Drive.EXIT_SIDESTEP - FLANK
   const flank = Drive.besideCar(car, 0, side, FLANK)
   const elbow = free(flank, car.yaw + (side * Math.PI) / 2, reach + ELBOW_ROOM) - reach
-  if (elbow <= 0) return 0
+  if (elbow < body) return 0
+  const stand = Drive.besideCar(car, 0, side)
+  const [x, y, z] = stand
+  if (probe.cast(new Vector3(x, y + STEP, z), UP, height - STEP, true) < height - STEP) return 0
+  for (let i = 0; i < AROUND; i++) {
+    if (free(stand, car.yaw + (i * 2 * Math.PI) / AROUND, body) < body) return 0
+  }
   const { yaw } = Drive.sampleExitCarPose(1, car, exit)
-  const ahead = free(Drive.besideCar(car, 0, side), yaw, FIRST_STEPS)
+  const ahead = free(stand, yaw, FIRST_STEPS)
   return Math.min(1, elbow / ELBOW_ROOM, ahead / FIRST_STEPS)
 }
 
 /**
  * The side of the car to get out on: 1 is the driver's own, and -1 the passenger's, for a car that
- * stands against a wall. Between the two of them there would be no way to walk.
+ * stands against a wall. Between the two of them there would be no way to walk. Null where neither
+ * side can hold who gets out, a walker of this `scale`.
  */
-export function exitSide(car: Drive.CarPose, exit: Drive.ExitCarOptions, probe: Probe): 1 | -1 {
-  const own = roomBeside(car, { ...exit, side: 1 }, probe)
-  return own < 1 && roomBeside(car, { ...exit, side: -1 }, probe) > own ? -1 : 1
+export function exitSide(
+  car: Drive.CarPose,
+  exit: Drive.ExitCarOptions,
+  probe: Probe,
+  scale = 1,
+): 1 | -1 | null {
+  const own = roomBeside(car, { ...exit, side: 1 }, probe, scale)
+  if (own === 1) return 1
+  const other = roomBeside(car, { ...exit, side: -1 }, probe, scale)
+  if (other > own) return -1
+  return own > 0 ? 1 : null
 }

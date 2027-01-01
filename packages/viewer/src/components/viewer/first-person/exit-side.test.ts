@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { BoxGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, type Vector3 } from 'three'
 import * as Drive from './driving-physics'
 import { exitSide } from './exit-side'
@@ -70,4 +70,30 @@ test('the way out on the passenger side mirrors the other, from the same seat', 
   const door: Drive.Vec3 = [8, 0, 1]
   const { eyePos, yaw } = Drive.sampleExitCarPose(1, car, { side: -1, lookAt: door })
   expect(yaw).toBeCloseTo(Math.atan2(eyePos[0] - door[0], eyePos[2] - door[2]), 6)
+})
+
+describe('there is no way out', () => {
+  const none = (...meshes: Mesh[]) => expect(exitSide(car, {}, probeOf(...meshes))).toBeNull()
+
+  test('between two walls where the driver would stand', () => {
+    const wall = (x: number) => box([0.2, 3, 60], [x, 1.5, 0])
+    none(deck, wall(-1.68), wall(1.68))
+    // Past the middle of the body, and still inside of its shoulder.
+    none(deck, wall(-1.95), wall(1.95))
+    expect(exitSide(car, {}, probeOf(deck, wall(-1.68), wall(2.2)))).toBe(-1)
+    expect(exitSide(car, {}, probeOf(deck, wall(-2.2), wall(1.68)))).toBe(1)
+  })
+
+  test('over two drops, with the car on a beam', () => {
+    none(box([3, 0.2, 60], [0, -0.1, 0]))
+  })
+
+  test('where a shoulder or the head would be in something', () => {
+    const behind = Drive.besideCar(car)[2]
+    const posts = (z: number) => [post(-1.68, z), post(1.68, z)]
+    none(deck, ...posts(behind + 0.3))
+    const [low, high] = [1.5, 2].map((y) => box([9, 0.1, 60], [0, y + 0.05, 0]))
+    none(deck, low!)
+    expect(exitSide(car, {}, probeOf(deck, high!))).toBe(1)
+  })
 })

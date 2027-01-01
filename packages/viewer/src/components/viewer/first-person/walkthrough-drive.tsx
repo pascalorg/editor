@@ -14,8 +14,9 @@ const getOut: DrivingControllerProps['onExitToWalk'] = (pose) => {
 export function WalkthroughDrive({
   onExit,
   externalOverlayActive,
+  paused,
   suspendOnUnlock,
-}: Pick<DrivingControllerProps, 'externalOverlayActive' | 'suspendOnUnlock'> & {
+}: Pick<DrivingControllerProps, 'externalOverlayActive' | 'paused' | 'suspendOnUnlock'> & {
   onExit?: () => void
 }) {
   return (
@@ -26,6 +27,7 @@ export function WalkthroughDrive({
         onExit?.()
       }}
       onExitToWalk={getOut}
+      paused={paused}
       suspendOnUnlock={suspendOnUnlock}
     />
   )
