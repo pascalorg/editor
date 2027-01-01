@@ -363,3 +363,62 @@ test('reentrant middle release during inner restoration unwinds in LIFO order wi
     await unmount()
   }
 })
+
+test('reentrant outer release during nested setup never reinstates exploded colliders (success or failure)', async () => {
+  for (const throwOnSync of [false, true]) {
+    const { bldgGroup, lvl1Group } = mountTwoStoreyScene()
+    const releaseCapture = holdLiveFrame(25)
+    const restoreOuter = presentLevelsForCapture({ mode: 'exploded' })
+    const explodedY = lvl1Group.position.y
+    expect(explodedY).toBeGreaterThan(5)
+
+    let armed = true
+    const stopSync = registerCompiledFrameSync({
+      sync() {
+        bldgGroup.updateMatrixWorld(true)
+        if (armed) {
+          armed = false
+          restoreOuter()
+          if (throwOnSync) throw new Error('setup sync failed')
+        }
+      },
+      settle: async () => {},
+      pending: () => 0,
+    })
+
+    const { ground, pass, unmount } = await mountWalk()
+    let restoreInner: (() => void) | null = null
+    try {
+      if (throwOnSync) {
+        expect(() => presentLevelsForCapture({ mode: 'stacked' })).toThrow('setup sync failed')
+        // Both inner (failed) and outer (reentrantly released) unwound cleanly to Y = 3.
+        expect(hasActiveCapturePresentation()).toBe(false)
+      } else {
+        restoreInner = presentLevelsForCapture({ mode: 'stacked' })
+        expect(hasActiveCapturePresentation()).toBe(true)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        await pass(2)
+        expect(ground().world()).toBeNull()
+        restoreInner()
+        expect(hasActiveCapturePresentation()).toBe(false)
+      }
+
+      bldgGroup.updateMatrixWorld(true)
+      releaseCapture()
+      await pass(4)
+
+      expect(lvl1Group.position.y).toBe(3)
+      expect(ground().world()).not.toBeNull()
+      expect(ground().isStale()).toBe(false)
+      expect(ground().canStep(0.25)).toBe(true)
+      expect(hitAtY(ground(), 4)).toBe(true)
+      expect(hitAtY(ground(), explodedY + 1)).toBe(false)
+    } finally {
+      stopSync()
+      restoreInner?.()
+      restoreOuter()
+      releaseCapture()
+      await unmount()
+    }
+  }
+})

@@ -707,12 +707,16 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     (!sceneRegistry.nodes.has(selected.id) || !sceneRegistry.byType.level?.has(selected.id))
   )
     throw new Error('The level to capture is not ready in this renderer. Try again.')
-  const restores = [snapLevelsToTruePositions({ readOnly: true })]
+  const restores: Array<() => void> = []
   const unwind = (sync: boolean) => {
     for (const restore of restores.reverse()) restore()
     if (sync) syncCompiledFrames()
   }
+  // Reserve the LIFO stack slot before any scene mutation or sync callback so a reentrant release
+  // of an outer capture during setup marks the outer frame instead of draining underneath us.
+  const release = pushCapturePresentation(() => unwind(true))
   try {
+    restores.push(snapLevelsToTruePositions({ readOnly: true }))
     for (const levelId of sceneRegistry.byType.level ?? []) {
       const obj = sceneRegistry.nodes.get(levelId)
       const level = nodes[levelId as LevelNode['id']]
@@ -780,12 +784,11 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     syncCompiledFrames()
   } catch (error) {
     try {
-      unwind(false)
-      syncCompiledFrames()
+      release()
     } catch {
       // Preserve the original setup failure.
     }
     throw error
   }
-  return pushCapturePresentation(() => unwind(true))
+  return release
 }
