@@ -1,4 +1,4 @@
-import { emitter, useScene } from '@pascal-app/core'
+import { emitter, type Revision, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { isLiveFrameHeld } from '../../../lib/live-frame-hold'
@@ -14,7 +14,6 @@ import type { walkClearance } from './walk-clearance'
 const PENDING_BUILD_STALL_MS = 1000
 const PENDING_BUILD_MAX_WAIT_MS = 3000
 const noop = () => {}
-
 export type ColliderWorldOptions = {
   clearance?: ReturnType<typeof walkClearance>
   waitingRef?: RefObject<boolean>
@@ -38,9 +37,12 @@ export function useColliderWorld(
   const deferredOutRef = options?.deferredRef
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   const deferredRef = useRef(false)
+  // Track the last settled document revision independently of worldRef.current so
+  // even an initially empty (null) world waits for watchColliderEdits to settle.
+  const settledRevisionRef = useRef<Revision | null>(null)
   // Scene builds since the world was last read: whether any were pending then, whether only the
   // openings were read, the pending count and whether the scene root had mounted, whether either
-  // has changed since, when first and last, and for how many frames none has to be pending.
+  // has changed since, and when first and last.
   const pendingBuildsRef = useRef({
     waiting: false,
     openingsOnly: false,
@@ -51,6 +53,11 @@ export function useColliderWorld(
     changedAt: 0,
   })
   const editsRef = useRef<ColliderEdits | null>(null)
+
+  const isCurrent = useCallback(
+    () => settledRevisionRef.current === useScene.document.revision(),
+    [],
+  )
 
   const setDeferred = useCallback(
     (value: boolean) => {
@@ -86,6 +93,7 @@ export function useColliderWorld(
     }
     setDeferred(false)
     waitForBuilds(false)
+    settledRevisionRef.current = useScene.document.revision()
     const previous = worldRef.current
     const next = buildFirstPersonColliderWorldFromRegistry()
     // Publish the BVH and its revision together before disposing the previous world.
@@ -99,11 +107,15 @@ export function useColliderWorld(
   // An opening that lands has its node built again. Merging the whole house for it held two frames
   // of the walk, one at the landing and one when that build was done.
   const refreshOpenings = useCallback(() => {
-    if (!worldRef.current) return rebuild()
+    if (!worldRef.current) {
+      if (isCurrent()) rebuild()
+      return
+    }
     worldRef.current.refreshOpenings()
+    if (!isCurrent()) return
     const { waiting, openingsOnly } = pendingBuildsRef.current
     if (!waiting || openingsOnly) waitForBuilds(true)
-  }, [rebuild, waitForBuilds, worldRef])
+  }, [isCurrent, rebuild, waitForBuilds, worldRef])
 
   useEffect(() => {
     if (!active) return
@@ -114,6 +126,7 @@ export function useColliderWorld(
       stop()
       setDeferred(false)
       if (waitingOutRef) waitingOutRef.current = false
+      settledRevisionRef.current = null
       worldRef.current?.dispose()
       worldRef.current = null
       setWorld(null)
@@ -124,11 +137,11 @@ export function useColliderWorld(
     if (!active) return
     // Settling a leaf must not publish an unrelated, still-building edit.
     const settledOpening = () => {
-      if (worldRef.current?.revision === useScene.document.revision()) refreshOpenings()
+      if (isCurrent()) refreshOpenings()
       else clearance?.invalidate()
     }
     const settledMechanism = () => {
-      if (worldRef.current?.revision === useScene.document.revision()) rebuild()
+      if (isCurrent()) rebuild()
       else clearance?.invalidate()
     }
     emitter.on('door:animation-completed', settledOpening)
@@ -143,7 +156,7 @@ export function useColliderWorld(
       emitter.off('mechanism:settled', settledMechanism)
       stopWatching()
     }
-  }, [active, clearance, rebuild, refreshOpenings, worldRef])
+  }, [active, clearance, isCurrent, rebuild, refreshOpenings])
 
   // A world built while walls, roofs, stairs or item models were still on their mount-time
   // placeholders (a walk started right after the viewer mounted) lets the player through them.
@@ -154,21 +167,13 @@ export function useColliderWorld(
   // after it started to, so what has built already blocks the player.
   useFrame(() => {
     if (!active || isLiveFrameHeld()) return
-    if (
-      deferredRef.current &&
-      (!worldRef.current || worldRef.current.revision === useScene.document.revision())
-    ) {
+    if (deferredRef.current && isCurrent()) {
       rebuild()
       return
     }
-    const edits = editsRef.current?.look(useScene.getState().nodes)
-    if (edits?.openings) refreshOpenings()
+    if (editsRef.current?.lookOpenings(useScene.getState().nodes)) refreshOpenings()
     const builds = pendingBuildsRef.current
-    if (
-      !builds.waiting ||
-      (worldRef.current && worldRef.current.revision !== useScene.document.revision())
-    )
-      return
+    if (!builds.waiting || !isCurrent()) return
     const pending = pendingSceneBuildCount()
     const rooted = hasCommittedSceneRoot()
     const now = performance.now()
@@ -181,7 +186,7 @@ export function useColliderWorld(
     }
     const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
     const overdue = builds.moved && now - builds.movedAt >= PENDING_BUILD_MAX_WAIT_MS
-    if (pending === 0 ? --builds.quiet > 0 : !stalled && !overdue) return
+    if (pending !== 0 && !stalled && !overdue) return
     if (builds.openingsOnly) refreshOpenings()
     else rebuild()
   })

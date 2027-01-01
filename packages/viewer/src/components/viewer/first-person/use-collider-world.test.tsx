@@ -166,3 +166,28 @@ test('a door is solid from the frame it is there to the one it is deleted in', a
     await renderer.unmount()
   }
 })
+
+test('a null collider world still waits for pending document edits to settle before publishing', async () => {
+  sceneRegistry.clear()
+  show()
+  const { renderer, worldRef } = await walk()
+  try {
+    expect(worldRef.current).toBeNull()
+    building = 1
+    show(door, column)
+    register(door, [0, 1.05, 0])
+    await renderer.advanceFrames(3, 0.016)
+    // Door mounted while house builds are still pending: must NOT publish a door-only world.
+    expect(worldRef.current).toBeNull()
+    register(column, [10, 1, 0], new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial()))
+    building = 0
+    flushAfterViewerFrame()
+    expect(worldRef.current).toBeNull()
+    flushAfterViewerFrame()
+    await renderer.advanceFrames(1, 0.016)
+    expect(worldRef.current).not.toBeNull()
+    expect([blocked(worldRef.current!, 0), blocked(worldRef.current!, 10)]).toEqual([true, true])
+  } finally {
+    await renderer.unmount()
+  }
+})
