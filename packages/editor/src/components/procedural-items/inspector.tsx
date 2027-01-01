@@ -3,7 +3,7 @@ import { type AnyNodeId, useLiveNodeOverrides, usePascalI18n, useScene } from '@
 import {
   ProceduralItemNode,
   snapParameters,
-  validateProceduralRelations,
+  validateProceduralPlacement,
 } from '@pascal-app/core/procedural-items'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useState } from 'react'
@@ -51,7 +51,7 @@ export function ProceduralInspector({
       return
     }
     try {
-      validateProceduralRelations({ ...node, parameters }, useScene.getState().nodes)
+      validateProceduralPlacement({ ...node, parameters }, useScene.getState().nodes)
     } catch (e) {
       setError(
         e instanceof Error
@@ -140,7 +140,8 @@ export function ProceduralInspector({
             const parameters = { ...committed.parameters }
             for (const p of fields) delete parameters[p.id]
             try {
-              ProceduralItemNode.parse({ ...committed, parameters })
+              const reset = ProceduralItemNode.parse({ ...committed, parameters })
+              validateProceduralPlacement(reset, useScene.getState().nodes)
               useScene.getState().updateNode(nodeId as AnyNodeId, { parameters } as never)
               setError('')
             } catch (e) {
@@ -241,7 +242,7 @@ function ProceduralPlacementControls({ node }: { node: ProceduralItemNode }) {
     position[index] = Number(value.toFixed(3))
     const patch = { position }
     try {
-      validateProceduralRelations({ ...node, ...patch }, useScene.getState().nodes)
+      validateProceduralPlacement({ ...node, ...patch }, useScene.getState().nodes)
       if (commit) {
         useLiveNodeOverrides.getState().clear(node.id as AnyNodeId)
         update(patch)

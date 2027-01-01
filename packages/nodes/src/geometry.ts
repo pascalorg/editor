@@ -752,7 +752,7 @@ export function createBuiltinGeometryBuilder(
       return applyPoseCorrection(
         result,
         identityMatrix,
-        downspoutSegmentLocalPose(gutter, segment, outlet).matrix,
+        downspoutSegmentLocalPose(gutter, segment, outlet, deps.sharedEaveY).matrix,
       )
     }
 
