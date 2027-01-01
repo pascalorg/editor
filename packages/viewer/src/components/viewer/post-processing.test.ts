@@ -157,6 +157,21 @@ describe('resolveScenePassMrtPlan', () => {
     expect(bytesPerSample(plan)).toBe(bytes)
   })
 
+  test('ink keeps normals without a lighting mask when AO and bloom are off', () => {
+    const plan = resolveScenePassMrtPlan({
+      inkEnabled: true,
+      aoTier: null,
+      temporalAA: true,
+      bloomEnabled: false,
+      diagnosticAov: null,
+    })
+    expect(plan.needsNormalMRT).toBe(true)
+    expect(plan.needsVelocityMRT).toBe(true)
+    expect(plan.needsLightingMRT).toBe(false)
+    expect(plan.needsBloomMaskMRT).toBe(false)
+    expect(bytesPerSample(plan)).toBe(20)
+  })
+
   test('every valid viewer mode stays within WebGPU 32-byte color attachment floor', () => {
     for (const aoTier of [null, 'medium', 'high', 'ultra'] as const) {
       for (const inkEnabled of [false, true]) {
