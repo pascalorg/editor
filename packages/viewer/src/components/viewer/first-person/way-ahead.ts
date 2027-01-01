@@ -15,7 +15,11 @@ export type Cast = (from: Vector3, direction: Vector3, far: number, floor: boole
 export const NOSE = 2
 /** Metres kept from there to what is in the way. The brakes keep another 0.3. */
 export const MARGIN = 0.35
-const SIDES = [-0.8, 0, 0.8]
+/** Metres from the axis to the flanks, and between two lanes that are felt along: a bollard's width. */
+const [HALF_WIDTH, LANE] = [0.9, 0.1]
+const LANES = Math.round((2 * HALF_WIDTH) / LANE)
+/** Across the whole car, so that nothing as wide as a lane stands between two looks. */
+const SIDES = Array.from({ length: LANES + 1 }, (_, i) => i * LANE - HALF_WIDTH)
 /** Metres over the floor: a bumper, and lower than any wall but over a kerb of 15 cm. */
 const HEIGHTS = [0.6, 0.25]
 
@@ -68,19 +72,26 @@ export function freeWay(
   let free = Number.POSITIVE_INFINITY
   const count = Math.max(1, Math.ceil(reach / NOSE_STEP))
   const places = Array.from({ length: count + 1 }, (_, i) => (reach * i) / count)
-  for (const up of HEIGHTS) {
-    for (const side of SIDES) {
-      const points = places.map((metres) => nose(metres, side, up))
-      for (let i = 0; i < count && places[i]! < free; ) {
-        let j = i + 1
-        const straight = (end: number) =>
-          points.slice(i + 1, end).every((p) => offChord(p, points[i]!, points[end]!) < STRAIGHT)
-        while (j < count && straight(j + 1)) j++
-        const part = look(cast, points[i]!, points[j]!)
+  // The lanes lie between the flanks: where both of these go straight on, all of them do.
+  const flanks = [-HALF_WIDTH, HALF_WIDTH].map((side) => places.map((at) => nose(at, side, 0)))
+  const straight = (i: number, j: number) =>
+    flanks.every((points) =>
+      points.slice(i + 1, j).every((p) => offChord(p, points[i]!, points[j]!) < STRAIGHT),
+    )
+  const across = (i: number, lane: number, up: number): Vec3 => {
+    const [[x, y, z], right] = [flanks[0]![i]!, flanks[1]![i]!]
+    const t = lane / LANES
+    return [x + (right[0] - x) * t, y + (right[1] - y) * t + up, z + (right[2] - z) * t]
+  }
+  for (let i = 0; i < count && places[i]! < free; ) {
+    let j = i + 1
+    while (j < count && straight(i, j + 1)) j++
+    for (const up of HEIGHTS)
+      for (let lane = 0; lane <= LANES; lane++) {
+        const part = look(cast, across(i, lane, up), across(j, lane, up))
         if (part < 1) free = Math.min(free, places[i]! + part * (places[j]! - places[i]!))
-        i = j
       }
-    }
+    i = j
   }
   return free
 }
