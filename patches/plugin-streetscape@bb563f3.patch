@@ -35,3 +35,70 @@ diff --git a/src/wall-arm-light-placement.ts b/src/wall-arm-light-placement.ts
 +    // A wall with a shape of its own has no line to stand the light along.
 +    if (!isNativeWall(candidate)) continue
      const wall = candidate as WallNode
+diff --git a/src/road-sign-scene-normalization.ts b/src/road-sign-scene-normalization.ts
+--- a/src/road-sign-scene-normalization.ts
++++ b/src/road-sign-scene-normalization.ts
+@@ -1 +1,3 @@
++import { changedNodeKeys, nodeQueryOrder } from '@pascal-app/core'
++
+ type SceneNodeWithType = {
+@@ -23,26 +25,12 @@
+-  const changedNodeIds = new Set<string>()
+-  let roadSignMembershipChanged = false
+-
+-  for (const [id, node] of Object.entries(nodes)) {
+-    const previous = previousNodes[id]
+-    if (node === previous) continue
+-    changedNodeIds.add(id)
+-    if ((node.type === 'streetscape:road-sign') !== (previous?.type === 'streetscape:road-sign')) {
+-      roadSignMembershipChanged = true
+-    }
+-  }
+-
+-  for (const [id, previous] of Object.entries(previousNodes)) {
+-    if (id in nodes) continue
+-    changedNodeIds.add(id)
+-    if (previous.type === 'streetscape:road-sign') roadSignMembershipChanged = true
+-  }
+-
+-  if (changedNodeIds.size === 0) return null
+-  if (roadSignMembershipChanged) return { kind: 'all' }
+-
+-  const nodeIds = [...changedNodeIds].filter((id) => {
++  const changedNodeIds = changedNodeKeys(previousNodes, nodes)
++  const nodeIds: string[] = []
++  for (const id of changedNodeIds) {
+     const node = nodes[id]
+     const previous = previousNodes[id]
+-    return Array.isArray(node?.children) && node.children !== previous?.children
+-  })
++    if ((node?.type === 'streetscape:road-sign') !== (previous?.type === 'streetscape:road-sign')) {
++      return { kind: 'all' }
++    }
++    if (Array.isArray(node?.children) && node.children !== previous?.children) nodeIds.push(id)
++  }
++  // Repairs run one at a time. Preserve parent order even when the diff visits ids out of order.
++  if (nodeIds.length > 1) nodeIds.sort((a, b) => (nodeQueryOrder(nodes, a) ?? 0) - (nodeQueryOrder(nodes, b) ?? 0))
+diff --git a/src/purge-removed-lamps.ts b/src/purge-removed-lamps.ts
+--- a/src/purge-removed-lamps.ts
++++ b/src/purge-removed-lamps.ts
+@@ -1,1 +1,1 @@
+-import { type AnyNodeId, useScene } from '@pascal-app/core'
++import { type AnyNodeId, queryNodes, useScene } from '@pascal-app/core'
+@@ -10,13 +10,9 @@
+   const state = useScene.getState()
+-  const removedIds = Object.values(state.nodes)
+-    .filter((node) => REMOVED_STREETSCAPE_NODE_TYPES.includes(node.type as (typeof REMOVED_STREETSCAPE_NODE_TYPES)[number]))
++  const removedIds = queryNodes(state.nodes, { type: REMOVED_STREETSCAPE_NODE_TYPES })
+     .map((node) => node.id as AnyNodeId)
+   const utilityPoleIds = new Set(
+-    Object.values(state.nodes)
+-      .filter((node) => (node.type as string) === 'streetscape:utility-pole')
+-      .map((node) => node.id as string),
++    queryNodes(state.nodes, { type: 'streetscape:utility-pole' }).map((node) => node.id as string),
+   )
+-  const orphanedWireIds = Object.values(state.nodes)
++  const orphanedWireIds = queryNodes(state.nodes, { type: 'streetscape:utility-wire-span' })
+     .filter((node) => {
+-      if ((node.type as string) !== 'streetscape:utility-wire-span') return false
+       const wire = node as unknown as { fromPoleId?: string; toPoleId?: string }
