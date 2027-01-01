@@ -349,19 +349,14 @@ const OPERATIONS = {
   reorder_level: reorderLevel,
 } as const
 
-// These see to linked levels themselves, or write nothing a level could hide; none makes ground.
-const UNGUARDED = [
-  'add_dormer',
-  'add_roof_element',
-  'add_hedge',
-  'add_planting',
-  'duplicate_node',
-  'move_node',
-] as const
+// Neither guard has anything to find in these: they make no ground, and nothing a level could hide.
+const NOTHING_TO_GUARD = ['add_dormer', 'add_roof_element', 'add_hedge', 'add_planting'] as const
+const SEE_TO_LINKED_LEVELS = [...NOTHING_TO_GUARD, 'duplicate_node', 'move_node'] as const
+const SEE_TO_TERRAIN_VERSION = [...NOTHING_TO_GUARD, 'duplicate_node', 'move_node'] as const
 
 const SINGLE_OPERATIONS = keepingLinkedLevels(
-  keepingTerrainVersion(OPERATIONS, UNGUARDED),
-  UNGUARDED,
+  keepingTerrainVersion(OPERATIONS, SEE_TO_TERRAIN_VERSION),
+  SEE_TO_LINKED_LEVELS,
 )
 
 // add_object is no single operation: its host compiles the module first, so it exists here only as

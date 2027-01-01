@@ -1,9 +1,20 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { type AnyNode, LevelNode, RampNode, SiteNode, SlabNode } from '@pascal-app/core/schema'
+import { createTerrainField, encodeTerrainField } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  LevelNode,
+  RampNode,
+  SiteNode,
+  SlabNode,
+  TerrainTileNode,
+} from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
+import { createSceneOperations } from '../operations'
 import { registerApplyPatch } from './apply-patch'
+import { registerSharedTools } from './shared-tools'
 
 describe('apply_patch terrain-version guard', () => {
   let client: Client
@@ -69,6 +80,7 @@ describe('apply_patch terrain-version guard', () => {
 
     const server = new McpServer({ name: 'test', version: '0.0.0' })
     registerApplyPatch(server, bridge)
+    registerSharedTools(server, createSceneOperations({ bridge }))
     const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
     client = new Client({ name: 'test-client', version: '0.0.0' })
     await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -215,5 +227,75 @@ describe('apply_patch terrain-version guard', () => {
     expect(bridge.getNodes().ramp_on_recreated_site).toBeUndefined()
     expect((bridge.getNodes().site_v2 as SiteNode | undefined)?.terrainVersion).toBe(2)
     expect(bridge.flushDirty()).toEqual([])
+  })
+
+  const setupTiledScene = () => {
+    const tile = TerrainTileNode.parse({
+      id: 'terrain-tile_last',
+      parentId: 'site_tiled',
+      ix: 0,
+      iz: 0,
+      heights: encodeTerrainField(createTerrainField({ cols: 65, rows: 65 })).heights,
+    })
+    const ramp = RampNode.parse({
+      id: 'ramp_kept',
+      parentId: 'site_tiled',
+      start: [0, 0],
+      segments: [{ type: 'line', end: [6, 0] }],
+      endHeight: 1,
+    })
+    const site = SiteNode.parse({
+      id: 'site_tiled',
+      terrainVersion: 2,
+      children: [tile.id, ramp.id],
+    })
+    bridge.setScene({ [site.id]: site, [tile.id]: tile, [ramp.id]: ramp }, [site.id])
+    bridge.clearHistory()
+    bridge.flushDirty()
+  }
+  const clearVersion = { op: 'update', id: 'site_tiled', data: { terrainVersion: null } }
+  const deleteTile = { op: 'delete', id: 'terrain-tile_last' }
+
+  for (const [order, patches] of [
+    ['clear the version, then delete the last tile', [clearVersion, deleteTile]],
+    ['delete the last tile, then clear the version', [deleteTile, clearVersion]],
+  ] as const)
+    test(`a ramp never outlives its site's second terrain model: ${order}`, async () => {
+      setupTiledScene()
+      const before = JSON.stringify(bridge.exportJSON())
+      const res = await callPatch([...patches])
+      expect(res.isError).toBe(true)
+      expect(res.body.code).toBe('requires_terrain_v2')
+      expect(JSON.stringify(bridge.exportJSON())).toBe(before)
+      expect(bridge.getHistory().pastCount).toBe(0)
+      expect(bridge.flushDirty()).toEqual([])
+    })
+
+  test('duplicate_node copies a draped slab only onto a level of a v2 site', async () => {
+    setupMixedScene()
+    const levelV2b = LevelNode.parse({ id: 'level_v2b', parentId: 'site_v2', children: [] })
+    bridge.createNode(levelV2b, 'site_v2' as AnyNodeId)
+    bridge.clearHistory()
+    bridge.flushDirty()
+    const before = JSON.stringify(bridge.exportJSON())
+    const duplicate = (targetLevelId: string) =>
+      client.callTool({
+        name: 'duplicate_node',
+        arguments: { ids: ['slab_v2_draped'], targetLevelId },
+      })
+
+    const refused = await duplicate(levelV1Id)
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused.content)).toContain('requires_terrain_v2')
+    expect(JSON.stringify(bridge.exportJSON())).toBe(before)
+    expect(bridge.getHistory().pastCount).toBe(0)
+    expect(bridge.flushDirty()).toEqual([])
+
+    expect((await duplicate(levelV2b.id)).isError).toBeFalsy()
+    expect(
+      Object.values(bridge.getNodes()).filter(
+        (node) => node.type === 'slab' && node.parentId === levelV2b.id,
+      ),
+    ).toMatchObject([{ terrainMode: 'draped' }])
   })
 })

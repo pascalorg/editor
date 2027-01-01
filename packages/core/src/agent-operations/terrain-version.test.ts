@@ -389,4 +389,36 @@ describe('tools on a version 1 lot', () => {
       ]),
     ).toBeNull()
   })
+
+  test('a site keeps its second model as long as what only it holds', () => {
+    const site = siteOf(nodes)
+    const tile = { id: 'terrain-tile_last', type: 'terrain-tile', parentId: site.id } as never
+    const ramp = { id: 'ramp_kept', type: 'ramp', parentId: site.id } as never
+    // No stated version: the tile alone puts the site on the second model.
+    const tiled: Nodes = { ...nodes, 'terrain-tile_last': tile, ramp_kept: ramp }
+    const deleteTile = { op: 'delete', id: 'terrain-tile_last' } as const
+    expect(terrainWriteRefusal(tiled, [deleteTile])).toMatchObject({
+      code: 'requires_terrain_v2',
+      details: { id: 'ramp_kept', index: 0 },
+    })
+    expect(
+      terrainWriteRefusal(tiled, [
+        { op: 'update', id: 'terrain-tile_last', data: { parentId: 'site_other' } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+
+    const stated: Nodes = { ...tiled, [site.id]: { ...site, terrainVersion: 2 } }
+    const clear = { op: 'update', id: site.id, data: { terrainVersion: undefined } } as never
+    expect(terrainWriteRefusal(stated, [deleteTile])).toBeNull()
+    expect(terrainWriteRefusal(stated, [clear])).toBeNull()
+    for (const writes of [
+      [clear, deleteTile],
+      [deleteTile, clear],
+    ])
+      expect(terrainWriteRefusal(stated, writes)?.code).toBe('requires_terrain_v2')
+    // With the ramp gone too, nothing is left that the first model cannot hold.
+    expect(
+      terrainWriteRefusal(stated, [clear, deleteTile, { op: 'delete', id: 'ramp_kept' }]),
+    ).toBeNull()
+  })
 })

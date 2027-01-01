@@ -2,12 +2,13 @@ import { AgentRefusal } from '../agent-tools/refusal'
 import {
   resolveSiteTerrainVersion,
   TERRAIN_V2_KINDS,
+  terrainVersionAfter,
   terrainVersionOf,
 } from '../lib/terrain-version'
 import { queryNodes } from '../runtime/node-queries'
 import type { SiteNode } from '../schema/nodes/site'
 import { writesOf } from './apply-changes'
-import type { AgentOperation, NodeWrite, SceneNodes } from './types'
+import type { AgentOperation, NodeWrite, SceneChanges, SceneNodes } from './types'
 
 /** Tools whose only work is ground a version 1 site cannot hold. Terrain reads serve both versions. */
 export const TERRAIN_V2_TOOLS = [
@@ -84,11 +85,12 @@ function ancestorSiteOf(
 
 /**
  * Whether `site` is restricted to Terrain v1 — either it was created/recreated in this transaction,
- * it was already v1 before the transaction, or the transaction sets/clears `terrainVersion` so it
- * resolves to v1.
+ * it was already v1 before the transaction, or the transaction leaves it on v1: no `terrainVersion`
+ * and no tile or break, whichever of them goes first.
  */
 function isV1Site(
   nodes: SceneNodes,
+  edits: NodePatchMap,
   existingSites: ReadonlyMap<string, SiteNode>,
   createdSites: ReadonlySet<string>,
   site: SiteNode | null,
@@ -97,13 +99,7 @@ function isV1Site(
   if (createdSites.has(site.id) || site.terrainVersion === 1) return true
   const original = existingSites.get(site.id)
   if (!original) return true
-  if (
-    original.terrainVersion === 2 &&
-    site.terrainVersion !== 2 &&
-    terrainVersionOf({ id: site.id }, nodes) === 1
-  )
-    return true
-  return terrainVersionOf(original, nodes) === 1
+  return terrainVersionOf(original, nodes) === 1 || terrainVersionAfter(site, nodes, edits) === 1
 }
 
 /** Collects `rootId` and all of its post-transaction descendants without enumerating the full scene. */
@@ -216,6 +212,17 @@ export function terrainWriteRefusal(
     })
   }
 
+  // Losing its last tile or break can take a site back to v1 with no write to the site itself.
+  for (const [id, site] of existingSites) {
+    const after = createdSites.has(id) ? null : readPostNode(nodes, edits, id)
+    if (!after || terrainVersionOf(site, nodes) === 1) continue
+    if (terrainVersionAfter(after as unknown as SiteNode, nodes, edits) === 2) continue
+    let index = 0
+    for (const [at, write] of writes.entries())
+      if (write.op !== 'create' && (write.id === id || nodes[write.id]?.parentId === id)) index = at
+    touched.set(id, { index, reparented: true })
+  }
+
   for (const [id, { index, reparented }] of touched.entries()) {
     const node = readPostNode(nodes, edits, id)
     if (!node) continue
@@ -227,14 +234,23 @@ export function terrainWriteRefusal(
       const what = v2Content(candidate.type, candidate, isSiteRecord)
       if (!what) continue
       const owningSite = ancestorSiteOf(nodes, edits, existingSites, createdSites, checkId)
-      if (isV1Site(nodes, existingSites, createdSites, owningSite))
+      if (isV1Site(nodes, edits, existingSites, createdSites, owningSite))
         return requiresV2(what, { id: checkId, index })
     }
   }
   return null
 }
 
-/** Operations by tool name, each refused where it needs, or would write, Terrain v2 on a version 1 site. */
+/** Throws {@link terrainWriteRefusal} of an operation's changes. */
+export function refuseTerrainVersionChanges(nodes: SceneNodes, changes: SceneChanges | undefined) {
+  const refusal = changes && terrainWriteRefusal(nodes, writesOf(changes))
+  if (refusal) throw refusal
+}
+
+/**
+ * Operations by tool name, each refused where it needs, or would write, Terrain v2 on a version 1
+ * site. The ones named in `asTheyAre` are left as they are.
+ */
 export const keepingTerrainVersion = <Operations extends Record<string, AgentOperation<never>>>(
   operations: Operations,
   asTheyAre: readonly (keyof Operations)[],
@@ -255,8 +271,7 @@ export const keepingTerrainVersion = <Operations extends Record<string, AgentOpe
               if (preRefusal) throw preRefusal
             }
             const outcome = operation(nodes, input, context)
-            const refusal = outcome.changes && terrainWriteRefusal(nodes, writesOf(outcome.changes))
-            if (refusal) throw refusal
+            refuseTerrainVersionChanges(nodes, outcome.changes)
             return outcome
           }) satisfies AgentOperation<never>),
     ]),

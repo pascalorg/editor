@@ -60,6 +60,23 @@ export function terrainVersionOf(
   return tiledSitesOf(nodes).has(site.id) ? 2 : 1
 }
 
+/**
+ * {@link terrainVersionOf} once `edits` are in: each record as it would stand, null where it goes.
+ */
+export function terrainVersionAfter(
+  site: VersionedSite,
+  nodes: Nodes,
+  edits: ReadonlyMap<string, Readonly<Record<string, unknown>> | null>,
+): TerrainVersion {
+  if (site.terrainVersion === 2) return 2
+  const tiled: readonly unknown[] = TILED_TYPES
+  for (const record of edits.values())
+    if (record?.parentId === site.id && tiled.includes(record?.type)) return 2
+  for (const node of queryNodes(nodes, { type: TILED_TYPES }))
+    if (node.parentId === site.id && !edits.has(node.id)) return 2
+  return 1
+}
+
 const tiledSites = new WeakMap<Nodes, { version: number; ids: ReadonlySet<string | null> }>()
 
 /** The sites with tiles or breaks under them, found once for each state of a tracked record. */
