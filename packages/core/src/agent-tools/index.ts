@@ -259,6 +259,7 @@ export {
   addTerrainBreakTool,
   carveTerrainPadTool,
   describeTerrainUnderHouseTool,
+  GRADE_AROUND_HOUSE_LIMITS,
   gradeAroundHouseOutput,
   gradeAroundHouseTool,
   readSiteTerrainTool,

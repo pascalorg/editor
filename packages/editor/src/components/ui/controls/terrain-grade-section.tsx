@@ -1,6 +1,7 @@
 'use client'
 
 import { formatNumber, type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
+import { GRADE_AROUND_HOUSE_LIMITS } from '@pascal-app/core/agent-tools'
 import { Button } from '@pascal-app/viewer/ui'
 import { useState } from 'react'
 import { type GradeAroundHouseOutcome, gradeSiteAroundHouse } from '../../../lib/terrain-grade'
@@ -67,29 +68,26 @@ export function TerrainGradeSection({ disabled }: { disabled: boolean }) {
       </p>
       <SliderControl
         label={i18n._({ id: 'editor.terrainGrade.batter', message: 'Batter 1 :' })}
-        max={6}
-        min={1}
+        {...GRADE_AROUND_HOUSE_LIMITS.run}
         onChange={(run) => setGrade((current) => ({ ...current, run }))}
-        precision={1}
+        precision={2}
         step={0.5}
         value={grade.run}
       />
       <SliderControl
         label={i18n._({ id: 'editor.terrainGrade.padMargin', message: 'Pad margin' })}
-        max={5}
-        min={0}
+        {...GRADE_AROUND_HOUSE_LIMITS.marginM}
         onChange={(marginM) => setGrade((current) => ({ ...current, marginM }))}
-        precision={1}
+        precision={2}
         step={0.5}
         unit="m"
         value={grade.marginM}
       />
       <SliderControl
         label={i18n._({ id: 'editor.terrainGrade.retainingStep', message: 'Retaining step' })}
-        max={3}
-        min={0}
+        {...GRADE_AROUND_HOUSE_LIMITS.wallM}
         onChange={(wallM) => setGrade((current) => ({ ...current, wallM }))}
-        precision={1}
+        precision={2}
         step={0.1}
         unit="m"
         value={grade.wallM}
@@ -115,8 +113,6 @@ export function TerrainGradeSection({ disabled }: { disabled: boolean }) {
       {grade.flatLawn && (
         <SliderControl
           label={i18n._({ id: 'editor.terrainGrade.lawnHeight', message: 'Lawn height' })}
-          max={8}
-          min={-4}
           onChange={(lawnM) => setGrade((current) => ({ ...current, lawnM }))}
           precision={2}
           step={0.05}

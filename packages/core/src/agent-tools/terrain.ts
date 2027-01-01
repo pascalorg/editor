@@ -260,6 +260,13 @@ const gradePadInput = z.strictObject({
   }).optional(),
 })
 
+/** What `grade_around_house` takes of each, for every caller that asks a person for them. */
+export const GRADE_AROUND_HOUSE_LIMITS = {
+  marginM: { min: 0, max: 10 },
+  run: { min: 0.25, max: 20 },
+  wallM: { min: 0, max: 6 },
+} as const
+
 export const gradeAroundHouseTool = {
   name: 'grade_around_house',
   title: 'Grade around house',
@@ -296,14 +303,13 @@ export const gradeAroundHouseTool = {
         'How far under the slab top the pad stands when padHeightM is not given; default 0.15 m.',
     }).optional(),
     marginM: measurement('length', 'm', {
-      min: 0,
-      max: 10,
+      ...GRADE_AROUND_HOUSE_LIMITS.marginM,
       description: 'How far the pad reaches beyond the outline; default 1.0 m.',
     }).optional(),
     run: z
       .number()
-      .min(0.25)
-      .max(20)
+      .min(GRADE_AROUND_HOUSE_LIMITS.run.min)
+      .max(GRADE_AROUND_HOUSE_LIMITS.run.max)
       .optional()
       .describe(
         'Batter run: horizontal metres per metre of height (2 is 1:2); 0.25–20, default 2.',
@@ -321,8 +327,7 @@ export const gradeAroundHouseTool = {
         'Terrace riser in metres: the batter in steps of this height. Omit for a plain batter.',
     }).optional(),
     wallM: measurement('length', 'm', {
-      min: 0,
-      max: 6,
+      ...GRADE_AROUND_HOUSE_LIMITS.wallM,
       description:
         'Declared retaining wall at the pad edge, in metres, on the side the ground leaves the pad; omit for none.',
     }).optional(),
