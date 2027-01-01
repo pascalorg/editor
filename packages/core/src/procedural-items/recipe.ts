@@ -28,6 +28,14 @@ export type Expr =
   | { op: 'floor' | 'ceil' | 'round' | 'abs' | 'sin' | 'cos'; args: [Expr] }
   | { op: 'mod'; args: [Expr, Expr] }
   | { op: 'select'; args: Expr[] }
+/**
+ * Coordinate of a regularly spaced member. Expand at authoring time so even old
+ * readers see ordinary arithmetic. Pass an explicit index for a nested pattern.
+ */
+export function linearRepeat(origin: Expr, pitch: Expr, index: Expr = 'index'): Expr {
+  return { op: 'add', args: [origin, { op: 'mul', args: [index, pitch] }] }
+}
+
 export type Vec3 = [number, number, number]
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/)
 const finite = z.number().finite().min(-1000).max(1000)
@@ -673,8 +681,26 @@ export function shapeBounds(
       return boundsOf(roundedBoxFootprint(shape))
     }
   }
-  if (shape.primitive !== 'ellipsoid')
-    return boundsOf(shapeCorners(shape.size, shape.position, shape.rotation))
+  if (shape.primitive !== 'ellipsoid') {
+    const { size, position, rotation } = shape
+    if (!size.every((n) => Number.isFinite(n) && n >= 0.001))
+      return boundsOf(shapeCorners(size, position, rotation))
+    // For each world axis the extreme corner takes the sign of each projection.
+    // Keep transformPoint's multiply/add order, including halving before rotation.
+    const x = size[0] / 2,
+      y = size[1] / 2,
+      z = size[2] / 2
+    const extent: Vec3 = [x, y, z]
+    if (rotation.some((angle) => angle !== 0)) {
+      const [a, b, c] = frame(position, rotation).axes
+      for (let k = 0; k < 3; k++)
+        extent[k] = Math.abs(a[k]!) * x + Math.abs(b[k]!) * y + Math.abs(c[k]!) * z
+    }
+    return boundsOf([
+      [position[0] - extent[0], position[1] - extent[1], position[2] - extent[2]],
+      [position[0] + extent[0], position[1] + extent[1], position[2] + extent[2]],
+    ])
+  }
   const axes = [0, 1, 2].map((axis) =>
     rotateVector([0, 1, 2].map((j) => (j === axis ? 1 : 0)) as Vec3, shape.rotation),
   )
@@ -1428,6 +1454,12 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     parameters[p.id] = v
   }
   let work = 0
+  // Parameters are bound for just this evaluation. A successfully evaluated term
+  // that never read the repeat index is constant for the remaining members.
+  // Track reads dynamically so unchosen select arms stay completely lazy.
+  let indexReads = 0
+  type Term = Exclude<Expr, number | string>
+  let constants: Map<Term, { depth: number; cost: number; value: number }> | undefined
   const expr = (e: Expr, index = 0, depth = 0): number => {
     if (++work > RECIPE_LIMITS.expressions || depth > 16)
       throw new Error('Expression budget exceeded')
@@ -1437,6 +1469,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     }
     if (typeof e === 'string') {
       if (e === 'index') {
+        indexReads++
         if (!Number.isFinite(index) || Math.abs(index) > 10000)
           throw new Error('Invalid expression result')
         return index
@@ -1447,6 +1480,21 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         throw new Error('Invalid expression result')
       return paramValue
     }
+    if (!constants) return operator(e, index, depth)
+    const cached = constants.get(e)
+    if (cached?.depth === depth) {
+      // The root was already charged. Preserve the full cost of its expansion.
+      work += cached.cost
+      if (work > RECIPE_LIMITS.expressions) throw new Error('Expression budget exceeded')
+      return cached.value
+    }
+    const before = work,
+      reads = indexReads
+    const value = operator(e, index, depth)
+    if (reads === indexReads) constants.set(e, { depth, cost: work - before, value })
+    return value
+  }
+  const operator = (e: Term, index: number, depth: number): number => {
     if (e.op === 'select') {
       const i = expr(e.args[0]!, index, depth + 1)
       if (!Number.isInteger(i) || i < 0 || i >= e.args.length - 1)
@@ -1542,6 +1590,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
   const builtRepeats = new Set<string>()
   for (const part of recipe.parts) {
     const count = counts.get(part.id)!
+    constants = count > 1 ? new Map() : undefined
     for (let i = 0; i < count; i++) {
       if (part.when !== undefined && expr(part.when, i) === 0) continue
       const placement = placements?.get(`${part.id}:${i}`)
@@ -1804,6 +1853,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
       }
     }
   }
+  constants = undefined
   if (jointGroups.size) {
     const carrying = new Set<string>()
     for (let group of shapes.map((shape) => shape.motionGroup))

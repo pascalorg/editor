@@ -14,7 +14,7 @@ import {
   type DesignPlacementRequest,
   planDesignPlacement,
 } from './design-placement'
-import type { QueryNodes } from './query'
+import { type QueryNodes, validateProceduralPlacement, validateProceduralRelations } from './query'
 
 const square = (a: number, b: number): [number, number][] => [
   [a, a],
@@ -110,6 +110,21 @@ describe('planDesignPlacement', () => {
       name: 'Gable vent',
       parameters: { slat_count: 9 },
     })
+  })
+
+  test('wall placement checks the current face without invalidating overlapping old scenes', () => {
+    const request = {
+      design: louverJson,
+      hostId: wall.id,
+      position: [2, 1.5, 0] as [number, number, number],
+    }
+    const first = planDesignPlacement(scene, request)
+    const occupied = commit(scene, first)
+    const other = planDesignPlacement(scene, request).node
+    expect(() => validateProceduralPlacement(first.node, occupied)).not.toThrow()
+    expect(() => validateProceduralPlacement(other, occupied)).toThrow('occupies')
+    expect(() => validateProceduralPlacement({ ...other, side: 'back' }, occupied)).not.toThrow()
+    expect(() => validateProceduralRelations(other, occupied)).not.toThrow()
   })
 
   test('says where a wall design fits when it does not', () => {

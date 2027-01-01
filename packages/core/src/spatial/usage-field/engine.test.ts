@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { inOneGo } from '../../lib/steps'
 import { type AnyNode, BuildingNode, DoorNode, LevelNode, SlabNode, WallNode } from '../../schema'
 import { BucketIndex, bakeGrid, cellOf, cellX, cellZ, makeGrid } from './field'
 import { BODY_BAND, buildField, floorGroups } from './level-field'
 import { obstaclesInBand, signedDistance } from './obstacles'
-import { pathTo, refinePassage, travel, widestPath } from './path'
+import { pathTo, reachableSteps, refinePassage, travel, widestPath } from './path'
 import { usageShapes } from './shapes'
 import type { Nodes } from './walls'
 
@@ -110,6 +111,68 @@ describe('the clearance field', () => {
         { z0: 3, z1: 4 },
       ),
     ).toHaveLength(0)
+  })
+})
+
+describe('exit reachability', () => {
+  const grid = { W: 3, H: 3, h: 0.02, x0: 0, z0: 0 }
+
+  test('every 3 × 3 mask has the same reachable cells as finite travel', () => {
+    for (let bits = 0; bits < 512; bits++) {
+      const pass = Uint8Array.from({ length: 9 }, (_, i) => (bits >> i) & 1)
+      for (const exits of [[0], [4], [1, 1, 6]]) {
+        const distance = travel(grid, pass, exits)
+        const reached = inOneGo(reachableSteps(grid, pass, exits))
+        expect(reached).toEqual(Uint8Array.from(distance, (d) => (Number.isFinite(d) ? 1 : 0)))
+      }
+    }
+  })
+
+  test('a corner or row boundary cannot bridge a blocked gap', () => {
+    const pass = Uint8Array.of(0, 0, 1, 1, 0, 0, 0, 1, 0)
+    expect(inOneGo(reachableSteps(grid, pass, [3]))).toEqual(
+      Uint8Array.of(0, 0, 0, 1, 0, 0, 0, 0, 0),
+    )
+    expect(inOneGo(reachableSteps(grid, pass, []))).toEqual(new Uint8Array(9))
+  })
+
+  test('seed intake can be cancelled and closes the source iterator even for duplicate exits', () => {
+    let closed = false
+    function* exits() {
+      try {
+        for (let i = 0; i < 1_000_000; i++) yield 1
+      } finally {
+        closed = true
+      }
+    }
+    for (const h of [grid.h, Number.MAX_VALUE]) {
+      closed = false
+      const work = reachableSteps({ ...grid, h }, new Uint8Array(9).fill(1), exits())
+      expect(work.next().done).toBe(false)
+      expect(closed).toBe(false)
+      work.return(new Uint8Array())
+      expect(closed).toBe(true)
+    }
+  })
+
+  test('a long passage yields and resumes without skipping cells', () => {
+    const pass = new Uint8Array(200_000).fill(1)
+    for (const [W, H] of [
+      [pass.length, 1],
+      [1, pass.length],
+    ] as const) {
+      const work = reachableSteps({ ...grid, W, H }, pass, [pass.length - 1])
+      expect(work.next().done).toBe(false)
+      expect(inOneGo(work)).toEqual(pass)
+    }
+  })
+
+  test('rejects a mismatched grid and preserves the finite distance limit', () => {
+    expect(() => inOneGo(reachableSteps(grid, new Uint8Array(8), [0]))).toThrow(RangeError)
+    const wide = { ...grid, W: 3, H: 1, h: Number.MAX_VALUE }
+    expect(inOneGo(reachableSteps(wide, Uint8Array.of(1, 1, 1), [0]))).toEqual(
+      Uint8Array.of(1, 1, 0),
+    )
   })
 })
 

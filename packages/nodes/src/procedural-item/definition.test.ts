@@ -18,6 +18,7 @@ import {
   parseRecipe,
   queryProceduralItem,
   radiatorRecipe,
+  shelfRecipe,
 } from '@pascal-app/core/procedural-items'
 import { withGizmoHandles } from '@pascal-app/editor'
 import { Euler, Vector3 } from 'three'
@@ -145,6 +146,64 @@ test('part arrows retain their latch group and use the part edge for clearance',
   if (arrow.kind !== 'extent') return
   expect(arrow.placement.position(node, scene)[1]).toBeCloseTo(1.25)
   expect(arrow.placement.clearance?.edge(node, scene)).toBeCloseTo(1.1)
+})
+
+test('extent previews check continuous values and every value that will snap on release', () => {
+  const node = ProceduralItemNode.parse({
+    recipe: {
+      ...recipe,
+      constraints: [
+        { left: 'width', relation: 'gte', right: 0.117, message: 'Too narrow' },
+        { left: 'width', relation: 'lte', right: 0.128, message: 'Too wide' },
+        { left: 'height', relation: 'lte', right: 0.128, message: 'Too tall' },
+      ],
+    },
+  })
+  const width = handles(node).find((h) => h.kind === 'extent' && h.axis === 'x')!
+  if (width.kind !== 'extent') throw new Error('Missing width handle')
+  expect(width.apply(node, 0.116, scene)).toEqual({}) // Snaps to a valid width, raw value fails.
+  expect(width.apply(node, 0.127, scene)).toEqual({}) // Raw value fits, snaps to 0.13.
+  expect(width.apply(node, 0.123, scene)).toEqual({ parameters: { width: 0.123 } })
+  expect(width.apply({ ...node, parameters: { height: 0.127 } }, 0.12, scene)).toEqual({})
+  expect(width.apply({ ...node, slots: { unknown: '#cccccc' } }, 0.12, scene)).toEqual({})
+  expect(width.apply({ ...node, rotation: [0, NaN, 0] }, 0.12, scene)).toEqual({})
+  expect(width.apply({ ...node, parameters: { ['__proto__']: 1 } }, 0.12, scene)).toEqual({})
+})
+
+test('resize rejects a snapped-away shelf and rechecks the child at commit', () => {
+  const shelves = parseRecipe({
+    ...shelfRecipe,
+    version: 2,
+    parts: shelfRecipe.parts.map((part) =>
+      part.id === 'shelves' ? { ...part, when: { op: 'sub', args: [1.25, 'width'] } } : part,
+    ),
+  })
+  const node = ProceduralItemNode.parse({
+    recipe: shelves,
+    children: ['item_book'],
+    attachments: { item_book: evaluateRecipe(shelves).surfaces[0]!.id },
+  })
+  const book = ItemNode.parse({
+    id: 'item_book',
+    parentId: node.id,
+    asset: {
+      id: 'book',
+      name: 'Book',
+      category: 'decor',
+      src: '/book.glb',
+      thumbnail: '',
+      dimensions: [0.1, 0.02, 0.15],
+    },
+  })
+  const occupied = { ...scene, nodes: () => ({ [book.id]: book }) }
+  const width = handles(node).find((h) => h.kind === 'extent' && h.axis === 'x')!
+  if (width.kind !== 'extent') throw new Error('Missing width handle')
+  expect(width.apply(node, 1.23, occupied)).toEqual({}) // 1.25 would remove the book's host.
+  const patch = width.apply(node, 1.22, occupied)
+  expect(patch.parameters).toEqual({ width: 1.22 })
+  expect(() => width.commit!(node, patch, { ...scene, nodes: () => ({}) })).toThrow(
+    'Invalid hosted child link',
+  )
 })
 
 test('mounted recipes never expose rotation or move crosses, including before a wall is assigned', () => {

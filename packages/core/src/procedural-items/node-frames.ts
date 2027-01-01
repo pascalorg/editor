@@ -45,7 +45,7 @@ import { computeSegmentTransforms } from '../systems/stair/stair-footprint'
 import { getWallLocalFaceZ, getWallMountedItemZ } from '../systems/wall/wall-frame'
 import type { ProceduralItemNode } from './node'
 import type { QueryNodes } from './query'
-import { evaluateRecipe, type Vec3 } from './recipe'
+import { type Evaluation, evaluateRecipe, type Vec3 } from './recipe'
 import { composeFrames, type Frame, frame, IDENTITY_FRAME, transformPoint } from './spatial'
 
 /*
@@ -93,6 +93,14 @@ function ownNode(
 }
 
 export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes) {
+  return resolveLocalPose(node, nodes)
+}
+
+export function resolveLocalPose(
+  node: ProceduralItemNode,
+  nodes: QueryNodes,
+  evaluated?: Evaluation,
+) {
   const position = [...node.position] as Vec3,
     rotation = [...node.rotation] as Vec3
   if (
@@ -100,7 +108,7 @@ export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes)
     node.parentId &&
     ownNode(nodes, node.parentId)?.type === 'ceiling'
   ) {
-    const reference = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
+    const reference = (evaluated ?? evaluateRecipe(node.recipe, node.parameters)).surfaces.find(
       (s) => s.id === node.recipe.mounting?.reference,
     )
     if (!reference) throw new Error('Missing mounting reference')
@@ -111,7 +119,7 @@ export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes)
   if (!node.wallId) return { position, rotation }
   const wall = ownNode(nodes, node.wallId)
   if (!isNativeWall(wall)) throw new Error('Missing wall host')
-  const reference = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
+  const reference = (evaluated ?? evaluateRecipe(node.recipe, node.parameters)).surfaces.find(
     (s) => s.id === node.recipe.mounting?.reference,
   )
   if (!reference) throw new Error('Missing mounting reference')

@@ -6,7 +6,7 @@ export * from './joints'
 export * from './library-colors'
 export * from './materials'
 export * from './motion-controller'
-export * from './node'
+export { ProceduralItemNode, parameterPatch, snapParameters } from './node'
 export {
   ceilingFrame,
   chimneyFrame,
