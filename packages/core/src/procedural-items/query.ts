@@ -130,6 +130,7 @@ function checkRelations(
   placing = false,
 ) {
   const draft = node.metadata as { isNew?: boolean; isTransient?: boolean } | undefined
+  const hostLevel = (host: AnyNode) => levelById(nodes, host.parentId)
   const awaitingHost =
     (draft?.isNew || draft?.isTransient) &&
     !node.wallId &&
@@ -149,14 +150,13 @@ function checkRelations(
     const extent = evaluation.reach ?? evaluation
     const b = boundsOf(boxCorners(extent.min, extent.max).map((p) => transformPoint(f, p)))
     const height = nodeLevelFrame(ceiling.id, nodes).position[1]
-    const level = ceiling.parentId ? nodes[ceiling.parentId] : undefined
+    const level = hostLevel(ceiling)
     // A recessed design rises into the plenum through its own cut.
     const recessed = evaluation.cuts.length > 0
     if (
       b.min[1] + height < -1e-6 ||
       (!recessed && b.max[1] > 1e-6) ||
-      b.max[1] + height >
-        getStoredLevelHeight((level?.type === 'level' ? level : undefined) ?? {}) + 1e-6
+      b.max[1] + height > getStoredLevelHeight(level ?? {}) + 1e-6
     )
       throw new Error('The hanging design must fit below the ceiling within the level height')
     const footprint: Point2D[] = [
@@ -189,8 +189,8 @@ function checkRelations(
       throw new Error('Move the item onto a wall face or press R to flip it')
     const b = wallBounds(node, nodes, evaluation)
     const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
-    const level = wall.parentId ? nodes[wall.parentId] : undefined
-    const height = wall.height ?? (level?.type === 'level' ? level : undefined)?.height ?? 2.5
+    const level = hostLevel(wall)
+    const height = wall.height ?? level?.height ?? 2.5
     if (
       b.min[0] < -1e-6 ||
       b.max[0] > length + 1e-6 ||
@@ -200,7 +200,7 @@ function checkRelations(
     )
       throw new Error('The mounted item must fit on the wall')
     if (placing) {
-      for (const other of queryNodes(nodes, { parentId: wall.id, type: 'procedural-item' })) {
+      for (const other of queryNodes(nodes, { parentId: wall.id })) {
         if (
           !isProceduralItem(other) ||
           other.id === node.id ||
