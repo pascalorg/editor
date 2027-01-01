@@ -10,7 +10,7 @@ import type {
   SkylightNode,
   SolarPanelNode,
 } from '@pascal-app/core'
-import { downspoutMount, resolveGutterOutletById } from '@pascal-app/core'
+import { downspoutMount, resolveGutterFrameEaveY, resolveGutterOutletById } from '@pascal-app/core'
 import { type Frame, storedPlacementFrame } from '@pascal-app/core/procedural-items'
 import { getRoofOuterSurfaceFrameAtPoint } from '@pascal-app/viewer/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
@@ -82,11 +82,16 @@ export function skylightFrame(node: AnyNode, ctx: FrameContext): Frame {
   return frameOf([x, surface.point.y, z], quaternion)
 }
 
-/** On the eave line (the renderer's shared eave when mitred neighbours agree is not read here). */
+/** Connected runs share a height in roof space, expressed here in the host segment. */
 export function gutterFrame(node: AnyNode, ctx: FrameContext): Frame {
   const segment = hostSegment(ctx)
   if (!segment) return storedPlacementFrame(node, ctx)
-  const pose = gutterSegmentLocalPose(node as GutterNode, segment)
+  const gutter = node as GutterNode
+  const sharedEaveY =
+    gutter.roofSegmentId === segment.id
+      ? resolveGutterFrameEaveY(gutter, segment, ctx.nodes)
+      : undefined
+  const pose = gutterSegmentLocalPose(gutter, segment, sharedEaveY)
   return frameOf(pose.position, new Quaternion().setFromAxisAngle(yAxis, pose.rotationY))
 }
 
@@ -99,6 +104,7 @@ export function downspoutFrame(node: AnyNode, ctx: FrameContext): Frame {
   const outlet = gutter ? resolveGutterOutletById(gutter, outletId) : null
   if (!(gutter && segment && outlet && gutter.roofSegmentId === segment.id))
     return storedPlacementFrame(node, ctx)
-  const pose = downspoutSegmentLocalPose(gutter, segment, outlet)
+  const sharedEaveY = resolveGutterFrameEaveY(gutter, segment, ctx.nodes)
+  const pose = downspoutSegmentLocalPose(gutter, segment, outlet, sharedEaveY)
   return frameOf(pose.position, new Quaternion().setFromAxisAngle(yAxis, pose.rotationY))
 }

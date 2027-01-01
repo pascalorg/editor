@@ -14,6 +14,7 @@ import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useMemo, useRef } from 'react'
 import type * as THREE from 'three'
+import { useGutterEaveY } from '../gutter/use-gutter-eave-y'
 import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
 import {
   useNotifyBatchOnChange,
@@ -98,12 +99,13 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
     () => (effectiveGutter ? resolveGutterOutletById(effectiveGutter, outletId) : null),
     [effectiveGutter, outletId],
   )
+  const sharedEaveY = useGutterEaveY(effectiveGutter, effectiveSegment)
   const pose = useMemo(
     () =>
       effectiveGutter && effectiveSegment && outlet
-        ? downspoutSegmentLocalPose(effectiveGutter, effectiveSegment, outlet)
+        ? downspoutSegmentLocalPose(effectiveGutter, effectiveSegment, outlet, sharedEaveY)
         : null,
-    [effectiveGutter, effectiveSegment, outlet],
+    [effectiveGutter, effectiveSegment, outlet, sharedEaveY],
   )
 
   const trimKey = segmentTrimKey(effectiveSegment)
@@ -124,6 +126,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
                 segment: effectiveSegment as unknown as JsonValue,
                 gutter: effectiveGutter as unknown as JsonValue,
                 outlet: { x: outlet.x, y: outlet.y, z: outlet.z },
+                ...(sharedEaveY !== undefined ? { sharedEaveY } : {}),
               }
             : {}),
         },
