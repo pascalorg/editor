@@ -39,7 +39,14 @@ export type Solid = {
   world: THREE.Matrix4
   box: THREE.Box3
   /** What it is among the many of its mesh: a box of its own, and a part of the geometry. */
-  one?: { id: number; box: THREE.Box3; start: number; count: number }
+  one?: {
+    id: number
+    box: THREE.Box3
+    start: number
+    count: number
+    ranges?: readonly DrawRange[]
+    validGroups?: readonly GeometryGroup[]
+  }
 }
 
 /** A mesh of the scene with the solids it is, kept until it moves or is edited. */
@@ -116,6 +123,41 @@ function materialKeyOf(material: THREE.Material | THREE.Material[] | undefined):
   return mask
 }
 
+function clipRanges(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material | THREE.Material[] | undefined,
+  start: number,
+  count: number,
+): { ranges: DrawRange[]; validGroups: GeometryGroup[]; triangles: number } {
+  const total = (geometry.index ?? geometry.attributes.position)?.count ?? 0
+  const lo = Math.max(0, start)
+  const hi = Math.min(total, start + count)
+  const ranges: DrawRange[] = []
+  const validGroups: GeometryGroup[] = []
+  if (hi - lo >= 3 && material) {
+    if (!Array.isArray(material)) {
+      // Single material: Three.js ignores geometry.groups and draws/raycasts the full drawRange.
+      const triVerts = Math.floor((hi - lo) / 3) * 3
+      if (triVerts >= 3) ranges.push({ start: lo, count: triVerts })
+    } else if (geometry.groups.length > 0) {
+      // Material array: only groups with a defined material slot that intersect drawRange are active.
+      for (const group of geometry.groups) {
+        const materialIndex = group.materialIndex ?? 0
+        if (!material[materialIndex]) continue
+        const gLo = Math.max(lo, group.start)
+        const gHi = Math.min(hi, group.start + group.count)
+        const triVerts = Math.floor((gHi - gLo) / 3) * 3
+        if (triVerts >= 3) {
+          ranges.push({ start: gLo, count: triVerts })
+          validGroups.push({ start: gLo, count: triVerts, materialIndex })
+        }
+      }
+    }
+  }
+  const triangles = ranges.reduce((sum, range) => sum + range.count / 3, 0)
+  return { ranges, validGroups, triangles }
+}
+
 function viewOf(
   shape: Shape,
   geometry: THREE.BufferGeometry,
@@ -124,31 +166,12 @@ function viewOf(
 ): ShapeView {
   const cached = shape.views.get(materialKey)
   if (cached) return cached
-  const total = (geometry.index ?? geometry.attributes.position)?.count ?? 0
-  const lo = Math.max(0, geometry.drawRange.start)
-  const hi = Math.min(total, geometry.drawRange.start + geometry.drawRange.count)
-  let ranges: DrawRange[] = []
-  let validGroups: GeometryGroup[] = []
-  if (hi - lo >= 3 && material) {
-    if (!Array.isArray(material)) {
-      // Single material: Three.js ignores geometry.groups and draws/raycasts the full drawRange.
-      ranges = [{ start: lo, count: hi - lo }]
-    } else if (geometry.groups.length > 0) {
-      // Material array: only groups with a defined material slot that intersect drawRange are active.
-      for (const group of geometry.groups) {
-        const materialIndex = group.materialIndex ?? 0
-        if (!material[materialIndex]) continue
-        const gLo = Math.max(lo, group.start)
-        const gHi = Math.min(hi, group.start + group.count)
-        if (gHi - gLo >= 3) {
-          ranges.push({ start: gLo, count: gHi - gLo })
-          validGroups.push({ start: group.start, count: group.count, materialIndex })
-        }
-      }
-    }
-  }
-  const triangles = ranges.reduce((sum, range) => sum + Math.floor(range.count / 3), 0)
-  const view: ShapeView = { ranges, validGroups, triangles }
+  const view: ShapeView = clipRanges(
+    geometry,
+    material,
+    geometry.drawRange.start,
+    geometry.drawRange.count,
+  )
   shape.views.set(materialKey, view)
   return view
 }
@@ -263,14 +286,28 @@ function* solidsOf({ mesh, matrix }: Source, shape: Shape, view: ShapeView): Gen
       let one = parts.get(geometryIndex)
       if (one === undefined) {
         const range = batch.getGeometryRangeAt(geometryIndex)
-        if (!range || range.count < 3) {
+        const clipped = range
+          ? clipRanges(mesh.geometry, mesh.material, range.start, range.count)
+          : null
+        if (!range || !clipped || clipped.triangles === 0) {
           one = null
         } else {
-          const { start, count } = range
           const box = new THREE.Box3()
-          for (let k = start; k < start + count; k++)
-            box.expandByPoint(point.fromBufferAttribute(shape.position, shape.index?.getX(k) ?? k))
-          one = box.isEmpty() ? null : { box, start, count }
+          for (const { start, count } of clipped.ranges) {
+            for (let k = start; k < start + count; k++)
+              box.expandByPoint(
+                point.fromBufferAttribute(shape.position, shape.index?.getX(k) ?? k),
+              )
+          }
+          one = box.isEmpty()
+            ? null
+            : {
+                box,
+                start: range.start,
+                count: range.count,
+                ranges: clipped.ranges,
+                validGroups: clipped.validGroups,
+              }
         }
         parts.set(geometryIndex, one)
       }
@@ -324,10 +361,13 @@ let planted = Number.NEGATIVE_INFINITY
  * of them. Kept beside the geometries and not on them: others take a tree there for a sign of theirs.
  */
 export function treeOf({ mesh, view, one }: Solid): MeshBVH | null {
-  if (view.tree) return mesh.morphTargetInfluences ? null : view.tree
-  // The tree of a batch would be of all that it can draw.
+  // The tree of a batch would be of all that it can draw, even when sharing a geometry with a plain mesh.
   if (mesh.morphTargetInfluences || (one && asBatch(mesh))) return null
+  if (view.tree) return view.tree
   if (view.triangles < DENSE) return null
+  // three-mesh-bvh rounds primitive offsets down to multiples of 3; bypass acceleration for unaligned starts.
+  if (mesh.geometry.drawRange.start % 3 !== 0 || view.ranges.some((range) => range.start % 3 !== 0))
+    return null
   // One at a time: a frame that waits for a tree is better off with a slow ray.
   if (performance.now() - planted < PLANT_EVERY) return null
   const bvhGeometry = new THREE.BufferGeometry()
@@ -348,15 +388,15 @@ const emptyMaterial = stand.material
 export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Intersection[]) {
   const { mesh, shape, view } = solid
   if (solid.one) {
-    const { id, box, start, count } = solid.one
+    const { id, box, start, count, ranges, validGroups } = solid.one
     const batch = asBatch(mesh)
-    if (batch ? count < 3 : view.triangles === 0) return
+    if (batch ? !ranges?.length : view.triangles === 0) return
     const { index, attributes } = mesh.geometry
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     Object.assign(stand.geometry, {
       index,
       attributes,
-      groups: batch ? [] : (view.validGroups as GeometryGroup[]),
+      groups: (batch ? (validGroups ?? []) : view.validGroups) as GeometryGroup[],
       boundingBox: box,
       boundingSphere: sphere,
     })
@@ -395,7 +435,7 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
     return
   }
   const { boundingBox, boundingSphere, groups } = geometry
-  const filterGroups = Array.isArray(mesh.material) && view.validGroups.length !== groups.length
+  const filterGroups = Array.isArray(mesh.material)
   Object.assign(geometry, {
     boundingBox: shape.box,
     boundingSphere: shape.sphere,

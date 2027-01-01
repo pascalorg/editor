@@ -36,7 +36,8 @@ export function createStandingCapsule() {
   function meetsSolid(solid: Solid) {
     const { mesh, view, world } = solid
     const batch = solid.one && asBatch(mesh)
-    if (batch ? solid.one!.count < 3 : view.triangles === 0) return false
+    const ranges = batch ? (solid.one!.ranges ?? []) : view.ranges
+    if (!ranges.length) return false
     const tree = treeOf(solid)
     if (tree && world.determinant() !== 0) {
       local.copy(box).applyMatrix4(inverse.copy(world).invert())
@@ -53,7 +54,6 @@ export function createStandingCapsule() {
     const { index, attributes } = mesh.geometry
     const position = attributes.position!
     const total = (index ?? position).count
-    const ranges = batch ? [{ start: solid.one!.start, count: solid.one!.count }] : view.ranges
     const at = (i: number) => index?.getX(i) ?? i
     for (const { start, count } of ranges) {
       const end = Math.min(total, start + count)
