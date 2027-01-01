@@ -95,13 +95,17 @@ describe('the pool plugin, as this app registers it', () => {
     const pool = nodes!.find(({ kind }) => kind === 'pool:pool')!
     const { groundOpenings } = pool.extensions!['pascal:viewer'] as ViewerContribution
     const node = { id: 'pool_a', type: 'pool:pool', parentId: level.id } as never
-    const openings = (owner: string, bottom: number | null) => {
-      const slab = helper(owner)
+    const openings = (owner: string, bottom: number | null, more: object = {}) => {
+      const slab = { ...helper(owner), metadata: { poolGroundOpeningFor: owner, ...more } }
       const context = { nodes: { [slab.id]: slab }, levelY: () => 0, bottomOf: () => bottom }
       return [...groundOpenings!(node, context as unknown as GroundOpeningContext)]
     }
     expect(openings('pool_a', -DEPTH)).toEqual([{ outline: square(HALF), floor: -DEPTH }])
     expect(openings('pool_b', -DEPTH)).toEqual([])
     expect(openings('pool_a', null)).toEqual([])
+    // Only the one field says whose it is, and all of it does.
+    expect(openings('pool_b', -DEPTH, { copiedFrom: 'pool_a' })).toEqual([])
+    expect(openings('other:pool_a', -DEPTH)).toEqual([])
+    expect(openings('pool-connection:pool_a', -DEPTH)).toHaveLength(1)
   })
 })

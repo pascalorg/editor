@@ -15,13 +15,13 @@ const isWater = (name: string) => WATER.has(name) || name.startsWith('waterfall-
 
 /**
  * The plugin mirrors the outline of each basin and channel into a recessed slab that has no floor,
- * and leaves in the metadata of the slab whose it is: the id of a pool, or `pool-connection:` and
- * the id of a joint.
+ * and leaves in `metadata.poolGroundOpeningFor` of the slab whose it is: the id of a pool, or
+ * `pool-connection:` and the id of a joint.
  */
-const standsFor = (slab: AnyNode, id: string) =>
-  Object.values(slab.metadata ?? {}).some(
-    (value) => value === id || (typeof value === 'string' && value.endsWith(`:${id}`)),
-  )
+function standsFor(slab: AnyNode, id: string) {
+  const owner = (slab.metadata as Record<string, unknown> | undefined)?.poolGroundOpeningFor
+  return owner === id || owner === `pool-connection:${id}`
+}
 
 function groundOpenings(node: AnyNode, { nodes, bottomOf }: GroundOpeningContext): GroundOpening[] {
   const openings: GroundOpening[] = []
