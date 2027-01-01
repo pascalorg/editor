@@ -118,17 +118,17 @@ export function heightAtGrid(field: TerrainField, gridX: number, gridZ: number) 
 
   const { heights, cols, step } = field
   const i = row * cols + col
-  const h10 = (heights[i + 1] ?? 0) * step
-  const h01 = (heights[i + cols] ?? 0) * step
-  // On the shared edge the opposite corner has zero weight. Including it
-  // can round a zero-height crest below a coplanar ray.
-  if (tc + tr === 1) return h10 * tc + h01 * tr
+  // Interpolate in sample units before scaling. At a zero-height crest,
+  // scaling the endpoints separately can round the edge below the ray.
+  const h10 = heights[i + 1] ?? 0
+  const h01 = heights[i + cols] ?? 0
+  if (tc + tr === 1) return (h10 * tc + h01 * tr) * step
   if (tc + tr < 1) {
-    const h00 = (heights[i] ?? 0) * step
-    return h00 + (h10 - h00) * tc + (h01 - h00) * tr
+    const h00 = heights[i] ?? 0
+    return (h00 + (h10 - h00) * tc + (h01 - h00) * tr) * step
   }
-  const h11 = (heights[i + cols + 1] ?? 0) * step
-  return h11 + (h01 - h11) * (1 - tc) + (h10 - h11) * (1 - tr)
+  const h11 = heights[i + cols + 1] ?? 0
+  return (h11 + (h01 - h11) * (1 - tc) + (h10 - h11) * (1 - tr)) * step
 }
 
 /**

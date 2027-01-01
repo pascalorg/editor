@@ -245,5 +245,16 @@ describe('raycastTerrain — first contact on the rendered triangles', () => {
     expect(raycastTerrain(field, [0, 0, 0.25], [1, 0, 0])?.t).toBe(0.75)
     expect(raycastTerrain(field, [1, 0, 0.25], [-1, 0, 0])?.t).toBe(0.25)
     expect(raycastTerrain(field, [0, 1e-12, 0.25], [1, 0, 0])).toBeNull()
+    // The two endpoints have opposite signs and cancel exactly in sample units.
+    const sloped = { ...field, heights: new Int16Array([-10, 3, -5, -10]) }
+    expect(raycastTerrain(sloped, [0, 0, 0.375], [1, 0, 0])?.t).toBe(0.625)
+  })
+
+  test('hits a shared vertex when the two edge times differ by roundoff', () => {
+    const field = createTerrainField({ cols: 33, rows: 33, spacing: 0.75, step: 0.01 })
+    field.heights.fill(-10)
+    field.heights[16 * 33 + 16] = 0
+    expect(raycastTerrain(field, [11, 0, 13], [1, 0, -1])?.t).toBeCloseTo(1, 12)
+    expect(raycastTerrain(field, [11, 0, 13.000001], [1, 0, -1])).toBeNull()
   })
 })
