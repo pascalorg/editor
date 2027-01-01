@@ -1,5 +1,5 @@
-import { type AnyNode, nodeRegistry } from '@pascal-app/core'
-import type { Box3, Mesh, Object3D } from 'three'
+import { type AnyNode, type GroundRead, nodeRegistry } from '@pascal-app/core'
+import type { Box3, BufferGeometry, Mesh, Object3D } from 'three'
 
 type Point2 = readonly [number, number]
 type Point3 = readonly [number, number, number]
@@ -35,6 +35,21 @@ export type FurnitureProxy = {
   size: readonly [number, number, number]
   /** Its finish until its model is there to be read. */
   color?: string
+}
+
+/** A solid that stops a walker, or a surface to walk on, in the frame of the Site it stands on. */
+export type WalkObstacle = {
+  bounds: Box3
+  /** An open sheet to walk on (a bed's soil), not a solid to be kept out of. */
+  surface: boolean
+  /** Built once the walk comes near, a step at a time. */
+  extract: () => Generator<true, BufferGeometry | null>
+}
+
+/** The same object for every node of a Site that is read in one go. */
+export type WalkObstacleContext = {
+  nodes: Readonly<Record<string, AnyNode>>
+  ground: GroundRead
 }
 
 /** What tells of a thing whether it is a plant: what it is called, filed under and made of. */
@@ -73,6 +88,8 @@ export type ViewerContribution = {
   ) => readonly { mesh: Mesh; open: boolean; bedY?: (surfaceY: number) => number }[]
   /** Preferred face side when sampling multi-part albedo for GI (`-1`, `0`, `1`). */
   albedoSide?: (node: AnyNode) => number | undefined
+  /** What of it stops a walker, where its drawn meshes do not say so: a trunk under its leaves. */
+  walkObstacles?: (node: AnyNode, context: WalkObstacleContext) => Iterable<WalkObstacle>
   /** A node of it may be a plant, whose box is mostly air. */
   thingLabels?: (node: AnyNode) => ThingLabels
   /** How a camera frames it, for a kind that draws more than what it is. */

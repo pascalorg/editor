@@ -1,14 +1,21 @@
 import { coreDefinitions, PlantingNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildPlantingFloorplan } from './floorplan'
 import { buildPlantingGeometry } from './geometry'
+import { plantingWalkObstacles } from './walk-obstacles'
 
 export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode> & {
   kind: 'planting'
 } = {
   kind: 'planting',
-  extensions: { 'pascal:viewer': { family: 'site' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'site',
+      walkObstacles: (node, context) => plantingWalkObstacles(node as PlantingNode, context),
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['planting'],
   schema: PlantingNode,
   frame: storedPlacementFrame,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
@@ -24,6 +24,8 @@ import {
   TreeNode,
   useScene,
 } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: The kinds themselves tell what of them stops a walker.
+import { renderPlugin } from '@pascal-app/nodes/render'
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -327,6 +329,11 @@ function shapeOf(obstacle: SiteObstacle) {
 }
 
 describe('what grows on the site', () => {
+  beforeEach(() => {
+    for (const definition of renderPlugin.nodes!)
+      if (['tree', 'hedge', 'planting'].includes(definition.kind)) registerNode(definition)
+  })
+
   const siteOf = (...children: AnyNode[]) =>
     SiteNode.parse({ id: 'site_a', children: children.map((child) => child.id) })
 

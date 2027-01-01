@@ -730,8 +730,7 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'viewer/src/components/viewer/perf-panel.tsx': [0, 1, 'a panel'],
   'viewer/src/components/viewer/drone-controller.tsx': [1, 0, 'the camera'],
   'viewer/src/components/viewer/glb-walkthrough-controller.tsx': [1, 0, 'the camera'],
-  'viewer/src/components/viewer/live-walkthrough-controller.tsx': [1, 0, 'the camera'],
-  'viewer/src/components/viewer/first-person/pointer-look.ts': [1, 0, 'the camera'],
+  'viewer/src/components/viewer/live-walkthrough-controller.tsx': [2, 0, 'the camera'],
   'viewer/src/lib/pointer-events.ts': [0, 1, 'hands a capture on to the canvas'],
   // Only where the pointer is, or that it is in use.
   'editor/src/components/editor/room-controls.tsx': [1, 0, 'where a cut would go'],

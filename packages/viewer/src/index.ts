@@ -552,6 +552,8 @@ export {
   type ThingLabels,
   type ViewerContribution,
   viewerContribution,
+  type WalkObstacle,
+  type WalkObstacleContext,
 } from './lib/viewer-contribution'
 export {
   beginViewportInput,
