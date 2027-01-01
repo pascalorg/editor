@@ -30,8 +30,9 @@ export function createSolidsAround(
 ) {
   const sources = new WeakMap<THREE.Mesh, Source>()
   const middle = new THREE.Vector3()
-  /** The objects of the scene in the order they were walked through, and what was made of each. */
+  /** The objects of the scene in the order they were walked through, their parents, and what was made of each. */
   let walked: THREE.Object3D[] = []
+  let parents: (THREE.Object3D | null)[] = []
   let taken: Taken[] = []
   let all: Source[] = []
   let near: Solid[] = []
@@ -49,7 +50,7 @@ export function createSolidsAround(
     plugins = useScene.getState().installedPlugins
     car = carObject()
     around = -1
-    ;[walked, taken, all] = [[], [], []]
+    ;[walked, parents, taken, all] = [[], [], [], []]
     const skip = new Set<THREE.Object3D | undefined>([...own, car])
     for (const kind of Object.keys(sceneRegistry.byType)) {
       if (!isSoft(kind)) continue
@@ -61,6 +62,7 @@ export function createSolidsAround(
         skip.has(object) || compilerPage || compilerProxy || object instanceof CompilerStandIn
       const shown = !never && isShown(object)
       walked.push(object)
+      parents.push(object.parent)
       taken.push(never ? 'never' : shown ? 'shown' : 'hidden')
       if (!shown) return
       const id = nodeOfRootObject(object)
@@ -78,12 +80,13 @@ export function createSolidsAround(
     walk(scene)
   }
 
-  /** Whether the same objects are in the scene, and shown, as when it was walked through. */
+  /** Whether the same objects are in the scene, under the same parents and visibility, as when it was walked through. */
   function isSameScene() {
     let at = 0
     const isSame = (object: THREE.Object3D): boolean => {
       const before = taken[at]
-      if (walked[at++] !== object) return false
+      if (walked[at] !== object || parents[at] !== object.parent) return false
+      at++
       if (before === 'never') return true
       if (isShown(object) !== (before === 'shown')) return false
       if (before === 'hidden') return true

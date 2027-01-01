@@ -3,6 +3,7 @@ import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { guardedAcceleratedRaycast } from '../scene-bvh'
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+export type DrawRange = { start: number; count: number }
 
 /** What a geometry was when it was last looked at. Another one takes its place once it is edited. */
 type Shape = {
@@ -12,6 +13,9 @@ type Shape = {
   indexVersion: number
   start: number
   count: number
+  groups: readonly number[]
+  ranges: readonly DrawRange[]
+  triangles: number
   /** Around all of its vertices. Its own bounds may be of before an edit. */
   box: THREE.Box3
   sphere: THREE.Sphere
@@ -34,6 +38,7 @@ export type Source = {
   mesh: THREE.Mesh
   /** The nearest node that it is a part of. */
   owner?: string
+  onlyDrawn: boolean
   shape: Shape | null
   matrix: THREE.Matrix4
   many: readonly unknown[] | null
@@ -48,7 +53,7 @@ type Batch = THREE.BatchedMesh & {
 
 const asInstances = (mesh: THREE.Mesh) =>
   (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null
-const asBatch = (mesh: THREE.Mesh) =>
+export const asBatch = (mesh: THREE.Mesh) =>
   (mesh as THREE.BatchedMesh).isBatchedMesh ? (mesh as Batch) : null
 
 const versionOf = (attribute: Attribute) =>
@@ -60,17 +65,60 @@ const measured = new THREE.BufferGeometry()
 function measure({ attributes, morphAttributes, morphTargetsRelative }: THREE.BufferGeometry) {
   measured.attributes = { position: attributes.position! }
   Object.assign(measured, { morphAttributes, morphTargetsRelative, boundingBox: null })
-  measured.computeBoundingBox()
-  return measured.boundingBox!
+  try {
+    measured.computeBoundingBox()
+    return measured.boundingBox!
+  } finally {
+    measured.attributes = {}
+    Object.assign(measured, {
+      morphAttributes: {},
+      morphTargetsRelative: false,
+      boundingBox: null,
+    })
+  }
 }
 
-const isOf = (shape: Shape, { attributes, index, drawRange }: THREE.BufferGeometry) =>
-  shape.position === attributes.position &&
-  shape.positionVersion === versionOf(shape.position) &&
-  shape.index === index &&
-  shape.indexVersion === (index?.version ?? 0) &&
-  shape.start === drawRange.start &&
-  shape.count === drawRange.count
+function groupsOf(geometry: THREE.BufferGeometry): number[] {
+  const out: number[] = []
+  for (const group of geometry.groups) out.push(group.start, group.count)
+  return out
+}
+
+function sameNumbers(a: readonly number[], groups: THREE.BufferGeometry['groups']) {
+  if (a.length !== groups.length * 2) return false
+  for (let i = 0; i < groups.length; i++) {
+    if (a[i * 2] !== groups[i]!.start || a[i * 2 + 1] !== groups[i]!.count) return false
+  }
+  return true
+}
+
+function effectiveRanges(geometry: THREE.BufferGeometry): DrawRange[] {
+  const total = (geometry.index ?? geometry.attributes.position)?.count ?? 0
+  const lo = Math.max(0, geometry.drawRange.start)
+  const hi = Math.min(total, geometry.drawRange.start + geometry.drawRange.count)
+  if (hi - lo < 3) return []
+  if (!geometry.groups.length) return [{ start: lo, count: hi - lo }]
+  const out: DrawRange[] = []
+  for (const group of geometry.groups) {
+    const gLo = Math.max(lo, group.start)
+    const gHi = Math.min(hi, group.start + group.count)
+    if (gHi - gLo >= 3) out.push({ start: gLo, count: gHi - gLo })
+  }
+  return out
+}
+
+const isOf = (shape: Shape, geometry: THREE.BufferGeometry) => {
+  const { attributes, index, drawRange, groups } = geometry
+  return (
+    shape.position === attributes.position &&
+    shape.positionVersion === versionOf(shape.position) &&
+    shape.index === index &&
+    shape.indexVersion === (index?.version ?? 0) &&
+    shape.start === drawRange.start &&
+    shape.count === drawRange.count &&
+    sameNumbers(shape.groups, groups)
+  )
+}
 
 function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
   const position = geometry.attributes.position
@@ -81,6 +129,8 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
   const sameVertices = known?.position === position && known.positionVersion === positionVersion
   const box = sameVertices ? known.box : measure(geometry)
   const { index, drawRange } = geometry
+  const ranges = effectiveRanges(geometry)
+  const triangles = ranges.reduce((sum, range) => sum + Math.floor(range.count / 3), 0)
   const shape: Shape = {
     position,
     positionVersion,
@@ -88,6 +138,9 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
     indexVersion: index?.version ?? 0,
     start: drawRange.start,
     count: drawRange.count,
+    groups: groupsOf(geometry),
+    ranges,
+    triangles,
     box,
     sphere: sameVertices ? known.sphere : box.getBoundingSphere(new THREE.Sphere()),
   }
@@ -97,6 +150,7 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape | null {
 
 export const sourceOf = (mesh: THREE.Mesh): Source => ({
   mesh,
+  onlyDrawn: false,
   shape: null,
   // Of no mesh: the first look reads it.
   matrix: new THREE.Matrix4().set(
@@ -124,6 +178,21 @@ const isSame = (a: readonly unknown[] | null, b: readonly unknown[] | null) =>
 const local = new THREE.Matrix4()
 const point = new THREE.Vector3()
 
+/**
+ * Drawn in the place of others that are in the scene too, and no solid of its own: the batch of the
+ * items of a level, the trees of a tile. Nor are many of something that no ray is to meet: rain, dust.
+ */
+export function isOnlyDrawnMesh(mesh: THREE.Mesh) {
+  return (
+    mesh.raycast.length === 0 &&
+    (!!asInstances(mesh) || !!asBatch(mesh) || mesh.userData.pascalExport === 'strip')
+  )
+}
+
+export function isOnlyDrawn(mesh: THREE.Mesh, { one }: Solid) {
+  return mesh.raycast.length === 0 && (!!one || mesh.userData.pascalExport === 'strip')
+}
+
 function* solidsOf({ mesh, matrix }: Source, shape: Shape): Generator<Solid> {
   const place = (world: THREE.Matrix4, box: THREE.Box3): Pick<Solid, 'world' | 'box'> => ({
     world,
@@ -134,33 +203,53 @@ function* solidsOf({ mesh, matrix }: Source, shape: Shape): Generator<Solid> {
   const instances = asInstances(mesh)
   const batch = asBatch(mesh)
   if (instances) {
+    if (shape.triangles === 0) return
     const { box, start, count } = shape
     for (let i = 0; i < Math.min(instances.count, instances.instanceMatrix.count); i++) {
       instances.getMatrixAt(i, local)
       yield { mesh, shape, one: { id: i, box, start, count }, ...place(at(), box) }
     }
   } else if (batch) {
-    const parts = new Map<number, Omit<NonNullable<Solid['one']>, 'id'>>()
+    const parts = new Map<number, Omit<NonNullable<Solid['one']>, 'id'> | null>()
     for (const [id, { active, visible, geometryIndex }] of batch._instanceInfo.entries()) {
       if (!active || !visible) continue
       let one = parts.get(geometryIndex)
-      if (!one) {
-        const { start, count } = batch.getGeometryRangeAt(geometryIndex)!
-        const box = new THREE.Box3()
-        for (let k = start; k < start + count; k++)
-          box.expandByPoint(point.fromBufferAttribute(shape.position, shape.index?.getX(k) ?? k))
-        one = { box, start, count }
+      if (one === undefined) {
+        const range = batch.getGeometryRangeAt(geometryIndex)
+        if (!range || range.count < 3) {
+          one = null
+        } else {
+          const { start, count } = range
+          const box = new THREE.Box3()
+          for (let k = start; k < start + count; k++)
+            box.expandByPoint(point.fromBufferAttribute(shape.position, shape.index?.getX(k) ?? k))
+          one = box.isEmpty() ? null : { box, start, count }
+        }
         parts.set(geometryIndex, one)
       }
+      if (!one) continue
       batch.getMatrixAt(id, local)
       yield { mesh, shape, one: { id, ...one }, ...place(at(), one.box) }
     }
-  } else yield { mesh, shape, ...place(matrix.clone(), shape.box) }
+  } else if (shape.triangles > 0) {
+    yield { mesh, shape, ...place(matrix.clone(), shape.box) }
+  }
 }
 
 /** Reads a mesh again if it is not as it was. Returns whether its solids are others now. */
 export function readSource(source: Source): boolean {
   const { mesh, matrix } = source
+  if (isOnlyDrawnMesh(mesh)) {
+    const changed = !source.onlyDrawn || source.solids.length > 0
+    source.onlyDrawn = true
+    source.solids = []
+    return changed
+  }
+  if (source.onlyDrawn) {
+    source.onlyDrawn = false
+    source.shape = null
+    source.many = null
+  }
   const shape =
     source.shape && isOf(source.shape, mesh.geometry) ? source.shape : shapeOf(mesh.geometry)
   const many = manyOf(mesh)
@@ -170,14 +259,6 @@ export function readSource(source: Source): boolean {
   Object.assign(source, { shape, many })
   source.solids = shape ? [...solidsOf(source, shape)] : []
   return true
-}
-
-/**
- * Drawn in the place of others that are in the scene too, and no solid of its own: the batch of the
- * items of a level, the trees of a tile. Nor are many of something that no ray is to meet: rain, dust.
- */
-export function isOnlyDrawn({ raycast, userData }: THREE.Mesh, { one }: Solid) {
-  return raycast.length === 0 && (!!one || userData.pascalExport === 'strip')
 }
 
 /** Triangles past which a mesh is worth a tree, and milliseconds between two that are planted. */
@@ -192,7 +273,7 @@ export function treeOf({ mesh, shape, one }: Solid): MeshBVH | null {
   if (shape.tree) return mesh.morphTargetInfluences ? null : shape.tree
   // The tree of a batch would be of all that it can draw.
   if (mesh.morphTargetInfluences || (one && asBatch(mesh))) return null
-  if ((shape.index ?? shape.position).count / 3 < DENSE) return null
+  if (shape.triangles < DENSE) return null
   // One at a time: a frame that waits for a tree is better off with a slow ray.
   if (performance.now() - planted < PLANT_EVERY) return null
   shape.tree = new MeshBVH(mesh.geometry, { indirect: true })
@@ -200,35 +281,23 @@ export function treeOf({ mesh, shape, one }: Solid): MeshBVH | null {
   return shape.tree
 }
 
-/** What a tree that others keep on a geometry was made of, or null where it is of before an edit. */
-const madeOf = new WeakMap<object, Shape | null>()
-const treeBox = new THREE.Box3()
-
-function isUpToDate({ mesh, shape }: Solid) {
-  const tree = mesh.geometry.boundsTree
-  if (!tree) return true
-  if (!madeOf.has(tree)) {
-    const { min, max } = tree.getBoundingBox(treeBox)
-    const off = Math.max(min.distanceTo(shape.box.min), max.distanceTo(shape.box.max))
-    madeOf.set(tree, off < 1e-4 * (1 + shape.sphere.radius) ? shape : null)
-  }
-  return madeOf.get(tree) === shape
-}
-
 /** Stands for one of many while a ray is cast at it. */
 const stand = new THREE.Mesh(new THREE.BufferGeometry())
+const emptyMaterial = stand.material
 
 /** The hits of a ray with a solid, as it is now: three goes by bounds that may be of before an edit. */
 export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Intersection[]) {
   const { mesh, shape } = solid
   if (solid.one) {
     const { id, box, start, count } = solid.one
+    const batch = asBatch(mesh)
+    if (batch ? count < 3 : shape.triangles === 0) return
     const { index, attributes, groups } = mesh.geometry
     const sphere = box.getBoundingSphere(new THREE.Sphere())
     Object.assign(stand.geometry, {
       index,
       attributes,
-      groups,
+      groups: batch ? [] : groups,
       boundingBox: box,
       boundingSphere: sphere,
     })
@@ -236,16 +305,31 @@ export function raycastSolid(solid: Solid, ray: THREE.Raycaster, hits: THREE.Int
     stand.material = mesh.material
     stand.matrixWorld.copy(solid.world)
     const from = hits.length
-    const tree = treeOf(solid)
-    if (tree) tree.raycastObject3D(stand, ray, hits)
-    else stand.raycast(ray, hits)
-    const name = asBatch(mesh) ? 'batchId' : 'instanceId'
+    try {
+      const tree = treeOf(solid)
+      if (tree) tree.raycastObject3D(stand, ray, hits)
+      else stand.raycast(ray, hits)
+    } finally {
+      Object.assign(stand.geometry, {
+        index: null,
+        attributes: {},
+        groups: [],
+        boundingBox: null,
+        boundingSphere: null,
+      })
+      stand.geometry.setDrawRange(0, Number.POSITIVE_INFINITY)
+      stand.material = emptyMaterial
+    }
+    const name = batch ? 'batchId' : 'instanceId'
     for (let i = from; i < hits.length; i++) Object.assign(hits[i]!, { object: mesh, [name]: id })
     return
   }
+  if (shape.triangles === 0) return
   const { raycast, geometry } = mesh
   const byTree = raycast === guardedAcceleratedRaycast || raycast === acceleratedRaycast
-  const plain = raycast === THREE.Mesh.prototype.raycast || (byTree && !isUpToDate(solid))
+  // External BVH provenance (drawRange, groups, attribute versions) is unknown; always use our
+  // validated private tree or native Three raycast instead of trusting `geometry.boundsTree`.
+  const plain = raycast === THREE.Mesh.prototype.raycast || byTree
   const tree = plain ? treeOf(solid) : null
   if (tree) {
     tree.raycastObject3D(mesh, ray, hits)

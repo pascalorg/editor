@@ -4,6 +4,7 @@ import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BoxGeometry,
   Group,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -401,6 +402,112 @@ describe('a scene that changes while the car stands in it', () => {
       }),
     ).toThrow()
     expect(count(() => [probe.ground(car), probe.ground(car)])).toBe(2)
+  })
+
+  test('B1: empty draw ranges and non-intersecting draw groups never crash cast or capsuleClear', () => {
+    const dense = new BoxGeometry(1, 1, 1, 10, 10, 10)
+    dense.setDrawRange(0, 0)
+    const plain = new Mesh(dense, new MeshBasicMaterial())
+    plain.position.set(0, 1, -3)
+    plain.updateMatrixWorld(true)
+
+    const instGeo = new BoxGeometry(1, 1, 1, 10, 10, 10)
+    instGeo.setDrawRange(0, 0)
+    const inst = new InstancedMesh(instGeo, new MeshBasicMaterial(), 1)
+    inst.setMatrixAt(0, new Matrix4().makeTranslation(0, 1, -3))
+    inst.updateMatrixWorld(true)
+
+    const grouped = new BoxGeometry(1, 1, 1, 10, 10, 10)
+    grouped.clearGroups()
+    grouped.addGroup(0, 600, 0)
+    grouped.setDrawRange(600, 600)
+    const groupMesh = new Mesh(grouped, new MeshBasicMaterial())
+    groupMesh.position.set(0, 1, -3)
+    groupMesh.updateMatrixWorld(true)
+
+    meshes.push(plain, inst, groupMesh)
+    const { scene } = sceneWith(plain, inst, groupMesh)
+    const probe = fresh(scene)
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBe(FREE)
+    expect(probe.capsuleClear(new Vector3(0, 0.7, -3), new Vector3(0, 1.5, -3), 0.28)).toBe(true)
+  })
+
+  test('B2: stale external boundsTree after drawRange restriction never returns phantom hits', () => {
+    const geo = new BoxGeometry(1, 2, 1)
+    const mesh = new Mesh(geo, new MeshBasicMaterial())
+    mesh.position.set(0, 1, -2)
+    mesh.updateMatrixWorld(true)
+    mesh.geometry.boundsTree = new MeshBVH(mesh.geometry)
+    mesh.raycast = guardedAcceleratedRaycast
+    meshes.push(mesh)
+    const { scene } = sceneWith(mesh)
+    const probe = fresh(scene)
+    // Prime with a ray that misses the mesh box, before restricting drawRange.
+    expect(probe.cast(new Vector3(10, 1, 0), new Vector3(0, 0, -1), 10, false)).toBe(FREE)
+    // Keep only the first 6 indices (+X face at x = +0.5); a ray down z at x = 0 misses it.
+    geo.setDrawRange(0, 6)
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBe(FREE)
+    expect(probe.capsuleClear(new Vector3(0, 0.7, -2), new Vector3(0, 1.5, -2), 0.28)).toBe(true)
+  })
+
+  test('B1/B3: reparenting that preserves preorder updates ownership and collision immediately', () => {
+    const gone = {
+      id: 'gone_a',
+      type: 'host:post',
+      object: 'node',
+      visible: true,
+      children: [],
+    } as unknown as AnyNode
+    setNodes(gone)
+    const orphan = mount(gone)
+    const wall = new Mesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial())
+    wall.position.set(0, 1, -2)
+    wall.updateMatrixWorld(true)
+    meshes.push(wall)
+    const scene = new Scene()
+    scene.add(orphan, wall)
+    scene.updateMatrixWorld(true)
+    const probe = fresh(scene)
+    // Observe `orphan` while registered so `registered-roots` records its former ownership.
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBeCloseTo(1.5, 4)
+    // Unregister `gone_a` while keeping its group attached to the scene.
+    sceneRegistry.nodes.delete('gone_a')
+    sceneRegistry.byType['host:post']?.delete('gone_a')
+    useScene.setState({ nodes: {} })
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBeCloseTo(1.5, 4)
+    expect(probe.capsuleClear(new Vector3(0, 0.7, -1.4), new Vector3(0, 1.5, -1.4), 0.28)).toBe(
+      false,
+    )
+    // Move `wall` from `orphan`'s next sibling into `orphan`: preorder `[scene, orphan, wall]` is identical.
+    orphan.add(wall)
+    scene.updateMatrixWorld(true)
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBe(FREE)
+    expect(probe.capsuleClear(new Vector3(0, 0.7, -1.4), new Vector3(0, 1.5, -1.4), 0.28)).toBe(
+      true,
+    )
+    // Reverse move back to sibling restores collision immediately.
+    scene.add(wall)
+    scene.updateMatrixWorld(true)
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBeCloseTo(1.5, 4)
+    expect(probe.capsuleClear(new Vector3(0, 0.7, -1.4), new Vector3(0, 1.5, -1.4), 0.28)).toBe(
+      false,
+    )
+  })
+
+  test('S1: purely decorative no-op instances skip expansion and re-enable when raycast returns', () => {
+    const inst = new InstancedMesh(new BoxGeometry(1, 2, 1), new MeshBasicMaterial(), 64)
+    for (let i = 0; i < 64; i++) inst.setMatrixAt(i, new Matrix4().makeTranslation(0, 1, -2))
+    inst.raycast = () => {}
+    inst.updateMatrixWorld(true)
+    meshes.push(inst)
+    const { scene } = sceneWith(inst)
+    const spy = spyOn(inst, 'getMatrixAt')
+    const probe = fresh(scene)
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBe(FREE)
+    expect(spy).not.toHaveBeenCalled()
+    inst.raycast = InstancedMesh.prototype.raycast
+    expect(probe.cast(new Vector3(0, 1, 0), new Vector3(0, 0, -1), 10, false)).toBeCloseTo(1.5, 4)
+    expect(spy).toHaveBeenCalled()
   })
 })
 

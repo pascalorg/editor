@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, loadPlugin, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  cloneSceneGraph,
+  loadPlugin,
+  nodeRegistry,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import { poolPlugin } from '@pascal-app/plugin-pool'
 import {
   buildFirstPersonColliderWorldFromRegistry,
@@ -107,5 +115,80 @@ describe('the pool plugin, as this app registers it', () => {
     expect(openings('pool_b', -DEPTH, { copiedFrom: 'pool_a' })).toEqual([])
     expect(openings('other:pool_a', -DEPTH)).toEqual([])
     expect(openings('pool-connection:pool_a', -DEPTH)).toHaveLength(1)
+  })
+
+  test('cloning a scene remaps both plain and pool-connection ground-opening owners', async () => {
+    const wrapped = withPoolWalk(poolPlugin)
+    await loadPlugin(wrapped)
+    const poolNode = {
+      id: 'pool_a',
+      type: 'pool:pool',
+      object: 'node',
+      visible: true,
+      parentId: level.id,
+      children: [],
+    }
+    const jointNode = {
+      id: 'pool-spillover_a',
+      type: 'pool:spillover',
+      object: 'node',
+      visible: true,
+      parentId: level.id,
+      children: [],
+    }
+    const poolSlab = { ...helper('pool_a'), id: 'slab_pool_a' }
+    const jointSlab = {
+      ...helper('pool-connection:pool-spillover_a'),
+      id: 'slab_joint_a',
+    }
+    const levelWithKids = {
+      ...level,
+      parentId: site.id,
+      children: [poolNode.id, jointNode.id, poolSlab.id, jointSlab.id],
+    }
+    const siteWithLevel = { ...site, children: [level.id] }
+    const graph = Object.fromEntries(
+      [siteWithLevel, levelWithKids, poolNode, jointNode, poolSlab, jointSlab].map((n) => [
+        n.id,
+        n,
+      ]),
+    ) as unknown as Record<AnyNodeId, AnyNode>
+
+    const { nodes: cloned } = cloneSceneGraph({
+      nodes: graph,
+      rootNodeIds: [site.id as AnyNodeId],
+    })
+    const list = Object.values(cloned)
+    const clonedPool = list.find((n) => n.type === 'pool:pool')!
+    const clonedJoint = list.find((n) => n.type === 'pool:spillover')!
+    expect(clonedPool.id).not.toBe('pool_a')
+    expect(clonedJoint.id).not.toBe('pool-spillover_a')
+    const clonedOwners = list
+      .filter((n) => n.type === 'slab')
+      .map((n) => (n.metadata as Record<string, unknown>).poolGroundOpeningFor)
+      .sort()
+    expect(clonedOwners).toEqual([clonedPool.id, `pool-connection:${clonedJoint.id}`].sort())
+
+    const poolDef = wrapped.nodes!.find(({ kind }) => kind === 'pool:pool')!
+    const jointDef = wrapped.nodes!.find(({ kind }) => kind === 'pool:spillover')!
+    const ctx = {
+      nodes: cloned,
+      levelY: () => 0,
+      bottomOf: () => -DEPTH,
+    } as unknown as GroundOpeningContext
+    const poolOpenings = [
+      ...(poolDef.extensions!['pascal:viewer'] as ViewerContribution).groundOpenings!(
+        clonedPool,
+        ctx,
+      ),
+    ]
+    const jointOpenings = [
+      ...(jointDef.extensions!['pascal:viewer'] as ViewerContribution).groundOpenings!(
+        clonedJoint,
+        ctx,
+      ),
+    ]
+    expect(poolOpenings).toHaveLength(1)
+    expect(jointOpenings).toHaveLength(1)
   })
 })

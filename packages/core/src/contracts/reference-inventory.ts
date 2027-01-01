@@ -1385,7 +1385,13 @@ export const METADATA_REFERENCES: readonly ExistingReference[] = [
   }),
   meta('poolGroundOpeningFor', {
     ...policy('node', 'control', 'drop', 'strip'),
-    note: 'Pool plugin ground-opening slab: the pool or `pool-connection:` joint that owns the recessed slab.',
+    note: 'Pool plugin ground-opening slab: the pool that owns the recessed slab.',
+  }),
+  meta('poolGroundOpeningFor', {
+    ...policy('node', 'control', 'drop', 'strip'),
+    extractor: 'prefixed',
+    prefix: 'pool-connection:',
+    note: 'Pool plugin ground-opening slab: the `pool-connection:` joint that owns the recessed slab.',
   }),
   meta('plateHoleAuthoring', {
     ...policy('node', 'internal', 'drop', 'strip'),

@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { ExtendedTriangle } from 'three-mesh-bvh'
 import { copyBounds } from '../../../engine/compiler/compiled-bounds'
 import type { RenderCompiler } from '../../../engine/compiler/render-compiler'
-import { isOnlyDrawn, type Solid, treeOf } from './drive-solids'
+import { asBatch, isOnlyDrawn, type Solid, treeOf } from './drive-solids'
 
 const V = () => new THREE.Vector3()
 
@@ -34,7 +34,9 @@ export function createStandingCapsule() {
   }
 
   function meetsSolid(solid: Solid) {
-    const { mesh, world } = solid
+    const { mesh, shape, world } = solid
+    const batch = solid.one && asBatch(mesh)
+    if (batch ? solid.one!.count < 3 : shape.triangles === 0) return false
     const tree = treeOf(solid)
     if (tree && world.determinant() !== 0) {
       local.copy(box).applyMatrix4(inverse.copy(world).invert())
@@ -48,16 +50,19 @@ export function createStandingCapsule() {
         },
       })
     }
-    const { index, attributes, drawRange } = mesh.geometry
+    const { index, attributes } = mesh.geometry
     const position = attributes.position!
-    const { start, count } = solid.one ?? drawRange
-    const end = Math.min((index ?? position).count, start + count)
+    const total = (index ?? position).count
+    const ranges = batch ? [{ start: solid.one!.start, count: solid.one!.count }] : shape.ranges
     const at = (i: number) => index?.getX(i) ?? i
-    for (let i = start; i + 2 < end; i += 3) {
-      tri.a.fromBufferAttribute(position, at(i))
-      tri.b.fromBufferAttribute(position, at(i + 1))
-      tri.c.fromBufferAttribute(position, at(i + 2))
-      if (meets(world)) return true
+    for (const { start, count } of ranges) {
+      const end = Math.min(total, start + count)
+      for (let i = start; i + 2 < end; i += 3) {
+        tri.a.fromBufferAttribute(position, at(i))
+        tri.b.fromBufferAttribute(position, at(i + 1))
+        tri.c.fromBufferAttribute(position, at(i + 2))
+        if (meets(world)) return true
+      }
     }
     return false
   }
