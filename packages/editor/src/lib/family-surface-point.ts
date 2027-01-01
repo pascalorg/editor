@@ -14,6 +14,7 @@ import {
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
 import { useViewer } from '@pascal-app/viewer'
+import { getGridEventScreenProjection } from './grid-event-presentation'
 import { authoredPlacementPoint, presentedPlacementPoint } from './placement-presentation'
 import { type PlacePointer, pointerIn } from './placement-scene'
 
@@ -148,5 +149,7 @@ export function familySurfacePoint(
         )
     }
   }
-  return transformPoint(parentFrame, familyGroundPoint(parent, localPoint(event.position), nodes))
+  const onSitePlan = 'localPosition' in event && getGridEventScreenProjection(event)?.sitePlan
+  const drawn = onSitePlan ? event.localPosition : localPoint(event.position)
+  return transformPoint(parentFrame, familyGroundPoint(parent, drawn, nodes))
 }

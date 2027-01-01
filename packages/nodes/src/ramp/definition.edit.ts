@@ -1,12 +1,19 @@
 import type { RampNode } from '@pascal-app/core'
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import {
   createSlotPaintCapability,
   previewGeometrySlot,
   resolveSlotByReRaycast,
 } from '../shared/slot-paint'
+import { draftRamp, rampToolOptions } from './drawing'
+import { planNewRamp } from './edit'
+import { rampHandles } from './handles'
+import { rampParametrics } from './parametrics'
 
+/**
+ * Ramp: its centreline is drawn point by point in the 3D view or on the plan, its ends and bends are
+ * dragged in both, and its profile is edited by its numbers in the panel.
+ */
 export const rampEditContribution: NodeEditContribution<typeof RampNode> = {
   snapProfile: 'structural',
   capabilities: {
@@ -15,18 +22,13 @@ export const rampEditContribution: NodeEditContribution<typeof RampNode> = {
       applyPreview: previewGeometrySlot,
     }),
   },
-  tool: () => import('./tool'),
-  extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<RampNode>,
+  placement: {
+    family: 'draw-along-path',
+    options: { ends: 'free', vertical: false, closable: false, single: false },
+    placedFields: draftRamp,
+    create: planNewRamp,
   },
-  parametrics: { groups: [], customPanel: () => import('./panel') },
-  toolHints: [
-    { key: 'Left click', label: 'Add centreline point' },
-    { key: 'Enter', label: 'Create ramp' },
-    { key: 'Backspace', label: 'Remove last segment' },
-    { key: 'Alt', label: 'Free placement' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
+  toolOptions: rampToolOptions,
+  handles: rampHandles,
+  parametrics: rampParametrics,
 }

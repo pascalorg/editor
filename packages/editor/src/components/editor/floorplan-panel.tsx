@@ -6053,12 +6053,19 @@ export function FloorplanPanel({
                 screenMatrix.e,
                 screenMatrix.f,
               ],
+              sitePlan: activeDrawingType === 'site-plan',
             }
           : undefined,
       }
       emitter.emit(`grid:${eventType}` as any, gridEvent)
     },
-    [buildingPosition, buildingRotationY, floorplanGridLocalY, floorplanGridWorldY],
+    [
+      activeDrawingType,
+      buildingPosition,
+      buildingRotationY,
+      floorplanGridLocalY,
+      floorplanGridWorldY,
+    ],
   )
 
   const handlePointerMove = useCallback(

@@ -217,8 +217,10 @@ export function createDrawingFamilyController(
   const perLeg =
     definition?.family === 'draw-along-path' &&
     !curve &&
-    ('start' in seed || definition.options.ends === 'ports')
+    ('end' in seed || definition.options.ends === 'ports')
   const heard = isArea || !!line
+  /** One node through every point: a curve, or a kind whose `placedFields` reads the drawn `path`. */
+  const whole = curve || !(seed && ('end' in seed || 'path' in seed))
   /** The most points one shape takes; a curve runs through any number. */
   const most = curve ? Number.POSITIVE_INFINITY : 64
   const picks = !!outline && outline.source !== 'rectangle'
@@ -294,9 +296,9 @@ export function createDrawingFamilyController(
         }),
       ]
     }
-    if (curve && vertices.length < 2) return []
-    if (curve || Array.isArray(seed.path)) {
-      const dimensions = curve ? 2 : ((seed.path as number[][])[0]?.length ?? 3)
+    if (whole && vertices.length < 2) return []
+    if (whole || Array.isArray(seed.path)) {
+      const dimensions = whole ? 2 : ((seed.path as number[][])[0]?.length ?? 3)
       const loop =
         closed ||
         (definition?.family === 'draw-along-path' &&
@@ -934,12 +936,13 @@ export function createDrawingFamilyController(
         input = { ...next, length: null, heading: null }
       }
       publish()
-      if (perLeg && points.length === 2) {
+      if ((perLeg || (!isArea && definition?.options.single)) && points.length === 2) {
         if (!preview?.valid) {
           points.pop()
           publish()
           return []
         }
+        if (!perLeg) return finish()
         pending = preview.nodes.map(
           (node) =>
             definition?.create?.(node, useScene.getState().nodes, drawnLine(points)) ?? { node },

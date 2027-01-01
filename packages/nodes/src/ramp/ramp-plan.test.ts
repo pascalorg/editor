@@ -17,7 +17,6 @@ import {
 } from '@pascal-app/core'
 import { buildSitePlanDrawing } from '@pascal-app/editor'
 import { builtinPlugin } from '..'
-import { planToSite, siteFloorplanFrame, siteToPlan } from '../shared/site-frame'
 import { commitRampCreation, commitRampEdit } from './edit'
 
 type Point = [number, number]
@@ -57,30 +56,6 @@ describe('ramp plan coordinate frames', () => {
     id: 'building_plan',
     position: [10, 0, 20],
     rotation: [0, Math.PI / 2, 0],
-  })
-
-  test('Site-plan clicks remain in Site metres despite the active building transform', () => {
-    const frame = siteFloorplanFrame(building, 'level_plan', 'site-plan')
-    for (const point of [
-      [0, 0],
-      [10, 0],
-      [2, 3],
-    ] satisfies Point[]) {
-      expect(planToSite(frame.building, point)).toEqual(point)
-      expect(siteToPlan(frame.building, point)).toEqual(point)
-    }
-    expect(frame.activeLevelId).toBeNull()
-  })
-
-  test('ordinary floor-plan clicks still convert from the active building frame', () => {
-    const frame = siteFloorplanFrame(building, 'level_plan', 'floor-plan')
-    const sitePoint = planToSite(frame.building, [2, 3])
-    expect(sitePoint[0]).toBeCloseTo(13, 8)
-    expect(sitePoint[1]).toBeCloseTo(18, 8)
-    const planPoint = siteToPlan(frame.building, [13, 18])
-    expect(planPoint[0]).toBeCloseTo(2, 8)
-    expect(planPoint[1]).toBeCloseTo(3, 8)
-    expect(frame.activeLevelId).toBe('level_plan')
   })
 
   test('a committed built-in ramp appears in the Site drawing without building translation or rotation', async () => {

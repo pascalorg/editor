@@ -463,7 +463,11 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (!rides) clearPlacementSurface()
       } else if (groundScoped && next.cursor) {
         const nodes = useScene.getState().nodes
-        const point = toWorld(familyGroundPoint(nodes[parentId], next.cursor, nodes), parentId, nodes)
+        const point = toWorld(
+          familyGroundPoint(nodes[parentId], next.cursor, nodes),
+          parentId,
+          nodes,
+        )
         publishPlacementSurface(new Vector3(...point), new Vector3(0, 1, 0), 'surface')
       }
       const placement = usePlacementPreview.getState()
@@ -1246,14 +1250,15 @@ export function PlanBands({
   })
 }
 
-export function DrawingFamilyPlanPreview() {
+export function DrawingFamilyPlanPreview({ sitePlan = false }: { sitePlan?: boolean }) {
   const levelId = useViewer((s) => s.selection.levelId)
   const preview = useDrawingFamilyPreview((s) => s.preview)
   if (!preview || preview.guide) return null
   const nodes = useScene.getState().nodes
   const from = drawingParent(preview) ?? levelId
+  const plan = sitePlan && from !== levelId ? null : levelId
   const at = (point: DrawingPoint) => {
-    const [x, , z] = between(point, from, levelId, nodes)
+    const [x, , z] = between(point, from, plan, nodes)
     return [x, z].join()
   }
   const Shape = preview.outline?.length || preview.area ? 'polygon' : 'polyline'

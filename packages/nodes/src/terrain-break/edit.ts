@@ -1,10 +1,13 @@
 import {
+  type AnyNode,
   type AnyNodeId,
+  type PlacementEditPlan,
   persistedTerrainFieldOf,
   type SceneApi,
   type SiteNode,
   TerrainBreakNode,
   terrainBreakFacts,
+  writePlacementEditPlan,
 } from '@pascal-app/core'
 import {
   addTerrainBreak,
@@ -37,24 +40,29 @@ export function terrainBreakLotLine(site: SiteNode, start: Point, end: Point): P
   return [at(Math.min(...cuts)), at(Math.max(...cuts))]
 }
 
+/** A new break across the lot, as the agent's tool makes it. Throws where it cannot be built. */
+export function planNewTerrainBreak(
+  { line, kind, left, right, ...node }: TerrainBreakNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): PlacementEditPlan<TerrainBreakNode> {
+  const { changes } = addTerrainBreak(nodes, { line, kind, left, right }, { activeLevelId: null })
+  const boundary = TerrainBreakNode.parse({
+    ...changes?.create?.[0]?.node,
+    id: node.id,
+    ...(node.name ? { name: node.name } : {}),
+  })
+  const refusal = terrainWriteRefusal(nodes, [{ op: 'create', node: boundary }])
+  if (refusal) throw refusal
+  return { node: boundary }
+}
+
 export function commitTerrainBreakCreation(
   sceneApi: SceneApi,
   input: Pick<TerrainBreakNode, 'line' | 'kind' | 'left' | 'right'>,
 ): AnyNodeId {
-  if (!sceneApi.applyChanges)
-    throw new Error('Terrain break creation requires atomic scene changes.')
-  const { result, changes } = addTerrainBreak(sceneApi.nodes(), input, { activeLevelId: null })
-  const create = (changes?.create ?? []).map(({ node, parentId }) => ({
-    node: TerrainBreakNode.parse(node),
-    parentId: parentId as AnyNodeId | undefined,
-  }))
-  const refusal = terrainWriteRefusal(
-    sceneApi.nodes(),
-    create.map(({ node }) => ({ op: 'create', node })),
-  )
-  if (refusal) throw refusal
-  sceneApi.applyChanges({ create })
-  return result.breakId as AnyNodeId
+  const plan = planNewTerrainBreak(TerrainBreakNode.parse(input), sceneApi.nodes())
+  writePlacementEditPlan(sceneApi, plan)
+  return plan.node.id as AnyNodeId
 }
 
 export function commitTerrainBreakEdit(
