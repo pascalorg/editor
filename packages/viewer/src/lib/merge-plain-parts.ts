@@ -22,6 +22,8 @@ import {
 
 export interface MergePlainPartSpec {
   slotId: string
+  /** Local identity of this mesh within a merged part. Does not split the draw. */
+  pickSubId?: string
   /** Optional part name override (e.g. `opening-casing`); also keys merge buckets when set. */
   name?: string
   /** Optional `userData.slotId` override (`null` marks an unpaintable accent/reveal part). */
@@ -81,6 +83,7 @@ function sideOfMesh(mesh: Mesh, override?: PlainMeshPart['side']): PlainMeshPart
 }
 
 type BucketItem = {
+  pickSubId?: string
   mesh: Mesh
   relMatrix: Matrix4
   normalMatrix: Matrix3
@@ -164,10 +167,13 @@ function mergeBucketToPart(bucket: MergeBucket, partId: string): PlainMeshPart |
   let maxY = Number.NEGATIVE_INFINITY
   let maxZ = Number.NEGATIVE_INFINITY
 
+  const pickRanges: { start: number; count: number; subId: string }[] = []
   let vertexCursor = 0
   let indexCursor = 0
 
   for (const { item, geometry, vertexCount, indexCount } of prepared) {
+    if (item.pickSubId)
+      pickRanges.push({ start: indexCursor, count: indexCount, subId: item.pickSubId })
     const posAttr = geometry.getAttribute('position')!
     const normAttr = geometry.getAttribute('normal')!
     const uvAttr = geometry.getAttribute('uv')
@@ -301,6 +307,7 @@ function mergeBucketToPart(bucket: MergeBucket, partId: string): PlainMeshPart |
     occluder: bucket.spec.occluder,
     side: bucket.side,
   }
+  if (pickRanges.length) part.pickRanges = pickRanges
   part.bufferHash = geometryBufferHash(part)
   return part
 }
@@ -382,6 +389,7 @@ export function mergePlainTree(
         const relMatrix = localMatrixRelativeTo(mesh, ownerGroup)
         const normalMatrix = new Matrix3().getNormalMatrix(relMatrix)
         bucket.items.push({
+          pickSubId: spec.pickSubId,
           mesh,
           relMatrix,
           normalMatrix,
@@ -463,6 +471,7 @@ export function mergePlainTree(
       })),
       parts: parts.map((part) => ({
         buffers: part.bufferHash!,
+        ...(part.pickRanges ? { pickRanges: part.pickRanges } : {}),
         materialSlot: part.materialSlot,
         parentId: part.parentId ?? null,
         name: part.name ?? null,
