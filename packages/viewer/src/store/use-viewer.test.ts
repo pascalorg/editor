@@ -660,3 +660,20 @@ test('hover owner normalization preserves same-owner addresses without notificat
   expect(notifications).toBe(0)
   off()
 })
+
+test('a drive is a walkthrough movement, and its exit pose lives no longer than the walkthrough', () => {
+  const pose = { position: [1, 1.66, 2] as [number, number, number], yaw: 0.4, pitch: -0.1 }
+  const { enterWalkthrough, setWalkthroughMode, setWalkthroughSpawnPose } = useViewer.getState()
+  enterWalkthrough('drive')
+  expect(useViewer.getState().walkthroughMovement).toBe('drive')
+  setWalkthroughSpawnPose(pose)
+  enterWalkthrough('walk')
+  expect(useViewer.getState().walkthroughMovement).toBe('walk')
+  expect(useViewer.getState().walkthroughSpawnPose).toEqual(pose)
+  setWalkthroughMode(false)
+  expect(useViewer.getState().walkthroughSpawnPose).toBeNull()
+  const { partialize } = useViewer.persist.getOptions()
+  setWalkthroughSpawnPose(pose)
+  expect(partialize!(useViewer.getState())).not.toHaveProperty('walkthroughSpawnPose')
+  setWalkthroughSpawnPose(null)
+})

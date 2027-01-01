@@ -74,6 +74,10 @@ import {
   queryNodes,
 } from './scene-queries'
 import { reviewSince } from './scene-review'
+import {
+  type TerrainBreakObservation,
+  terrainBreakObservations,
+} from './terrain-break-observations'
 import type { AgentContext, AgentOperation, AgentOperationSteps, SceneNodes } from './types'
 import type { RoomUnreachableIssue } from './unreachable-rooms-check'
 import {
@@ -90,6 +94,7 @@ export type SceneIssue =
   | CeilingObjectObservation
   | FloorObjectObservation
   | WallObjectObservation
+  | TerrainBreakObservation
   | RoomFinding
   | { type: string; message: string; severity?: 'info' | 'warning' }
   | { type: 'schema_invalid'; message: string; nodeId: string; path: string }
@@ -870,6 +875,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   issues.push(...ceilingObjectObservations(settled))
   issues.push(...floorObjectObservations(settled))
   issues.push(...wallObjectObservations(settled))
+  issues.push(...terrainBreakObservations(settled))
   const registered = function* (beforeCheckpoint: boolean): Steps<void> {
     for (const check of checks) {
       if (check.order < CHECKPOINT_ORDER !== beforeCheckpoint) continue

@@ -10,6 +10,7 @@ import { remapWallRow } from '../../ingress/wall-incidences'
 import { withoutFloorStepOverrideKeys } from '../../lib/floor-step-finish'
 import { wouldCreateHierarchyCycle } from '../../lib/hierarchy'
 import { findSurvivingLinkedDependents } from '../../lib/level-instance'
+import { withReleasedRampGround } from '../../lib/ramp-terrain'
 import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { reconciliationBatch } from '../../registry/batch-reconciliation'
 import { nodeRegistry } from '../../registry/registry'
@@ -68,6 +69,7 @@ import {
 } from '../history-control'
 import { currentSceneEnvironment } from '../scene-environment'
 import type { SceneState } from '../use-scene'
+import { removeFromCollections } from './collection-members'
 
 type AnyContainerNode = AnyNode & { children: string[] }
 type NodeCreateOp = {
@@ -882,30 +884,6 @@ function sameIds(left: readonly CollectionId[], right: readonly CollectionId[]) 
   return left.length === right.length && left.every((id, index) => right[index] === id)
 }
 
-/** The collections `id` belongs to: membership lives on the collection for every kind. */
-export function collectionIdsOf(
-  collections: Readonly<Record<CollectionId, Collection>>,
-  id: AnyNodeId,
-): CollectionId[] {
-  return (Object.values(collections) as Collection[])
-    .filter((collection) => collection.nodeIds.includes(id))
-    .map((collection) => collection.id)
-}
-
-/** Membership lives on the collection; only items mirror it, so every collection is checked. */
-function removeFromCollections(collections: Record<CollectionId, Collection>, id: AnyNodeId) {
-  for (const [collectionId, collection] of Object.entries(collections) as [
-    CollectionId,
-    Collection,
-  ][]) {
-    if (collection.nodeIds.includes(id))
-      collections[collectionId] = {
-        ...collection,
-        nodeIds: collection.nodeIds.filter((nodeId) => nodeId !== id),
-      }
-  }
-}
-
 const applyNodeChangesActionImpl = (
   set: (fn: (state: SceneState) => Partial<SceneState>) => void,
   get: () => SceneState,
@@ -915,6 +893,7 @@ const applyNodeChangesActionImpl = (
   if (get().readOnly) return
   changes = convertDerivedPlateHoleWrites(get().nodes, changes, options)
   changes = filterDerivedNodeWrites(get().nodes, changes, options)
+  changes = withReleasedRampGround(get().nodes, changes)
   if (!changes.create?.length && !changes.update?.length && !changes.delete?.length) return
   if (options?.derivedWriter === DERIVED_WRITER_TOKEN)
     noteDerivedNodeWrites([
@@ -1328,6 +1307,7 @@ export function planNodeDeletion(
     options,
     wallDeletionPlan,
     wallGraph = scene.nodes,
+    writtenIds,
   }: {
     mintDefaults?: boolean
     options?: DerivedWriteOptions
@@ -1335,6 +1315,8 @@ export function planNodeDeletion(
     wallDeletionPlan?: StructurePlan
     /** Joined topology before the batch staged transfers or replacement walls. */
     wallGraph?: NodeDeletionScene['nodes']
+    /** What the same edit wrote before this deletion: a deleted ramp's ground never goes over it. */
+    writtenIds?: Iterable<string>
   } = {},
 ): NodeDeletionPlan {
   const parentsToMarkDirty = new Set<AnyNodeId>()
@@ -1413,6 +1395,22 @@ export function planNodeDeletion(
     }
   }
   for (const id of ids) collect(id)
+  const write = (change: Exclude<StructurePlan['changes'][number], { op: 'delete' }>) => {
+    if (change.op === 'update') {
+      const current = nextNodes[change.id]
+      if (current) nextNodes[change.id] = parseUpdatedNode(current, change.data)
+      nodesToMarkDirty.add(change.id)
+      return
+    }
+    const node = change.node
+    nextNodes[node.id] = node
+    nodesToMarkDirty.add(node.id)
+    const parent = node.parentId ? nextNodes[node.parentId as AnyNodeId] : undefined
+    if (parent && 'children' in parent && Array.isArray(parent.children)) {
+      nextNodes[parent.id] = { ...parent, children: [...parent.children, node.id] } as AnyNode
+      parentsToMarkDirty.add(parent.id)
+    }
+  }
   if (findSurvivingLinkedDependents(scene.nodes, allIds).length > 0) {
     return {
       nodes: scene.nodes,
@@ -1437,26 +1435,16 @@ export function planNodeDeletion(
       })
     for (const change of plan.changes) {
       if (change.op === 'delete') collect(change.id)
-      else if (change.op === 'update') {
-        const current = nextNodes[change.id]
-        if (current) nextNodes[change.id] = parseUpdatedNode(current, change.data)
-        nodesToMarkDirty.add(change.id)
-      } else {
-        const node = change.node
-        nextNodes[node.id] = node
-        nodesToMarkDirty.add(node.id)
-        const parent = node.parentId ? nextNodes[node.parentId as AnyNodeId] : undefined
-        if (parent && 'children' in parent && Array.isArray(parent.children)) {
-          nextNodes[parent.id] = { ...parent, children: [...parent.children, node.id] } as AnyNode
-          parentsToMarkDirty.add(parent.id)
-        }
-      }
+      else write(change)
     }
   }
   for (const plan of mergePlans) {
     allIds.add(plan.secondaryWallId)
     for (const owner of links.cascades.get(plan.secondaryWallId) ?? []) collect(owner)
   }
+  const ground = withReleasedRampGround(scene.nodes, { delete: [...allIds] }, writtenIds)
+  for (const { node } of ground.create ?? []) write({ op: 'create', node })
+  for (const { id, data } of ground.update ?? []) write({ op: 'update', id, data })
   const batch = reconciliationBatch()
   for (const id of allIds) batch.plan(nextNodes, nextNodes[id], undefined)
   for (const id of allIds) deletedIds.add(id)
@@ -1622,6 +1610,7 @@ const deleteNodesActionImpl = (
   options?: DerivedWriteOptions,
   wallDeletionPlan?: StructurePlan,
   wallGraph?: NodeDeletionScene['nodes'],
+  writtenIds?: Iterable<string>,
 ) => {
   if (get().readOnly) return
   if (options?.derivedWriter === DERIVED_WRITER_TOKEN)
@@ -1631,7 +1620,12 @@ const deleteNodesActionImpl = (
   let nodesToMarkDirty = new Set<AnyNodeId>()
 
   set((state) => {
-    const plan = planNodeDeletion(state, ids, { options, wallDeletionPlan, wallGraph })
+    const plan = planNodeDeletion(state, ids, {
+      options,
+      wallDeletionPlan,
+      wallGraph,
+      writtenIds,
+    })
     deletedIds = plan.deletedIds
     parentsToMarkDirty = plan.parentsToMarkDirty
     nodesToMarkDirty = plan.nodesToMarkDirty
@@ -1702,6 +1696,7 @@ export function planSceneNodeChanges(
       undefined,
       changes.wallDeletionPlan,
       before,
+      changes.update?.map(({ id }) => id),
     )
   // One step of the owner's edit: the edit rules run when the owner settles the whole of it.
   const result = settleSceneEdit(

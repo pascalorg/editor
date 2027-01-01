@@ -1,5 +1,6 @@
 import { refuse } from '../agent-tools/refusal'
 import { type PlanTransformOp, transformClonedNodes } from '../lib/plan-node-transform'
+import { TERRAIN_V2_KINDS } from '../lib/terrain-version'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { hasNativeTrait, isNativeStair, isNativeWall } from '../schema/element-base-kinds'
@@ -45,7 +46,12 @@ const DEDICATED_TRANSFORM_TOOL: Record<string, string> = {
 }
 
 function requireTransformableRoot(nodes: SceneNodes, node: AnyNode): AnyNode | undefined {
-  if (isDerivedNode(node) || NON_TRANSFORMABLE_ROOT_TYPES.has(node.type)) {
+  if (
+    isDerivedNode(node) ||
+    NON_TRANSFORMABLE_ROOT_TYPES.has(node.type) ||
+    // The Site's ground, and the ramp graded into it: a copy would claim ground it never moved.
+    TERRAIN_V2_KINDS.has(node.type)
+  ) {
     const dedicated = DEDICATED_TRANSFORM_TOOL[node.type]
     refuse(
       'duplicate_not_supported',

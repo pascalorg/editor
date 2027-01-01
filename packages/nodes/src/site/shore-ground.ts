@@ -72,7 +72,7 @@ const BIOME_VISUALS: Record<Exclude<EnvironmentBiome, 'default'>, BiomeVisuals> 
   },
 }
 
-function biomeVisuals(biome: string | undefined): BiomeVisuals | undefined {
+export function biomeVisuals(biome: string | undefined): BiomeVisuals | undefined {
   return biome && Object.hasOwn(BIOME_VISUALS, biome)
     ? BIOME_VISUALS[biome as keyof typeof BIOME_VISUALS]
     : undefined

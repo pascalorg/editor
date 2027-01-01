@@ -1,3 +1,10 @@
+import {
+  kelvinToLinear,
+  LAMP_OPTICS,
+  type LampOptic,
+  lampIntensityAt,
+  lampOpticOf,
+} from '../lib/lamp-optics'
 import { recipeLights } from '../lib/light-sources'
 import type { Ring } from '../lib/polygon-boolean'
 import { direction, transformPoint } from '../procedural-items/spatial'
@@ -37,6 +44,13 @@ export type Lamp = {
   distance: number
   color: string
   spot?: Spot
+  /** The distribution its words give it, in place of its authored beam and colour. */
+  optic?: LampOptic
+  /** Whose words give it that. */
+  opticFrom?: 'model' | 'name'
+  /** What its model's own name or tags give it, this or another: renaming the lamp leaves that. */
+  modelOptic?: LampOptic
+  recolored: boolean
   /** Most of its light stays within a quarter turn. */
   narrow: boolean
   /** Storeys that show it: its own and each linked one. */
@@ -57,12 +71,35 @@ export type LitRoom = {
 }
 
 const NARROW_SPOT_DEG = 90
+/** A lamp reaches a point it sends at least this share of its peak to. */
+const REACHED = 0.1
+/** Linear channels this far apart are two colours to the eye, not one white. */
+const RECOLORED = 0.2
 const SAMPLES = 64
 const WALL_STEP_M = 1
 const FLOOR_SLACK_M = 0.3
 const MIN_ROOM_HEIGHT_M = 1.5
 /** Past this share of its floor in smaller rooms, a room is only the outline round them. */
 const OUTLINE_ONLY = 0.5
+
+const toLinear = (channel: number) =>
+  channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+
+function normalized(rgb: readonly number[]): number[] {
+  const peak = Math.max(...rgb, 1e-6)
+  return rgb.map((channel) => channel / peak)
+}
+
+/** Whether a colour temperature shows another colour than the one authored. */
+export function recolors(hex: string, kelvin: number): boolean {
+  const digits = /^#?([\da-f]{6})$/i.exec(hex)?.[1]
+  if (!digits) return false
+  const authored = normalized(
+    [0, 2, 4].map((at) => toLinear(Number.parseInt(digits.slice(at, at + 2), 16) / 255)),
+  )
+  const drawn = normalized(kelvinToLinear(kelvin))
+  return authored.some((channel, at) => Math.abs(channel - drawn[at]!) > RECOLORED)
+}
 
 function shown(nodes: SceneNodes, node: AnyNode): boolean {
   for (let at: AnyNode | undefined = node, hops = 0; at && hops < 32; hops++) {
@@ -79,11 +116,19 @@ export function readLamps(nodes: SceneNodes, places: SitePlaces): Lamp[] {
     node: ItemNode | ProceduralItemNode,
     light: Pick<Lamp, 'at' | 'axis' | 'intensity' | 'distance' | 'color' | 'spot'>,
   ) => {
+    const asset = node.type === 'item' ? node.asset : undefined
+    const spot = Boolean(light.spot)
+    const optic = lampOpticOf({ name: node.name, asset, spot })
+    const modelOptic = lampOpticOf({ asset, spot })
     lamps.push({
       ...light,
       nodeId: node.id,
-      name: node.name ?? (node.type === 'item' ? node.asset.name : node.id),
-      narrow: (light.spot?.angle ?? 180) <= NARROW_SPOT_DEG,
+      name: node.name ?? asset?.name ?? node.id,
+      optic,
+      opticFrom: optic && (optic === modelOptic ? 'model' : 'name'),
+      modelOptic,
+      recolored: Boolean(optic) && recolors(light.color, LAMP_OPTICS[optic!].kelvin),
+      narrow: Boolean(optic) || (light.spot?.angle ?? 180) <= NARROW_SPOT_DEG,
       storeys: Math.max(1, places.storeys.get(levelIdOf(nodes, node.id) ?? '')?.length ?? 1),
     })
   }
@@ -136,6 +181,7 @@ export function reaches(lamp: Lamp, point: SitePoint): boolean {
   if (lamp.distance > 0 && length > lamp.distance) return false
   const along = ray.reduce((sum, value, axis) => sum + value * lamp.axis[axis]!, 0) / length
   const degrees = (Math.acos(Math.min(1, Math.max(-1, along))) * 180) / Math.PI
+  if (lamp.optic) return lampIntensityAt(lamp.optic, degrees) >= REACHED
   return !lamp.spot || degrees <= lamp.spot.angle / 2
 }
 

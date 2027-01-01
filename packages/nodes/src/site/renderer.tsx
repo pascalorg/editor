@@ -2,11 +2,6 @@
 
 import {
   type AnyNodeId,
-  belowGradeFloorY,
-  belowGradeFootprints,
-  coveredBelowGradeFootprints,
-  groundPitFloorY,
-  intersection,
   type SiteNode,
   sightTriangle,
   siteFrontEdge,
@@ -16,8 +11,7 @@ import {
   type TerrainField,
   terrainContours,
   terrainFieldOf,
-  terrainOverFloors,
-  union,
+  terrainPreviewField,
   unionPolygons,
   useDrawnOverrides,
   useDrawnTerrain,
@@ -77,8 +71,7 @@ import {
   SETBACK_LINE_PATTERN,
   updateRibbonHeights,
 } from './line-ribbon'
-import { groundPitOpeningRings } from './pit-openings'
-import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
+import { openGroundRings } from './open-ground'
 import { applyShoreGround, hasLandscape } from './shore-ground'
 import { SiteLandscape, useSurroundApron } from './site-landscape'
 import { surroundShown } from './site-surround'
@@ -88,8 +81,14 @@ import {
   terrainGridKey,
   updateDrapedHeights,
 } from './terrain-drape'
+import { useSiteTerrainGenOverlay } from './terrain-gen-overlay'
 import { HORIZON_PLANE_Y, terrainBlockBase } from './terrain-geometry'
+import { TerrainGroundContext } from './terrain-ground-mesh'
 import { TerrainRenderer } from './terrain-renderer'
+import { TiledGroundSurfaces, useTiledGround } from './tiled-ground'
+import { buildTiledGroundMaterial, useTiledGroundFinish } from './tiled-ground-material'
+import { useOwnGroundHoles } from './use-own-ground-holes'
+import { useTiledSite } from './use-tiled-site'
 
 const Y_OFFSET = 0.01
 
@@ -154,24 +153,6 @@ function markPositionsDirty(geometry: BufferGeometry): void {
   geometry.computeBoundingSphere()
 }
 
-function polygonsMatch(
-  a: Array<Array<[number, number]>>,
-  b: Array<Array<[number, number]>>,
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (polygon, polygonIndex) =>
-        polygon.length === b[polygonIndex]?.length &&
-        polygon.every(
-          (point, pointIndex) =>
-            point[0] === b[polygonIndex]?.[pointIndex]?.[0] &&
-            point[1] === b[polygonIndex]?.[pointIndex]?.[1],
-        ),
-    )
-  )
-}
-
 function addSlabHoles(
   shape: Shape,
   slabPolygons: Array<Array<[number, number]>>,
@@ -215,22 +196,39 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     (state) => (state.overrides.get(node.id)?.polygon as SiteNode['polygon'] | undefined) ?? null,
   )
   const polygonPoints = livePolygon?.points ?? node.polygon?.points
+  const drawnSite = useMemo(
+    () => (livePolygon ? { ...node, polygon: livePolygon } : node),
+    [node, livePolygon],
+  )
+  // The tiled ground, on a site that has one; `null` leaves everything below to the heightfield.
+  const tiled = useTiledSite(drawnSite)
 
   // Persisted terrain only. A stroke is applied imperatively further down, for the
   // same reason `TerrainRenderer` does it: a dab must not re-render this subtree.
-  const persistedField = useMemo(
+  const heightfield = useMemo(
     () => terrainFieldOf({ id: node.id, terrain: node.terrain }),
     [node.id, node.terrain],
+  )
+  const persistedField = tiled ? tiled.field : heightfield
+  // A stroke holds the whole heightfield, but only its own patch of a tiled ground.
+  const strokeField = useMemo(
+    () => (stroke: TerrainField) => (tiled ? terrainPreviewField(stroke, tiled.field) : stroke),
+    [tiled],
   )
 
   // The terrain *grid* — mounting, resizing, or re-origining it. `hasTerrain`
   // catches the first dab on a site that had no terrain at all, which is the one
   // case where a stroke legitimately changes the grid and everything keyed on it
   // (the horizon punch, the boundary subdivision) has to rebuild.
-  const hasTerrain = useDrawnTerrain((state) => state.strokes.has(node.id))
-  const terrainGrid = hasTerrain
-    ? (useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField)
-    : persistedField
+  const isTiled = tiled !== null
+  const hasTerrain = useDrawnTerrain(
+    (state) => state.strokes.has(node.id) || (isTiled && state.remoteStrokes.has(node.id)),
+  )
+  const groundNow = () => {
+    const stroke = useDrawnTerrain.getState().fieldOf(node.id)
+    return stroke ? strokeField(stroke) : persistedField
+  }
+  const terrainGrid = hasTerrain ? groundNow() : persistedField
   const terrainKey = terrainGridKey(terrainGrid)
   // The ground what stands round the lot is built from: the persisted terrain, or the stroke's
   // first field on a site that had none. A dab in between leaves it.
@@ -258,12 +256,6 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     return { cx, cz, radius }
   }, [polygonPoints])
 
-  // Where the ground meets the levels below grade. `all` says whether the scene has any (the
-  // ground materials carry the hole's mask from then on); `shown` is what the hole is cut over under
-  // the veil: the level shown and the ones between it and grade, as
-  // the level display hides them. While the level shown is not below grade the last such set is
-  // kept, so a hole easing shut keeps its shape. `covered` is the part of them under the house
-  // itself, whatever level is shown: the ground stands open there (see `holes`).
   const shownLevelId = useViewer((state) =>
     state.hideLevelsAboveSelection ? state.selection.levelId : null,
   )
@@ -272,48 +264,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const groundMode = useViewer((state) => state.groundMode)
   // The look that implies the earth under the ground: off, the materials know nothing of it.
   const impliedBelow = useViewer((state) => state.undergroundLook.ground === 'implied')
-  const buriedCache = useRef<{
-    all: [number, number][][]
-    shown: [number, number][][]
-    openings: [number, number][][]
-    floorY: number | null
-    drawnFloorY: number | null
-    covered: [number, number][][]
-  }>({ all: [], shown: [], openings: [], floorY: null, drawnFloorY: null, covered: [] })
-  const buried = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const prev = buriedCache.current
-    const found = belowGradeFootprints(nodes)
-    const all = polygonsMatch(found, prev.all) ? prev.all : found
-    const foundCovered = all.length > 0 ? coveredBelowGradeFootprints(nodes) : []
-    const covered = polygonsMatch(foundCovered, prev.covered) ? prev.covered : foundCovered
-    let shown: [number, number][][] = []
-    let openings: [number, number][][] = []
-    let floorY: number | null = null
-    let drawnFloorY: number | null = null
-    if (all.length > 0) {
-      shown = shownLevelId ? belowGradeFootprints(nodes, shownLevelId) : []
-      openings = groundPitOpeningRings(nodes, shownLevelId)
-      floorY = shownLevelId ? belowGradeFloorY(nodes, shownLevelId) : null
-      drawnFloorY = shownLevelId ? groundPitFloorY(nodes, shownLevelId) : null
-      if (shown.length === 0) shown = prev.shown.length > 0 ? prev.shown : all
-      floorY ??= prev.floorY
-      drawnFloorY ??= prev.drawnFloorY
-    }
-    if (polygonsMatch(shown, prev.shown)) shown = prev.shown
-    if (polygonsMatch(openings, prev.openings)) openings = prev.openings
-    if (
-      all === prev.all &&
-      shown === prev.shown &&
-      openings === prev.openings &&
-      floorY === prev.floorY &&
-      drawnFloorY === prev.drawnFloorY &&
-      covered === prev.covered
-    )
-      return prev
-    buriedCache.current = { all, shown, openings, floorY, drawnFloorY, covered }
-    return buriedCache.current
-  })
+  const { buried, recessed: slabPolygons, overFloors } = useOwnGroundHoles(node.id, shownLevelId)
   // Where the pit's walls start: the ground itself, flat or the sculpted terrain.
   const groundTopAt = useMemo(
     () => (x: number, z: number) =>
@@ -328,7 +279,18 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const hasBasement = buried.all.length > 0
   const landscaped = hasLandscape(node)
   const biome = node.environment?.biome
+  const terrainGen = useSiteTerrainGenOverlay(isTiled ? node.terrainGenOverlay : undefined)
+  const sceneMaterials = useScene((state) => state.materials)
+  const finish = useTiledGroundFinish(node, tiled, terrainGen, solid, sceneMaterials)
   const groundMaterial = useMemo(() => {
+    if (finish)
+      return buildTiledGroundMaterial(finish, {
+        bgColor,
+        daylight,
+        solid,
+        hasBasement,
+        impliedBelow,
+      })
     const material = daylight
       ? createDaylightGroundMaterial(solid, { color: bgColor })
       : new MeshLambertNodeMaterial({ color: bgColor })
@@ -345,7 +307,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       material.receivedShadowNode = groundHoleShadowNode()
     }
     return material
-  }, [bgColor, daylight, hasBasement, impliedBelow, landscaped, node.water, biome, solid])
+  }, [finish, bgColor, daylight, hasBasement, impliedBelow, landscaped, node.water, biome, solid])
   useEffect(() => () => groundMaterial.dispose(), [groundMaterial])
 
   // Presentation horizon: a large ground disc under the lot, fading into the
@@ -441,29 +403,6 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   )
   useEffect(() => () => horizonVeil?.dispose(), [horizonVeil])
 
-  // Cache computed polygons to keep the selector stable across unrelated store updates.
-  const slabPolygonsCache = useRef<[number, number][][]>([])
-  const slabPolygons = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const next = getRecessedSlabGroundHoles(nodes)
-
-    const prev = slabPolygonsCache.current
-    if (polygonsMatch(next, prev)) return prev
-    slabPolygonsCache.current = next
-    return next
-  })
-
-  // Inside a storey's own floor the ground never shows over it: the part of each floor plate the
-  // terrain stands over (a slope interpolated just over a walk-out's floor included) is cut too.
-  const overFloorsCache = useRef<[number, number][][]>([])
-  const overFloors = useScene(() => {
-    const { nodes } = useScene.document.retainedView()
-    const next = terrainOverFloors(nodes)
-    if (polygonsMatch(next, overFloorsCache.current)) return overFloorsCache.current
-    overFloorsCache.current = next
-    return next
-  })
-
   // What the ground is cut open over: the recessed slabs, and the basement under the house. The
   // house covers that part of a basement, so the ground there is open whatever level is shown:
   // from outside nothing changes, and a stairwell, a floor opening or a walkthrough on the stair
@@ -475,13 +414,9 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // the triangulation.
   const coverOpen = !(belowGrade && groundMode === 'solid')
   const holes = useMemo(() => {
-    const open = [...buried.covered, ...overFloors]
-    if (!coverOpen || open.length === 0 || !polygonPoints || polygonPoints.length < 3)
-      return slabPolygons
-    const inLot = intersection(union(open), polygonPoints as [number, number][])
-    const covered = inLot.filter((piece) => piece.holes.length === 0).map((piece) => piece.outer)
-    return covered.length > 0 ? [...slabPolygons, ...covered] : slabPolygons
-  }, [coverOpen, buried.covered, overFloors, polygonPoints, slabPolygons])
+    const cut = tiled?.rampHoles.length ? [...slabPolygons, ...tiled.rampHoles] : slabPolygons
+    return coverOpen ? openGroundRings(cut, [...buried.covered, ...overFloors], polygonPoints) : cut
+  }, [coverOpen, buried.covered, overFloors, polygonPoints, slabPolygons, tiled?.rampHoles])
 
   // Ground shape: site polygon with slab footprints punched as holes
   const groundShape = useMemo(() => {
@@ -544,9 +479,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     // The live field, not the persisted one: mounting mid-stroke (the very first
     // dab on a terrain-free site remounts this subtree) must drape against the
     // ground actually on screen.
-    const field = useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField
-    return createBoundaryLineGeometry(polygonPoints, field)
-  }, [polygonPoints, terrainKey, node.id])
+    return createBoundaryLineGeometry(polygonPoints, groundNow())
+  }, [polygonPoints, terrainKey, node.id, tiled])
   useEffect(() => () => boundary?.geometry.dispose(), [boundary])
   const lineGeometry = boundary?.geometry ?? null
 
@@ -560,7 +494,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const ribbons = useMemo(() => {
     const setbacks = node.setbacks
     if (!setbacks || !boundary || !polygonPoints || polygonPoints.length < 3) return null
-    const field = useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField
+    const field = groundNow()
     const property = buildPatternedRibbon(boundary.ring.positions, PROPERTY_LINE_PATTERN, 0.22)
     let envelopeGeometry: BufferGeometry | null = null
     const triangleGeometries: BufferGeometry[] = []
@@ -606,6 +540,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     node.northRotation,
     terrainKey,
     node.id,
+    tiled,
   ])
   useEffect(
     () => () => {
@@ -632,14 +567,15 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     return useDrawnTerrain.subscribe((state) => {
       const current = boundaryRef.current
       if (!current) return
-      const stroke = state.strokes.get(node.id)
+      const stroke =
+        state.strokes.get(node.id) ?? (tiled ? state.remoteStrokes.get(node.id) : undefined)
       if (!stroke) {
         // The stroke ended. Its heights are now the node's, and the commit
         // re-rendered this subtree with them — but a *cancelled* stroke (Escape)
         // commits nothing, so the ring has to be put back explicitly.
         if (lastPatch) {
           lastPatch = null
-          const field = terrainFieldOf({ id: node.id, terrain: node.terrain })
+          const field = tiled ? tiled.field : terrainFieldOf({ id: node.id, terrain: node.terrain })
           updateDrapedHeights(current.ring, field, Y_OFFSET)
           markPositionsDirty(current.geometry)
           redrapeRibbons(ribbonsRef.current, field)
@@ -648,12 +584,13 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       }
       if (!stroke.lastPatch || stroke.lastPatch === lastPatch) return
       lastPatch = stroke.lastPatch
-      updateDrapedHeights(current.ring, stroke.field, Y_OFFSET)
+      const field = strokeField(stroke.field)
+      updateDrapedHeights(current.ring, field, Y_OFFSET)
       markPositionsDirty(current.geometry)
       // the property and setback ribbons follow the same dab
-      redrapeRibbons(ribbonsRef.current, stroke.field)
+      redrapeRibbons(ribbonsRef.current, field)
     })
-  }, [node.id, node.terrain])
+  }, [node.id, node.terrain, tiled, strokeField])
 
   // The CONTOUR LINES on the ground (toggleable in 3D, drawn as faint,
   // translucent near-black lines): the site's surveyed lines (the dossier's 3DEP set) at the
@@ -738,8 +675,22 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     ground: groundMaterial,
     haze: hazed,
     polygon: polygonPoints,
+    relief: tiled?.relief ?? false,
     shown: showSiteSurfaces && landShown && !groundReplaced && !immersiveXR,
     site: node,
+  })
+  const tiledGround = useTiledGround({
+    site: drawnSite,
+    tiled,
+    field: landscapeField,
+    material: groundMaterial,
+    veil: groundVeil,
+    holes,
+    overFloorsOpen: coverOpen,
+    polygon: polygonPoints,
+    visible: showLandscape,
+    grounded: !groundReplaced,
+    apron: apron?.geometry ?? null,
   })
   useGroundPastLot(
     horizonY,
@@ -763,14 +714,21 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
         topsoil={bgColor}
         topY={GROUND_FILL_POSITION[1]}
       />
-      {/* Render children (buildings and items) */}
-      {(node.children ?? []).map((childId) => (
-        <NodeRenderer key={childId} nodeId={childId as AnyNodeId} />
-      ))}
+      <TerrainGroundContext.Provider value={tiledGround?.presentation ?? null}>
+        {/* Render children (buildings and items) */}
+        {(node.children ?? []).map((childId) => (
+          <NodeRenderer key={childId} nodeId={childId as AnyNodeId} />
+        ))}
+        {tiledGround && (
+          <SiteSurfaceScope siteId={node.id} object={() => ref.current}>
+            <TiledGroundSurfaces ground={tiledGround} overlay={terrainGen} />
+          </SiteSurfaceScope>
+        )}
+      </TerrainGroundContext.Provider>
 
       <SiteSurfaceScope siteId={node.id} object={() => ref.current}>
         {/* Sculpted ground, when the site has terrain */}
-        {showSiteSurfaces && showGround && showTerrain && (
+        {showSiteSurfaces && showGround && showTerrain && !tiled && (
           <TerrainRenderer
             holes={holes}
             material={groundMaterial}
@@ -828,6 +786,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
             haze={atmosphere?.fogRadiance}
             mainWater={!groundReplaced && landShown}
             polygon={polygonPoints}
+            roads={tiledGround?.roads?.roadCorridors}
             site={node}
             solid={solid}
           />

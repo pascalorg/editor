@@ -1,6 +1,6 @@
 'use client'
 
-import { type GroundBox, terrainBetweenEyeAndBox, useScene } from '@pascal-app/core'
+import { type GroundBox, useScene } from '@pascal-app/core'
 import {
   groundVeiled,
   groundWindowBoxNow,
@@ -15,6 +15,7 @@ import { useEffect, useRef } from 'react'
 import type { Intersection, Mesh, Raycaster } from 'three'
 import { Vector3 } from 'three'
 import { groundHoleContains } from './ground-hole'
+import { groundWindowTarget, sameGroundBox } from './ground-window-target'
 
 /** How often the CPU word is re-asked, and how far the eye must move to ask it sooner. */
 const CHECK_INTERVAL_S = 0.2
@@ -65,14 +66,12 @@ export function GroundWindowSystem() {
     // window opens over it, which would cut the solid ground in the box's silhouette and show the
     // level through a translucent sheet in front of the opening. Any terrain field asks for one (a
     // custom terrain, a pad, a retaining break), not only a hillside.
-    const inTheWay =
-      !groundVeiled(viewer) &&
-      box !== null &&
-      !viewer.walkthroughMode &&
-      terrainBetweenEyeAndBox(nodes, eye, box)
+    const target =
+      groundVeiled(viewer) || viewer.walkthroughMode ? null : groundWindowTarget(nodes, eye, viewer)
+    const inTheWay = target !== null
     if (viewer.groundWindowVeiled !== inTheWay) useViewer.setState({ groundWindowVeiled: inTheWay })
-    const open = inTheWay && viewer.groundMode === 'auto' ? box : null
-    if (groundWindowBoxNow() !== open) setGroundWindow(open)
+    const open = viewer.groundMode === 'auto' ? target : null
+    if (!sameGroundBox(groundWindowBoxNow(), open)) setGroundWindow(open)
     // Picks follow the window, and the hole over a level below grade seen as a whole.
     keepPicksHonest(picks.current, open !== null || check.veiled)
   })

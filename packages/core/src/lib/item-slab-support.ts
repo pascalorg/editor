@@ -11,6 +11,8 @@ type Footprint = {
 
 const AABB_OVERLAP_EPSILON = 0.05
 
+const authoredElevation = (slab: SlabNode): number => slab.elevation ?? DEFAULT_SLAB_ELEVATION
+
 export type Bounds2D = {
   minX: number
   maxX: number
@@ -236,6 +238,7 @@ export function boundsOverlap(a: Bounds2D, b: Bounds2D): boolean {
 export function selectFromPreparedSupportSlabs(
   preparedSlabs: readonly PreparedSupportSlab[] | PreparedSupportSlabIndex,
   footprint: FloorSupportFootprint,
+  elevationOf: (slab: SlabNode) => number = authoredElevation,
 ): { slab: SlabNode; elevation: number } | null {
   const itemBounds = itemFootprintBounds(footprint)
   const candidates = isPreparedSupportSlabIndex(preparedSlabs)
@@ -256,9 +259,9 @@ export function selectFromPreparedSupportSlabs(
     slabs,
     footprint,
     (slab) => renderedPolygons.get(slab.id) ?? slab.polygon,
-    { preferredSlabId: footprint.supportSlabId },
+    { preferredSlabId: footprint.supportSlabId, elevationOf },
   )
-  return winner ? { slab: winner, elevation: winner.elevation ?? DEFAULT_SLAB_ELEVATION } : null
+  return winner ? { slab: winner, elevation: elevationOf(winner) } : null
 }
 
 export function slabSupportsItemFootprint(
@@ -281,23 +284,35 @@ export function selectSlabSupportForItem(
   slabs: Iterable<SlabNode>,
   footprint: Footprint,
   renderedPolygon: (slab: SlabNode) => [number, number][],
-  options: { maxElevation?: number | null; preferredSlabId?: string | null } = {},
+  options: {
+    maxElevation?: number | null
+    preferredSlabId?: string | null
+    /** The slab's height where the item stands: a draped slab's follows the ground. */
+    elevationOf?: (slab: SlabNode) => number
+  } = {},
 ): SlabNode | undefined {
-  const { maxElevation, preferredSlabId } = options
+  const { maxElevation, preferredSlabId, elevationOf = authoredElevation } = options
   if (maxElevation == null && preferredSlabId === 'ground') return
   let highest: SlabNode | undefined
+  let highestElevation = Number.NEGATIVE_INFINITY
   let preferred: SlabNode | undefined
   let covering: SlabNode | undefined
+  let coveringElevation = Number.NEGATIVE_INFINITY
   let prefersBase = false
   for (const slab of slabs) {
     if (slab.id === preferredSlabId && slab.plateRole === 'base') prefersBase = true
-    const elevation = slab.elevation ?? 0.05
+    const elevation = elevationOf(slab)
     if (maxElevation != null && elevation > maxElevation + SUPPORT_ELEVATION_EPSILON) continue
     if (!slabSupportsItemFootprint(slab, footprint, renderedPolygon(slab))) continue
-    if (!highest || elevation > (highest.elevation ?? 0.05)) highest = slab
+    if (!highest || elevation > highestElevation) {
+      highest = slab
+      highestElevation = elevation
+    }
     if (slab.id === preferredSlabId) preferred = slab
-    if (slab.plateRole === 'platform' && (!covering || elevation > (covering.elevation ?? 0.05)))
+    if (slab.plateRole === 'platform' && (!covering || elevation > coveringElevation)) {
       covering = slab
+      coveringElevation = elevation
+    }
   }
   if (maxElevation == null) {
     if (prefersBase && covering) return covering

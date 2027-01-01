@@ -3,6 +3,7 @@ import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
 import { difference } from '../../lib/polygon-boolean'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import {
   getRenderableSlabPolygon,
   type PreparedSlabPolygonContext,
@@ -33,6 +34,7 @@ import {
   wallOverlapsPolygon,
 } from './spatial-grid-manager'
 import { GROUND_SUPPORT_ID } from './support-host-id'
+import { terrainFrameChanged } from './terrain-frame-change'
 
 export {
   findLevelAncestorId,
@@ -352,6 +354,9 @@ export function initSpatialGridSync(): () => void {
       }
     }
 
+    if (terrainFrameChanged(state.nodes, prevState.nodes, changedIds))
+      markTerrainSupportDependents(state.nodes, markDirty)
+
     // Unchanged slabs can lose an adopted wall band or a sibling seam. Their
     // stored polygons cannot identify objects standing on the former boundary.
     if (changedSlabContextLevels.size === 0) return
@@ -534,14 +539,20 @@ export function markSlabChangeDependents(
     next.parentId !== previous.parentId ||
     next.polygon !== previous.polygon ||
     next.elevation !== previous.elevation ||
-    next.holes !== previous.holes
+    next.holes !== previous.holes ||
+    next.terrainMode !== previous.terrainMode
 
   // A slab's surface script is the surface what stands on the slab rests on.
   if (supportChanged || next.surfaceScript !== previous.surfaceScript) {
     markNodesOverlappingSlab(previous, nodes, markDirty, previousNodes)
     markNodesOverlappingSlab(next, nodes, markDirty)
   }
-  if (next.elevation !== previous.elevation) {
+  if (
+    next.elevation !== previous.elevation ||
+    (next.terrainMode ?? 'flat') !== (previous.terrainMode ?? 'flat') ||
+    ((next.terrainMode === 'draped' || previous.terrainMode === 'draped') &&
+      next.parentId !== previous.parentId)
+  ) {
     markDeckAttachedStairs(next.id, nodes, markDirty)
   }
   if (
@@ -587,14 +598,16 @@ export function markTerrainSupportDependents(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
-  const plates = queryNodes(nodes, { type: 'slab' })
-    .filter((node) => isNativeSlab(node))
-    .filter(
-      (node): node is SlabNode =>
-        isFloorPlate(node) &&
-        !node.recessed &&
-        (node.elevation - node.thickness > 1e-4 || node.elevation < -1e-4),
-    )
+  const slabs = queryNodes(nodes, { type: 'slab' }).filter((node) => isNativeSlab(node))
+  const draped = slabs.filter(isDrapedSurface)
+  const drapedSlabs = new Set<string>(draped.map((slab) => slab.id))
+  const drapedLevels = new Set(draped.map((slab) => resolveLevelId(slab, nodes)))
+  const plates = slabs.filter(
+    (node): node is SlabNode =>
+      isFloorPlate(node) &&
+      !node.recessed &&
+      (node.elevation - node.thickness > 1e-4 || node.elevation < -1e-4),
+  )
   const previous = terrainPlateDependents.get(nodes) ?? new Set<string>()
   const active = new Set<string>()
   for (const plate of plates) {
@@ -636,7 +649,7 @@ export function markTerrainSupportDependents(
   for (const node of supportCandidates(nodes)) {
     if (isNativeSlab(node)) {
       // A deck's posts run down to the ground under each, on whatever storey it stands.
-      if (isDeckSlab(node, (id) => nodes[id])) {
+      if (isDeckSlab(node, (id) => nodes[id]) || drapedSlabs.has(node.id)) {
         markDirty(node.id)
         continue
       }
@@ -672,6 +685,9 @@ export function markTerrainSupportDependents(
       continue
     }
 
+    if (isNativeStair(node) && node.deckSlabId && drapedSlabs.has(node.deckSlabId))
+      markDirty(node.id)
+
     const floorPlaced = capabilityOf(node, 'floorPlaced')
     if (!floorPlaced) {
       // A kind whose geometry builder resolved its own origin from the ground
@@ -692,7 +708,8 @@ export function markTerrainSupportDependents(
     const parentId = node.parentId as AnyNodeId | null
     const parent = parentId ? nodes[parentId] : null
     if (parent && parent.type !== 'level') continue
-    if (!isGrade(resolveLevelId(node, nodes))) continue
+    const levelId = resolveLevelId(node, nodes)
+    if (!drapedLevels.has(levelId) && !isGrade(levelId)) continue
     markDirty(node.id)
   }
 }

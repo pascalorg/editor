@@ -50,6 +50,9 @@ export const SITE_GROUND_DEPENDENCY_TYPES = [
   'zone',
   'item',
   'ceiling',
+  'terrain-tile',
+  'terrain-break',
+  'ramp',
   'rock',
 ] as const
 
@@ -139,7 +142,7 @@ export function resolveSiteGround(siteId: string | null | undefined, nodes: Node
 }
 
 function readSiteGround(site: SiteNode, nodes: Nodes): GroundRead {
-  const field = persistedTerrainFieldOf(site)
+  const field = persistedTerrainFieldOf(site, nodes)
   const terrain: GroundRead = {
     heightAt: field ? (x, z) => heightAt(field, x, z) : () => FLAT_GROUND_Y,
   }

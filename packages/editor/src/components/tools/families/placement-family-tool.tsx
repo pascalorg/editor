@@ -419,7 +419,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           from: grabbed ? grip?.origin : undefined,
         })
         if (!site) return how.plan ? under : onBase(under)
-        const at = familyGroundPoint(site, toLocal(world, site.id, now))
+        const at = familyGroundPoint(site, toLocal(world, site.id, now), nodes)
         return { point: toWorld(at, site.id, now) }
       })
     }

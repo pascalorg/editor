@@ -32,9 +32,12 @@ function takeSkyKey(event: KeyboardEvent): boolean {
 
 /** Time, weather and the day/night cycle while walking or flying: the overview's chip, and two keys. */
 export function WalkthroughSky({
+  belowAudio,
   suspended,
   touch,
 }: {
+  /** Touch keeps the audio button in the corner the chip would take. */
+  belowAudio: boolean
   /** The cursor is free. */
   suspended: boolean
   touch: boolean
@@ -58,8 +61,11 @@ export function WalkthroughSky({
     <div
       className={cn(
         'absolute flex items-center gap-2',
+        touch && 'left-[max(1.5rem,env(safe-area-inset-left))]',
         touch &&
-          'top-[max(1.5rem,env(safe-area-inset-top))] left-[max(1.5rem,env(safe-area-inset-left))]',
+          (belowAudio
+            ? 'top-[calc(max(1.5rem,env(safe-area-inset-top))+3.25rem)]'
+            : 'top-[max(1.5rem,env(safe-area-inset-top))]'),
       )}
       data-walkthrough-sky
       ref={strip}

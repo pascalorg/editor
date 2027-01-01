@@ -532,6 +532,36 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
+    concept: 'Site ground model',
+    pascal: 'site.terrainVersion',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
+    concept: 'Site ground finishes',
+    pascal: 'site.slots',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
+    concept: 'Painted ground zones',
+    pascal: 'site.terrainZones',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
+    concept: 'Generated ground textures',
+    pascal: 'site.terrainGenOverlay',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
+    concept: 'Site roads over terrain',
+    pascal: 'site.terrainRoads',
+    area: 'spatial',
+    status: 'adopted',
+  },
+  {
     concept: 'Site water',
     pascal: 'site.water',
     area: 'spatial',

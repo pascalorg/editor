@@ -1,6 +1,7 @@
 'use client'
 
 import { emitter, useScene } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 
 export function useThumbnailAutosave({ sceneId, enabled }: { sceneId: string; enabled: boolean }) {
@@ -22,6 +23,8 @@ export function useThumbnailAutosave({ sceneId, enabled }: { sceneId: string; en
     })
 
     const capture = () => {
+      // It would hold up the walk or the drive, and show the car where it was driven.
+      if (useViewer.getState().walkthroughMode) return
       if (!dirty || document.visibilityState !== 'visible' || Date.now() - lastChange < 5000) return
       dirty = false
       emitter.emit('camera-controls:generate-thumbnail', { projectId: sceneId, snapLevels: true })

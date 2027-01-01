@@ -32,7 +32,23 @@ export type AssetCompilerPipelineOptions = {
   autoLod?: boolean
   lodPolicy?: LodPolicy
   repeatCount?: number
+  /**
+   * Milliseconds the automatic visual tiers may take before the build answers its LOD0 alone, with
+   * `lodDeferred`; `compileDeferredLods`, or a compile without a budget, then makes them. Omitted,
+   * the tiers are always made. Their steps cannot be interrupted, so a mesh too heavy for the budget
+   * is not started, and the clock is read between the steps of a lighter one. Tiers the script
+   * authors (`buildLod`) are kept either way.
+   */
+  lodBudgetMs?: number
+  /** Leave the automatic visual tiers to `compileDeferredLods`, whatever they would cost. */
+  deferLod?: boolean
 }
+
+/**
+ * Stored triangles whose automatic tiers take about a millisecond, on the slow side of what a
+ * loaded machine measured: a carved facade of many open and pierced meshes.
+ */
+const LOD_TRIANGLES_PER_MS = 6
 
 type HeavyRepeatDiagnostic = {
   severity: 'warning'
@@ -81,7 +97,13 @@ export function collectHeavyRepeatDiagnostics({
 }
 
 export function pipelineOptions(
-  input: { pipeline?: AssetCompilerPipelineOptions; lodPolicy?: LodPolicy; repeatCount?: number },
+  input: {
+    pipeline?: AssetCompilerPipelineOptions
+    lodPolicy?: LodPolicy
+    repeatCount?: number
+    lodBudgetMs?: number
+    deferLod?: boolean
+  },
   scriptPolicy?: unknown,
 ): AssetCompilerPipelineOptions {
   const { lodPolicy = scriptPolicy } = input.pipeline ?? {}
@@ -89,6 +111,8 @@ export function pipelineOptions(
     ...input.pipeline,
     lodPolicy: resolveLodPolicy(input.lodPolicy === undefined ? lodPolicy : input.lodPolicy),
     repeatCount: input.repeatCount ?? input.pipeline?.repeatCount,
+    lodBudgetMs: input.lodBudgetMs ?? input.pipeline?.lodBudgetMs,
+    deferLod: input.deferLod ?? input.pipeline?.deferLod,
   }
 }
 
@@ -139,6 +163,8 @@ export async function digest(bytes: BufferSource): Promise<string> {
 export { type AutoUvReport, runAutoUvPass } from './auto-uv'
 
 type Candidates = Awaited<ReturnType<typeof makeVisualCandidates>>
+/** Null ends the encoder's search, so nothing automatic is attempted. */
+const NO_TIERS: Candidates = [null, null]
 
 export function effectiveRepeatCount(meshes: THREE.Mesh[], hint = 1) {
   return meshes.reduce((count, mesh) => {
@@ -199,10 +225,13 @@ export async function prepareAssetPipeline(
     })
   }
   let auto = options.autoLod !== false && policy === 'auto' && !drawsLinesOrPoints(root)
+  const budgetMs = options.deferLod ? 0 : (options.lodBudgetMs ?? Number.POSITIVE_INFINITY)
+  const deadline = performance.now() + budgetMs
+  const defer = auto && storedTriangles(assetMeshes(root)) > budgetMs * LOD_TRIANGLES_PER_MS
   // Null ends the encoder's search before its built-in GLB decimator. Keep the two
   // slots available to validated buildLod hooks even when automation is disabled.
   let candidates: Candidates = scene.eligible ? [null, null] : []
-  if (scene.eligible && auto) {
+  if (scene.eligible && auto && !defer) {
     try {
       candidates = await makeVisualCandidates(assetMeshes(root), scene.bounds)
     } catch (error) {
@@ -223,16 +252,22 @@ export async function prepareAssetPipeline(
     candidates,
     /** Record that a tier `buildLod` made was not kept, and why. */
     rejectLod,
-    diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1): AssetCompilerDiagnostic[] => [
+    diagnostics: (
+      drawnTriangles: number,
+      visual?: { lods: ManifestLodsV1; lodDeferred?: true } | null,
+    ): AssetCompilerDiagnostic[] => [
       ...stretched,
       ...failures,
       ...rejected,
-      ...collectHeavyRepeatDiagnostics({
-        drawnTriangles,
-        repeatCount,
-        lodPolicy: options.lodPolicy,
-        lods,
-      }),
+      // A deferred tier is on its way, so its author is not told to write one.
+      ...(visual?.lodDeferred
+        ? []
+        : collectHeavyRepeatDiagnostics({
+            drawnTriangles,
+            repeatCount,
+            lodPolicy: options.lodPolicy,
+            lods: visual?.lods,
+          })),
     ],
     exportBase(clips: THREE.AnimationClip[] = []) {
       heal(root)
@@ -241,11 +276,26 @@ export async function prepareAssetPipeline(
     async encodeLods(glb: ArrayBuffer) {
       if (!candidates.length) return null
       try {
+        const late = defer || (auto && performance.now() > deadline)
+        if (!auto || late) {
+          const authored = candidates.map((tier, i) => (tier === automatic[i] ? null : tier))
+          const result = readRejections(
+            await encodeVisualLods(glb, authored, encode, digest, NO_TIERS),
+          )
+          const { lods } = result
+          if (lods.lod1.kind !== 'mesh') lods.lod1 = { kind: 'reuse', level: 0 }
+          if (lods.lod2.kind !== 'mesh')
+            lods.lod2 = { kind: 'reuse', level: late && lods.lod1.kind !== 'mesh' ? 0 : 1 }
+          const missing = lods.lod1.kind !== 'mesh' || lods.lod2.kind !== 'mesh'
+          return { ...result, ...(late && missing && { lodDeferred: true as const }) }
+        }
         const result = readRejections(
           await encodeVisualLods(glb, candidates, encode, digest, automatic),
         )
-        if (auto) {
-          await fillMissingLods(
+        const { lods } = result
+        const unfinished =
+          performance.now() > deadline ||
+          (await fillMissingLods(
             result,
             glb,
             assetMeshes(root),
@@ -253,19 +303,23 @@ export async function prepareAssetPipeline(
             automatic[1],
             encode,
             digest,
-          )
-        } else {
-          const { lods } = result
-          if (lods.lod1.kind !== 'mesh') lods.lod1 = { kind: 'reuse', level: 0 }
-          if (lods.lod2.kind !== 'mesh') lods.lod2 = { kind: 'reuse', level: 1 }
-        }
-        return result
+            deadline,
+          ))
+        const missing = lods.lod1.kind === 'reuse' || lods.lod2.kind === 'reuse'
+        return { ...result, ...(unfinished && missing && { lodDeferred: true as const }) }
       } catch (error) {
         failed(error)
         return null
       }
     },
   }
+}
+
+function storedTriangles(meshes: THREE.Mesh[]) {
+  const geometries = new Set(meshes.map((mesh) => mesh.geometry))
+  let indices = 0
+  for (const g of geometries) indices += g.index?.count ?? g.getAttribute('position').count
+  return indices / 3
 }
 
 // Standalone replays and generated tiers do not go through finishBuild's convention checks.
@@ -351,6 +405,7 @@ export async function compileAssetPipeline(
     uvReport: passes.uvReport,
     lods: visual?.lods,
     sidecars: visual?.sidecars ?? {},
-    diagnostics: passes.diagnostics(drawnTriangles, visual?.lods),
+    ...(visual?.lodDeferred && { lodDeferred: true as const }),
+    diagnostics: passes.diagnostics(drawnTriangles, visual),
   }
 }

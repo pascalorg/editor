@@ -56,6 +56,14 @@ The view does not draw a linked storey yet: it stands empty in the editor, `view
 
 Placing something on a linked storey is refused (detach it, or edit the original), and so is removing an original that linked storeys still show (`level_has_linked_instances`). `lighting_facts` counts lamps as `authored`, which the view draws, and as `projected`, with every linked storey detached; `lampsProjected` is a room's share. Report the authored count as what is there.
 
+### Terrain
+
+A site is on Terrain v1, whose ground is one sculpted heightfield, or on Terrain v2, which lays tiles, breaks and ramps over it (`terrainVersion: 2` on the site). `read_site_terrain`, `sample_terrain_line`, `read_terrain_contours`, `describe_terrain_under_house` and `read_terrain_facts` read either, and `set_site_lot`, `set_site_water` and `add_steps_to_ground` edit either.
+
+`add_ramp`, `add_terrain_break`, `shape_site_terrain`, `carve_terrain_pad`, `grade_around_house`, `seat_house`, `set_terrain_plane`, `grade_along_line` and `add_terraces` need Terrain v2. On a v1 site they refuse `requires_terrain_v2` and change nothing, as does a patch that would add a terrain tile, a terrain break, a ramp or a draped slab. Tell the user, and work with the ground as it is; do not set `terrainVersion` yourself.
+
+On a v2 site: read the ground, `seat_house`, then `grade_around_house` where the bank should differ, then check `read_terrain_facts` for floors under the ground, doors with no way down and faces with no wall.
+
 ## Make a bounded edit
 
 1. Read the target and its surrounding level.

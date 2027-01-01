@@ -71,6 +71,7 @@ import { useLawnAuthoring } from '../lawn/brush'
 import { buildTerrainMesh } from '../site/terrain-geometry'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, mountCompiled, SceneSystems, settle } from './harness'
+import { siteFor } from './terrain-kinds'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -94,7 +95,10 @@ async function canvasTool(
           ? 5 * Math.exp(-((col - 15) ** 2 + (row - 10) ** 2) / 18)
           : Math.min(8, Math.max(0, (col - 10) * 0.8)),
       )
-  const site = SiteNode.parse({ terrain: terrain ? encodeTerrainField(field) : undefined })
+  const site = SiteNode.parse({
+    terrain: terrain ? encodeTerrainField(field) : undefined,
+    ...siteFor(kind),
+  })
   const building = BuildingNode.parse({
     parentId: site.id,
     position: distant ? [100.2, 0, 50.2] : [0, 0, 0],
@@ -302,7 +306,7 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
   for (const reason of ['sky', 'leave', 'camera', 'space', 'view', 'presentation'])
     test(`native ${kind}: ${reason} clears target and lattice`, async () => {
       const c = await canvasTool(kind)
-      const at: Point = [12, groundHeightAt(c.site, 12, 1), 1]
+      const at: Point = [12, groundHeightAt(c.site, 12, 1, useScene.getState().nodes), 1]
       await c.send('pointermove', at)
       expect(getPlacementSurface()).not.toBeNull()
       if (reason === 'sky') {
@@ -373,20 +377,27 @@ const drawnByPoints = builtinPlugin.nodes.filter(
     (d.placement?.family === 'draw-area' || d.placement?.family === 'draw-along-path') &&
     d.kind !== 'roof',
 )
-for (const { kind } of drawnByPoints)
+/** Clicks a kind can be drawn through: a ramp takes no corner, and a break is done by its second. */
+const clicksOf = (kind: string): [number, number][] => {
+  const clicks: [number, number][] = [
+    [4, 1],
+    [8, 1],
+    [8, 5],
+  ]
+  if (kind === 'ramp') clicks[2] = [12, 1]
+  return clicks
+}
+for (const { kind, floorplanScope } of drawnByPoints.filter((d) => d.kind !== 'terrain-break'))
   test(`native ${kind}: drifting double-click finishes without a fourth corner`, async () => {
     const c = await canvasTool(kind)
-    const y = ['hedge', 'planting', 'lawn'].includes(kind) ? -0.05 : c.levelObject.position.y
-    for (const [x, z] of [
-      [4, 1],
-      [8, 1],
-      [8, 5],
-    ])
-      await c.click([x!, y, z!])
+    const y = floorplanScope === 'site' ? -0.05 : c.levelObject.position.y
+    const clicks = clicksOf(kind)
+    for (const [x, z] of clicks) await c.click([x, y, z])
+    const [x, z] = clicks.at(-1)!
     const before = useDrawingFamilyPreview.getState().preview?.points.map((p) => [...p]) ?? []
     const count = c.count()
-    await c.click([8.06, y, 5], { detail: 2 })
-    await c.send('dblclick', [8.06, y, 5], { detail: 2 })
+    await c.click([x + 0.06, y, z], { detail: 2 })
+    await c.send('dblclick', [x + 0.06, y, z], { detail: 2 })
     const nodes = useScene.document.byKind(kind)
     expect(nodes.length).toBeGreaterThan(0)
     if (['hedge', 'planting', 'lawn', 'slab', 'ceiling'].includes(kind)) {
@@ -396,7 +407,7 @@ for (const { kind } of drawnByPoints)
         polygon?: number[][]
       }
       expect(node.path ?? node.outline ?? node.polygon).toHaveLength(3)
-    } else expect(c.count()).toBe(count)
+    } else expect(c.count()).toBe(kind === 'ramp' ? count + 1 : count)
     expect(before.length).toBeGreaterThan(0)
     expect(useDrawingFamilyPreview.getState().preview?.points.length ?? 0).toBe(0)
   })
@@ -467,7 +478,7 @@ for (const kind of [
         nodeRegistry
           .get(kind)
           ?.capabilities.hostable?.parents?.every((parent) => parent === 'site') === true
-      const landingY = onSite ? groundHeightAt(c.site, 5, 1) : y
+      const landingY = onSite ? groundHeightAt(c.site, 5, 1, useScene.getState().nodes) : y
       await c.send('pointermove', [5, landingY, 1])
       const ghostY = c.ghost()!.position.y
       const levelChild = usePlacementPreview.getState().node!.parentId === c.level.id
@@ -780,13 +791,11 @@ for (const definition of drawnByPoints)
       c.levelObject.position.y = y
       c.levelObject.updateMatrixWorld()
       const onSite = definition.floorplanScope === 'site'
-      const atY = onSite ? groundHeightAt(c.site, 4, 1) : y
-      for (const [x, z] of [
-        [4, 1],
-        [8, 1],
-        [8, 5],
-      ])
-        await c.click([x!, atY, z!])
+      const atY = onSite ? groundHeightAt(c.site, 4, 1, useScene.getState().nodes) : y
+      // A break is done by its second click: that one comes last, as the others' double-click does.
+      const single = definition.kind === 'terrain-break'
+      const clicks = clicksOf(definition.kind).slice(0, single ? 1 : 3)
+      for (const [x, z] of clicks) await c.click([x, atY, z])
       await c.send('pointermove', [7, atY, 6])
       const preview = useDrawingFamilyPreview.getState().preview!
       expect(preview.points.length).toBeGreaterThan(0)
@@ -802,7 +811,8 @@ for (const definition of drawnByPoints)
         onSite || definition.floorplanScope === 'building' ? 0 : y,
         4,
       )
-      await c.click([8.06, atY, 5], { detail: 2 })
+      const [x, z] = clicks.at(-1)!
+      await c.click([x + (single ? 4 : 0.06), atY, z], { detail: single ? 1 : 2 })
       const nodes = useScene.document.byKind(definition.kind)
       expect(nodes.length).toBeGreaterThan(0)
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
@@ -1204,14 +1214,18 @@ for (const shape of ['mound', 'slope'] as const)
         const stopWrites = useScene.subscribe(() => writes++)
         try {
           for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
-            const at: Point = [x, groundHeightAt(c.site, x, 0.24), 0.24]
+            const at: Point = [x, groundHeightAt(c.site, x, 0.24, useScene.getState().nodes), 0.24]
             for (const deliverMesh of [true, false, true]) {
               for (const snap of [false, true]) {
                 meshEvents = deliverMesh
                 const before = proposals
                 await c.send('pointermove', at, { altKey: !snap })
                 const expected = snap
-                  ? new Vector3(Math.round(x), groundHeightAt(c.site, Math.round(x), 0), 0)
+                  ? new Vector3(
+                      Math.round(x),
+                      groundHeightAt(c.site, Math.round(x), 0, useScene.getState().nodes),
+                      0,
+                    )
                   : new Vector3(...at)
                 expect(proposals - before).toBe(1)
                 expect(usePlacementPreview.getState().valid).toBe(true)
@@ -1229,7 +1243,11 @@ for (const shape of ['mound', 'slope'] as const)
           }
           expect(writes).toBe(0)
           stopWrites()
-          const at: Point = [14.24, groundHeightAt(c.site, 14.24, 0.24), 0.24]
+          const at: Point = [
+            14.24,
+            groundHeightAt(c.site, 14.24, 0.24, useScene.getState().nodes),
+            0.24,
+          ]
           await c.send('pointermove', at)
           const ghostBounds = new Box3().setFromObject(c.ghost()!)
           await c.click(at)
@@ -1265,7 +1283,12 @@ for (const shape of ['mound', 'slope'] as const)
             )
             await settle(rendered)
             expect(base().y).toBeCloseTo(
-              groundHeightAt(useScene.document.get(site.id), at[0], at[2]),
+              groundHeightAt(
+                useScene.document.get(site.id),
+                at[0],
+                at[2],
+                useScene.getState().nodes,
+              ),
               2,
             )
             await rendered.unmount()
@@ -1311,13 +1334,13 @@ for (const mode of ['stacked', 'exploded'] as const)
     await settle(rendered)
     const mesh = () => sceneRegistry.nodes.get(c.moved!.id)!.getObjectByName('tree-near')!
     const geometry = (mesh() as Mesh).geometry
-    await c.send('pointermove', [2, groundHeightAt(c.site, 2, 1), 1])
+    await c.send('pointermove', [2, groundHeightAt(c.site, 2, 1, useScene.getState().nodes), 1])
     const builds = spyOn(nodeRegistry.get('tree')!, 'geometry')
     let writes = 0
     const stop = useScene.subscribe(() => writes++)
     try {
       for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
-        const at: Point = [x, groundHeightAt(c.site, x, 0.24), 0.24]
+        const at: Point = [x, groundHeightAt(c.site, x, 0.24, useScene.getState().nodes), 0.24]
         await c.send('pointermove', at)
         await settle(rendered)
         expect(getPlacementSurface()!.point.distanceTo(new Vector3(...at))).toBeLessThan(0.01)
@@ -1331,7 +1354,11 @@ for (const mode of ['stacked', 'exploded'] as const)
       expect(writes).toBe(0)
       expect(builds).not.toHaveBeenCalled()
       stop()
-      const at: Point = [14.24, groundHeightAt(c.site, 14.24, 0.24), 0.24]
+      const at: Point = [
+        14.24,
+        groundHeightAt(c.site, 14.24, 0.24, useScene.getState().nodes),
+        0.24,
+      ]
       await c.click(at)
       await settle(rendered)
       expect(
@@ -1354,7 +1381,7 @@ test('each planted tree keeps its ghost shape and the next one differs', async (
   const seeds = spyOn(nodeRegistry.get('tree')!, 'geometry')
   try {
     for (const x of [2, 8, 14]) {
-      const at: Point = [x, groundHeightAt(c.site, x, 1), 1]
+      const at: Point = [x, groundHeightAt(c.site, x, 1, useScene.getState().nodes), 1]
       await c.send('pointermove', at)
       const ghost = (seeds.mock.calls.at(-1)![0] as { seed: number }).seed
       await c.click(at)
@@ -1398,7 +1425,11 @@ for (const moving of [false, true])
       await settle(rendered)
       const object = () => (moving ? sceneRegistry.nodes.get(c.moved!.id)! : c.ghost()!)
       const base = () => object().getObjectByName('tree-near')!.getWorldPosition(new Vector3())
-      const point = (at: Point): Point => [at[0], groundHeightAt(c.site, at[0], at[2]), at[2]]
+      const point = (at: Point): Point => [
+        at[0],
+        groundHeightAt(c.site, at[0], at[2], useScene.getState().nodes),
+        at[2],
+      ]
       await c.send('pointermove', point(start))
       const builds = spyOn(nodeRegistry.get('tree')!, 'geometry')
       let writes = 0
@@ -1408,7 +1439,9 @@ for (const moving of [false, true])
         await settle(rendered)
         const expected = new Vector3(
           target[0],
-          fromSlab ? groundHeightAt(c.site, target[0], target[2]) : slab.elevation,
+          fromSlab
+            ? groundHeightAt(c.site, target[0], target[2], useScene.getState().nodes)
+            : slab.elevation,
           target[2],
         )
         const ghostBase = base().clone()

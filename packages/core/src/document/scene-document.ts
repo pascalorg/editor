@@ -25,6 +25,7 @@ import { settleIntent } from '../intent/settlement'
 import { lostTopTarget, restoredTop, type TopFact, topPatch } from '../intent/top-fact'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
+import { validateTerrainBreakRelations } from '../lib/terrain-break-validation'
 import { yieldTask as nextTask } from '../lib/yield-task'
 import { editRules } from '../registry/edit-rules'
 import { isDerivedSurface } from '../registry/surface-host'
@@ -607,6 +608,7 @@ export class SceneDocument implements DocumentReader {
         if (state.restoring && cutOpening(before, now, state.nodes.keys()))
           before.push(state.restoring().nodes)
         refuseCutOpening(before, now, state.nodes.keys())
+        validateTerrainBreakRelations(previousView.nodes, now, state.nodes.keys())
       }
       commit = this.commitOf(state, meta, id, base, revision, kind)
       // Replica load packets carry stored data under the same contract as the initial seed.

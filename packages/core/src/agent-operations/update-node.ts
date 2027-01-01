@@ -1,5 +1,6 @@
 import type { EditGuard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
+import { planRampWrite } from '../lib/ramp-terrain'
 import { AnyNode } from '../schema'
 import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../systems/wall/wall-curve'
@@ -10,6 +11,7 @@ import { fillLevelHeights } from './level-height-fill'
 import { unknownMaterialPresetRefusal } from './material-preset'
 import { guardNodeIdentity } from './node-identity'
 import { honestNodePatch } from './node-patch'
+import { withoutPlannedFields } from './planned-fields'
 import { seatWrittenRoofs } from './roof-writes'
 import { guardSceneLoss } from './scene-loss'
 import { queryNodes } from './scene-queries'
@@ -41,9 +43,10 @@ function opsToChanges(ops: readonly NodeWrite[]): SceneChanges {
  * fill, lawn facts, and roof-level seating across every agent surface.
  */
 export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, context) => {
-  const { id, data } = input
+  const { id } = input
   const node = nodes[id]
   if (!node) refuse('node_not_found', `Node "${id}" not found`, { id })
+  const data = withoutPlannedFields(node, input.data, node)
 
   guardNodeIdentity(nodes, node, data)
 
@@ -104,7 +107,7 @@ export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, contex
   const lawnFacts = lawnPatchFacts(node, data, nodes)
   notes.push(...seatWrittenRoofs(ops, nodes))
 
-  const changes = opsToChanges(ops)
+  const changes = planRampWrite(id, written, nodes) ?? opsToChanges(ops)
   guardTransversalHosts(nodes, ops, context ?? {})
   guardSceneLoss(nodes, (scene) => applySceneChanges(scene, changes), input.acknowledge)
 

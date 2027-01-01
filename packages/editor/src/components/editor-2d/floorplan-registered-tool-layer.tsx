@@ -116,7 +116,7 @@ export function FloorplanRegisteredToolLayer() {
     return (
       <>
         <DrawingFamilyTool headless />
-        <DrawingFamilyPlanPreview />
+        <DrawingFamilyPlanPreview sitePlan={drawingType === 'site-plan'} />
       </>
     )
   if (mode === 'build' && tool && registeredToolEnabled && !drawingReady) {

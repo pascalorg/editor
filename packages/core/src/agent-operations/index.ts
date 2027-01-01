@@ -38,6 +38,7 @@ import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
 import { queryBim } from './query-bim'
+import { addRamp } from './ramp'
 import { removeLevel } from './remove-level'
 import { reorderLevel } from './reorder-level'
 import { reviewOpenings } from './review-openings'
@@ -47,9 +48,23 @@ import { searchAssets } from './search-assets'
 import { searchMaterials } from './search-materials'
 import { setCheckpoint } from './set-checkpoint'
 import { setGroundLevel } from './set-ground-level'
+import { setSiteLot } from './set-site-lot'
 import { getSite, placeBuilding } from './site'
 import { addSiteSurface, addSteps } from './site-works'
 import { fitStair, measureStairOperation } from './stairs'
+import { addTerraces } from './terraces'
+import { readTerrainFacts, setTerrainPlane } from './terraforming'
+import { readSiteTerrain, readTerrainContours, sampleTerrainLine } from './terrain'
+import { addTerrainBreak } from './terrain-break'
+import { gradeAroundHouse } from './terrain-grade-house'
+import { gradeAlongLine } from './terrain-grade-line'
+import { describeTerrainUnderHouse } from './terrain-house'
+import { carveTerrainPad } from './terrain-pad'
+import { shapeSiteTerrain } from './terrain-sculpt'
+import { seatHouse } from './terrain-seat-house'
+import { addStepsToGround } from './terrain-steps'
+import { keepingTerrainVersion } from './terrain-version-guard'
+import { setSiteWater } from './terrain-water'
 import { addTree } from './tree'
 import type { AgentOperation, AgentOperationSteps, AgentOperations } from './types'
 import { createUnit, listUnits, setUnitMembers } from './units'
@@ -141,6 +156,7 @@ export * from './place-items'
 export * from './planting'
 export * from './point-context'
 export * from './project-files'
+export * from './ramp'
 export * from './rock'
 export * from './roof-writes'
 export * from './room-ceiling-script'
@@ -169,11 +185,73 @@ export * from './scene-queries'
 export * from './scene-view'
 export * from './search-assets'
 export * from './search-materials'
+export * from './set-site-lot'
 export * from './site'
 export * from './site-works'
 export * from './slab-surface-script'
 export * from './spawn'
 export * from './stairs'
+export * from './terraces'
+export {
+  groundUnder,
+  readTerrainFacts,
+  requireNearLot,
+  requireSampleBudget,
+  round,
+  seatLevel,
+  setTerrainPlane,
+} from './terraforming'
+export {
+  footprintOf,
+  groundOf,
+  parseInput,
+  pointOf,
+  polygonEdges,
+  readSiteTerrain,
+  readTerrainContours,
+  sampleTerrainLine,
+  samplingOf,
+} from './terrain'
+export * from './terrain-break'
+export * from './terrain-break-facts'
+export {
+  areaBounds,
+  depthInsideArea,
+  distanceToPolygonEdge,
+  editingField,
+  type FieldSample,
+  fieldSamplesIn,
+  insideArea,
+  propertyOf,
+  requireInsideProperty,
+  type ShapingArea,
+  shapingAreaOf,
+  terrainWriteOutcome,
+} from './terrain-editing'
+export { type TerrainFactsOptions, terrainFacts } from './terrain-facts'
+export { sillOf } from './terrain-facts-reading'
+export {
+  type DoorGroundFacts,
+  type HouseGroundFacts,
+  type RampGroundFacts,
+  type StepsGroundFacts,
+  type SurfaceGroundFacts,
+  TERRAIN_FACT_LIMITS,
+  type TerrainFacts,
+  type TerrainFinding,
+  type TerrainSection,
+  type WallGroundFacts,
+} from './terrain-facts-types'
+export { type GradeExtras, gradeAroundHouse, gradeHouse } from './terrain-grade-house'
+export { gradeAlongLine } from './terrain-grade-line'
+export { type GradeInput, gradeWallsOf } from './terrain-grade-pads'
+export { describeTerrainUnderHouse, houseOutline } from './terrain-house'
+export { carveTerrainPad } from './terrain-pad'
+export { shapeSiteTerrain } from './terrain-sculpt'
+export { SEAT_DEFAULTS, type SeatInput, seatedFacts, seatHouse } from './terrain-seat-house'
+export { addStepsToGround, edgeFacing, resolveFlights, STEP } from './terrain-steps'
+export * from './terrain-version-guard'
+export { setSiteWater } from './terrain-water'
 export * from './texture-budget'
 export { guardTransversalHosts, type TransversalPolicy } from './transversal-host'
 export * from './tree'
@@ -244,6 +322,23 @@ const OPERATIONS = {
   get_site: getSite,
   lighting_facts: lightingFacts,
   place_building: placeBuilding,
+  set_site_lot: setSiteLot,
+  set_site_water: setSiteWater,
+  add_ramp: addRamp,
+  add_terrain_break: addTerrainBreak,
+  read_site_terrain: readSiteTerrain,
+  sample_terrain_line: sampleTerrainLine,
+  read_terrain_contours: readTerrainContours,
+  shape_site_terrain: shapeSiteTerrain,
+  carve_terrain_pad: carveTerrainPad,
+  grade_around_house: gradeAroundHouse,
+  describe_terrain_under_house: describeTerrainUnderHouse,
+  read_terrain_facts: readTerrainFacts,
+  seat_house: seatHouse,
+  set_terrain_plane: setTerrainPlane,
+  grade_along_line: gradeAlongLine,
+  add_steps_to_ground: addStepsToGround,
+  add_terraces: addTerraces,
   ...ROOM_OPERATIONS,
   create_unit: createUnit,
   set_unit_members: setUnitMembers,
@@ -254,15 +349,15 @@ const OPERATIONS = {
   reorder_level: reorderLevel,
 } as const
 
-const SINGLE_OPERATIONS = keepingLinkedLevels(OPERATIONS, [
-  // These see to linked levels themselves, or write nothing a level could hide.
-  'add_dormer',
-  'add_roof_element',
-  'add_hedge',
-  'add_planting',
-  'duplicate_node',
-  'move_node',
-])
+// Neither guard has anything to find in these: they make no ground, and nothing a level could hide.
+const NOTHING_TO_GUARD = ['add_dormer', 'add_roof_element', 'add_hedge', 'add_planting'] as const
+const SEE_TO_LINKED_LEVELS = [...NOTHING_TO_GUARD, 'duplicate_node', 'move_node'] as const
+const SEE_TO_TERRAIN_VERSION = [...NOTHING_TO_GUARD, 'duplicate_node', 'move_node'] as const
+
+const SINGLE_OPERATIONS = keepingLinkedLevels(
+  keepingTerrainVersion(OPERATIONS, SEE_TO_TERRAIN_VERSION),
+  SEE_TO_LINKED_LEVELS,
+)
 
 // add_object is no single operation: its host compiles the module first, so it exists here only as
 // the batch's call, which places what the host built.
@@ -312,6 +407,7 @@ export {
 } from './asset-views'
 export { addLiquidLineBeside, offsetPathHorizontal } from './liquid-line'
 export { type PhotoFacePlan, planPhotoElevation } from './photo-elevation'
+export { withoutPlannedFields } from './planned-fields'
 export { recordMade } from './record-made'
 export { type RemoveLevelInput, removeLevel } from './remove-level'
 export { type ReorderLevelInput, reorderLevel } from './reorder-level'

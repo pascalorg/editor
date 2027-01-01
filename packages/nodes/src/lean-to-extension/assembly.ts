@@ -316,7 +316,7 @@ function siteGroundYInLevelFrame(
   const worldX = buildingPosition[0] + x * cos + z * sin
   const worldZ = buildingPosition[2] - x * sin + z * cos
   const site = Object.values(nodes).find((node) => node.type === 'site')
-  const terrain = headless ? persistedTerrainFieldOf(site) : terrainFieldOf(site)
+  const terrain = headless ? persistedTerrainFieldOf(site, nodes) : terrainFieldOf(site, nodes)
   const groundWorldY = terrain ? heightAt(terrain, worldX, worldZ) : 0
   const levelWorldY = buildingPosition[1] + elevation.baseY
   return groundWorldY - levelWorldY

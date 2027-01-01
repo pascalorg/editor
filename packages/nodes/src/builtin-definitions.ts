@@ -40,6 +40,7 @@ import { pipeSegmentRenderDefinition } from './pipe-segment/definition.render'
 import { pipeTrapRenderDefinition } from './pipe-trap/definition.render'
 import { plantingRenderDefinition } from './planting/definition.render'
 import { proceduralItemRenderDefinition } from './procedural-item/definition.render'
+import { rampRenderDefinition } from './ramp/definition.render'
 import { robotRenderDefinition } from './robot/definition.render'
 import { rockRenderDefinition } from './rock/definition.render'
 import { roofRenderDefinition } from './roof/definition.render'
@@ -56,6 +57,8 @@ import { spawnRenderDefinition } from './spawn/definition.render'
 import { stairRenderDefinition } from './stair/definition.render'
 import { stairSegmentRenderDefinition } from './stair-segment/definition.render'
 import { structuralGridRenderDefinition } from './structural-grid/definition.render'
+import { terrainBreakRenderDefinition } from './terrain-break/definition.render'
+import { terrainTileRenderDefinition } from './terrain-tile/definition.render'
 import { treeRenderDefinition } from './tree/definition.render'
 import { unitRenderDefinition } from './unit/definition.render'
 import { wallRenderDefinition } from './wall/definition.render'
@@ -95,6 +98,9 @@ export const builtinRenderDefinitions: readonly [
   typeof zoneRenderDefinition,
   typeof siteRenderDefinition,
   typeof rockRenderDefinition,
+  typeof terrainTileRenderDefinition,
+  typeof terrainBreakRenderDefinition,
+  typeof rampRenderDefinition,
   typeof hedgeRenderDefinition,
   typeof plantingRenderDefinition,
   typeof treeRenderDefinition,
@@ -157,6 +163,9 @@ export const builtinRenderDefinitions: readonly [
   zoneRenderDefinition,
   siteRenderDefinition,
   rockRenderDefinition,
+  terrainTileRenderDefinition,
+  terrainBreakRenderDefinition,
+  rampRenderDefinition,
   hedgeRenderDefinition,
   plantingRenderDefinition,
   treeRenderDefinition,

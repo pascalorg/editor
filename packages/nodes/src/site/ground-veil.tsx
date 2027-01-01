@@ -6,7 +6,7 @@ import {
   undergroundAmbianceNode,
   useViewer,
 } from '@pascal-app/viewer'
-import { type BufferGeometry, DoubleSide, type Material } from 'three'
+import { type BufferGeometry, DoubleSide, type Material, type Mesh } from 'three'
 import { color, float, mrt, output, positionWorld, select, smoothstep, vec2, vec4 } from 'three/tsl'
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu'
 import { insideLotNode } from './lot-mask'
@@ -101,12 +101,14 @@ export function GroundVeil({
   geometry,
   horizon = false,
   material,
+  meshRef,
   position,
   rotation,
 }: {
   geometry: BufferGeometry
   horizon?: boolean
   material: Material
+  meshRef?: React.RefObject<Mesh | null>
   position?: [number, number, number]
   rotation?: [number, number, number]
 }) {
@@ -117,6 +119,7 @@ export function GroundVeil({
       material={material}
       position={position}
       raycast={noopRaycast}
+      ref={meshRef}
       rotation={rotation}
       userData={{
         [SITE_GROUND]: 'veil',

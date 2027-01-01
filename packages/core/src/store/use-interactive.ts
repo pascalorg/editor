@@ -62,6 +62,8 @@ export type ElevatorInteractiveState = {
   targetLevelId: AnyNodeId | null
   carY: number
   doorOpen: number
+  transitPrivacy?: number
+  transitTargetLabel?: string | null
   phase: ElevatorPhase
   phaseStartedAt: number | null
   queue: AnyNodeId[]

@@ -47,7 +47,13 @@ function groundUnder(ctx: GeometryContext | undefined): (x: number, z: number) =
   if (building?.type !== 'building') return () => 0
   const site = building.parentId ? ctx.resolve<SiteNode>(building.parentId as AnyNodeId) : undefined
   const nodes: Record<string, AnyNode> = { [building.id]: building, [level.id]: level as LevelNode }
-  if (site?.type === 'site') nodes[site.id] = site
+  if (site?.type === 'site') {
+    nodes[site.id] = site
+    for (const siteChildId of site.children ?? []) {
+      const siteChild = ctx.resolve<AnyNode>(siteChildId as AnyNodeId)
+      if (siteChild) nodes[siteChild.id] = siteChild
+    }
+  }
   for (const childId of building.children) {
     const child = ctx.resolve<AnyNode>(childId as AnyNodeId)
     if (child) nodes[child.id] = child
@@ -55,7 +61,7 @@ function groundUnder(ctx: GeometryContext | undefined): (x: number, z: number) =
   const elevation = getLevelElevations(nodes).get(level.id)
   if (!elevation) return () => 0
   const baseWorldY = (building.position?.[1] ?? 0) + elevation.baseY
-  const field = site?.type === 'site' ? terrainFieldOf(site) : null
+  const field = site?.type === 'site' ? terrainFieldOf(site, nodes) : null
   if (!field) return () => SITE_DATUM_Y - baseWorldY
   const angle = building.rotation?.[1] ?? 0
   const cos = Math.cos(angle)

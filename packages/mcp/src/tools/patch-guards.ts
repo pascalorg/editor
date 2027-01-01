@@ -66,6 +66,8 @@ export type PatchRefusalCode =
   | 'not_transversal'
   // The door wall-top rule (doorStandsUnderWallTop).
   | 'wall_too_low'
+  // The site's terrain version (terrainWriteRefusal).
+  | 'requires_terrain_v2'
 
 export type LawnPatchFacts = LawnFacts & { lawnId: string }
 

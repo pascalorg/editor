@@ -273,3 +273,89 @@ test('plugin defaults on synchronous load never emit a local commit', async () =
     clearSceneHistory()
   }
 })
+
+test('chunked scene loads share hydrationId and hydrationToken and Stage 2 skips re-dirtying Stage-1 nodes', async () => {
+  const { clearSceneHistory } = await import('@pascal-app/core')
+  const previous = useScene.getState()
+  try {
+    const level0 = {
+      id: 'level_0',
+      object: 'node',
+      type: 'level',
+      level: 0,
+      parentId: building.id,
+      children: ['item_s1_0'],
+      visible: true,
+    }
+    const level1Children: string[] = []
+    const nodes: Record<string, Record<string, unknown>> = {
+      [building.id]: { ...building, children: [level0.id, 'level_1'] },
+      [level0.id]: level0,
+      item_s1_0: {
+        id: 'item_s1_0',
+        object: 'node',
+        type: 'wall',
+        parentId: level0.id,
+        start: [0, 0],
+        end: [2, 0],
+        children: [],
+        visible: true,
+      },
+      level_1: {
+        id: 'level_1',
+        object: 'node',
+        type: 'level',
+        level: 1,
+        parentId: building.id,
+        children: level1Children,
+        visible: true,
+      },
+    }
+    // Exceed 2,000 nodes so object load takes the progressive 2-stage path.
+    for (let i = 0; i < 2050; i++) {
+      const id = `item_s2_${i}`
+      level1Children.push(id)
+      nodes[id] = {
+        id,
+        object: 'node',
+        type: 'wall',
+        parentId: 'level_1',
+        start: [i, 0],
+        end: [i + 1, 0],
+        children: [],
+        visible: true,
+      }
+    }
+
+    const dirtyBatches: string[][] = []
+    const origMarkDirty = useScene.getState().markDirty
+    let currentBatch: string[] = []
+    useScene.setState({
+      markDirty: ((id: string) => {
+        currentBatch.push(id)
+        return origMarkDirty(id as never)
+      }) as typeof origMarkDirty,
+    })
+
+    await applySceneGraphToEditorChunked(
+      { nodes, rootNodeIds: [building.id] } as never,
+      undefined,
+      () => {
+        dirtyBatches.push(currentBatch)
+        currentBatch = []
+        const stageState = useScene.getState()
+        expect(stageState.hydrationId).not.toBeNull()
+        expect(stageState.hydrationToken).toBe(stageState.hydrationId)
+      },
+    )
+    expect(dirtyBatches.length).toBeGreaterThanOrEqual(2)
+    const stage1 = new Set(dirtyBatches[0])
+    const stage2 = new Set(dirtyBatches[dirtyBatches.length - 1])
+    expect(stage1.has('item_s1_0')).toBe(true)
+    expect(stage2.has('item_s1_0')).toBe(false)
+    expect(stage2.has('item_s2_0')).toBe(true)
+  } finally {
+    useScene.setState(previous, true)
+    clearSceneHistory()
+  }
+})

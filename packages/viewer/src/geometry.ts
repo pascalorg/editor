@@ -12,6 +12,7 @@ export {
 } from './lib/merge-plain-parts'
 export { createNodeTopSurfaceHeightSampler } from './lib/node-top-surface-height'
 export { markPureRaycast } from './lib/pure-raycast'
+export { nodesOfSite, shownLevelOfSite } from './lib/site-nodes'
 export { buildTerrainPerimeterFillGeometry } from './lib/terrain-perimeter-fill'
 export {
   bootstrapLevel,

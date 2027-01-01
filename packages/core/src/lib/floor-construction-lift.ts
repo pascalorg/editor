@@ -1,7 +1,7 @@
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode } from '../schema'
-import { hasNativeTrait } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab } from '../schema/element-base-kinds'
 import { sampleFenceCenterline } from '../systems/fence/fence-centerline'
 import { getWallCurveFrameAt } from '../systems/wall/wall-curve'
 import { footprintLift } from './floor-foundation-datum'
@@ -14,6 +14,7 @@ import {
 } from './item-slab-support'
 import { area, containsPoint, distanceToBoundary, intersection } from './polygon-boolean'
 import { automaticRoomBaseElevations } from './room-floor-feasibility'
+import { isDrapedSurface } from './site-flatwork'
 
 const memo = new WeakMap<object, { version: number; lifts: WeakMap<object, number> }>()
 const baseSlabsMemo = new WeakMap<object, { version: number; byLevel: Map<string, SlabNode[]> }>()
@@ -139,6 +140,8 @@ export function floorConstructionLift(
   candidateBaseSlabs?: BaseSlabIndex,
   getBaseLift: (base: SlabNode) => number = (base) => footprintLift(nodes, base),
 ): number {
+  // A draped surface follows the ground itself, not the house lifted over it.
+  if (isNativeSlab(node) && isDrapedSurface(node)) return 0
   const version = nodeRecordVersion(nodes)
   const bases = candidateBaseSlabs
     ? basesUnder(candidateBaseSlabs, node).filter((base) => base.parentId === node.parentId)

@@ -39,6 +39,15 @@ const NEEDED: Record<string, object> = {
   element: { containedIn: 'level_a' },
   'element-type': { parentId: null },
   'stair-segment': { parentId: 'stair_a' },
+  ramp: { parentId: 'site_a' },
+  'terrain-break': {
+    parentId: 'site_a',
+    line: [
+      [-15, 0],
+      [15, 0],
+    ],
+  },
+  'terrain-tile': { parentId: 'site_a' },
 }
 const PART = 'other-package:part'
 
@@ -84,7 +93,9 @@ function project(kind: string): Graph & { host: AnyNode } {
   const stair = StairNode.parse({ id: 'stair_a', parentId: level.id, children: [] })
   const flight = host.parentId === stair.id
   if (flight) stair.children = [host.id] as never
-  if (!own && host.parentId) level.children = [flight ? stair.id : host.id] as never
+  const ground = host.parentId === site.id
+  if (ground) site.children.push(host.id)
+  else if (!own && host.parentId) level.children = [flight ? stair.id : host.id] as never
   const nodes = [site, building, level, host, ...(flight ? [stair] : [])]
   return {
     host,

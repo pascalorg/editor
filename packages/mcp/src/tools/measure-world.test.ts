@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { computeGutterEaveY, isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
+import {
+  computeGutterEaveY,
+  createTerrainField,
+  encodeTerrainField,
+  isElementNode,
+  nodeRegistry,
+  registerNode,
+} from '@pascal-app/core'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import * as schema from '@pascal-app/core/schema'
 import {
@@ -129,6 +136,12 @@ const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
       [0, 2],
     ],
   },
+  ramp: {
+    start: [0, 0],
+    segments: [{ type: 'line', end: [10, 0] }],
+    endHeight: -1,
+    terrainMode: 'none',
+  },
   separator: { start: [20, 0], end: [22, 0] },
   slab: {
     polygon: [
@@ -136,6 +149,20 @@ const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
       [4, 0],
       [4, 4],
     ],
+  },
+  'terrain-break': {
+    line: [
+      [-15, 12],
+      [15, 12],
+    ],
+    kind: 'cliff',
+    left: 0,
+    right: 'ground',
+  },
+  'terrain-tile': {
+    ix: 1,
+    iz: -1,
+    heights: encodeTerrainField(createTerrainField()).heights,
   },
   wall: { start: [0, 0], end: [4, 0] },
   zone: {
@@ -567,6 +594,11 @@ describe('measure in world space', () => {
     const cabinet = CabinetNode.parse({ position: [5, 0, 5] })
     const stair = StairNode.parse({ position: [-5, 0, -5] })
     const building = Object.values(bridge.getNodes()).find((node) => node.type === 'building')!
+    // Ramps, breaks and tiles are of the second terrain model, which a site is loaded with.
+    bridge.setScene(
+      { ...bridge.getNodes(), [site.id]: { ...site, terrainVersion: 2 } },
+      bridge.getRootNodeIds(),
+    )
     const hosts: Record<string, AnyNode> = {
       site,
       building,
@@ -579,6 +611,9 @@ describe('measure in world space', () => {
       lawn: 'site',
       door: 'wall',
       window: 'wall',
+      ramp: 'site',
+      'terrain-break': 'site',
+      'terrain-tile': 'site',
       'cabinet-module': 'cabinet',
       'stair-segment': 'stair',
       elevator: 'building',

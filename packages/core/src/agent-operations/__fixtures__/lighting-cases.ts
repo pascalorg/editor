@@ -54,9 +54,7 @@ export function lamp(
 }
 
 export const BULB = lamp('item_bulb', 'Bare bulb', [3, 2, 3])
-export const DOWNLIGHT = lamp('item_down', 'Gallery downlight', [9, 3, 3], {
-  spot: { direction: [0, -1, 0], angle: 60, softness: 0 },
-})
+export const DOWNLIGHT = lamp('item_down', 'Gallery downlight', [9, 3, 3])
 
 export function litStorey(...more: AnyNode[]): SceneGraph {
   const rooms = ['lounge', 'gallery', 'hall'].map((name, at) => ({ name, at: at * SIDE }))
@@ -119,7 +117,7 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
     input: {},
     readOnly: true,
     expect: {
-      result: { lamps: { authored: 2, projected: 4, wide: 1, narrow: 1 } },
+      result: { lamps: { authored: 2, projected: 4, wide: 1, narrow: 1, beamFromWords: 1 } },
       contains: {
         rooms: [
           { id: 'zone_hall', lamps: 0, storeys: 2, concerns: ['unlit'] },
@@ -129,9 +127,10 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
             // Up to the 50 mm floor of the storey above.
             heightM: 2.95,
             beams: { wide: 0, narrow: 1 },
-            concerns: ['narrow_beams', 'dark_ceiling', 'dark_walls'],
+            concerns: ['narrow_beams', 'dark_ceiling', 'dark_walls', 'recolored'],
           },
         ],
+        naming: [{ optic: 'recessed_downlight', kelvin: 3000 }],
       },
       mentions: ['1 of 3 indoor rooms have no lamp'],
       check: ({ rooms }) =>
@@ -139,7 +138,7 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
     },
   },
   {
-    name: 'one room by its name, with each lamp’s beam and colour',
+    name: 'one room by its name, with each lamp’s authored colour beside the one it is drawn in',
     tool: 'lighting_facts',
     scene: () => litStorey(BULB, DOWNLIGHT),
     input: { room: 'gallery' },
@@ -153,14 +152,44 @@ export const LIGHTING_FACTS_CASES: AgentToolCase[] = [
               {
                 name: 'Gallery downlight',
                 nodeIds: ['item_down'],
-                beam: 'its own spot, 60° across',
-                color: '#ffffff',
+                authoredColor: '#ffffff',
+                optic: 'recessed_downlight',
+                opticFrom: 'name',
+                drawnKelvin: 3000,
+                recolored: true,
               },
             ],
           },
         ],
       },
       absent: ['streetLights'],
+    },
+  },
+  {
+    name: 'a lamp whose name outdoes its model’s words, with what a new name would leave it with',
+    tool: 'lighting_facts',
+    scene: () => {
+      const model = { ...(DOWNLIGHT as { asset: object }).asset, name: 'Recessed downlight' }
+      return litStorey(lamp('item_sconce', 'Wall sconce', [3, 2, 3], {}, { asset: model }))
+    },
+    input: { room: 'lounge' },
+    readOnly: true,
+    expect: {
+      result: {
+        rooms: [
+          {
+            id: 'zone_lounge',
+            fixtures: [
+              {
+                name: 'Wall sconce',
+                optic: 'wall_washer_sconce',
+                opticFrom: 'name',
+                modelOptic: 'recessed_downlight',
+              },
+            ],
+          },
+        ],
+      },
     },
   },
   {

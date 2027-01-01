@@ -9,11 +9,13 @@ import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { slabGeometry } from '../shared/structural-geometry'
 import { buildSlabFloorplan } from './floorplan'
 import { buildSlabGeometry } from './geometry'
+import { slabGroundOpenings } from './ground-opening'
 import { slabQuickMeasurement } from './quick-measurement'
 import { slabRainPlate } from './rain-plate'
 import { SlabNode } from './schema'
 import { slabSolidPlate } from './solid-plate'
 import { slabSupportHeightAt } from './support-height'
+import { slabWalkFloor } from './walk-floor'
 
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
@@ -22,6 +24,8 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
       family: 'floors',
       rainShelter: slabRainPlate,
       solidPlate: slabSolidPlate,
+      groundOpenings: slabGroundOpenings,
+      walkFloor: slabWalkFloor,
     } satisfies ViewerContribution,
   },
   elementBase: true,

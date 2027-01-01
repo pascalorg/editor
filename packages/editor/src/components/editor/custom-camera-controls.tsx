@@ -180,8 +180,8 @@ function orbitGroundY(
   const level = levelId ? nodes[levelId as AnyNodeId] : undefined
   if (!(level && levelHoldsSomething(level))) {
     const site = siteOf(nodes)
-    if (terrainFieldOf(site)) {
-      const terrainY = groundHeightAt(site, atX, atZ)
+    if (terrainFieldOf(site, nodes)) {
+      const terrainY = groundHeightAt(site, atX, atZ, nodes)
       if (Number.isFinite(terrainY)) return terrainY + ORBIT_TARGET_HEIGHT
     }
   }
@@ -196,7 +196,7 @@ function orbitGroundY(
 function keepEyeOverGround(x: number, eyeY: number, z: number, previousEyeY = eyeY): number {
   const { nodes } = useScene.getState()
   const siteId = sceneRegistry.byType.site?.values().next().value as AnyNodeId | undefined
-  const groundY = groundHeightAt(siteId ? nodes[siteId] : null, x, z)
+  const groundY = groundHeightAt(siteId ? nodes[siteId] : null, x, z, nodes)
   return overviewEyeY(eyeY, previousEyeY, groundY, useViewer.getState().eyeUnderGround)
 }
 

@@ -145,6 +145,7 @@ function* progressiveCandidates(meshes: THREE.Mesh[], bounds: THREE.Box3, far: b
   }
 }
 
+/** Answers true when `deadline` (a `performance.now()` time) passed with attempts left to make. */
 export async function fillMissingLods(
   result: Visual,
   glb: ArrayBuffer,
@@ -153,10 +154,11 @@ export async function fillMissingLods(
   proxy: Candidate | null | undefined,
   encode: Parameters<typeof encodeVisualLods>[2],
   hash: Parameters<typeof encodeVisualLods>[3],
-) {
+  deadline = Number.POSITIVE_INFINITY,
+): Promise<boolean> {
   const { lods, sidecars } = result
   if (lods.lod0.drawnTriangles <= AUTO_LOD_TRIANGLE_THRESHOLD || !MeshoptSimplifier.supported)
-    return
+    return false
   await MeshoptSimplifier.ready
   for (const level of ['lod1', 'lod2'] as const) {
     if (lods[level].kind !== 'reuse') continue
@@ -165,6 +167,7 @@ export async function fillMissingLods(
     if (far && (!proxy || proxy.reuse)) continue
     const source = far && proxy ? assetMeshes(proxy.root) : meshes
     if (!source.length) continue
+    if (performance.now() > deadline) return true
     for (const candidate of progressiveCandidates(source, bounds, far)) {
       // The V1 encoder is the sole authority on actual GLB costs. Null terminates its
       // fallback chain so a rejected attempt never recursively launches another decimator.
@@ -176,10 +179,13 @@ export async function fillMissingLods(
         [null, null],
       )
       const tier = attempt.lods[level]
-      if (tier.kind !== 'mesh') continue
-      lods[level] = tier
-      sidecars[tier.artifact] = attempt.sidecars[tier.artifact]!
-      break
+      if (tier.kind === 'mesh') {
+        lods[level] = tier
+        sidecars[tier.artifact] = attempt.sidecars[tier.artifact]!
+        break
+      }
+      if (performance.now() > deadline) return true
     }
   }
+  return false
 }

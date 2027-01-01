@@ -2,6 +2,7 @@
 
 import dedent from 'dedent'
 import { z } from 'zod'
+import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
 import { SitePresentation } from '../site-presentation'
 import { TerrainData } from '../terrain'
@@ -134,6 +135,44 @@ export const SiteWaterBody = SiteWater.extend({
 })
 export type SiteWaterBody = z.infer<typeof SiteWaterBody>
 
+/** Ground material surface kinds paintable directly onto sculpted terrain slopes via `shape_site_terrain(verb: 'paint')`. */
+export const TERRAIN_SURFACE_KINDS = [
+  'grass',
+  'gravel',
+  'sand',
+  'earth',
+  'mulch',
+  'rock',
+  'moss',
+  'snow',
+] as const
+export type TerrainSurfaceKind = (typeof TERRAIN_SURFACE_KINDS)[number]
+
+export const SiteTerrainZoneArea = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('polygon'),
+    polygon: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3),
+  }),
+  z.object({
+    kind: z.literal('circle'),
+    x: z.number().finite(),
+    z: z.number().finite(),
+    radiusM: z.number().finite().positive(),
+  }),
+])
+export type SiteTerrainZoneArea = z.infer<typeof SiteTerrainZoneArea>
+
+/** Soft-feathered ground material zone painted over sculpted terrain (gravel, sand, earth, mulch, rock, etc.). */
+export const SiteTerrainZone = z.object({
+  id: z.string(),
+  surface: z.string(),
+  area: SiteTerrainZoneArea,
+  color: z.string().optional(),
+  softnessM: z.number().finite().nonnegative().optional(),
+  strength: z.number().finite().min(0).max(1).optional(),
+})
+export type SiteTerrainZone = z.infer<typeof SiteTerrainZone>
+
 /** A context building past the lot, drawn as plain massing around the buildable site. */
 export const SiteSurroundingBuilding = z.object({
   id: z.string(),
@@ -151,6 +190,70 @@ export const SiteSurroundingBuilding = z.object({
   windowRatio: z.number().finite().min(0).max(0.85).optional(),
 })
 export type SiteSurroundingBuilding = z.infer<typeof SiteSurroundingBuilding>
+
+/** Persistable generated terrain world-space texture overlay (ortho albedo, erosion, biome splat, fog mask). */
+export const SiteTerrainGenOverlay = z.object({
+  originX: z.number().finite(),
+  originZ: z.number().finite(),
+  spanX: z.number().finite().positive(),
+  spanZ: z.number().finite().positive(),
+  width: z.number().int().min(1).max(2048),
+  height: z.number().int().min(1).max(2048),
+  albedoUrl: AssetUrl.optional(),
+  erosionUrl: AssetUrl.optional(),
+  biomeSplatUrl: AssetUrl.optional(),
+  fogMaskUrl: AssetUrl.optional(),
+  albedoStrength: z.number().finite().min(0).max(1).optional(),
+  erosionStrength: z.number().finite().min(0).max(1).optional(),
+  undergrowthStrength: z.number().finite().min(0).max(1).optional(),
+  snowStrength: z.number().finite().min(0).max(1).optional(),
+  microGrainStrength: z.number().finite().min(0).max(0.6).optional(),
+  fogParams: z
+    .object({
+      fogColorHex: z.string().optional(),
+      sunScatterHex: z.string().optional(),
+      sunDirection: z
+        .tuple([z.number().finite(), z.number().finite(), z.number().finite()])
+        .optional(),
+      intensity: z.number().finite().min(0).max(1).optional(),
+      startDistanceM: z.number().finite().min(0).optional(),
+      endDistanceM: z.number().finite().positive().optional(),
+      altitudeBaseM: z.number().finite().optional(),
+      altitudeFalloff: z.number().finite().positive().optional(),
+    })
+    .optional(),
+})
+export type SiteTerrainGenOverlay = z.infer<typeof SiteTerrainGenOverlay>
+
+export const SiteTerrainRoadSegment = z.object({
+  id: z.string().optional(),
+  widthM: z.number().finite().positive().max(64).default(6),
+  kind: z.enum(['avenue', 'street', 'path']).default('street'),
+  sidewalk: z.boolean().optional(),
+  points: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(2),
+})
+export type SiteTerrainRoadSegment = z.infer<typeof SiteTerrainRoadSegment>
+
+export const SiteTerrainRoadIntersection = z.object({
+  x: z.number().finite(),
+  z: z.number().finite(),
+  radiusM: z.number().finite().positive().max(64).default(4),
+  arms: z
+    .array(
+      z.object({
+        angle: z.number().finite(),
+        widthM: z.number().finite().positive(),
+      }),
+    )
+    .optional(),
+})
+export type SiteTerrainRoadIntersection = z.infer<typeof SiteTerrainRoadIntersection>
+
+export const SiteTerrainRoads = z.object({
+  roads: z.array(SiteTerrainRoadSegment).max(256),
+  intersections: z.array(SiteTerrainRoadIntersection).max(256).optional(),
+})
+export type SiteTerrainRoads = z.infer<typeof SiteTerrainRoads>
 
 /**
  * What the site keeps of a Pascal Map location dossier
@@ -287,14 +390,27 @@ export const SiteNode = BaseNode.extend({
    * are drafted. Absent = none, the state every scene that predates them loads in.
    */
   wallTypes: z.array(WallTypeDefinition).max(64).optional(),
+  /**
+   * Which terrain model draws the lot: 1 (or absent) its own heightfield, 2 that field with terrain
+   * tiles, breaks and graded ramps over it.
+   */
+  terrainVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  /** Optional surface finishes on the site (`ground` and `rock` slots). */
+  slots: z.record(z.string(), z.string()).optional(),
   /** Optional native water surface (ocean, peninsula, bay, lake, river, island) at world elevation `levelM`. */
   water: SiteWater.optional(),
   /** Optional additional bounded water bodies (e.g. hilltop pond, upper creek) at their own `levelM`, coexisting with `water`. */
   waters: z.array(SiteWaterBody).max(16).optional(),
+  /** Optional local ground material zones painted onto terrain slopes (gravel, sand, earth, mulch, rock, moss). */
+  terrainZones: z.array(SiteTerrainZone).optional(),
   /** Optional composable off-lot horizon topography (`surround`, `surroundDem`) and climate `biome`. */
   environment: SiteEnvironment.optional(),
   /** Context buildings around the lot, drawn as static massing with a schematic skyline behind them. */
   surroundingBuildings: z.array(SiteSurroundingBuilding).max(512).optional(),
+  /** Optional generated terrain world-space overlay textures (ortho albedo, erosion, biome splat, fog mask). */
+  terrainGenOverlay: SiteTerrainGenOverlay.optional(),
+  /** Optional procedural 3D spline road network with crowned asphalt, sidewalks, and intersection aprons. */
+  terrainRoads: SiteTerrainRoads.optional(),
   children: z.array(z.string()).default([]),
 }).describe(
   dedent`
@@ -308,6 +424,8 @@ export const SiteNode = BaseNode.extend({
   - frontEdge: index of the street-facing polygon edge
   - northRotation: true north offset from plan up, radians
   - wallTypes: the project's own wall types: { id: 'custom-…', label, assembly } with the layers listed from the exterior face around one core
+  - terrainVersion: 1 (or absent) for a lot sculpted as one heightfield, 2 for one with terrain tiles, breaks and ramps
+  - slots: optional surface finishes (ground, rock)
   - children: array of child node ids (buildings, items)
   `,
 )

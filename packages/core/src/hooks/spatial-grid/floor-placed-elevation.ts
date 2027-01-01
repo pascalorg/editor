@@ -1,5 +1,6 @@
 import { floorConstructionLift } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { capabilityOf } from '../../registry/registry'
 import type {
@@ -7,7 +8,7 @@ import type {
   FloorPlacedFootprintContext,
   FloorPlacedFootprintsResolver,
 } from '../../registry/types'
-import type { AnyNode, AnyNodeId, SlabNode } from '../../schema'
+import type { AnyNode, AnyNodeId } from '../../schema'
 import { isNativeSlab } from '../../schema/element-base-kinds'
 import { getFloorPlacedFootprints } from './floor-placed-footprints'
 
@@ -109,9 +110,16 @@ export function getFloorPlacedElevation({
   }
 
   // A floor a room's script built (planks, tiles) is the walking surface on its plate: what stands
-  // there stands on the build's top, not inside it.
-  const onFloor = (slabId: string, elevation: number, at: [number, number, number]) =>
-    floorFinishTopAt(nodes, resolvedLevelId, slabId, at[0], at[2]) ?? finiteSlabElevation(elevation)
+  // there stands on the build's top, not inside it. On a draped plate `elevation` is already the
+  // ground's: the build adds only what it stands over the plate.
+  const onFloor = (slabId: string, elevation: number, at: [number, number, number]) => {
+    const finishTop = floorFinishTopAt(nodes, resolvedLevelId, slabId, at[0], at[2])
+    if (finishTop === null) return finiteSlabElevation(elevation)
+    const slab = nodes[slabId]
+    return isNativeSlab(slab) && isDrapedSurface(slab)
+      ? finishTop + finiteSlabElevation(elevation) - slab.elevation
+      : finishTop
+  }
 
   // A persisted support host pins the elevation while it still exists and
   // overlaps a footprint — deterministic across stacked slabs. A stale
@@ -120,6 +128,7 @@ export function getFloorPlacedElevation({
   // Skipped entirely under a pointer cap: the cursor, not the stored
   // host, decides the target surface during a drag.
   const supportSlabId = (effectiveNode as { supportSlabId?: string | null }).supportSlabId
+  const anchor: [number, number] = [position[0], position[2]]
   if (maxElevation == null && supportSlabId) {
     if (supportSlabId === GROUND_SUPPORT_ID) return groundLift()
     const host = nodes[supportSlabId]
@@ -131,16 +140,15 @@ export function getFloorPlacedElevation({
             footprint.position ?? position,
             footprint.dimensions,
             footprint.rotation,
+            anchor,
           )
-          .map((candidate) => nodes[candidate.slabId])
-          .filter(
-            (candidate): candidate is SlabNode =>
-              isNativeSlab(candidate) && candidate.plateRole === 'platform',
-          )
-          .sort((a, b) => b.elevation - a.elevation)
+          .filter(({ slabId }) => {
+            const slab = nodes[slabId]
+            return isNativeSlab(slab) && slab.plateRole === 'platform'
+          })
         const covering = coverings[0]
         if (covering)
-          return onFloor(covering.id, covering.elevation, footprint.position ?? position)
+          return onFloor(covering.slabId, covering.elevation, footprint.position ?? position)
       }
       const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
         resolvedLevelId,
@@ -148,6 +156,7 @@ export function getFloorPlacedElevation({
         footprint.position ?? position,
         footprint.dimensions,
         footprint.rotation,
+        anchor,
       )
       if (hosted !== null) return onFloor(supportSlabId, hosted, footprint.position ?? position)
     }
@@ -171,6 +180,7 @@ export function getFloorPlacedElevation({
       footprint.dimensions,
       footprint.rotation,
       maxElevation,
+      anchor,
     )
     const elevation =
       support.slabId === null

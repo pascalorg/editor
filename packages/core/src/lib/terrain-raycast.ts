@@ -1,4 +1,11 @@
-import { heightAt, heightAtGrid, sampleCoordinate, type TerrainField } from './terrain-field'
+import {
+  heightAt,
+  heightAtGrid,
+  isTiledGround,
+  sampleCoordinate,
+  type TerrainField,
+} from './terrain-field'
+import { raycastBreakFaces, raycastTiledGround } from './terrain-raycast-tiled'
 
 export type TerrainHit = {
   /** Parameter along the (unnormalized) direction vector. */
@@ -25,7 +32,7 @@ function heightRange(heights: Int16Array) {
   return range
 }
 
-type Vec3 = readonly [number, number, number]
+export type Vec3 = readonly [number, number, number]
 
 function hitAt(field: TerrainField, origin: Vec3, direction: Vec3, t: number): TerrainHit {
   const x = origin[0] + direction[0] * t
@@ -35,14 +42,14 @@ function hitAt(field: TerrainField, origin: Vec3, direction: Vec3, t: number): T
 
 // Two coincident grid crossings can differ by a few ulps after division
 // by spacing. Snap in sample coordinates, independent of ray speed.
-function snapLine(value: number, start: number) {
+export function snapLine(value: number, start: number) {
   const line = Math.round(value)
   return Math.abs(value - line) <= 8 * Number.EPSILON * (1 + Math.abs(start) + Math.abs(value))
     ? line
     : value
 }
 
-function nextLine(p: number, d: number) {
+export function nextLine(p: number, d: number) {
   return d > 0 ? Math.floor(p) + 1 : Math.ceil(p) - 1
 }
 
@@ -53,11 +60,7 @@ function nextLine(p: number, d: number) {
  * ray order. Between crossings the signed gap is linear, so even two roots
  * in the same cell are separated and the nearer one wins.
  */
-export function raycastTerrain(
-  field: TerrainField,
-  origin: Vec3,
-  direction: Vec3,
-): TerrainHit | null {
+function raycastDenseGround(field: TerrainField, origin: Vec3, direction: Vec3): TerrainHit | null {
   const x = origin[0]
   const y = origin[1]
   const z = origin[2]
@@ -160,4 +163,23 @@ export function raycastTerrain(
     prevGap = gap
   }
   return null
+}
+
+/**
+ * First contact of a ray with the ground from either side, or with the vertical face of a break in
+ * it, in Ray.at(t) units: a viewer can pass a three.js ray through unchanged.
+ */
+export function raycastTerrain(
+  field: TerrainField,
+  origin: Vec3,
+  direction: Vec3,
+): TerrainHit | null {
+  const ground = isTiledGround(field)
+    ? raycastTiledGround(field, origin, direction)
+    : raycastDenseGround(field, origin, direction)
+  if (!field.terrainBreaks?.length) return ground
+  const face = raycastBreakFaces(field, origin, direction)
+  // A face within a micrometre of the ground wins. `t` is in units of the direction's length.
+  const micrometre = 1e-6 / Math.hypot(direction[0], direction[1], direction[2])
+  return face && (!ground || face.t <= ground.t + micrometre) ? face : ground
 }

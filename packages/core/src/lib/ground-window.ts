@@ -115,7 +115,7 @@ export function terrainBetweenEyeAndBox(
   options?: { minBuriedFraction?: number },
 ): boolean {
   const site = queryNodes<SiteNode>(nodes, { type: 'site' })[0]
-  const field = site ? terrainFieldOf(site) : null
+  const field = site ? terrainFieldOf(site, nodes) : null
   if (!field) return false
   if (
     eye[0] >= box.min[0] &&

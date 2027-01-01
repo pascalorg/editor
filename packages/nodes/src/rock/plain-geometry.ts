@@ -29,7 +29,11 @@ export function resolveRockGeometryDependenciesForNodes(
 ): RockGeometryDeps {
   const parent = node.parentId ? nodes[node.parentId] : undefined
   const site = parent?.type === 'site' ? parent : null
-  const { footY, topY } = rockSpan(node, persistedTerrainFieldOf(site), site ? FLAT_GROUND_Y : 0)
+  const { footY, topY } = rockSpan(
+    node,
+    persistedTerrainFieldOf(site, nodes),
+    site ? FLAT_GROUND_Y : 0,
+  )
   return { footY, topY }
 }
 

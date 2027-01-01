@@ -2,7 +2,10 @@ import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode, ZoneNode } from '../schema'
 import { hasNativeTrait } from '../schema/element-base-kinds'
+import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
+import { floorPlateHoldsUnderside } from './floor-foundation-datum'
 import { area } from './polygon-boolean'
+import { resolveSiteTerrainVersion } from './terrain-version'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 const isRoom = (node: AnyNode | undefined): node is ZoneNode =>
@@ -148,6 +151,45 @@ function slabForZone(
   return cache.slabByZone.get(zoneId)
 }
 
+const basePlateOf = (nodes: Nodes, zone: ZoneNode): SlabNode | undefined =>
+  zone.parentId
+    ? cachedLevelFootprints(nodes, zone.parentId, getFloorCache(nodes)).find((plate) =>
+        plate.zoneIds?.includes(zone.id),
+      )
+    : undefined
+
+/**
+ * How far a room's stored elevation rides above the level's datum. On Terrain v2 the shared floor
+ * follows the ground, and a stored step is measured from it; an authored floor height, a floor of
+ * the room's own and every room on Terrain v1 keep the elevation that is written.
+ */
+export function roomFloorElevationOffset(nodes: Nodes, zoneId: string): number {
+  const zone = nodes[zoneId]
+  if (!isGroundRoom(zone) || zone.floor?.footprint) return 0
+  const base = basePlateOf(nodes, zone)
+  if (
+    !base ||
+    base.elevation === DEFAULT_SLAB_ELEVATION ||
+    base.floorHeight !== undefined ||
+    base.referenceFloorElevation !== undefined ||
+    floorPlateHoldsUnderside(nodes, base) ||
+    resolveSiteTerrainVersion(nodes) === 1
+  )
+    return 0
+  return base.elevation - DEFAULT_SLAB_ELEVATION
+}
+
+/** The walking surface a room's stored floor asks for; undefined when it follows its plate. */
+export function storedRoomFloorElevation(nodes: Nodes, zoneId: string): number | undefined {
+  const zone = nodes[zoneId]
+  if (zone?.type !== 'zone') return undefined
+  if (typeof zone.floor?.elevation === 'number')
+    return zone.floor.elevation + roomFloorElevationOffset(nodes, zoneId)
+  if (zone.floor?.drop === undefined || resolveSiteTerrainVersion(nodes) === 1) return undefined
+  const base = basePlateOf(nodes, zone)
+  return base && base.elevation - zone.floor.drop
+}
+
 /** The walking surface of a room: its own elevation, else its plate's. */
 export function roomFloorElevation(nodes: Nodes, zoneId: string): number {
   const cache = getFloorCache(nodes)
@@ -159,11 +201,12 @@ export function roomFloorElevation(nodes: Nodes, zoneId: string): number {
     return 0
   }
   const own = roomOwnPlate(nodes, zoneId)
+  const stored = own ? undefined : storedRoomFloorElevation(nodes, zoneId)
   let result: number
   if (own) {
     result = own.elevation
-  } else if (typeof zone.floor?.elevation === 'number') {
-    result = zone.floor.elevation
+  } else if (stored !== undefined) {
+    result = stored
   } else {
     const plate = slabForZone(nodes, zoneId, cache)
     result = hasNativeTrait(plate, 'polygon') ? (plate.elevation ?? 0.05) : 0.05

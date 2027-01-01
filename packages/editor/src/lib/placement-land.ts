@@ -557,7 +557,7 @@ function placeOn(
   const outline = 'position' in node ? null : (node as { polygon?: [number, number][] }).polygon
   const placementPoint =
     parent === 'site' && !next.surfaceBinding
-      ? familyGroundPoint(parentId ? nodes[parentId] : undefined, next.position)
+      ? familyGroundPoint(parentId ? nodes[parentId] : undefined, next.position, nodes)
       : undefined
   if (outline) Object.assign(next, centredOn(node, outline, next.position))
   if (outline) delete (next as Partial<Standing>).position

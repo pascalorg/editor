@@ -49,6 +49,7 @@ import { elevatorSlots } from '../node-slots/elevator'
 import { fenceSlots } from '../node-slots/fence'
 import { leanToSlots } from '../node-slots/lean-to-extension'
 import { proceduralItemSlots } from '../node-slots/procedural-item'
+import { rampSlots } from '../node-slots/ramp'
 import { roofSegmentSlots } from '../node-slots/roof'
 import {
   boxVentSlots,
@@ -58,8 +59,10 @@ import {
   nativeAccessorySlots,
 } from '../node-slots/roof-accessories'
 import { shelfSlots } from '../node-slots/shelf'
+import { siteSlots } from '../node-slots/site'
 import { slabSlots } from '../node-slots/slab'
 import { stairSegmentSlots, stairSlots } from '../node-slots/stair'
+import { terrainBreakSlots } from '../node-slots/terrain-break'
 import { wallSlots } from '../node-slots/wall'
 import { windowSlots } from '../node-slots/window'
 import { proceduralFootprint } from '../procedural-items/footprint'
@@ -84,6 +87,7 @@ import type {
   RockNode,
   RoofSegmentNode,
   ShelfNode,
+  SiteNode,
   SlabNode,
   StairNode,
   TreeNode,
@@ -396,6 +400,7 @@ const contributions: Record<string, Capabilities> = {
       collides: true,
     },
   },
+  ramp: { bimClass: 'ramp', duplicable: false, slots: rampSlots },
   rock: {
     duplicable: false,
     roomProbes: 'exterior-build',
@@ -440,8 +445,11 @@ const contributions: Record<string, Capabilities> = {
       collides: true,
     },
   },
+  'terrain-break': { duplicable: false, slots: terrainBreakSlots },
+  'terrain-tile': { duplicable: false },
   site: {
     surfaceHost: siteSurfaceHost,
+    slots: (node) => siteSlots(node as SiteNode),
     duplicable: false,
     roomProbes: 'ignore',
   },
@@ -449,7 +457,9 @@ const contributions: Record<string, Capabilities> = {
     encloses: slabEncloses,
     surfaceHost: slabSurfaceHost,
     levelCopy: finish,
-    grid: { changes: { outline: floorOutline, placement: [...floorOutline, 'holes'] } },
+    grid: {
+      changes: { outline: floorOutline, placement: [...floorOutline, 'holes', 'terrainMode'] },
+    },
     sceneBounds(raw, y) {
       const n = raw as SlabNode
       return extent(n.polygon, y + (n.elevation ?? 0), 0.3)

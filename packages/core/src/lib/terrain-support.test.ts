@@ -14,7 +14,7 @@ function sculptedField() {
   return applyHeightPatch(base, patch as never)
 }
 
-function makeSite(withTerrain = true): AnyNode {
+function makeSite(withTerrain = true, terrainVersion?: 2): AnyNode {
   return {
     id: 'site_test',
     type: 'site',
@@ -24,6 +24,7 @@ function makeSite(withTerrain = true): AnyNode {
     metadata: {},
     children: [BUILDING_ID],
     ...(withTerrain ? { terrain: encodeTerrainField(sculptedField()) } : {}),
+    ...(terrainVersion ? { terrainVersion } : {}),
   } as unknown as AnyNode
 }
 
@@ -110,6 +111,40 @@ describe('terrainSupportLift', () => {
     // not the datum and terrain does not support it.
     const nodes = scene(makeSite(), makeBuilding({ position: [0, 2.5, 0] }), makeLevel(0))
     expect(terrainSupportLift(nodes, LEVEL_ID, 3, 3)).toBeNull()
+  })
+
+  test('on Terrain v2 a building that names its ground level is carried by the ground wherever it is seated', () => {
+    // Seated 2.5 m up with the ground level named: the plateau is level with its base, the rest
+    // of the ground 2.5 m under it. An upper storey of the same building is still not carried.
+    const nodes = scene(
+      makeSite(true, 2),
+      makeBuilding({
+        position: [0, 2.5, 0],
+        groundLevelId: LEVEL_ID,
+        children: [LEVEL_ID, 'level_upper'],
+      }),
+      makeLevel(0),
+      makeLevel(1, 'level_upper'),
+    )
+    expect(terrainSupportLift(nodes, LEVEL_ID, 3, 3)).toBeCloseTo(0, 6)
+    expect(terrainSupportLift(nodes, LEVEL_ID, 0, 0)).toBeCloseTo(-2.5, 6)
+    expect(terrainSupportLift(nodes, 'level_upper', 3, 3)).toBeNull()
+  })
+
+  test('on Terrain v1 a building raised off the datum stays off the ground, named level or not', () => {
+    const nodes = scene(
+      makeSite(),
+      makeBuilding({
+        position: [0, 2.5, 0],
+        groundLevelId: LEVEL_ID,
+        children: [LEVEL_ID, 'level_upper'],
+      }),
+      makeLevel(0),
+      makeLevel(1, 'level_upper'),
+    )
+    expect(terrainSupportLift(nodes, LEVEL_ID, 3, 3)).toBeNull()
+    expect(terrainSupportLift(nodes, LEVEL_ID, 0, 0)).toBeNull()
+    expect(terrainSupportLift(nodes, 'level_upper', 3, 3)).toBeNull()
   })
 
   test('level-local XZ goes through the building transform', () => {

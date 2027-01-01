@@ -5,7 +5,6 @@ import {
   nodeAt,
   type SiteNode,
   type TerrainField,
-  terrainFieldOf,
   useLiveTerrain,
   useScene,
 } from '@pascal-app/core'
@@ -15,7 +14,8 @@ import { type MutableRefObject, useEffect, useMemo, useRef } from 'react'
 import { BufferAttribute, BufferGeometry, type LineSegments, Vector2 } from 'three'
 import { float, positionLocal, smoothstep, uniform } from 'three/tsl'
 import { LineBasicNodeMaterial } from 'three/webgpu'
-import { sculptFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
+import { sculptGroundOf } from '../../../lib/sculpt-ground'
+import { brushFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
 import type { TerrainBrushFocus } from './terrain-brush-cursor'
 
 const GRID_LIFT = 0.012
@@ -123,9 +123,11 @@ export function TerrainSculptGrid({
   const appearance = useViewer((state) => getSceneTheme(state.sceneTheme).appearance)
   const targetRef = useRef<LineSegments>(null)
 
-  const field = useMemo(() => sculptFieldForSite(site), [site])
-  const geometry = useMemo(() => createGridGeometry(field, site), [field, site])
-  useEffect(() => () => geometry.dispose(), [geometry])
+  const source = useScene(() => sculptGroundOf(site, useScene.document.retainedView().nodes).source)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the field is read from the ground's source
+  const field = useMemo(() => brushFieldForSite(site), [site, source])
+  const geometry = useMemo(() => field && createGridGeometry(field, site), [field, site])
+  useEffect(() => () => geometry?.dispose(), [geometry])
 
   const focusCenter = useMemo(() => uniform(new Vector2()), [])
   const focusRadius = useMemo(() => uniform(1), [])
@@ -157,6 +159,7 @@ export function TerrainSculptGrid({
   })
 
   useEffect(() => {
+    if (!field) return
     let lastPatch = useLiveTerrain.getState().strokeOf(site.id)?.lastPatch ?? null
 
     return useLiveTerrain.subscribe((state) => {
@@ -176,13 +179,14 @@ export function TerrainSculptGrid({
         lastPatch = null
         const current = nodeAt(useScene.getState().nodes, site.id, 'site')
         if (!current) return
-        const restored = terrainFieldOf(current) ?? sculptFieldForSite(current)
-        if (restored.cols !== field.cols || restored.rows !== field.rows) return
+        const restored = brushFieldForSite(current)
+        if (!restored || restored.cols !== field.cols || restored.rows !== field.rows) return
         writeGridHeights(attribute, restored, null)
       }
     })
-  }, [field.cols, field.rows, site.id])
+  }, [field?.cols, field?.rows, site.id])
 
+  if (!geometry) return null
   return (
     <lineSegments
       frustumCulled={false}

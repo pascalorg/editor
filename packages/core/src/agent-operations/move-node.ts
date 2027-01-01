@@ -1,6 +1,7 @@
 import { refuse } from '../agent-tools/refusal'
 import { achievedChanges } from './achieved'
 import { type MoveTarget, planNodeMove } from './move-plan'
+import { refuseTerrainVersionChanges } from './terrain-version-guard'
 import type { AgentOperation } from './types'
 
 type MoveNodeInput = MoveTarget & { id: string }
@@ -14,6 +15,7 @@ export const moveNode: AgentOperation<MoveNodeInput> = (nodes, input) => {
   if (!node) refuse('node_not_found', `Node not found: ${input.id}.`, { id: input.id })
   const plan = planNodeMove(nodes, node, input)
   const changes = { update: plan.carried ?? [{ id: node.id, data: plan.data }] }
+  refuseTerrainVersionChanges(nodes, changes)
   return {
     result: {
       ok: true as const,

@@ -39,8 +39,8 @@ const definition: AnyNodeDefinition = {
 }
 
 test('all classes have one canonical spelling; legacy family schemas remain disjoint', () => {
-  expect(FREE_ELEMENT_CLASSES).toHaveLength(112)
-  expect(HELD_ELEMENT_CLASSES).toHaveLength(13)
+  expect(FREE_ELEMENT_CLASSES).toHaveLength(111)
+  expect(HELD_ELEMENT_CLASSES).toHaveLength(14)
   const regularKinds = AnyNode.options
     .filter((schema) => schema !== ClassElementNode)
     .flatMap(nodeKindsOf)
@@ -99,11 +99,11 @@ test('registry dispatches each kind, caches refined class views and registers sy
     nodeRegistry.get('pump')!.schema.safeParse({ ...fixtures.get('pump'), parentId: 'missing' })
       .success,
   ).toBe(false)
-  expect([...nodeRegistry.entries()]).toHaveLength(61)
-  expect(nodeRegistry.size).toBe(61)
-  expect(nodeRegistry.schemas()).toHaveLength(62)
-  expect(new Set(nodeRegistry.schemas()).size).toBe(62)
-  expect([...nodeRegistry.kindEntries()]).toHaveLength(173)
+  expect([...nodeRegistry.entries()]).toHaveLength(64)
+  expect(nodeRegistry.size).toBe(64)
+  expect(nodeRegistry.schemas()).toHaveLength(65)
+  expect(new Set(nodeRegistry.schemas()).size).toBe(65)
+  expect([...nodeRegistry.kindEntries()]).toHaveLength(175)
   for (const kind of FREE_ELEMENT_CLASSES) {
     expect(getSelectableKinds()).toContain(kind)
     expect(kindsWithFloorplanScope('level')).toContain(kind)

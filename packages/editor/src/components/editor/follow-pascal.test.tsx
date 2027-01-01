@@ -465,7 +465,7 @@ test('without a host that says a turn is running, the build being over ends it',
   expect(useViewer.getState().selection.levelId).toBe('level_ground')
 })
 
-// DGS-138: following interior or exterior edits, or full builds, never overrides wallMode.
+// Following interior or exterior edits, or full builds, never overrides wallMode.
 async function followMoves(setup: {
   moveWindow?: boolean
   moveSofa?: boolean

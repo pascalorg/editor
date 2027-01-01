@@ -10,6 +10,7 @@ import { achievedChanges } from './achieved'
 import { refuseLinkedLevelChanges } from './linked-level-guard'
 import { hostedSeat, planNodeMove } from './move-plan'
 import { levelIdOf } from './scene-queries'
+import { refuseTerrainVersionChanges } from './terrain-version-guard'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 type DuplicateNodeInput = {
@@ -140,6 +141,7 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
     create: clonedAll.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
   refuseLinkedLevelChanges(nodes, changes)
+  refuseTerrainVersionChanges(nodes, changes)
   return {
     result: {
       ok: true as const,

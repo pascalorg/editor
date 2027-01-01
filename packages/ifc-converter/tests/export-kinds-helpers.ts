@@ -14,6 +14,8 @@ export type Entry = {
   triangles: number
   min: number[]
   max: number[]
+  /** Every triangle as it lies in plan: three x, z pairs. */
+  plan: number[][]
 }
 /** web-ifc world bounds, triangle count, class and predefined type of every tagged product mesh. */
 export async function inspectIfcMeshesByTag(ifc: string) {
@@ -31,6 +33,7 @@ export async function inspectIfcMeshesByTag(ifc: string) {
         type: line.type,
         predefinedType: line.PredefinedType?.value,
         triangles: 0,
+        plan: [],
         min: [Infinity, Infinity, Infinity],
         max: [-Infinity, -Infinity, -Infinity],
       }
@@ -40,6 +43,20 @@ export async function inspectIfcMeshesByTag(ifc: string) {
         const g = api.GetGeometry(model, placed.geometryExpressID)
         entry.triangles += g.GetIndexDataSize() / 3
         const verts = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize())
+        const indices = api.GetIndexArray(g.GetIndexData(), g.GetIndexDataSize())
+        for (let j = 0; j < indices.length; j += 3)
+          entry.plan.push(
+            [0, 1, 2].flatMap((k) => {
+              const at = indices[j + k]! * 6
+              return [0, 2].map(
+                (axis) =>
+                  m[axis]! * verts[at]! +
+                  m[axis + 4]! * verts[at + 1]! +
+                  m[axis + 8]! * verts[at + 2]! +
+                  m[axis + 12]!,
+              )
+            }),
+          )
         for (let j = 0; j < verts.length; j += 6) {
           const [vx, vy, vz] = [verts[j]!, verts[j + 1]!, verts[j + 2]!]
           for (let axis = 0; axis < 3; axis++) {
@@ -67,6 +84,25 @@ export const record = (list: P.AnyNode[]): Nodes => Object.fromEntries(list.map(
 export const rect = (x0: number, z0: number, x1: number, z1: number) =>
   [x0, x1, x1, x0].map((x, k): [number, number] => [x, k < 2 ? z0 : z1])
 export const span = (e: Entry, axis: number) => e.max[axis]! - e.min[axis]!
+const cross = (ax: number, az: number, bx: number, bz: number) => ax * bz - az * bx
+/** The area a surface covers in plan; a solid counts twice, its top and its underside. */
+export const planArea = (e: Entry) =>
+  e.plan.reduce(
+    (sum, [ax, az, bx, bz, cx, cz]) =>
+      sum + Math.abs(cross(bx! - ax!, bz! - az!, cx! - ax!, cz! - az!)) / 2,
+    0,
+  )
+/** Whether any of its triangles lies over or under a place. */
+export const planCovers = (e: Entry, [x, z]: readonly [number, number]) =>
+  e.plan.some(([ax, az, bx, bz, cx, cz]) => {
+    const sides = [
+      cross(bx! - ax!, bz! - az!, x - ax!, z - az!),
+      cross(cx! - bx!, cz! - bz!, x - bx!, z - bz!),
+      cross(ax! - cx!, az! - cz!, x - cx!, z - cz!),
+    ]
+    const area = Math.abs(sides[0]! + sides[1]! + sides[2]!)
+    return area > 1e-9 && (sides.every((side) => side >= 0) || sides.every((side) => side <= 0))
+  })
 export const mid = (e: Entry, axis: number) => (e.min[axis]! + e.max[axis]!) / 2
 export function close(actual: number[], expected: number[], digits = 2) {
   for (const [i, v] of expected.entries()) expect(actual[i]!).toBeCloseTo(v, digits)

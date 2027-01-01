@@ -115,7 +115,7 @@ export function planLawn(input: LawnNode, nodes: Nodes, memo?: LawnPlanMemo): La
   const parent = node.parentId ? nodes[node.parentId] : undefined
   const site = parent?.type === 'site' ? parent : undefined
   if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
-  const field = site ? persistedTerrainFieldOf(site) : null
+  const field = site ? persistedTerrainFieldOf(site, nodes) : null
   const groundHeight = field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y
   const coverage = memo?.coverage ?? lawnCoverage(retained.polygons)
   if (memo) {
@@ -332,7 +332,7 @@ export function lawnChunkContext(input: LawnNode, nodes: Nodes): LawnChunkContex
   const parent = node.parentId ? nodes[node.parentId] : undefined
   const site = parent?.type === 'site' ? parent : undefined
   if (site?.terrain) assertLawnTerrainBudget(candidates, site.terrain.spacing)
-  const field = site ? persistedTerrainFieldOf(site) : null
+  const field = site ? persistedTerrainFieldOf(site, nodes) : null
   return {
     polygons,
     coverage: lawnCoverage(polygons),

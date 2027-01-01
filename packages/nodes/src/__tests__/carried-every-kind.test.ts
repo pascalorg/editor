@@ -94,8 +94,10 @@ function sceneWith(kind: string) {
   return { node, nodes: nodes as Record<AnyNodeId, AnyNode> }
 }
 
-/** Kinds that never stand on a level by themselves: the storeys themselves, and parts of others. */
-const elsewhere = new Set(['site', 'building', 'level', 'element-type', 'stair-segment'])
+/** Kinds that never stand on a level by themselves: the storeys, parts of others, and the ground. */
+const elsewhere = new Set(
+  'site building level element-type stair-segment ramp terrain-break terrain-tile'.split(' '),
+)
 const kinds = builtinPlugin.nodes.map(({ kind }) => kind).filter((kind) => !elsewhere.has(kind))
 
 /** What a server sends to a tool of its own, or to its host. */

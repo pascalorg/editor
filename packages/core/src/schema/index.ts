@@ -408,6 +408,7 @@ export {
   railingWallDefaults,
   railingWallSlotDefault,
 } from './nodes/railing-wall'
+export { RampNode, RampSegment } from './nodes/ramp'
 // Nodes
 export {
   createDefaultRidgeVentsForSegment,
@@ -547,10 +548,18 @@ export {
   SiteNode,
   SiteSurroundDem,
   SiteSurroundingBuilding,
+  SiteTerrainGenOverlay,
+  SiteTerrainRoadIntersection,
+  SiteTerrainRoadSegment,
+  SiteTerrainRoads,
+  SiteTerrainZone,
+  SiteTerrainZoneArea,
   SiteWater,
   SiteWaterBody,
   SURROUND_PROFILES,
   type SurroundProfile,
+  TERRAIN_SURFACE_KINDS,
+  type TerrainSurfaceKind,
   WATER_EXTENTS,
   type WaterExtent,
 } from './nodes/site'
@@ -607,6 +616,15 @@ export {
 export { StructuralGridNode } from './nodes/structural-grid'
 export { SurfaceHoleMetadata } from './nodes/surface-hole-metadata'
 export { SurfacePaintRegion } from './nodes/surface-paint-region'
+export { TerrainBreakNode, type TerrainBreakNodeId } from './nodes/terrain-break'
+export {
+  TERRAIN_TILE_SAMPLES,
+  TERRAIN_TILE_SIZE,
+  TERRAIN_TILE_SPACING,
+  TerrainTileNode,
+  type TerrainTileNodeId,
+  TerrainTileNodeSchema,
+} from './nodes/terrain-tile'
 export { TREE_LIMITS, TreeNode } from './nodes/tree'
 export { TurbineVentMaterialRole, TurbineVentNode } from './nodes/turbine-vent'
 export { DEFAULT_UNIT_COLOR, UNIT_KINDS, type UnitKind, UnitNode } from './nodes/unit'

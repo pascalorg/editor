@@ -1,4 +1,5 @@
 import type { BufferGeometry, InstancedMesh, Mesh, Object3D, Scene } from 'three'
+import { carriedNode } from '../lib/carried-node'
 import { geometryUploads } from './geometry-uploads'
 import { bakeSlice } from './static-render-classify'
 import {
@@ -16,6 +17,7 @@ import {
   finalizeCollectedCandidates,
 } from './static-render-pools'
 import { releaseAbandoned } from './static-render-reclaim'
+import { liveSubtreesOf } from './static-render-released-batches'
 import { releasedBatchSources, SliceSources } from './static-render-sources'
 import type { DynamicSource } from './static-render-transversal'
 import {
@@ -27,6 +29,7 @@ import {
   dispatchObjectDispose,
   emptyBakeCounts,
   isAttachedAndVisible,
+  isDynamicLevelChild,
   ROOT_SLICE,
   type ShadowLight,
 } from './static-render-types'
@@ -359,6 +362,22 @@ export function rebakeLevelSlice(
   return true
 }
 
+/**
+ * Whether `slice` holds the car that is driven without drawing it where it goes: it was baked
+ * before the car had its model, or while it was still parked.
+ */
+function missesCarried(slice: BakedSlice, scene: Scene): boolean {
+  const object = carriedNode()?.object
+  if (!object || !isAttachedAndVisible(object, scene)) return false
+  const live = liveSubtreesOf(slice)
+  for (let at: Object3D | null = object; at && at !== scene; at = at.parent) {
+    if (live.has(at) || isDynamicLevelChild(at)) return false
+    if (at === slice.levelObj) return true
+    if (slice.discoveredLevels.some((level) => level.object === at)) return false
+  }
+  return !slice.levelObj
+}
+
 export function isSliceStale(slice: BakedSlice, scene: Scene, allowReplaced = false): boolean {
   for (let i = 0; i < slice.disabledClips.length; i++) {
     const c = slice.disabledClips[i]!
@@ -375,5 +394,7 @@ export function isSliceStale(slice: BakedSlice, scene: Scene, allowReplaced = fa
       return true
     }
   }
-  return slice.sources.isStale(allowReplaced)
+  // A walk puts another sun in place: shadows are only asked of the lights a slice knows.
+  for (let i = 0; i < slice.lights.length; i++) if (!slice.lights[i]!.parent) return true
+  return missesCarried(slice, scene) || slice.sources.isStale(allowReplaced)
 }

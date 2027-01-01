@@ -4,7 +4,6 @@ import {
   AGENT_OPERATION_STEPS,
   AGENT_OPERATIONS,
   type AgentContext,
-  type AgentHostRuntime,
   type AgentOperation,
   type AssetViewLoader,
   achievedChanges,
@@ -18,7 +17,6 @@ import {
   type SceneChanges,
   type Steps,
   startOfSession,
-  writeCollections,
 } from '@pascal-app/core/agent-operations'
 import {
   type AgentToolAnnotations,
@@ -31,16 +29,22 @@ import {
   addLevelTool,
   addObjectTool,
   addPlantingTool,
+  addRampTool,
   addRockTool,
   addRoofElementOutput,
   addRoofElementTool,
   addShelfTool,
   addSiteSurfaceTool,
+  addStepsToGroundTool,
   addStepsTool,
+  addTerracesOutput,
+  addTerracesTool,
+  addTerrainBreakTool,
   addTreeTool,
   addWallTool,
   arrayNodesOutput,
   arrayNodesTool,
+  carveTerrainPadTool,
   createRoofTool,
   createRoomOutput,
   createRoomsOutput,
@@ -50,6 +54,7 @@ import {
   createUnitTool,
   type DesignBrief,
   deleteNodeTool,
+  describeTerrainUnderHouseTool,
   designBriefTool,
   detachLevelInstanceTool,
   dressRoomTool,
@@ -64,6 +69,10 @@ import {
   getSiteTool,
   getWallsTool,
   getZonesTool,
+  gradeAlongLineOutput,
+  gradeAlongLineTool,
+  gradeAroundHouseOutput,
+  gradeAroundHouseTool,
   isAgentRefusal,
   lightingFactsTool,
   listLevelsTool,
@@ -82,19 +91,40 @@ import {
   placeItemsTool,
   queryBimTool,
   ROOM_TOOL_CONTRACTS,
+  readSiteTerrainTool,
+  readTerrainContoursTool,
+  readTerrainFactsTool,
   refuse,
   removeLevelTool,
   reorderLevelTool,
   reviewOpeningsTool,
   runBatchTool,
+  sampleTerrainLineTool,
   searchAssetsTool,
   searchMaterialsTool,
+  seatHouseOutput,
+  seatHouseTool,
   setCheckpointTool,
   setGroundLevelTool,
+  setSiteLotTool,
+  setSiteWaterTool,
+  setTerrainPlaneTool,
   setUnitMembersTool,
   setWallTrimTool,
   setWallTypeTool,
+  shapeSiteTerrainTool,
+  shapeTerrainOutput,
+  siteLotOutput,
+  siteTerrainOutput,
+  siteWaterOutput,
   surfaceDescription,
+  terrainBreakOutput,
+  terrainContoursOutput,
+  terrainFactsOutput,
+  terrainLineOutput,
+  terrainPadOutput,
+  terrainPlaneOutput,
+  terrainUnderHouseOutput,
   updateNodeTool,
   validateDesignTool,
   verifySceneModelResult,
@@ -105,14 +135,13 @@ import { DesignValidationSchema } from '@pascal-app/core/procedural-items'
 import { untracked } from '@pascal-app/core/runtime'
 import {
   type AnyNode,
-  type AnyNodeId,
   type CompiledGeometryScript,
   MaterialSchema,
   SceneMaterial,
   UnitNode,
 } from '@pascal-app/core/schema'
 import { z } from 'zod'
-import type { Patch } from '../bridge/scene-bridge'
+import { agentRuntime, plannerRuntime, toPatches } from '../bridge/agent-runtime'
 import type { SceneOperations } from '../operations'
 import {
   ADDITIVE_TOOL_ANNOTATIONS,
@@ -139,6 +168,8 @@ export type OperationTool = {
   contract: AgentToolContract
   operation: AgentOperation
   annotations: AgentToolAnnotations
+  /** The operation answers for a field its input does not have, and the call passes it on. */
+  refusesUnknownFields?: true
   outputSchema?: Record<string, z.ZodType>
   envelope?: (bridge: SceneOperations) => Record<string, unknown>
 }
@@ -185,6 +216,7 @@ const achievedOutput = {
         .object({
           lights: z.object({ before: z.number(), after: z.number() }).optional(),
           switchedOff: z.array(z.string()).optional(),
+          terrainTiles: z.number().optional(),
         })
         .optional(),
     })
@@ -720,6 +752,107 @@ const SHARED_TOOLS: SharedTool[] = [
     },
   },
   {
+    contract: readSiteTerrainTool,
+    operation: AGENT_OPERATIONS.read_site_terrain,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: siteTerrainOutput,
+  },
+  {
+    contract: sampleTerrainLineTool,
+    operation: AGENT_OPERATIONS.sample_terrain_line,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: terrainLineOutput,
+  },
+  {
+    contract: readTerrainContoursTool,
+    operation: AGENT_OPERATIONS.read_terrain_contours,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: terrainContoursOutput,
+  },
+  {
+    contract: addRampTool,
+    operation: AGENT_OPERATIONS.add_ramp,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    refusesUnknownFields: true,
+  },
+  {
+    contract: setSiteLotTool,
+    operation: AGENT_OPERATIONS.set_site_lot,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...siteLotOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: setSiteWaterTool,
+    operation: AGENT_OPERATIONS.set_site_water,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...siteWaterOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: shapeSiteTerrainTool,
+    operation: AGENT_OPERATIONS.shape_site_terrain,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...shapeTerrainOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: carveTerrainPadTool,
+    operation: AGENT_OPERATIONS.carve_terrain_pad,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...terrainPadOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: gradeAroundHouseTool,
+    operation: AGENT_OPERATIONS.grade_around_house,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...gradeAroundHouseOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: addTerrainBreakTool,
+    operation: AGENT_OPERATIONS.add_terrain_break,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...terrainBreakOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: describeTerrainUnderHouseTool,
+    operation: AGENT_OPERATIONS.describe_terrain_under_house,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: terrainUnderHouseOutput,
+  },
+  {
+    contract: readTerrainFactsTool,
+    operation: AGENT_OPERATIONS.read_terrain_facts,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: terrainFactsOutput,
+  },
+  {
+    contract: seatHouseTool,
+    operation: AGENT_OPERATIONS.seat_house,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...seatHouseOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: setTerrainPlaneTool,
+    operation: AGENT_OPERATIONS.set_terrain_plane,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...terrainPlaneOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: gradeAlongLineTool,
+    operation: AGENT_OPERATIONS.grade_along_line,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...gradeAlongLineOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
+    contract: addStepsToGroundTool,
+    operation: AGENT_OPERATIONS.add_steps_to_ground,
+    annotations: ADDITIVE_TOOL_ANNOTATIONS,
+  },
+  {
+    contract: addTerracesTool,
+    operation: AGENT_OPERATIONS.add_terraces,
+    annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
+    outputSchema: { ...addTerracesOutput, ...achievedOutput, ...liveSyncOutput },
+  },
+  {
     contract: searchAssetsTool,
     operation: AGENT_OPERATIONS.search_assets,
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -799,54 +932,14 @@ const SHARED_TOOLS: SharedTool[] = [
   },
 ]
 
-export function toPatches(changes: SceneChanges): Patch[] {
-  return [
-    ...(changes.materials ?? []).map((material) => ({ op: 'upsert_material' as const, material })),
-    ...(changes.create ?? []).map(({ node, parentId }) => ({
-      op: 'create' as const,
-      node,
-      parentId: parentId as AnyNodeId | undefined,
-    })),
-    ...(changes.update ?? []).map(({ id, data }) => ({
-      op: 'update' as const,
-      id: id as AnyNodeId,
-      data,
-    })),
-    ...(changes.delete ?? []).map((id) => ({
-      op: 'delete' as const,
-      id: id as AnyNodeId,
-      cascade: true,
-    })),
-  ]
-}
+export { agentRuntime, toPatches }
 
-/** How an outcome reaches this bridge: its patches, its derived construction, its session record. */
-export function agentRuntime(bridge: SceneOperations): AgentHostRuntime {
-  return {
-    getNodes: () => bridge.getNodes(),
-    applyChanges: (changes) => {
-      if (
-        changes.materials?.length &&
-        (bridge.supportsMaterialUpserts !== true || bridge.getMaterials?.() === undefined)
-      )
-        refuse(
-          'materials_unavailable',
-          'This host cannot atomically persist native materials; nothing was painted.',
-        )
-      const next = toPatches(changes)
-      if (next.length) bridge.applyPatch(next)
-      if (changes.collections && Object.keys(changes.collections).length)
-        // Copying the others is not a read: the operation recorded what it read of them.
-        bridge.setCollections(
-          writeCollections(untracked(bridge.getCollections()), changes.collections),
-        )
-    },
-    reconcile: () => {
-      bridge.deriveStructure()
-    },
-    keep: (keep) => bridge.agentSession?.keep(keep),
-  }
-}
+/**
+ * Core's own operations, as this module found them: only what one of these planned may say which
+ * ground a ramp is given back. A tool a host or a plugin registers is none of them, whatever its name.
+ */
+const CORE_OPERATIONS: ReadonlySet<unknown> = new Set(Object.values(AGENT_OPERATIONS))
+const CORE_STEPS = new Map(Object.entries(AGENT_OPERATION_STEPS))
 
 export function briefInForce(bridge: SceneOperations): DesignBrief | null | undefined {
   if (bridge.designBriefRequired === false) return undefined
@@ -947,7 +1040,8 @@ export function registerOperationTool(
     {
       title: tool.contract.title,
       description: surfaceDescription(tool.contract, 'mcp'),
-      inputSchema: z.object(tool.contract.input),
+      // What the schema leaves out is dropped in silence, unless the operation is to refuse it.
+      inputSchema: (tool.refusesUnknownFields ? z.looseObject : z.object)(tool.contract.input),
       // Loose: a client that listed the tools rejects any field the schema leaves out, and the
       // operations in core grow fields (verify_scene's guesses) that this list would miss.
       ...(tool.outputSchema ? { outputSchema: z.looseObject(tool.outputSchema) } : {}),
@@ -1022,8 +1116,8 @@ export function registerOperationTool(
         })
       try {
         const steps =
-          hosts.betweenSteps && Object.hasOwn(AGENT_OPERATION_STEPS, tool.contract.name)
-            ? AGENT_OPERATION_STEPS[tool.contract.name]
+          hosts.betweenSteps && CORE_OPERATIONS.has(tool.operation)
+            ? CORE_STEPS.get(tool.contract.name)
             : undefined
         outcome =
           steps && hosts.betweenSteps
@@ -1034,7 +1128,8 @@ export function registerOperationTool(
               )
             : inScene(bridge, () => tool.operation(nodes, input as never, context))
         result = outcome.result
-        const apply = () => applyAgentOutcome(outcome, agentRuntime(bridge), context)
+        const runtime = CORE_OPERATIONS.has(tool.operation) ? plannerRuntime : agentRuntime
+        const apply = () => applyAgentOutcome(outcome, runtime(bridge), context)
         // Node changes, collection writes and a follow-up after the reconcile are one history step,
         // which a refusal takes back whole.
         if (writesScene(outcome.changes) || outcome.afterReconcile)

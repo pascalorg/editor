@@ -84,7 +84,7 @@ function registeredSitePlanGeometry(scene: SceneSnapshot): FloorplanGeometry[] {
     )
       continue
     const parent = nodeAt(scene.nodes, node.parentId, 'site')
-    if (!parent) continue
+    if (!parent || parent.visible === false) continue
     try {
       const geometry = definition.floorplan(
         node,

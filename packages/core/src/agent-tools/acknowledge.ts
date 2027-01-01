@@ -18,7 +18,11 @@ export const PAINT_GUARDS = ['material_class_mismatch', 'material_scalar_over_ma
 export type PaintGuard = (typeof PAINT_GUARDS)[number]
 
 /** What a bulk edit can lose without its answer saying so. */
-export const LOSS_GUARDS = ['light_sources_cut', 'lights_switched_off'] as const
+export const LOSS_GUARDS = [
+  'light_sources_cut',
+  'lights_switched_off',
+  'terrain_tiles_deleted',
+] as const
 export type LossGuard = (typeof LOSS_GUARDS)[number]
 
 /** The guards of an edit that can both paint and delete: a patch, a node update, a batch. */

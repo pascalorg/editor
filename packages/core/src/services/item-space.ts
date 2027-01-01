@@ -3,6 +3,7 @@ import { floorConstructionLift, liftedManualSlab } from '../lib/floor-constructi
 import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
+import { slabElevationUnder } from '../lib/slab-terrain'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { isFurnishing } from '../procedural-items/node-frames'
@@ -888,17 +889,23 @@ export function electSupportFloorLift(
     ) + floorConstructionLift(nodes, node)
   if (node.supportSlabId === 'ground') return ground()
   const { slabs, polygonsBySlabId } = getLevelSlabSupportCacheEntry(nodes, levelId)
+  const elevationOf = slabElevationUnder(nodes as Record<string, AnyNode>, node.position)
   const support = selectSlabSupportForItem(
     slabs,
     footprint,
     (slab) => polygonsBySlabId.get(slab.id) ?? [],
-    { preferredSlabId: node.supportSlabId },
+    { preferredSlabId: node.supportSlabId, elevationOf },
   )
   if (!support) return ground()
-  return (
-    floorFinishTopAt(nodes, levelId, support.id, footprint.position[0], footprint.position[2]) ??
-    support.elevation
+  const elevation = elevationOf(support)
+  const finishTop = floorFinishTopAt(
+    nodes,
+    levelId,
+    support.id,
+    footprint.position[0],
+    footprint.position[2],
   )
+  return finishTop === null ? elevation : finishTop + (elevation - support.elevation)
 }
 
 export function hasDirectItemHostRef(node: ItemNode): boolean {

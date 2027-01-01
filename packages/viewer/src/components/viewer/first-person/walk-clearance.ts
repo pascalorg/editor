@@ -1,13 +1,18 @@
 import {
+  type AnyNode,
   type DocumentCommit,
+  findLevelAncestorId,
   nodeRegistry,
+  queryNodes,
   type Revision,
+  resolveLinkedLevelPrototype,
   useDrawnOverrides,
   useDrawnTerrain,
   useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import type { Vector3 } from 'three'
+import { isColliderVisible } from './collider-nodes'
 
 // The registry may draw a preview at a different pose from the document.
 // Include fields, additions and terrain as well as direct drag transforms.
@@ -52,8 +57,22 @@ function changedStrip(commit: DocumentCommit) {
   if (!node || hasPreview() || !('position' in before.data)) return
   const resolve = nodeRegistry.forNode(node)?.walkCollisionStrip
   if (!resolve) return
+  const nodes = doc.snapshot().nodes
+  const levelId = findLevelAncestorId(node.id, nodes)
+  if (levelId) {
+    // Transformed/mirrored linked levels duplicate the prototype's openings elsewhere in world XZ;
+    // conservatively disable single-strip clearance so the full rebuild protects every copy.
+    for (const level of queryNodes<Extract<AnyNode, { type: 'level' }>>(nodes, {
+      type: 'level',
+    })) {
+      if (!level.instanceOf || !isColliderVisible(level, nodes)) continue
+      const linked = resolveLinkedLevelPrototype(nodes, level)
+      if (linked?.prototype.id === levelId) return
+    }
+  }
   try {
-    return resolve(node, before.data.position, doc.snapshot().nodes)
+    const strip = resolve(node, before.data.position, nodes)
+    return strip ? { ...strip, editedId: update.id } : undefined
   } catch {
     // A plugin must never prevent the full collider rebuild.
     return
@@ -62,6 +81,7 @@ function changedStrip(commit: DocumentCommit) {
 
 export function walkClearance() {
   const strips = new Map<string, NonNullable<ReturnType<typeof changedStrip>>>()
+  const editedIds = new Set<string>()
   let base: Revision | undefined
   let latest: Revision | undefined
   let blocked = false
@@ -76,14 +96,19 @@ export function walkClearance() {
         blocked = true
         return
       }
+      editedIds.add(strip.editedId)
       const prior = strips.get(strip.host)
       if (!prior || strip.depth > prior.depth) strips.set(strip.host, strip)
+    },
+    covers(id: string) {
+      return editedIds.has(id) || strips.has(id)
     },
     invalidate() {
       blocked = true
     },
     clear() {
       strips.clear()
+      editedIds.clear()
       base = latest = undefined
       blocked = hasPreview()
     },

@@ -206,9 +206,15 @@ export class FloorSurface {
     if (!level) return meshes
 
     const nodeObjects = new Set(sceneRegistry.nodes.values())
+    // Tiled ground is drawn node by node under the site, and is the site's ground still.
+    const groundParts = new Set<Object3D>()
+    for (const [id, part] of sceneRegistry.nodes) {
+      const node = nodes[id as AnyNodeId]
+      if (node && viewerContribution(node)?.siteGround) groundParts.add(part)
+    }
     const collect = (object: Object3D, root: Object3D) => {
       // A slab's hosted items and a site's buildings are not its surface.
-      if (object !== root && nodeObjects.has(object)) return
+      if (object !== root && nodeObjects.has(object) && !groundParts.has(object)) return
       this.objects.push({ object, children: object.children.slice() })
       if (isMesh(object)) meshes.push(object)
       for (const child of object.children) collect(child, root)

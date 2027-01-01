@@ -1,5 +1,6 @@
 import {
   type CanonicalHandleDescriptor as HandleDescriptor,
+  isDrapedSurface,
   MIN_SLAB_THICKNESS,
   pointInPolygon2D,
   type SceneApi,
@@ -219,7 +220,9 @@ function slabHandles(node: SlabNodeType, sceneApi?: SceneApi): HandleDescriptor<
     ...polygonPointHandles(node, 'polygon', node.polygon, node.elevation),
     ...(node.recessed
       ? [slabRecessedDepthHandle()]
-      : [slabThicknessHandle(), slabBaseElevationHandle()]),
+      : isDrapedSurface(node)
+        ? []
+        : [slabThicknessHandle(), slabBaseElevationHandle()]),
     // Last: the hole of a stair or lift can come and go while another handle is in hand.
     ...surfaceHoleHandles(node, node.elevation, sceneApi),
   ]

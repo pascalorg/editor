@@ -1439,9 +1439,10 @@ export function siteTerrainUnshapedIssue(
 /** Run every PBR & lighting check on a scene (read-only, deterministic). */
 export function roomPbrCheckIssues(
   nodes: SceneNodes,
-  options: { materials?: Readonly<Record<string, SceneMaterial>> } = {},
+  options: { materials?: Readonly<Record<string, SceneMaterial>>; scope?: 'script-textiles' } = {},
 ): PbrCheckIssue[] {
   const sheen = textileSheenIssue(nodes, options.materials)
+  if (options.scope === 'script-textiles') return sheen ? [sheen] : []
   const rawNodes = nodes as unknown as Record<string, RawNode>
   const rooms = readRooms(nodes, { materials: options.materials })
 

@@ -11,7 +11,7 @@ import {
 } from './ground-read'
 import { type PlantingPoint, plantingContains, plantingEdgeDistance } from './planting-outline'
 import type { PlantingAccept } from './planting-scatter'
-import { isSiteFlatwork } from './site-flatwork'
+import { isPavedFlatwork, isSiteFlatwork } from './site-flatwork'
 import { levelLocalToWorldXZ } from './terrain-support-query'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -69,9 +69,7 @@ function obstaclesOf(node: Bed, nodes: Nodes): Obstacle[] {
       )) {
         if (!hasNativeTrait(slab, 'polygon') || slab.polygon.length < 3) continue
         // add_site_surface persists paths as slabs with flatwork='walk'; lawns stay plantable.
-        const paving = ['walk', 'path', 'driveway', 'patio'].includes(
-          String(slab.metadata?.flatwork),
-        )
+        const paving = isPavedFlatwork(slab)
         if (level.id !== ground?.id) continue
         if (!paving && isSiteFlatwork(slab)) continue
         const surface = resolveGroundSlab(slab, nodes)

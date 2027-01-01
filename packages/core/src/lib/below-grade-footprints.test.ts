@@ -3,9 +3,11 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  FloorOpeningNode,
   LevelNode,
   SiteNode,
   SlabNode,
+  TerrainBreakNode,
 } from '../schema'
 import {
   belowGradeFloorY,
@@ -13,12 +15,16 @@ import {
   coveredBelowGradeFootprints,
   GROUND_PIT_PLATE_CLEARANCE,
   groundPitFloorY,
+  groundPitOpeningRings,
+  terrainOverFloorCuts,
   terrainOverFloors,
 } from './below-grade-footprints'
 import { levelGradeStanding } from './grade-standing'
+import { groundOverPart } from './ground-over-part'
 import { levelGroundBox, levelStackGroundBox, terrainBetweenEyeAndBox } from './ground-window'
 import { encodeTerrainField } from './terrain-codec'
-import { createTerrainField } from './terrain-field'
+import { createTerrainField, quantize } from './terrain-field'
+import { persistedTerrainFieldOf } from './terrain-source-persisted'
 
 const square = (size: number): Array<[number, number]> => [
   [0, 0],
@@ -918,4 +924,100 @@ test('on a flat site each floor of a level is judged on its own, and a level of 
       'level_split',
     ),
   ).toBe('below-grade')
+})
+
+test('terrainOverFloorCuts carries each cut ring with its slab id and world floorY', () => {
+  const nodes = houseOnHillside({ walkoutEast: 9, riseCm: 40 })
+  const cuts = terrainOverFloorCuts(nodes)
+  expect(cuts.length).toBeGreaterThanOrEqual(2)
+  const walkoutCut = cuts.find((cut) => cut.slabId === 'slab_walkout')
+  expect(walkoutCut).toBeDefined()
+  expect(walkoutCut!.floorY).toBeCloseTo(0.2, 2)
+  expect(walkoutCut!.ring.length).toBeGreaterThanOrEqual(3)
+})
+
+test('groundPitOpeningRings returns world-space shaft/floor openings on below-grade levels', () => {
+  const base = houseOverBasement([10, 0, 20], 0)
+  const opening = FloorOpeningNode.parse({
+    id: 'floor-opening_forge',
+    parentId: 'level_b',
+    polygon: rect(1, 4, 1, 4),
+    drawnOn: 'floor',
+  })
+  const levelB = base.level_b as Extract<AnyNode, { type: 'level' }>
+  const nodes = {
+    ...base,
+    level_b: { ...levelB, children: [...levelB.children, opening.id] },
+    [opening.id]: opening,
+  } as Record<AnyNodeId, AnyNode>
+
+  const rings = groundPitOpeningRings(nodes, 'level_b')
+  expect(rings.length).toBe(1)
+  expect(extent(rings[0]!)).toEqual({ x: [11, 14], z: [21, 24] })
+  // At-grade level produces no pit openings
+  expect(groundPitOpeningRings(nodes, 'level_g')).toEqual([])
+})
+
+test('terrainOverFloorCuts preserves real cuts even when terrain height exceeds approximate field.heightBounds', () => {
+  const base = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [0, 0] })
+  base.heights[5 * 9 + 3] = quantize(base, 1.0)
+  const plate = square(8)
+  const brk = TerrainBreakNode.parse({
+    id: 'terrain-break_cut',
+    parentId: 'site_cut',
+    kind: 'retaining',
+    line: [
+      [1.5, -2],
+      [5, 10],
+    ],
+    left: 'ground',
+    right: 0,
+  })
+  const site = SiteNode.parse({
+    id: 'site_cut',
+    children: ['building_cut', brk.id],
+    terrain: encodeTerrainField(base),
+    polygon: {
+      type: 'polygon',
+      points: [
+        [-2, -2],
+        [10, -2],
+        [10, 10],
+        [-2, 10],
+      ],
+    },
+  })
+  const building = BuildingNode.parse({
+    id: 'building_cut',
+    parentId: 'site_cut',
+    children: ['level_cut'],
+  })
+  const level = LevelNode.parse({
+    id: 'level_cut',
+    parentId: 'building_cut',
+    level: 0,
+    baseElevation: 0,
+    children: ['slab_cut'],
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_cut',
+    parentId: 'level_cut',
+    polygon: plate,
+    elevation: 1.2,
+  })
+  const nodes: Record<AnyNodeId, AnyNode> = {
+    [site.id]: site,
+    [brk.id]: brk,
+    [building.id]: building,
+    [level.id]: level,
+    [slab.id]: slab,
+  }
+  const field = persistedTerrainFieldOf(site, nodes)
+  expect(field?.heightBounds).toBeDefined()
+  expect(field!.heightBounds![1]).toBeLessThan(1.205)
+  const direct = groundOverPart(plate, field!, 1.205)
+  expect(direct.length).toBeGreaterThan(0)
+  const cuts = terrainOverFloorCuts(nodes)
+  expect(cuts).toHaveLength(direct.length)
+  expect(cuts[0]?.ring).toEqual(direct[0])
 })

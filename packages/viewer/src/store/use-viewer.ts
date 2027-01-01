@@ -15,6 +15,7 @@ import { type AnyNodeId, nodeRegistry, resolveElementTransform, useScene } from 
 import type { Object3D } from 'three'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { clampWalkScale, nextWalkScale } from '../components/viewer/first-person/walk-scale'
 import type { DaylightSite, LatLng } from '../lib/daylight/location'
 import type { Weather } from '../lib/daylight/sky'
 import type { TimeOfDay } from '../lib/daylight/solar'
@@ -46,7 +47,13 @@ export function lightingQuality(quality: RenderQuality): LightingQuality {
 export type RenderQualityChoice = RenderQuality | 'auto'
 export type MetricNotation = 'meters' | 'millimeters'
 export type WallMode = 'up' | 'cutaway' | 'down' | 'translucent'
-export type WalkthroughMovement = 'walk' | 'drone'
+export type WalkthroughMovement = 'walk' | 'drone' | 'drive'
+/** World position of the eyes, and where they look: yaw 0 is -Z and turns left, pitch < 0 is down. */
+export type WalkthroughSpawnPose = {
+  position: [number, number, number]
+  yaw: number
+  pitch: number
+}
 
 type SelectionPath = {
   buildingId: BuildingNode['id'] | null
@@ -408,11 +415,25 @@ type ViewerState = {
   setWalkthroughInputMode: (mode: 'desktop' | 'touch') => void
 
   walkthroughMode: boolean
+  enterWalkthrough: (movement: WalkthroughMovement) => void
   setWalkthroughMode: (mode: boolean) => void
-  /** How the first-person camera moves: on foot (collision, doors) or as a free-flying drone.
-   *  Back to `walk` whenever the walkthrough ends. */
+  /** How the first-person camera moves: on foot (collision, doors), as a free-flying drone, or
+   *  at the wheel of the scene's car. Back to `walk` whenever the walkthrough ends. */
   walkthroughMovement: WalkthroughMovement
   setWalkthroughMovement: (movement: WalkthroughMovement) => void
+  /** Where the next walk starts, before any spawn: set by the driver who gets out of the car, and
+   *  taken by the walk that mounts. Never saved. */
+  walkthroughSpawnPose: WalkthroughSpawnPose | null
+  setWalkthroughSpawnPose: (pose: WalkthroughSpawnPose | null) => void
+
+  /** How tall the walker is asked to be, 1 for a full-size person. Kept from a walk to a drive or a
+   *  flight and back, and a person's again once the walkthrough ends. Never saved. */
+  walkthroughScale: number
+  setWalkthroughScale: (scale: number) => void
+  cycleWalkthroughScale: () => void
+  /** The walker is still shorter than that: there is no headroom to grow where they are. */
+  walkthroughScaleWaiting: boolean
+  setWalkthroughScaleWaiting: (waiting: boolean) => void
 
   /** Pointer lock temporarily released mid-walkthrough (⌘/PrintScreen — OS
    *  screenshot needs a movable cursor); clicking the canvas re-locks. */
@@ -1106,16 +1127,33 @@ const useViewer = create<ViewerState>()(
         set({ walkthroughInputMode, walkthroughSuspended: false })
       },
       walkthroughMode: false,
+      enterWalkthrough: (walkthroughMovement) =>
+        set({ walkthroughMode: true, walkthroughMovement, walkthroughSuspended: false }),
       setWalkthroughMode: (mode) => {
         if (!mode) createWalkthroughInput().clear()
         set(
           mode
             ? { walkthroughMode: true, walkthroughSuspended: false }
-            : { walkthroughMode: false, walkthroughSuspended: false, walkthroughMovement: 'walk' },
+            : {
+                walkthroughMode: false,
+                walkthroughSuspended: false,
+                walkthroughMovement: 'walk',
+                walkthroughSpawnPose: null,
+                walkthroughScale: 1,
+                walkthroughScaleWaiting: false,
+              },
         )
       },
       walkthroughMovement: 'walk',
       setWalkthroughMovement: (movement) => set({ walkthroughMovement: movement }),
+      walkthroughSpawnPose: null,
+      setWalkthroughSpawnPose: (walkthroughSpawnPose) => set({ walkthroughSpawnPose }),
+      walkthroughScale: 1,
+      setWalkthroughScale: (scale) => set({ walkthroughScale: clampWalkScale(scale) }),
+      cycleWalkthroughScale: () =>
+        set(({ walkthroughScale }) => ({ walkthroughScale: nextWalkScale(walkthroughScale) })),
+      walkthroughScaleWaiting: false,
+      setWalkthroughScaleWaiting: (walkthroughScaleWaiting) => set({ walkthroughScaleWaiting }),
 
       walkthroughSuspended: false,
       setWalkthroughSuspended: (suspended) => set({ walkthroughSuspended: suspended }),

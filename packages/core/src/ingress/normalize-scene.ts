@@ -66,6 +66,7 @@ import {
 import { migrateLegacyNodes, reachableNodeSteps } from './legacy-scene'
 import { upgradeServiceProfile, upgradeSiteUnits } from './service-units'
 import { copyRecord, finishSteps } from './steps'
+import { withTerrainRecords } from './terrain-records'
 import { NewerSceneVersionError, SceneUpgradeError, strictSceneUpgrades } from './upgrade-error'
 import { prepareWallIncidences, projectWallIncidences } from './wall-incidences'
 
@@ -838,7 +839,7 @@ export function upgradeFamilies<T extends StoredScene>(
   options: NormalizeSceneOptions = {},
 ): T & CanonicalScene {
   checkSourceVersions(scene, options.versions ?? constructionProfile(options.elementBase).versions)
-  const { quarantine, ...live } = scene
+  const { quarantine, ...live } = withTerrainRecords(scene)
   const steps = upgradeFamilySteps(live, { ...options, strict: true }, false)
   let step = steps.next()
   while (!step.done) step = steps.next()
@@ -886,6 +887,8 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   const profile = constructionProfile(options.elementBase)
   const current = options.versions ?? profile.versions
   let scene = yield* normalizeScenePluginSteps(source, options.pluginNormalizers, current)
+  const currentVersions = familyVersionsCurrent(scene.familyVersions, current)
+  if (!currentVersions) scene = withTerrainRecords(scene)
   // A published partial view has no complete scene tree to reconcile.
   // Run the very same family steps without synthesizing omitted scene data.
   if (options.storedGraph === 'projection') {
@@ -914,7 +917,6 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     }
   }
   const beforeRepair = scene
-  const currentVersions = familyVersionsCurrent(scene.familyVersions, current)
   const currentOnly = currentVersions && !scene.quarantine
   // Imports can declare current families while carrying only raw inputs.
   // Once the graph has derived construction, inspection must preserve the
@@ -985,6 +987,7 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     }
   }
   yield
+  if (currentVersions) scene = withTerrainRecords(scene)
   // Stored orphans are discarded by graph normalization, not upgraded as live objects.
   // Prune them first so an obsolete schema on a deleted subtree cannot reject the load.
   // The current path above always owns its dictionary. Legacy migration may return the input.

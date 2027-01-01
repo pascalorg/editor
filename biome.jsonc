@@ -457,6 +457,7 @@
         "!packages/nodes/src/rock/cut-invalidation.ts",
         "!packages/nodes/src/shared/node-batch/candidates.ts",
         "!packages/nodes/src/shared/site-ground-invalidation.ts",
+        "!packages/nodes/src/site/use-tiled-site.ts",
         "!packages/nodes/src/stair/use-stair-render-data.ts"
       ],
       "plugins": ["./scripts/biome/global-scene-read.grit"]

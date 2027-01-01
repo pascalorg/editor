@@ -3,6 +3,7 @@
 import { emitter, type PascalI18n, usePascalI18n } from '@pascal-app/core'
 import {
   Camera,
+  CarFront,
   Check,
   Contrast,
   Diamond,
@@ -17,6 +18,7 @@ import {
   Square,
   SwatchBook,
 } from 'lucide-react'
+import { useHasDriveableCar } from '../../components/viewer/first-person/driveable-car'
 import { CLAY_PALETTE } from '../../lib/materials'
 import { getSceneTheme, SCENE_THEMES } from '../../lib/scene-themes'
 import { getViewerConfig } from '../../lib/viewer-config'
@@ -267,6 +269,9 @@ export type ViewerControlsBarProps = {
   /** The free-flying drone camera; its button shows only with a handler, and never on touch. */
   droneActive?: boolean
   onDroneToggle?: () => void
+  /** At the wheel of the scene's car; its button shows only with a handler and a car, never on touch. */
+  driveActive?: boolean
+  onDriveToggle?: () => void
   className?: string
 }
 
@@ -280,6 +285,8 @@ export const ViewerControlsBar = ({
   onWalkthroughToggle,
   droneActive = false,
   onDroneToggle,
+  driveActive = false,
+  onDriveToggle,
   className,
 }: ViewerControlsBarProps) => {
   const i18n = usePascalI18n()
@@ -287,6 +294,7 @@ export const ViewerControlsBar = ({
   const wallMode = useViewer((s) => s.wallMode)
   const textures = useViewer((s) => s.textures)
   const isMobile = useIsMobile()
+  const hasCar = useHasDriveableCar()
   // Sessions may carry a stale mode outside the cycle (e.g. the retired
   // 'translucent'); render and cycle it as cutaway instead of crashing.
   const safeWallMode = (
@@ -426,6 +434,29 @@ export const ViewerControlsBar = ({
                 variant="ghost"
               >
                 <Drone className="size-[18px]" />
+              </ActionButton>
+            )}
+
+            {/* Drive — a baked scene has its car in one piece with the rest. */}
+            {onDriveToggle && hasCar && !glbActive && !isMobile && (
+              <ActionButton
+                className={cn(DOCK_BUTTON, driveActive && FLOATING_ACTIVE)}
+                label={i18n._({
+                  id: 'viewer.drive.label',
+                  message: 'Drive: {state}',
+                  values: {
+                    state: driveActive
+                      ? i18n._({ id: 'viewer.common.on', message: 'On' })
+                      : i18n._({ id: 'viewer.common.off', message: 'Off' }),
+                  },
+                })}
+                onClick={onDriveToggle}
+                size="icon"
+                tooltipClassName="dark"
+                tooltipSide="top"
+                variant="ghost"
+              >
+                <CarFront className="size-[18px]" />
               </ActionButton>
             )}
 

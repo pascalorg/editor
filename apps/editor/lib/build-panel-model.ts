@@ -8,7 +8,12 @@ import {
   useRegistryVersion,
   useScene,
 } from '@pascal-app/core'
-import { type PanelToolOption, useEditor, useFloorplanMode } from '@pascal-app/editor'
+import {
+  type PanelToolOption,
+  useEditor,
+  useFloorplanMode,
+  useTerrainVersion,
+} from '@pascal-app/editor'
 import { framingPostToolChoices } from '@pascal-app/nodes'
 import { useViewer } from '@pascal-app/viewer'
 import type { XRWandBuildItem, XRWandBuildModel } from '@webxr/plugin'
@@ -92,7 +97,8 @@ export function useBuildPanelModel(): XRWandBuildModel {
     mode === 'build' && (tool === 'pipe-segment' || tool === 'pipe-fitting' || tool === 'pipe-trap')
   const parsed = RoofTypeSchema.safeParse(defaults?.roofType)
   const roofType = parsed.success ? parsed.data : 'gable'
-  const buildItems = collectBuildTypes(floorplanMode).map(
+  const terrainVersion = useTerrainVersion()
+  const buildItems = collectBuildTypes(floorplanMode, terrainVersion).map(
     (type): XRWandBuildItem => ({
       id: type.id,
       label: i18n._(type.label),

@@ -65,6 +65,7 @@ import {
 } from '../../../lib/drawing-outline'
 import { legExtension, placementOf } from '../../../lib/drawing-outline-extension'
 import { outlineSnapTargets } from '../../../lib/drawing-outline-targets'
+import { drawingParentId } from '../../../lib/drawing-parent'
 import { pulledLeg, useDrawingPull } from '../../../lib/drawing-pull'
 import { clearDrawingContinuation, strokeExtension } from '../../../lib/drawing-recipe'
 import { createRunController, type RunSource } from '../../../lib/drawing-run'
@@ -163,27 +164,6 @@ export function useToolOptions<T>(definition: AnyNodeDefinition | undefined, rea
  */
 export const useDrawingFamilyReady = (definition: AnyNodeDefinition | undefined): boolean =>
   useToolOptions(definition, () => definition?.toolReady?.() ?? true)
-
-/** The node a kind is drawn in: the one of its scope that holds what is selected. */
-export function drawingParentId(
-  definition: AnyNodeDefinition | undefined,
-  {
-    levelId,
-    buildingId,
-    of,
-  }: { levelId?: string | null; buildingId?: string | null; of?: string | null },
-): string | null {
-  const parentKind = definition?.floorplanScope ?? 'level'
-  const get = (id: string) => useScene.document.get(id as AnyNodeId)
-  let id =
-    of ??
-    levelId ??
-    buildingId ??
-    useScene.getState().rootNodeIds.find((root) => get(root)?.type === parentKind) ??
-    null
-  while (id && get(id)?.type !== parentKind) id = get(id)?.parentId ?? null
-  return id
-}
 
 /** Both adapters mount this controller; only the visible input owner subscribes. */
 export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) {
@@ -463,7 +443,11 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (!rides) clearPlacementSurface()
       } else if (groundScoped && next.cursor) {
         const nodes = useScene.getState().nodes
-        const point = toWorld(familyGroundPoint(nodes[parentId], next.cursor), parentId, nodes)
+        const point = toWorld(
+          familyGroundPoint(nodes[parentId], next.cursor, nodes),
+          parentId,
+          nodes,
+        )
         publishPlacementSurface(new Vector3(...point), new Vector3(0, 1, 0), 'surface')
       }
       const placement = usePlacementPreview.getState()
@@ -749,7 +733,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (holeId) support = holeHeight()
         else if (useEditor.getState().toolDefaults[tool!]?.recessed) support = 0
         else if (family.options.elevation === 'ground' && groundScoped) {
-          support = familyGroundPoint(nodes[parentId], local)[1]
+          support = familyGroundPoint(nodes[parentId], local, nodes)[1]
         } else if (family.options.elevation === 'ground') {
           support = floor()
         } else if (family.options.elevation === 'ceiling') {
@@ -1246,14 +1230,15 @@ export function PlanBands({
   })
 }
 
-export function DrawingFamilyPlanPreview() {
+export function DrawingFamilyPlanPreview({ sitePlan = false }: { sitePlan?: boolean }) {
   const levelId = useViewer((s) => s.selection.levelId)
   const preview = useDrawingFamilyPreview((s) => s.preview)
   if (!preview || preview.guide) return null
   const nodes = useScene.getState().nodes
   const from = drawingParent(preview) ?? levelId
+  const plan = sitePlan && from !== levelId ? null : levelId
   const at = (point: DrawingPoint) => {
-    const [x, , z] = between(point, from, levelId, nodes)
+    const [x, , z] = between(point, from, plan, nodes)
     return [x, z].join()
   }
   const Shape = preview.outline?.length || preview.area ? 'polygon' : 'polyline'

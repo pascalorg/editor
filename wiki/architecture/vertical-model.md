@@ -184,6 +184,13 @@ sunken plate. Room-facing walls meet their room floor, while structural support
 and exterior faces stay on the base. Mezzanines remain separate open supports.
 Manual coverage of at least 60% suppresses a room's generated floor, wall ring included.
 
+On a tiled site (`site.terrainVersion` 2) an automatic base in contact with the ground carries
+its rooms with it: a room's top is its `floor.elevation` plus the base top minus 0.05 m, so a
+stored 0.05 m is flush and 0.35 m keeps a 0.30 m step wherever the ground puts the base.
+`roomFloorElevation` resolves the walking top; editing controls convert back through
+`roomFloorElevationOffset`. Authored base heights, manual slabs, suspended floors and every
+version 1 site keep level-local heights.
+
 Floor-level openings stand on the higher adjacent room floor. Its plate extends
 through the aperture; the exposed step is a room-owned plate riser, without a
 wall notch or duplicate wall fill. Other openings retain wall-relative positions.

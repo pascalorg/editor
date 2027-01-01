@@ -1,4 +1,11 @@
-import { type AnyNode, liftedManualSlab, pointInPolygon2D, type SlabNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  liftedManualSlab,
+  pointInPolygon2D,
+  type SlabNode,
+  slabTerrainHeightAt,
+  terrainFieldOf,
+} from '@pascal-app/core'
 
 export function slabSupportHeightAt(
   slab: SlabNode,
@@ -15,5 +22,5 @@ export function slabSupportHeightAt(
   ) {
     return null
   }
-  return liftedManualSlab(nodes, slab).elevation
+  return slabTerrainHeightAt(liftedManualSlab(nodes, slab), nodes, x, z, terrainFieldOf)
 }

@@ -65,7 +65,7 @@ export function siteElementBox(
   node: AnyNode,
   site: SiteNode,
   nodes: Nodes,
-  field = terrainFieldOf(site),
+  field = terrainFieldOf(site, nodes),
 ): SceneViewBox | null {
   const box = capabilityOf(node, 'sceneBounds')?.(node, 0, nodes) ?? null
   const points = plantedAt(node, box)
@@ -80,7 +80,7 @@ export function siteElementBox(
 
 /** What a site shows of itself with no building on it: its elements, and a lot somebody drew. */
 export function siteLandBox(site: SiteNode, nodes: Nodes): SceneViewBox | null {
-  const field = terrainFieldOf(site)
+  const field = terrainFieldOf(site, nodes)
   const boxes = queryNodes(nodes, { parentId: site.id }).flatMap((node) =>
     node.type === 'building' ? [] : (siteElementBox(node, site, nodes, field) ?? []),
   )

@@ -162,7 +162,7 @@ export function UndergroundAmbiance() {
       lastNodes.current = nodes
       lastPastLot.current = pastLot
       const { x, z } = eye.current
-      groundY.current = groundUnderEye(x, z, () => groundHeightAt(site ?? null, x, z), pastLot)
+      groundY.current = groundUnderEye(x, z, () => groundHeightAt(site, x, z, nodes), pastLot)
       const lot = pastLot?.lot ?? (site ? (viewerContribution(site)?.lot?.(site) ?? null) : null)
       seabedY.current = lot && !insideLot(lot, x, z) ? Number.NEGATIVE_INFINITY : groundY.current
     }

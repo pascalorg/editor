@@ -45,6 +45,7 @@ import { PipeFittingConstruction } from './nodes/pipe-fitting'
 import { PipeSegmentConstruction } from './nodes/pipe-segment'
 import { PipeTrapConstruction } from './nodes/pipe-trap'
 import { PlantingNode } from './nodes/planting'
+import { RampNode } from './nodes/ramp'
 import { RobotNode } from './nodes/robot'
 import { RockNode } from './nodes/rock'
 import { RoofConstruction } from './nodes/roof'
@@ -61,6 +62,8 @@ import { SpawnNode } from './nodes/spawn'
 import { StairNodeConstruction } from './nodes/stair'
 import { StairSegmentNodeConstruction } from './nodes/stair-segment'
 import { StructuralGridNode } from './nodes/structural-grid'
+import { TerrainBreakNode } from './nodes/terrain-break'
+import { TerrainTileNode } from './nodes/terrain-tile'
 import { TreeNode } from './nodes/tree'
 import { UnitNode } from './nodes/unit'
 import { WallConstruction } from './nodes/wall'
@@ -116,6 +119,8 @@ export const nodeUnion = <
 // serializing the entire Zod graph for every member.
 type Members = readonly [
   typeof SiteNode,
+  typeof TerrainBreakNode,
+  typeof TerrainTileNode,
   typeof BuildingNode,
   typeof ElevatorNodeConstruction,
   typeof UnitNode,
@@ -144,6 +149,7 @@ type Members = readonly [
   typeof PlantingNode,
   typeof TreeNode,
   typeof RockNode,
+  typeof RampNode,
   typeof CeilingNode,
   typeof RoofConstruction,
   typeof RoofSegmentConstruction,
@@ -180,6 +186,8 @@ type Members = readonly [
 ]
 const members: Members = [
   SiteNode,
+  TerrainBreakNode,
+  TerrainTileNode,
   BuildingNode,
   ElevatorNodeConstruction,
   UnitNode,
@@ -208,6 +216,7 @@ const members: Members = [
   PlantingNode,
   TreeNode,
   RockNode,
+  RampNode,
   CeilingNode,
   RoofConstruction,
   RoofSegmentConstruction,

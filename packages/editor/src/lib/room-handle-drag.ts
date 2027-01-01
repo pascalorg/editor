@@ -24,6 +24,7 @@ import {
   queryWalls,
   readWallLevel,
   roomFloorElevation,
+  roomFloorElevationOffset,
   roomOwnPlate,
   SEPARATOR_JOIN_REACH,
   type SeparatorNode,
@@ -410,7 +411,10 @@ export function snapPushDistance(line: number, raw: number): number {
  */
 export function planRoomElevation(nodes: StructureNodes, zoneId: string, elevation: number) {
   const own = roomOwnPlate(nodes, zoneId)
-  if (!own) return setZoneIntent(nodes, { zoneId, patch: { floor: { elevation } } })
+  if (!own) {
+    const stored = elevation - roomFloorElevationOffset(nodes, zoneId)
+    return setZoneIntent(nodes, { zoneId, patch: { floor: { elevation: stored } } })
+  }
   const patch = upperFloorHeightControl(nodes, own)
     ? footprintHeightPatch(nodes, own, elevation)
     : footprintHeightPatch(

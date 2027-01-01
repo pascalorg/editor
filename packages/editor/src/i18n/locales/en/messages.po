@@ -204,6 +204,10 @@ msgid "app.lib.buildPalette.post"
 msgstr "Post"
 
 #: apps/editor/lib/build-palette.ts
+msgid "app.lib.buildPalette.ramp"
+msgstr "Ramp"
+
+#: apps/editor/lib/build-palette.ts
 msgid "app.lib.buildPalette.register"
 msgstr "Register"
 
@@ -238,6 +242,10 @@ msgstr "Terrace"
 #: apps/editor/lib/build-palette.ts
 msgid "app.lib.buildPalette.terrain"
 msgstr "Terrain"
+
+#: apps/editor/lib/build-palette.ts
+msgid "app.lib.buildPalette.terrainBreak"
+msgstr "Terrain break"
 
 #: apps/editor/lib/build-palette.ts
 msgid "app.lib.buildPalette.tree"
@@ -3792,6 +3800,10 @@ msgid "editor.inspector.group.cap.s0thej"
 msgstr "Cap"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.centreline.1he9gs"
+msgstr "Centreline"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.collar.1am2iqo"
 msgstr "Collar"
 
@@ -4198,6 +4210,10 @@ msgstr "Tree"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.verticalBoundary.qnbfqr"
+msgstr "Vertical boundary"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.weather.sk09wz"
@@ -6198,6 +6214,7 @@ msgid "editor.paint.view.frontTooltip"
 msgstr "Look at its front"
 
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 msgid "editor.paint.view.left"
 msgstr "Left"
 
@@ -6210,6 +6227,7 @@ msgid "editor.paint.view.leftTooltip"
 msgstr "Look at its left"
 
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 msgid "editor.paint.view.right"
 msgstr "Right"
 
@@ -8443,6 +8461,94 @@ msgstr "Systems"
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
 msgid "editor.systems.unmeasured"
 msgstr "unmeasured"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.around"
+msgstr "Around"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.batter"
+msgstr "Batter 1 :"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.builtWall"
+msgstr "Built wall"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.earthStep"
+msgstr "Earth step"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.edge"
+msgstr "Grade around the outline or across the lot along one side"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.flatLawn"
+msgstr "Flat lawn"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.grade"
+msgstr "Grade around house"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.graded"
+msgstr "Pad at {height} m: cut {cut} m³, fill {fill} m³."
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.gradedShort"
+msgstr "Pad at {height} m: cut {cut} m³, fill {fill} m³; the batter has not met the ground within its reach."
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.help"
+msgstr "Grade around the house: a pad at its floor, then a batter down or up to the ground, following its outline."
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.lawnAfterBank"
+msgstr "Lawn after the bank"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.lawnHeight"
+msgstr "Lawn height"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.noLawn"
+msgstr "No lawn"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.noTerraces"
+msgstr "No terraces"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.onePad"
+msgstr "One pad"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.padMargin"
+msgstr "Pad margin"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.padPerLevel"
+msgstr "Pad per level"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.pads"
+msgstr "One pad or one pad per level"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.retainingStep"
+msgstr "Retaining step"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.terraceRiser"
+msgstr "Terrace riser"
+
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+msgid "editor.terrainGrade.wallKind"
+msgstr "Retaining wall kind"
+
+#: packages/editor/src/components/ui/controls/terrain-sculpt-panel.tsx
+msgid "editor.terrainSculpt.tooLarge"
+msgstr "This lot is too large for the brush."
 
 #: packages/editor/src/components/editor/index.tsx
 msgid "editor.theEditorSceneFailedToRender"
@@ -12418,6 +12524,8 @@ msgid "node.item.panel.scale"
 msgstr "Scale"
 
 #: packages/nodes/src/item/parametrics.ts
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
 msgid "node.item.panel.width"
 msgstr "Width"
 
@@ -13058,6 +13166,120 @@ msgstr "Experimental editable recipe"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.proceduralItem.label"
 msgstr "Procedural item"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.centreline.segmentEndX"
+msgstr "End X {index}"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.centreline.segmentEndZ"
+msgstr "End Z {index}"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.centreline.segmentSweep"
+msgstr "Arc sweep {index}"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.centreline.splitSegment"
+msgstr "Split segment {index}"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.centreline.straightenSegment"
+msgstr "Straighten segment {index}"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.ramp.description"
+msgstr "A line-and-arc ramp with explicit endpoint heights and terrain cut and fill."
+
+#: packages/nodes/src/ramp/drawing.ts
+msgid "node.ramp.draft.points"
+msgstr "Click points, then press Enter. Arc: click an endpoint, then its bend."
+
+#: packages/nodes/src/ramp/drawing.ts
+msgid "node.ramp.draft.title"
+msgstr "Draw ramp centreline"
+
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.endHeight"
+msgstr "End height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.ramp.label"
+msgstr "Ramp"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.cutFill"
+msgstr "Cut and fill"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.endTransition"
+msgstr "End transition"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.heights"
+msgstr "Heights are absolute in the Site frame. Terrain regrades with each edit when cut and fill is on."
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.leaveTerrain"
+msgstr "Leave terrain"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.lengthRise"
+msgstr "Length {length} m · Rise {rise} m"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.measured"
+msgstr "Measured profile"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.pedestrian"
+msgstr "Pedestrian"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.retainingHeight"
+msgstr "Retaining height"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.slopeLimit"
+msgstr "Slope limit"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.slopes"
+msgstr "Average slope {average}% · Maximum {maximum}%"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.startTransition"
+msgstr "Start transition"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.startX"
+msgstr "Start X"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.startZ"
+msgstr "Start Z"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.use"
+msgstr "Use"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.panel.vehicle"
+msgstr "Vehicle"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.segment.arc"
+msgstr "Arc"
+
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.segment.line"
+msgstr "Line"
+
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
+msgid "node.ramp.startHeight"
+msgstr "Start height"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.robot.description"
@@ -14454,6 +14676,7 @@ msgstr "survey"
 msgid "node.site.panel.surveyedContours"
 msgstr "{count, plural, one {{lineCount} surveyed line} other {{lineCount} surveyed lines}} at {interval} ft ({datum}) — {source}"
 
+#: packages/nodes/src/ramp/parametrics.ts
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.terrain"
 msgstr "Terrain"
@@ -14490,6 +14713,7 @@ msgstr "Width"
 msgid "node.site.panel.zone"
 msgstr "Zone"
 
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.setback.front"
 msgstr "Front"
@@ -14498,6 +14722,7 @@ msgstr "Front"
 msgid "node.site.setback.leftOverride"
 msgstr "Left (override)"
 
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.setback.rear"
 msgstr "Rear"
@@ -15402,6 +15627,98 @@ msgstr "Persistent construction grid axis with identification bubbles."
 msgid "node.structuralGrid.label"
 msgstr "Structural grid"
 
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.breakKind"
+msgstr "Terrain break kind"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.cliff"
+msgstr "Cliff"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.terrainBreak.description"
+msgstr "An exact vertical cliff, retaining or soil boundary between two ground elevations."
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.draft.elevations"
+msgstr "Elevations are absolute Site metres."
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.draft.help"
+msgstr "Click two points to set the direction. The straight boundary extends across the lot. Left and right follow that direction."
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.keepGround"
+msgstr "Keep ground"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.terrainBreak.label"
+msgstr "Terrain break"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.leftElevation"
+msgstr "Left elevation"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.leftSide"
+msgstr "Left side"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.area"
+msgstr "Vertical area: {area} m²"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.drop"
+msgstr "Drop: {least}–{most} m"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.length"
+msgstr "Length: {length} m"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.line"
+msgstr "Line in Site metres"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.measured"
+msgstr "Measured boundary"
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.pairs"
+msgstr "Use [x,z] pairs. Open lines must be straight and span the lot. Closed convex rings repeat the first point. Crossings and bent open lines are not supported."
+
+#: packages/nodes/src/terrain-break/parametrics.ts
+msgid "node.terrainBreak.panel.sides"
+msgstr "Absolute Site elevations in metres. Looking along the line, left is to your left. A closed counterclockwise ring has its inside on the left. Keep ground never blends across the boundary."
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.retaining"
+msgstr "Retaining"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.rightElevation"
+msgstr "Right elevation"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.rightSide"
+msgstr "Right side"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.setHeight"
+msgstr "Set height"
+
+#: packages/nodes/src/terrain-break/options.ts
+msgid "node.terrainBreak.soil"
+msgstr "Soil"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.terrainTile.description"
+msgstr "An authored 32 m patch of the continuous site ground."
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.terrainTile.label"
+msgstr "Terrain tile"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.tree.description"
 msgstr "A seeded garden tree, rooted on the Site ground."
@@ -16099,6 +16416,7 @@ msgstr "Stucco"
 msgid "node.wall.panel.studs"
 msgstr "Studs"
 
+#: packages/nodes/src/ramp/parametrics.ts
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.panel.thickness"
 msgstr "Thickness"
@@ -16768,6 +17086,10 @@ msgid "viewer.callout.window.hopper"
 msgstr "Hopper window"
 
 #: packages/viewer/src/systems/interactive/callout-actions.ts
+msgid "viewer.callout.window.louver"
+msgstr "Slatted louver"
+
+#: packages/viewer/src/systems/interactive/callout-actions.ts
 msgid "viewer.callout.window.louvered"
 msgstr "Louvered window"
 
@@ -17034,6 +17356,50 @@ msgid "viewer.display.title"
 msgstr "Display settings"
 
 #: packages/viewer/src/ui/components/viewer-controls-bar.tsx
+msgid "viewer.drive.label"
+msgstr "Drive: {state}"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.autoArrive"
+msgstr "Auto-arrive"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.camera"
+msgstr "Cam"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.enter"
+msgstr "Enter"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.exitCar"
+msgstr "Exit car"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.freeCursor"
+msgstr "Free cursor"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.fullscreen"
+msgstr "Fullscreen"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.leave"
+msgstr "Leave"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.lights"
+msgstr "Lights"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.lookAround"
+msgstr "or click to look around"
+
+#: packages/viewer/src/ui/components/driving-hud.tsx
+msgid "viewer.drivingHud.wipers"
+msgstr "Wipers"
+
+#: packages/viewer/src/ui/components/viewer-controls-bar.tsx
 msgid "viewer.drone.label"
 msgstr "Drone: {state}"
 
@@ -17074,8 +17440,32 @@ msgid "viewer.header.back"
 msgstr "Back"
 
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.collapseLevels"
+msgstr "Collapse levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.expandLevels"
+msgstr "Expand levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.filterFloors"
+msgstr "Filter floors…"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.floorAbove"
+msgstr "Floor above"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.floorBelow"
+msgstr "Floor below"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.levels"
 msgstr "Levels"
+
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+msgid "viewer.header.noMatchingFloors"
+msgstr "No matching floors"
 
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.rooms"
@@ -17187,6 +17577,70 @@ msgstr "Walkthrough: {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Shutters"
 
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.callElevator"
+msgstr "Call elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.changeEyeHeight"
+msgstr "Change eye height (H): person, small, tall"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.chooseFloor"
+msgstr "Choose floor"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.close"
+msgstr "Close"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.current"
+msgstr "Current"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.disabled"
+msgstr "Disabled"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.elevator"
+msgstr "elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.eyeHeight"
+msgstr "Walker eye height {height}"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.eyeHeightWaiting"
+msgstr "Not enough headroom here: you will grow where there is"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.floor"
+msgstr "floor"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.goToFloor"
+msgstr "Go to {floor}"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.lockMouse"
+msgstr "Click to lock mouse"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.mute"
+msgstr "Mute walkthrough audio"
+
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+msgid "viewer.walkthroughHud.openElevator"
+msgstr "Open elevator"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.selectFloor"
+msgstr "Select Floor"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.service"
+msgstr "Service"
+
 #: packages/viewer/src/ui/components/walkthrough-sky.tsx
 msgid "viewer.walkthroughHud.sky.cycle"
 msgstr "day and night"
@@ -17194,6 +17648,10 @@ msgstr "day and night"
 #: packages/viewer/src/ui/components/walkthrough-sky.tsx
 msgid "viewer.walkthroughHud.sky.weather"
 msgstr "weather"
+
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+msgid "viewer.walkthroughHud.unmute"
+msgstr "Unmute walkthrough audio"
 
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 msgid "viewer.walkthroughTouch.close"

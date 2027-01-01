@@ -117,6 +117,8 @@ function lawnFields(input: AddSiteSurfaceInput, building: BuildingNode | null) {
     levelId: _levelId,
     level: _level,
     materialPreset: _materialPreset,
+    terrainMode: _terrainMode,
+    elevation: _elevation,
     ...fields
   } = input
   return {
@@ -139,6 +141,11 @@ function addLawn(nodes: SceneNodes, raw: AddSiteSurfaceInput, context: AgentCont
     refuse(
       'lawn_material_unsupported',
       'A lawn uses blade and flower colours, not a paving materialPreset.',
+    )
+  if (input.terrainMode !== undefined || input.elevation !== undefined)
+    refuse(
+      'invalid_input',
+      'A lawn always drapes over Site ground; terrainMode and elevation are paving-only.',
     )
   const { site, building } = lawnFrame(nodes, input, context)
   const fields = lawnFields(input, building)
@@ -200,16 +207,27 @@ export const addSiteSurface: AgentOperation<AddSiteSurfaceInput> = (nodes, input
       `The ${input.kind} has no area: give at least three corners that are not in a line, or two opposite corners.`,
     )
   const surface = SURFACES[input.kind]
+  const terrainMode = input.terrainMode ?? 'flat'
+  const elevation = input.elevation ?? surface.elevation
   const slab = SlabNode.parse({
     name: input.name ?? surface.name,
     parentId: level.id,
     polygon,
-    elevation: surface.elevation,
+    elevation,
+    ...(terrainMode === 'draped' ? { terrainMode: 'draped' as const } : {}),
     materialPreset: input.materialPreset ?? surface.material,
     metadata: { flatwork: FLATWORK[input.kind] },
   })
   return {
-    result: { ok: true, slabId: slab.id, kind: input.kind, area: round(area), levelId: level.id },
+    result: {
+      ok: true,
+      slabId: slab.id,
+      kind: input.kind,
+      area: round(area),
+      levelId: level.id,
+      terrainMode,
+      elevation,
+    },
     changes: { create: [{ node: slab, parentId: level.id }] },
   }
 }

@@ -12,7 +12,7 @@ import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Raycaster, Vector2 } from 'three'
 import { createBrushGesture, installBrushInput } from '../../../lib/brush-gesture'
-import { sculptFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
+import { brushFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
 import useEditor from '../../../store/use-editor'
 import { isBoxSelectPointerSuppressed } from '../select/box-select-state'
 import { terrainBrushConsumer } from './terrain-brush'
@@ -78,7 +78,8 @@ export const TerrainSculptTool: React.FC = () => {
       point: (event, state) => {
         const target = latest.current
         if (!target) return null
-        return groundPoint(event, state ? state.stroke.snapshot : sculptFieldForSite(target))
+        const field = state ? state.stroke.snapshot : brushFieldForSite(target)
+        return field && groundPoint(event, field)
       },
       // Polygon handles on this canvas mark their presses first, so a corner press
       // switches to boundary editing without also depositing a dab.

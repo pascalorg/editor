@@ -3,25 +3,7 @@
 import { KeyboardControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  Box3,
-  BoxGeometry,
-  type BufferAttribute,
-  BufferGeometry,
-  Euler,
-  Float32BufferAttribute,
-  type InterleavedBufferAttribute,
-  Matrix4,
-  Mesh,
-  MeshBasicMaterial,
-  type Object3D,
-  type PerspectiveCamera,
-  Quaternion,
-  Raycaster,
-  Vector3,
-} from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
+import { Euler, type Object3D, type PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { useGLTFKTX2 } from '../../hooks/use-gltf-ktx2'
 import {
   useWalkthroughInputLifecycle,
@@ -29,7 +11,7 @@ import {
 } from '../../hooks/use-walkthrough-input-lifecycle'
 import { turnFirstPersonLook } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
-import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
+import { passWalkthroughEvent } from '../../lib/walkthrough-events'
 import { consumeWalkthroughFrame } from '../../lib/walkthrough-input'
 import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import {
@@ -39,7 +21,25 @@ import {
   type WalkthroughSpeeds,
 } from '../../lib/walkthrough-settings'
 import useViewer from '../../store/use-viewer'
-import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
+import BVHEcctrl, { type BVHEcctrlApi, characterStatus } from './bvh-ecctrl'
+import { buildGlbColliderWorld, type GlbColliderWorld } from './first-person/baked-collider-world'
+import {
+  carryEyes,
+  createGait,
+  hasHeadroom,
+  releaseEyes,
+  useWalkSize,
+} from './first-person/walk-embodiment'
+import { walkKeyboardMap } from './first-person/walk-keys'
+import {
+  CAMERA_EYE_OFFSET,
+  CROUCH_RUN_SPEED,
+  CROUCH_WALK_SPEED,
+  clearanceFor,
+  EYE_LERP_SPEED,
+  FLOAT_SPRING,
+  WALK_GRAVITY,
+} from './first-person/walk-scale'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 
 // First-person FOV. The orbit camera is 50° (set on the Canvas), which feels
@@ -48,205 +48,26 @@ import { applyWalkthroughCameraClipping } from './viewer-camera'
 // walkthrough controllers read this and restore the orbit FOV on exit.
 export const WALKTHROUGH_FOV = 60
 
-// Shared with the live walkthrough so baked and parametric scenes feel identical. The capsule centre sits below the eye; the
-// camera rides the capsule with a small offset and the controller floats it to
-// the ground.
-const CAMERA_EYE_OFFSET = 0.45
-const CONTROLLER_CENTER_FROM_EYE = 0.85
 const SPAWN_EYE_HEIGHT = 1.65
 const VOID_FALL_RESPAWN_DEPTH = 12
 
-// Crouch (hold Ctrl): swap to a short capsule — it shrinks around the centre,
-// so a crouch mid-jump also lowers the head AND raises the feet, letting the
-// player thread window openings. Standing back up is gated on headroom.
-// The float gap counts toward the effective obstacle height (the capsule rides
-// floatHeight above the ground), so crouching also lowers it: crouched span is
-// CROUCH_FLOAT_HEIGHT + capsule = 0.25 + 0.7 = 0.95 m — fits a 1 m opening.
-export const STAND_CAPSULE: [number, number, number, number] = [0.25, 0.8, 4, 8]
-export const CROUCH_CAPSULE: [number, number, number, number] = [0.25, 0.2, 4, 8]
-export const STAND_FLOAT_HEIGHT = 0.5
-export const CROUCH_FLOAT_HEIGHT = 0.25
-export const CROUCH_EYE_OFFSET = 0.1
-export const CROUCH_WALK_SPEED = 1
-export const CROUCH_RUN_SPEED = 1.4
-// Headroom (from the capsule centre, upward) required before uncrouching:
-// standing raises the centre by half the length delta plus the float delta,
-// and the standing capsule top sits standLength/2 + radius above the centre.
-export const STAND_CLEARANCE = 1.25
-export const EYE_LERP_SPEED = 12
-
-const standClearanceRaycaster = new Raycaster()
-const UP = new Vector3(0, 1, 0)
-
-// Kinds that must not block the player: room helpers, the spawn marker, the
-// ceiling/roof shell (you walk under them), and door/window leaves — excluding
-// the latter lets you pass any doorway whether the leaf is open or shut (the
-// wall already has the opening cut into its baked geometry).
-const COLLIDER_EXCLUDED_KINDS = new Set(['zone', 'spawn', 'ceiling', 'roof', 'door', 'window'])
-
-const colliderMaterial = new MeshBasicMaterial({ visible: false })
-
-const keyboardMap: Array<{ name: Exclude<keyof MovementInput, 'joystick'>; keys: string[] }> = [
-  { name: 'forward', keys: ['ArrowUp', 'KeyW'] },
-  { name: 'backward', keys: ['ArrowDown', 'KeyS'] },
-  { name: 'leftward', keys: ['ArrowLeft', 'KeyA'] },
-  { name: 'rightward', keys: ['ArrowRight', 'KeyD'] },
-  { name: 'jump', keys: ['Space'] },
-  { name: 'run', keys: ['ShiftLeft', 'ShiftRight'] },
-]
+export {
+  CROUCH_CAPSULE,
+  CROUCH_EYE_OFFSET,
+  CROUCH_FLOAT_HEIGHT,
+  CROUCH_RUN_SPEED,
+  CROUCH_WALK_SPEED,
+  EYE_LERP_SPEED,
+  STAND_CAPSULE,
+  STAND_CLEARANCE,
+  STAND_FLOAT_HEIGHT,
+} from './first-person/walk-scale'
 
 const cameraOffset = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnQuat = new Quaternion()
 const spawnEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnPos = new Vector3()
-
-type GlbColliderWorld = { mesh: Mesh; minY: number; dispose: () => void }
-
-/** Effective visibility — an invisible ancestor hides the whole subtree. */
-function isEffectivelyVisible(object: Object3D) {
-  let current: Object3D | null = object
-  while (current) {
-    if (!current.visible) return false
-    current = current.parent
-  }
-  return true
-}
-
-function kindOf(object: Object3D): string | undefined {
-  let current: Object3D | null = object
-  while (current) {
-    const kind = (current.userData as { kind?: string }).kind
-    if (kind) return kind
-    current = current.parent
-  }
-  return undefined
-}
-
-// Coerce any position attribute (quantized/interleaved) to a plain Float32 one
-// so mergeGeometries can combine geometries that don't share an array type.
-function toFloat32Position(source: BufferAttribute | InterleavedBufferAttribute) {
-  const array = new Float32Array(source.count * 3)
-  for (let i = 0; i < source.count; i++) {
-    array[i * 3] = source.getX(i)
-    array[i * 3 + 1] = source.getY(i)
-    array[i * 3 + 2] = source.getZ(i)
-  }
-  return new Float32BufferAttribute(array, 3)
-}
-
-const FALLBACK_THICKNESS = 0.08
-const GROUND_MIN = 2000
-
-/** A thin position-only floor box whose top face sits at `topY`. */
-function boxFloorGeometry(
-  cx: number,
-  topY: number,
-  cz: number,
-  width: number,
-  depth: number,
-): BufferGeometry {
-  const box = new BoxGeometry(width, FALLBACK_THICKNESS, depth).toNonIndexed()
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', (box.getAttribute('position') as BufferAttribute).clone())
-  box.dispose()
-  geometry.applyMatrix4(new Matrix4().makeTranslation(cx, topY - FALLBACK_THICKNESS / 2, cz))
-  return geometry
-}
-
-// Fallback ground so the player never falls into the void: a single large
-// ground plane at the lowest level (level 0). Upper levels rely on their own
-// baked slabs — a slab-less upper floor lets you fall down to the ground, which
-// the ground plane catches. (Mirrors the live walkthrough's site ground.)
-function addFallbackFloors(scene: Object3D, geometries: BufferGeometry[]) {
-  const sceneBounds = new Box3()
-  for (const geometry of geometries) {
-    geometry.computeBoundingBox()
-    if (geometry.boundingBox) sceneBounds.union(geometry.boundingBox)
-  }
-
-  const center = new Vector3()
-  const levelPos = new Vector3()
-  let lowestLevelY = Number.POSITIVE_INFINITY
-
-  scene.traverse((object) => {
-    if ((object.userData as { kind?: string }).kind !== 'level') return
-    object.updateWorldMatrix(true, false)
-    object.getWorldPosition(levelPos)
-    lowestLevelY = Math.min(lowestLevelY, levelPos.y)
-  })
-
-  if (sceneBounds.isEmpty()) return
-  sceneBounds.getCenter(center)
-  const groundY = Number.isFinite(lowestLevelY) ? lowestLevelY : sceneBounds.min.y
-  geometries.push(boxFloorGeometry(center.x, groundY, center.z, GROUND_MIN, GROUND_MIN))
-}
-
-/** Merge the baked GLB's walkable/blocking meshes into one BVH collider. */
-function buildGlbColliderWorld(scene: Object3D): GlbColliderWorld | null {
-  scene.updateWorldMatrix(true, true)
-  const geometries: BufferGeometry[] = []
-
-  scene.traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh) return
-    // Zone fills live on a separate layer (and never collide). Merged originals sit on the
-    // batched layer and still collide; their batches don't (each original keeps its kind rules).
-    if (mesh.userData.glbBatch) return
-    if (!mesh.layers.isEnabled(SCENE_LAYER) && !mesh.layers.isEnabled(BATCHED_LAYER)) return
-    if (!isEffectivelyVisible(mesh)) return
-    let ancestor: Object3D | null = mesh
-    while (ancestor && !ancestor.userData.proceduralMotion) ancestor = ancestor.parent
-    if (ancestor) return
-    const kind = kindOf(mesh)
-    if (kind && COLLIDER_EXCLUDED_KINDS.has(kind)) return
-    const position = mesh.geometry?.getAttribute('position')
-    if (!position || position.count < 3) return
-
-    const geometry = new BufferGeometry()
-    const source = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry
-    geometry.setAttribute('position', toFloat32Position(source.getAttribute('position')))
-    if (mesh.geometry.index) source.dispose()
-    geometry.applyMatrix4(mesh.matrixWorld)
-    geometries.push(geometry)
-  })
-
-  if (geometries.length === 0) return null
-
-  addFallbackFloors(scene, geometries)
-
-  const merged = mergeGeometries(geometries, false)
-  for (const geometry of geometries) geometry.dispose()
-  if (!merged || merged.getAttribute('position') == null) {
-    merged?.dispose()
-    return null
-  }
-  ;(merged as any).computeBoundsTree = computeBoundsTree
-  ;(merged as any).disposeBoundsTree = disposeBoundsTree
-  ;(merged as any).computeBoundsTree({ targetLeafSize: 12, strategy: 0 })
-  merged.computeBoundingBox()
-
-  const mesh = new Mesh(merged, colliderMaterial)
-  mesh.raycast = acceleratedRaycast
-  mesh.visible = true
-  mesh.userData = {
-    type: 'STATIC',
-    friction: 0.8,
-    restitution: 0.05,
-    excludeFloatHit: false,
-    excludeCollisionCheck: false,
-  }
-  mesh.updateMatrixWorld(true)
-
-  return {
-    mesh,
-    minY: merged.boundingBox?.min.y ?? 0,
-    dispose: () => {
-      ;(merged as any).disposeBoundsTree?.()
-      merged.dispose()
-    },
-  }
-}
 
 /** The baked spawn marker's eye position + yaw, if the artifact carries one. */
 function resolveGlbSpawn(
@@ -307,8 +128,18 @@ export function GlbWalkthroughController({
   const lookRef = useRef({ yaw: 0, pitch: 0 })
   const crouchKeyRef = useRef(false)
   const suspendRef = useRef(false)
-  const eyeOffsetRef = useRef(CAMERA_EYE_OFFSET)
+  const gaitRef = useRef(createGait())
+  useEffect(() => () => releaseEyes(camera), [camera])
   const [crouched, setCrouched] = useState(false)
+  const eyeOffsetRef = useRef(CAMERA_EYE_OFFSET)
+  const { size, stance } = useWalkSize({
+    body: controllerRef,
+    eyeOffset: eyeOffsetRef,
+    crouched,
+    free: () => true,
+    colliders: () => (worldRef.current ? [worldRef.current.mesh] : []),
+    shells: () => worldRef.current?.shells ?? [],
+  })
   const [start, setStart] = useState<{ position: [number, number, number] } | null>(null)
   const [world, setWorld] = useState<GlbColliderWorld | null>(null)
 
@@ -381,8 +212,9 @@ export function GlbWalkthroughController({
     const eye = spawn?.position ?? [0, SPAWN_EYE_HEIGHT, 0]
     lookRef.current.yaw = spawn?.yaw ?? 0
     lookRef.current.pitch = 0
-    setStart({ position: [eye[0], eye[1] - CONTROLLER_CENTER_FROM_EYE, eye[2]] })
-  }, [world, start, gltf.scene])
+    eyeOffsetRef.current = size.stand.eye
+    setStart({ position: [eye[0], eye[1] - size.belowSpawn, eye[2]] })
+  }, [world, start, gltf.scene, size])
 
   // Pointer-lock look + click-to-lock fallback + Esc/unlock to exit. Once the
   // pointer has been locked, releasing it (Esc — the browser swallows that
@@ -434,7 +266,8 @@ export function GlbWalkthroughController({
     const onBlur = () => {
       if (!suspendRef.current) crouchKeyRef.current = false
     }
-    const onPointerLockChange = () => {
+    const onPointerLockChange = (event: Event) => {
+      passWalkthroughEvent('pointerlockchange')(event)
       if (document.pointerLockElement === canvas) {
         wasLocked = true
         suspendRef.current = false
@@ -496,14 +329,6 @@ export function GlbWalkthroughController({
     turnFirstPersonLook(lookRef.current, input.dx, input.dy)
   }, -1)
 
-  const hasStandingClearance = useCallback((position: Vector3) => {
-    const mesh = worldRef.current?.mesh
-    if (!mesh) return true
-    standClearanceRaycaster.set(position, UP)
-    standClearanceRaycaster.far = STAND_CLEARANCE
-    return standClearanceRaycaster.intersectObject(mesh, false).length === 0
-  }, [])
-
   // Drive the camera from the capsule each frame + respawn if it falls into void.
   useFrame((_, delta) => {
     const group = controllerRef.current?.group
@@ -518,27 +343,38 @@ export function GlbWalkthroughController({
     // Frozen while the cursor pause is active.
     if (!suspendRef.current && crouchKeyRef.current !== crouched) {
       if (crouchKeyRef.current) setCrouched(true)
-      else if (hasStandingClearance(group.position)) setCrouched(false)
+      else if (
+        !world ||
+        hasHeadroom(group.position, clearanceFor(size.crouch, size.stand), [world.mesh])
+      )
+        setCrouched(false)
     }
-    const targetEyeOffset = crouched ? CROUCH_EYE_OFFSET : CAMERA_EYE_OFFSET
     eyeOffsetRef.current +=
-      (targetEyeOffset - eyeOffsetRef.current) * Math.min(1, delta * EYE_LERP_SPEED)
+      (stance.eye - eyeOffsetRef.current) * (1 - Math.exp(-delta * EYE_LERP_SPEED))
 
     group.rotation.y = 0
     camera.position.copy(group.position).add(cameraOffset.set(0, eyeOffsetRef.current, 0))
     cameraEuler.set(lookRef.current.pitch, lookRef.current.yaw, 0, 'YXZ')
     camera.quaternion.setFromEuler(cameraEuler)
-    camera.updateMatrixWorld(true)
+    const gait = gaitRef.current.step({
+      position: group.position,
+      rest: stance.rest,
+      scale: size.scale,
+      grounded: characterStatus.isOnGround,
+      carried: false,
+      dt: Math.min(delta, 0.1),
+    })
+    carryEyes(camera, gait, lookRef.current, size.scale)
   }, 2.5)
 
   if (!(world && start)) return null
 
   return (
-    <KeyboardControls map={touch ? [] : keyboardMap}>
+    <KeyboardControls map={touch ? [] : walkKeyboardMap}>
       <BVHEcctrl
         acceleration={26}
         airDragFactor={0.3}
-        colliderCapsuleArgs={crouched ? CROUCH_CAPSULE : STAND_CAPSULE}
+        colliderCapsuleArgs={stance.capsule}
         colliderMeshes={[world.mesh]}
         collisionCheckIteration={3}
         collisionPushBackDamping={0.1}
@@ -548,16 +384,20 @@ export function GlbWalkthroughController({
         fallGravityFactor={4}
         floatCheckType="BOTH"
         floatDampingC={36}
-        floatHeight={crouched ? CROUCH_FLOAT_HEIGHT : STAND_FLOAT_HEIGHT}
+        floatHeight={stance.float}
         floatPullBackHeight={0.35}
         floatSensorRadius={0.15}
-        floatSpringK={1200}
-        gravity={9.81}
-        jumpVel={5}
-        maxRunSpeed={crouched ? CROUCH_RUN_SPEED : (speeds?.run ?? WALKTHROUGH_DEFAULT_SPEEDS.run)}
+        floatSpringK={FLOAT_SPRING}
+        gravity={WALK_GRAVITY}
+        jumpVel={size.jump}
+        maxRunSpeed={
+          size.pace *
+          (crouched ? CROUCH_RUN_SPEED : (speeds?.run ?? WALKTHROUGH_DEFAULT_SPEEDS.run))
+        }
         maxSlope={1.2}
         maxWalkSpeed={
-          crouched ? CROUCH_WALK_SPEED : (speeds?.walk ?? WALKTHROUGH_DEFAULT_SPEEDS.walk)
+          size.pace *
+          (crouched ? CROUCH_WALK_SPEED : (speeds?.walk ?? WALKTHROUGH_DEFAULT_SPEEDS.walk))
         }
         position={start.position}
         ref={setControllerApi}

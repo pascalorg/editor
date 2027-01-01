@@ -55,6 +55,7 @@ import {
 } from '../../systems/level/linked-level-system'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-inputs'
+import { CarHeadlights } from './first-person/car-headlights'
 import { ActiveRoomShadowLamps } from './room-shadow-lamps'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import {
@@ -658,6 +659,7 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         />
       ) : null}
       <UndergroundAmbiance />
+      <CarHeadlights />
     </>
   )
 }

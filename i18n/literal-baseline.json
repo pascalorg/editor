@@ -628,17 +628,17 @@
     "packages/ui/src/button.tsx": [
       "Hello from your {appName} app!"
     ],
-    "packages/viewer/src/components/viewer/glb-scene.tsx": [
-      "Door",
-      "Item"
-    ],
-    "packages/viewer/src/components/viewer/live-walkthrough-controller.tsx": [
+    "packages/viewer/src/components/viewer/first-person/interact-targets.tsx": [
       "Lights",
       "door",
       "door button",
       "elevator button",
       "item",
       "window"
+    ],
+    "packages/viewer/src/components/viewer/glb-scene.tsx": [
+      "Door",
+      "Item"
     ],
     "packages/viewer/src/components/viewer/perf-panel.tsx": [
       "Dock panel to the side",

@@ -6,6 +6,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   LevelNode,
+  RampNode,
   type SceneMaterial,
   SiteNode,
   WallNode,
@@ -102,6 +103,29 @@ describe('paint over the MCP', () => {
     bridge.loadJSON(JSON.stringify(after))
     expect(slotsOf('wall_south').b).toBe(ref)
     expect(materials()[id]).toMatchObject({ material: TIMBER })
+  })
+
+  test('a ramp takes paint on every slot its renderer wears', async () => {
+    const ramp = RampNode.parse({
+      id: 'ramp_drive',
+      parentId: 'site_m',
+      start: [20, 0],
+      segments: [{ type: 'line', end: [30, 0] }],
+      endHeight: -1,
+      retainingHeight: 1,
+    })
+    const site = SiteNode.parse({
+      id: 'site_m',
+      terrainVersion: 2,
+      children: ['building_m', ramp.id],
+    })
+    const nodes = { ...scene(), [site.id]: site, [ramp.id]: ramp }
+    bridge.setScene(nodes, [site.id], { materials: {} })
+    for (const role of ['surface', 'edge', 'retaining']) {
+      const painted = await call('paint', { targets: [ramp.id], role, color: '#335577' })
+      expect(painted).toMatchObject({ isError: false, payload: { achieved: { updated: 1 } } })
+      expect(slotsOf(ramp.id)[role]).toBeString()
+    }
   })
 
   test('the next call reuses the material rather than keep a second', async () => {

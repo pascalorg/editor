@@ -535,10 +535,7 @@ test('an eye in a pool or in the sea wears the water, walking or not, and a dry 
     water: { extent: 'coast', levelM: -2.4 },
   })
   const siteGroup = new Group().add(sheet('site-water', 400, 0, -2.4))
-  const pool = new Group().add(
-    sheet('pool-water', 4, 8, -0.1),
-    sheet('pool-shell-floor', 4, 8, -1.6),
-  )
+  const pool = new Group().add(sheet('basin-water', 4, 8, -0.1), sheet('basin-floor', 4, 8, -1.6))
   const restoreKinds = onlyKinds({
     site: {
       lot: (node) => (node as SiteNode).polygon.points,
@@ -549,14 +546,14 @@ test('an eye in a pool or in the sea wears the water, walking or not, and a dry 
     },
     'test:basin': {
       waterBodies: (_node, object) => {
-        const waterMesh = object.getObjectByName('pool-water') as Mesh | undefined
+        const waterMesh = object.getObjectByName('basin-water') as Mesh | undefined
         if (!waterMesh) return []
         return [
           {
             mesh: waterMesh,
             open: false,
             bedY: () => {
-              const floor = object.getObjectByName('pool-shell-floor') as Mesh | undefined
+              const floor = object.getObjectByName('basin-floor') as Mesh | undefined
               if (!floor) return Number.NEGATIVE_INFINITY
               if (!floor.geometry.boundingBox) floor.geometry.computeBoundingBox()
               return new Vector3()

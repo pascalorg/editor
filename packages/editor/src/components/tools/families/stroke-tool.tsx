@@ -21,6 +21,7 @@ import {
   publishPlacementSurface,
 } from '../../../lib/active-placement-surface'
 import { createBrushGesture, installBrushInput } from '../../../lib/brush-gesture'
+import { drawingParentId } from '../../../lib/drawing-parent'
 import { recipeStroke, strokeExtension } from '../../../lib/drawing-recipe'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
 import { groundHeightAt } from '../../../lib/ground-surface'
@@ -36,7 +37,7 @@ import { VIEW_2D, VIEW_3D } from '../../../store/view-layout'
 import { CursorSphere } from '../shared/cursor-sphere'
 import { pointedRunSurface } from '../shared/drawn-run-base'
 import { ToolPreviewLine } from '../shared/tool-preview-line'
-import { DraftPreview, drawingParentId, useToolOptions } from './drawing-family-tool'
+import { DraftPreview, useToolOptions } from './drawing-family-tool'
 
 type Point = [number, number]
 const UP = new Vector3(0, 1, 0)
@@ -124,13 +125,10 @@ export function CanvasStroke({ kind }: { kind: string }) {
       element: canvas,
       gesture,
       point: (event) => {
-        if (placesOnSiteGround(kind))
-          return siteGroundPoint(
-            event,
-            camera,
-            canvas,
-            useScene.getState().nodes[parentId as never],
-          )
+        if (placesOnSiteGround(kind)) {
+          const { nodes } = useScene.getState()
+          return siteGroundPoint(event, camera, canvas, nodes[parentId as never], nodes)
+        }
         const at = gridEventAt(event)
         return at && aim(at)
       },

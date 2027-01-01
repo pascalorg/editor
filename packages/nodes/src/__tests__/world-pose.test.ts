@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import {
   type AnyNode,
   clearSceneHistory,
+  createTerrainField,
+  encodeTerrainField,
   getSceneDocument,
   loadPlugin,
   nodeRegistry,
@@ -32,7 +34,10 @@ import {
   ElementTypeNode,
   ItemNode,
   LevelNode,
+  RampNode,
   SiteNode,
+  TerrainBreakNode,
+  TerrainTileNode,
   WallNode,
   WindowNode,
 } from '@pascal-app/core/schema'
@@ -68,6 +73,39 @@ const ASSET = {
 const saved = JSON.parse(
   readFileSync(join(import.meta.dir, '__fixtures__/world-pose-corpus.json'), 'utf8'),
 ) as { rootNodeIds: string[]; nodes: Nodes }
+// The site's own ground: a tile's samples are a blob no fixture file should carry.
+const ground = { parentId: 'site_wp' as const }
+for (const node of [
+  RampNode.parse({
+    ...ground,
+    id: 'ramp_wp',
+    start: [100, 120],
+    segments: [{ type: 'line', end: [110, 120] }],
+    endHeight: 0,
+    terrainMode: 'none',
+  }),
+  TerrainBreakNode.parse({
+    ...ground,
+    id: 'terrain-break_wp',
+    line: [
+      [-60, 155],
+      [160, 155],
+    ],
+    kind: 'cliff',
+    left: 0,
+    right: 'ground',
+  }),
+  TerrainTileNode.parse({
+    ...ground,
+    id: 'terrain-tile_wp',
+    ix: 4,
+    iz: 4,
+    heights: encodeTerrainField(createTerrainField()).heights,
+  }),
+]) {
+  saved.nodes[node.id] = node
+  ;(saved.nodes.site_wp as SiteNode).children.push(node.id)
+}
 
 const corpus = normalizeScene(saved, { strict: true }).scene as typeof saved
 

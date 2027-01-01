@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { SlabNode } from '../schema'
-import { isSiteFlatwork } from './site-flatwork'
+import { isPavedFlatwork, isSiteFlatwork } from './site-flatwork'
 
 const polygon: Array<[number, number]> = [
   [0, 0],
@@ -26,4 +26,13 @@ test('a floor slab, a terrace deck and a node with no metadata are not', () => {
   ).toBe(false)
   expect(isSiteFlatwork({})).toBe(false)
   expect(isSiteFlatwork({ metadata: null })).toBe(false)
+})
+
+test('a surface draped on the ground is flatwork without being marked, and paved unless it is a lawn', () => {
+  const draped = SlabNode.parse({ polygon, terrainMode: 'draped' })
+  expect(isSiteFlatwork(draped)).toBe(true)
+  expect(isPavedFlatwork(draped)).toBe(true)
+  expect(isPavedFlatwork({ ...draped, metadata: { flatwork: 'lawn' } })).toBe(false)
+  expect(isSiteFlatwork({ ...draped, plateRole: 'base' })).toBe(false)
+  expect(isPavedFlatwork(SlabNode.parse({ polygon }))).toBe(false)
 })

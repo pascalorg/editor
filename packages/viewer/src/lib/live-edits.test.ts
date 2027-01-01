@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
 import { sceneRegistry, useLiveTransforms } from '@pascal-app/core'
 import { Group } from 'three'
-import { carryNode, isEdited, liveTransformEdits, putDownNode } from './live-edits'
+import { carryNode, putDownNode } from './carried-node'
+import { isEdited, liveTransformEdits } from './live-edits'
 
 const move = (id: string) =>
   useLiveTransforms.getState().set(id, { position: [0, 0, 0], rotation: 0 })

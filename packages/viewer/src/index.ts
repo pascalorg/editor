@@ -33,10 +33,31 @@ export {
   type DroneControllerProps,
 } from './components/viewer/drone-controller'
 export {
+  buildGlbColliderWorld,
+  type GlbColliderWorld,
+} from './components/viewer/first-person/baked-collider-world'
+export {
+  type BakedWalkExtras,
+  captureWalkExtras,
+  stampWalkExtras,
+} from './components/viewer/first-person/baked-walk-extras'
+export {
   buildFirstPersonColliderWorldFromRegistry,
   type FirstPersonColliderWorld,
 } from './components/viewer/first-person/build-collider-world'
+export { isDriveable, useHasDriveableCar } from './components/viewer/first-person/driveable-car'
+export { prepareArrivalDrive } from './components/viewer/first-person/driven-car'
+export {
+  DrivingController,
+  type DrivingControllerProps,
+} from './components/viewer/first-person/driving-controller'
+export {
+  type DrivingHudSnapshot,
+  useDrivingHudStore,
+} from './components/viewer/first-person/driving-physics'
+export { createFirstPersonBodyRig } from './components/viewer/first-person/first-person-body'
 export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
+export { createWindshieldRainRig } from './components/viewer/first-person/windshield-rain'
 export {
   buildGlbInteractiveItems,
   GlbInteractive,
@@ -243,6 +264,7 @@ export {
   holdViewerFrames,
   requestViewerFrame,
 } from './lib/frame-demand'
+export { enterWalkthroughFullscreen } from './lib/fullscreen'
 export { setGroupsSortedByMaterial } from './lib/geometry-groups'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
 export { GltfNestedUrlRefused, refuseDisallowedGltfUrls } from './lib/gltf-nested-urls'
@@ -535,10 +557,18 @@ export {
   type ViewerConfig,
 } from './lib/viewer-config'
 export {
+  type CarArrival,
+  type Garage,
+  type GroundOpening,
+  type GroundOpeningContext,
   type RainPlate,
   type ThingLabels,
+  type Vehicle,
   type ViewerContribution,
   viewerContribution,
+  type WalkFloor,
+  type WalkObstacle,
+  type WalkObstacleContext,
 } from './lib/viewer-contribution'
 export {
   beginViewportInput,
@@ -583,6 +613,9 @@ export { createZoneShape, createZoneWallGeometry } from './lib/zone-geometry'
 export {
   type FirstPersonHudState,
   useFirstPersonHud,
+  type WalkthroughElevatorFloorEntry,
+  type WalkthroughElevatorPickerState,
+  type WalkthroughElevatorTeleportRequest,
   type WalkthroughInteract,
   type WalkthroughSeenInteract,
 } from './store/use-first-person-hud'
@@ -606,6 +639,7 @@ export {
   type UndergroundLook,
   type UndergroundTransition,
   type WalkthroughMovement,
+  type WalkthroughSpawnPose,
   type WallMode,
 } from './store/use-viewer'
 export {

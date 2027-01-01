@@ -4,6 +4,8 @@ import {
   heightAt,
   raycastTerrain,
   type TerrainField,
+  type TerrainNodes,
+  type TerrainSite,
   terrainFieldOf,
 } from '@pascal-app/core'
 import { type Camera, type Ray, Raycaster, Vector2 } from 'three'
@@ -149,6 +151,7 @@ export function siteGroundPoint(
   camera: Camera,
   canvas: CanvasBounds,
   site: AnyNode | undefined,
+  nodes?: TerrainNodes,
 ): [number, number] | null {
   const rect = canvas.getBoundingClientRect()
   if (
@@ -165,7 +168,7 @@ export function siteGroundPoint(
   const raycaster = new Raycaster()
   raycaster.setFromCamera(ndc, camera)
   const ray = raycaster.ray
-  const field = terrainFieldOf(site)
+  const field = terrainFieldOf(site as TerrainSite | undefined, nodes)
   const distance = field
     ? clampedTerrainDistance(ray, field)
     : planeHit(ray, {

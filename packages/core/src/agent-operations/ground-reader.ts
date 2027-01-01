@@ -14,7 +14,7 @@ type Pt = [number, number]
  */
 export function groundReader(nodes: SceneNodes) {
   const sites = queryNodes<SiteNode>(nodes, { type: 'site' })
-  const field = sites.length === 1 ? persistedTerrainFieldOf(sites[0] as SiteNode) : null
+  const field = sites.length === 1 ? persistedTerrainFieldOf(sites[0] as SiteNode, nodes) : null
   return (levelId: string, [x, z]: Pt): number | null => {
     const buildingId = resolveBuildingForLevel(
       levelId as AnyNodeId,

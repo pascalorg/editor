@@ -2,17 +2,21 @@
 
 import {
   RAISE_METRES_PER_STROKE,
+  resolveSiteTerrainVersion,
   type TerrainVerb,
   useNodesOfKind,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { Mountain, Pipette } from 'lucide-react'
 import { brushRadiusRange, flattenSite, resetSiteTerrain } from '../../../lib/terrain-sculpt'
+import { sculptGroundOf } from '../../../lib/sculpt-ground'
 import useEditor from '../../../store/use-editor'
 import { Button } from '@pascal-app/viewer/ui'
 import { SegmentedControl } from './segmented-control'
 import { SliderControl } from './slider-control'
+import { TerrainGradeSection } from './terrain-grade-section'
 
 const VERB_OPTIONS: Array<{ value: TerrainVerb; iconSrc: string; hint: string }> = [
   { value: 'raise', iconSrc: '/icons/terrain-raise.webp', hint: 'Raise' },
@@ -41,6 +45,7 @@ const VERB_HINTS: Record<TerrainVerb, string> = {
  * `MaterialPaintPanel`.
  */
 export function TerrainSculptPanel() {
+  const i18n = usePascalI18n()
   const verb = useEditor((state) => state.terrainVerb)
   const setTerrainVerb = useEditor((state) => state.setTerrainVerb)
   const brush = useEditor((state) => state.terrainBrush)
@@ -54,9 +59,21 @@ export function TerrainSculptPanel() {
   const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
   const site = selectSceneRoot(sites, rootNodeIds)
   const [minRadius, maxRadius] = brushRadiusRange(site)
+  // The site the brush and the grading write to, whichever one the drawing tools are on.
+  const tiled = useScene((state) => !!site && resolveSiteTerrainVersion(site, state.nodes) === 2)
+  const tooLarge = useScene((state) => !!site && sculptGroundOf(site, state.nodes).tooLarge)
+  const sculpted = useScene((state) => !!site && sculptGroundOf(site, state.nodes).sculpted)
 
   return (
     <div className="flex flex-col gap-3">
+      {tooLarge && (
+        <p className="text-muted-foreground text-xs" role="status">
+          {i18n._({
+            id: 'editor.terrainSculpt.tooLarge',
+            message: 'This lot is too large for the brush.',
+          })}
+        </p>
+      )}
       <div className="flex flex-col gap-1.5">
         <SegmentedControl
           className="h-14"
@@ -163,10 +180,12 @@ export function TerrainSculptPanel() {
         </div>
       )}
 
+      {tiled && <TerrainGradeSection disabled={!site} />}
+
       <div className="flex items-center gap-2 border-border/60 border-t pt-3">
         <Button
           className="flex-1"
-          disabled={!site}
+          disabled={!site || tooLarge}
           onClick={() => site && flattenSite(site, flattenTarget ?? 0)}
           size="sm"
           type="button"
@@ -177,7 +196,7 @@ export function TerrainSculptPanel() {
         </Button>
         <Button
           className="flex-1"
-          disabled={!site?.terrain}
+          disabled={!sculpted}
           onClick={() => site && resetSiteTerrain(site)}
           size="sm"
           type="button"

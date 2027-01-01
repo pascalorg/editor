@@ -10,6 +10,7 @@ import {
   PENDING_WORK_STALL_MS,
   subscribeViewerFrameRequests,
 } from '../lib/frame-demand'
+import { offerViewerKey } from '../lib/walkthrough-keys'
 import { createEngineFrameClock, type EngineFrameClock } from './frame-clock'
 import { RestLoop, type RestWork } from './rest-loop'
 import type { EngineFrameDemandState, EngineRenderMode, EngineWakeSource } from './types'
@@ -534,11 +535,16 @@ export class FrameScheduler {
     }
 
     const onKey = () => this.requestFrame('key')
+    const onKeyDown = (event: KeyboardEvent) => {
+      onKey()
+      offerViewerKey(event)
+    }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('keydown', onKey)
+      // First of the page: a key that the viewer takes is no shortcut of its host.
+      window.addEventListener('keydown', onKeyDown, true)
       window.addEventListener('keyup', onKey)
       this.stopWatchers.push(() => {
-        window.removeEventListener('keydown', onKey)
+        window.removeEventListener('keydown', onKeyDown, true)
         window.removeEventListener('keyup', onKey)
       })
     }

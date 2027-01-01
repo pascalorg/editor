@@ -17,6 +17,7 @@ import {
   SiteNode,
   SlabNode,
   StairNode,
+  TerrainBreakNode,
   TreeNode,
   WallNode,
   WindowNode,
@@ -26,6 +27,7 @@ import { applySceneChanges } from './apply-changes'
 import { duplicateLevel } from './duplicate-level'
 import { AGENT_OPERATIONS } from './index'
 import { arrayNodes, mirrorNodes } from './move-duplicate'
+import { addRamp } from './ramp'
 import type { SceneNodes } from './types'
 
 const ctx = { activeLevelId: 'level_0' }
@@ -573,5 +575,63 @@ describe('array_nodes', () => {
     expect(copySeg.rotation).toBeCloseTo(-Math.PI / 10, 6)
     expect(copySeg.trim.left).toBeCloseTo(0.3, 6)
     expect(copySeg.trim.right).toBeCloseTo(1.2, 6)
+  })
+
+  test('a kind that is not copied is neither mirrored nor arrayed: a ramp, its graded ground, a break', () => {
+    const site = SiteNode.parse({
+      id: 'site_g',
+      terrainVersion: 2,
+      polygon: {
+        type: 'polygon',
+        points: [
+          [0, 0],
+          [30, 0],
+          [30, 30],
+          [0, 30],
+        ],
+      },
+    })
+    const bare: SceneNodes = { [site.id]: site }
+    const ramp = addRamp(
+      bare,
+      {
+        start: [10, 10],
+        segments: [{ type: 'line', end: [20, 10] }],
+        startHeight: 0,
+        endHeight: -1,
+      } as never,
+      { activeLevelId: null },
+    )
+    const line = TerrainBreakNode.parse({
+      id: 'terrain-break_g',
+      parentId: site.id,
+      kind: 'retaining',
+      line: [
+        [2, 25],
+        [8, 25],
+      ],
+      left: 1,
+      right: 'ground',
+    })
+    const nodes = {
+      ...(applySceneChanges(bare as never, ramp.changes) as SceneNodes),
+      [line.id]: line,
+    } as SceneNodes
+    const grounded = Object.values(nodes).filter((node) => node!.type !== 'site') as AnyNode[]
+    expect(new Set(grounded.map((node) => node.type))).toEqual(
+      new Set(['ramp', 'terrain-tile', 'terrain-break']),
+    )
+    for (const { id, type } of grounded) {
+      expect(
+        refusalCode(() => mirrorNodes(nodes, { ids: [id], axis: 'z', axisCoord: 15 }, ctx)),
+        type,
+      ).toBe('duplicate_not_supported')
+      expect(
+        refusalCode(() =>
+          arrayNodes(nodes, { ids: [id], pattern: 'linear', count: 2, step: [0, 6] }, ctx),
+        ),
+        type,
+      ).toBe('duplicate_not_supported')
+    }
   })
 })

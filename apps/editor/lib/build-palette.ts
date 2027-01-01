@@ -1,4 +1,11 @@
-import { emitter, type MessageDescriptor, nodeRegistry, type RoofType } from '@pascal-app/core'
+import {
+  emitter,
+  type MessageDescriptor,
+  nodeRegistry,
+  type RoofType,
+  TERRAIN_V2_KINDS,
+  type TerrainVersion,
+} from '@pascal-app/core'
 import {
   CATALOG_ITEMS,
   declaredBuildKinds,
@@ -188,6 +195,20 @@ export const BASE_BUILD_TYPES: BuildType[] = [
     mode: 'terrain-sculpt',
     section: 'outdoor',
   },
+  {
+    id: 'terrain-break',
+    label: /* i18n */ { id: 'app.lib.buildPalette.terrainBreak', message: 'Terrain break' },
+    iconSrc: '/icons/terrain-lower.webp',
+    kind: 'terrain-break',
+    section: 'outdoor',
+  },
+  {
+    id: 'ramp',
+    label: /* i18n */ { id: 'app.lib.buildPalette.ramp', message: 'Ramp' },
+    iconSrc: '/icons/terrain-smooth.webp',
+    kind: 'ramp',
+    section: 'outdoor',
+  },
   // An outdoor room (no walls, no ceiling), drawn like a room; see `startTerraceDraft`.
   {
     id: 'terrace',
@@ -246,7 +267,16 @@ export const MEP_TOOL_KINDS = new Set<string>([
 const MODULAR_CABINET_CATALOG_ITEM = CATALOG_ITEMS.find((item) => item.id === 'cabinet')
 export const MODULAR_CABINET_ICON = MODULAR_CABINET_CATALOG_ITEM?.thumbnail ?? '/icons/item.webp'
 
-export function collectBuildTypes(floorplanMode: FloorplanMode): BuildType[] {
+/** The tiles a scene on `terrainVersion` can place: ground only the second model holds is left out. */
+export function placeableBuildTypes(types: BuildType[], terrainVersion: TerrainVersion) {
+  if (terrainVersion === 2) return types
+  return types.filter((type) => !(type.kind && TERRAIN_V2_KINDS.has(type.kind)))
+}
+
+export function collectBuildTypes(
+  floorplanMode: FloorplanMode,
+  terrainVersion: TerrainVersion,
+): BuildType[] {
   const baseKinds = new Set(BASE_BUILD_TYPES.flatMap((type) => (type.kind ? [type.kind] : [])))
   const tools = BASE_BUILD_TYPES.filter((type) => type.kind).map((type, index) => ({
     ...type,
@@ -265,7 +295,10 @@ export function collectBuildTypes(floorplanMode: FloorplanMode): BuildType[] {
     })
   }
   tools.sort((left, right) => (left.paletteOrder ?? 0) - (right.paletteOrder ?? 0))
-  return [...tools, ...BASE_BUILD_TYPES.filter((type) => !type.kind)]
+  return placeableBuildTypes(
+    [...tools, ...BASE_BUILD_TYPES.filter((type) => !type.kind)],
+    terrainVersion,
+  )
 }
 
 export function activateBuildTool(kind: string): void {

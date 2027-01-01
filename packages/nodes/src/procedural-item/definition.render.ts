@@ -21,6 +21,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
 import { proceduralItemFurnishes } from './furnishes'
+import { proceduralItemInteractBounds } from './interact-bounds'
 import { proceduralItemLabels } from './labels'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
@@ -32,6 +33,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
       family: 'items',
       rainShelter: 'model',
       thingLabels: proceduralItemLabels,
+      interactBounds: proceduralItemInteractBounds,
     } satisfies ViewerContribution,
   },
   schemaVersion: FAMILY_VERSIONS['procedural-item'],

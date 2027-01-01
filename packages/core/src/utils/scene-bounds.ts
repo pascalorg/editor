@@ -386,7 +386,7 @@ export function computeSceneBounds3D(
     : (nodes as Record<AnyNodeId, AnyNode>)
 
   const site = list.find((n) => n.type === 'site')
-  const field = site ? terrainFieldOf(site) : null
+  const field = site ? terrainFieldOf(site, record) : null
   if (!Array.isArray(nodes) && canCache) {
     const cached = sceneBounds3DCache.get(nodes)
     if (cached && cached.field === field) {

@@ -29,52 +29,93 @@ import { MAX_TERRAIN_SIDE, type TerrainData } from '../schema/terrain'
 import type { HeightPatch, TerrainField } from './terrain-field'
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const BASE64_ENCODE_CODES = Uint8Array.from(BASE64_ALPHABET, (ch) => ch.charCodeAt(0))
+const BASE64_LOOKUP = new Int8Array(128).fill(-1)
+for (let i = 0; i < BASE64_ALPHABET.length; i++) {
+  BASE64_LOOKUP[BASE64_ALPHABET.charCodeAt(i)] = i
+}
 
 function encodeBase64(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
+  const len = bytes.length
+  if (len === 0) return ''
+  const outLen = Math.ceil(len / 3) * 4
+  const codes = new Uint8Array(outLen)
+  let out = 0
+  for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i] ?? 0
     const b1 = bytes[i + 1] ?? 0
     const b2 = bytes[i + 2] ?? 0
-    const remaining = bytes.length - i
-    out += BASE64_ALPHABET[b0 >> 2]
-    out += BASE64_ALPHABET[((b0 & 0x03) << 4) | (b1 >> 4)]
-    out += remaining > 1 ? BASE64_ALPHABET[((b1 & 0x0f) << 2) | (b2 >> 6)] : '='
-    out += remaining > 2 ? BASE64_ALPHABET[b2 & 0x3f] : '='
+    const remaining = len - i
+    codes[out++] = BASE64_ENCODE_CODES[b0 >> 2]!
+    codes[out++] = BASE64_ENCODE_CODES[((b0 & 0x03) << 4) | (b1 >> 4)]!
+    codes[out++] = remaining > 1 ? BASE64_ENCODE_CODES[((b1 & 0x0f) << 2) | (b2 >> 6)]! : 61
+    codes[out++] = remaining > 2 ? BASE64_ENCODE_CODES[b2 & 0x3f]! : 61
   }
-  return out
+  const CHUNK = 8192
+  if (outLen <= CHUNK) {
+    return String.fromCharCode(...codes)
+  }
+  let result = ''
+  for (let i = 0; i < outLen; i += CHUNK) {
+    result += String.fromCharCode(...codes.subarray(i, i + CHUNK))
+  }
+  return result
 }
 
+/** Strict single-pass RFC 4648 canonical base64 decoder (zero trailing bits, exact padding). */
 function decodeBase64(text: string): Uint8Array | null {
-  // Reverse lookup is built per call rather than at module scope: decode runs
-  // once per scene load, and a 64-entry loop is cheaper than the indirection
-  // of a module-level Map for a hot path that isn't hot.
-  const lookup = new Int8Array(128).fill(-1)
-  for (let i = 0; i < BASE64_ALPHABET.length; i++) {
-    lookup[BASE64_ALPHABET.charCodeAt(i)] = i
+  const len = text.length
+  if (len === 0) return new Uint8Array(0)
+  if ((len & 3) !== 0) return null
+
+  let pad = 0
+  if (text.charCodeAt(len - 1) === 61 /* = */) {
+    pad = text.charCodeAt(len - 2) === 61 /* = */ ? 2 : 1
+  } else if (text.charCodeAt(len - 2) === 61 /* = */) {
+    return null
   }
 
-  let clean = ''
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    if (code === 61 /* = */) break
-    if (code > 127 || lookup[code] === -1) return null
-    clean += text[i]
-  }
-  if (clean.length % 4 === 1) return null
-
-  const byteLength = Math.floor((clean.length * 3) / 4)
+  const dataLen = len - pad
+  const byteLength = (len >> 2) * 3 - pad
   const bytes = new Uint8Array(byteLength)
+  const fullQuadsEnd = pad > 0 ? len - 4 : len
+
   let out = 0
-  for (let i = 0; i < clean.length; i += 4) {
-    const c0 = lookup[clean.charCodeAt(i)] ?? 0
-    const c1 = lookup[clean.charCodeAt(i + 1)] ?? 0
-    const c2 = i + 2 < clean.length ? (lookup[clean.charCodeAt(i + 2)] ?? 0) : 0
-    const c3 = i + 3 < clean.length ? (lookup[clean.charCodeAt(i + 3)] ?? 0) : 0
-    if (out < byteLength) bytes[out++] = (c0 << 2) | (c1 >> 4)
-    if (out < byteLength) bytes[out++] = ((c1 & 0x0f) << 4) | (c2 >> 2)
-    if (out < byteLength) bytes[out++] = ((c2 & 0x03) << 6) | c3
+  for (let i = 0; i < fullQuadsEnd; i += 4) {
+    const a = text.charCodeAt(i)
+    const b = text.charCodeAt(i + 1)
+    const c = text.charCodeAt(i + 2)
+    const d = text.charCodeAt(i + 3)
+    const c0 = a < 128 ? BASE64_LOOKUP[a]! : -1
+    const c1 = b < 128 ? BASE64_LOOKUP[b]! : -1
+    const c2 = c < 128 ? BASE64_LOOKUP[c]! : -1
+    const c3 = d < 128 ? BASE64_LOOKUP[d]! : -1
+    if ((c0 | c1 | c2 | c3) < 0) return null
+    bytes[out++] = (c0 << 2) | (c1 >> 4)
+    bytes[out++] = ((c1 & 0x0f) << 4) | (c2 >> 2)
+    bytes[out++] = ((c2 & 0x03) << 6) | c3
   }
+
+  if (pad > 0) {
+    const base = fullQuadsEnd
+    const a = text.charCodeAt(base)
+    const b = text.charCodeAt(base + 1)
+    const c0 = a < 128 ? BASE64_LOOKUP[a]! : -1
+    const c1 = b < 128 ? BASE64_LOOKUP[b]! : -1
+    if ((c0 | c1) < 0) return null
+    if (pad === 2) {
+      if ((c1 & 0x0f) !== 0) return null
+      bytes[out++] = (c0 << 2) | (c1 >> 4)
+    } else {
+      const c = text.charCodeAt(base + 2)
+      const c2 = c < 128 ? BASE64_LOOKUP[c]! : -1
+      if (c2 < 0 || (c2 & 0x03) !== 0) return null
+      bytes[out++] = (c0 << 2) | (c1 >> 4)
+      bytes[out++] = ((c1 & 0x0f) << 4) | (c2 >> 2)
+    }
+    if (base + 4 - pad !== dataLen) return null
+  }
+
   return bytes
 }
 
@@ -88,8 +129,12 @@ function encodeInt16Samples(samples: Int16Array): string {
 }
 
 function decodeInt16Samples(text: string, sampleCount: number): Int16Array | null {
+  const expectedByteLength = sampleCount * 2
+  const expectedTextLength = expectedByteLength === 0 ? 0 : Math.ceil(expectedByteLength / 3) * 4
+  if (text.length !== expectedTextLength) return null
+
   const bytes = decodeBase64(text)
-  if (!bytes || encodeBase64(bytes) !== text || bytes.byteLength !== sampleCount * 2) return null
+  if (!bytes || bytes.byteLength !== expectedByteLength) return null
 
   const samples = new Int16Array(sampleCount)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -136,6 +181,7 @@ export function decodeHeightPatch(value: unknown): HeightPatch | null {
 }
 
 export function encodeTerrainField(field: TerrainField): TerrainData {
+  if (field.readHeightAt) throw new Error('Virtual terrain cannot be persisted as a legacy field')
   return {
     type: 'heightfield',
     origin: [field.origin[0], field.origin[1]],
@@ -201,6 +247,7 @@ export function decodeTerrainField(data: unknown): TerrainField | null {
  * undefined` instead of carrying ~11 KB of base64 zeroes in every saved scene.
  */
 export function isDatumField(field: TerrainField): boolean {
+  if (field.readHeightAt) return false
   for (let i = 0; i < field.heights.length; i++) {
     if (field.heights[i] !== 0) return false
   }

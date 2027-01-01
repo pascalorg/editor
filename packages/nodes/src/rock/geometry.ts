@@ -13,7 +13,7 @@ import {
 import { markPureRaycast, SHADOW_ONLY_LAYER } from '@pascal-app/viewer'
 import { BufferAttribute, BufferGeometry, Group, LOD, Mesh, MeshStandardMaterial } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { capturedNodes } from '../shared/site-context'
+import { capturedNodes, siteContextNodes } from '../shared/site-context'
 import { computeRockGeologyData, ROCK_BASE_COLORS, rockMaterial } from './geology'
 
 export function buildRockMesh(rock: RockNode, footY: number, topY: number): BufferGeometry {
@@ -38,9 +38,12 @@ function groundSpan(rock: RockNode, ctx?: Partial<GeometryContext>, persisted = 
         ctx?.resolve?.(rock.parentId as AnyNodeId))
       : null)
   const site = parent?.type === 'site' ? parent : null
+  const nodes = siteContextNodes(rock, site && !ctx?.parent ? { ...ctx, parent: site } : ctx)
   // Snapshots and exports ignore an unrelated live sculpt stroke.
   const field =
-    persisted || capturedNodes(ctx) ? persistedTerrainFieldOf(site) : terrainFieldOf(site)
+    persisted || capturedNodes(ctx)
+      ? persistedTerrainFieldOf(site, nodes)
+      : terrainFieldOf(site, nodes)
   return rockSpan(rock, field, site ? FLAT_GROUND_Y : 0)
 }
 

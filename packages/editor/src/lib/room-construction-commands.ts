@@ -30,6 +30,7 @@ import {
   type StructurePlan,
   setZoneEdges,
   setZoneIntent,
+  storedRoomFloorElevation,
   useScene,
 } from '@pascal-app/core'
 import useDeleteConfirmation, {
@@ -544,7 +545,8 @@ export function roomFloorBase(scene: StructureNodes, zoneId: string): number {
   const zone = nodeAt(scene, zoneId, 'zone')
   if (zone && zone.floor?.support === 'open' && zone.hostZoneId) {
     const host = nodeAt(scene, zone.hostZoneId, 'zone')
-    return host ? (host.floor?.elevation ?? getRoomBaseElevation(scene, host.id)) : 0
+    if (!host) return 0
+    return storedRoomFloorElevation(scene, host.id) ?? getRoomBaseElevation(scene, host.id)
   }
   return getRoomBaseElevation(scene, zoneId)
 }

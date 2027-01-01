@@ -7,7 +7,7 @@ import type {
   PointWorld,
   ZoneNode,
 } from '@pascal-app/core'
-import { computeRoomVolume, nodesOfKind } from '@pascal-app/core'
+import { computeRoomVolume, nodesOfKind, storedRoomFloorElevation } from '@pascal-app/core'
 import {
   assignColours,
   buildLegend,
@@ -58,7 +58,8 @@ function zoneFootprints({ nodes, worldToLevels }: EnrichedIdPass): ZoneFootprint
     const matrix = zone.parentId ? worldToLevels.get(zone.parentId) : undefined
     if (!matrix || zone.polygon.length < 3) continue
     const volume = zone.spaceRole === 'room' ? computeRoomVolume(zone, nodes) : null
-    const floor = volume?.baseY ?? zone.floor?.elevation ?? -(zone.floor?.drop ?? 0)
+    const floor =
+      volume?.baseY ?? storedRoomFloorElevation(nodes, zone.id) ?? -(zone.floor?.drop ?? 0)
     out.push({
       id: zone.id,
       polygon: zone.polygon,

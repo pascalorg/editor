@@ -1,12 +1,16 @@
 import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { spawnCarArrival } from './car-arrival'
 import { buildSpawnFloorplan } from './floorplan'
 import { SpawnNode } from './schema'
 
 export const spawnRenderDefinition: NodeRenderDefinition<typeof SpawnNode> & { kind: 'spawn' } = {
   kind: 'spawn',
-  extensions: { 'pascal:viewer': { family: null } },
+  extensions: {
+    'pascal:viewer': { family: null, carArrival: spawnCarArrival } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['spawn'],
   schema: SpawnNode,
   frame: storedPlacementFrame,

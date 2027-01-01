@@ -362,6 +362,16 @@ msgstr "Клумба"
 msgid "app.lib.buildPalette.post"
 msgstr "Столб"
 
+# Source-Hash: 7da6d25dcae5fbc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Ramp"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.ramp"
+msgstr "Пандус"
+
 # Source-Hash: 161e5386b939e1bc
 # Review: human
 # English: "Register"
@@ -427,6 +437,16 @@ msgstr "Терраса"
 #: apps/editor/lib/build-palette.ts
 msgid "app.lib.buildPalette.terrain"
 msgstr "Рельеф"
+
+# Source-Hash: 10fdcc5af75ac240
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Terrain break"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.terrainBreak"
+msgstr "Уступ рельефа"
 
 # Source-Hash: 32f9f40b4513e783
 # Review: required
@@ -7395,6 +7415,16 @@ msgstr "Тип шкафа"
 msgid "editor.inspector.group.cap.s0thej"
 msgstr "Колпак"
 
+# Source-Hash: b9bb40cbe52342e6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Centreline"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.centreline.1he9gs"
+msgstr "Ось"
+
 # Source-Hash: 93a545688c917e69
 # Review: human
 # English: "Collar"
@@ -8261,6 +8291,16 @@ msgstr "Дерево"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Тип"
+
+# Source-Hash: 8e85394e3d65376c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Vertical boundary"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.verticalBoundary.qnbfqr"
+msgstr "Вертикальная граница"
 
 # Source-Hash: a1100ef1041993bd
 # Review: required
@@ -12433,6 +12473,7 @@ msgstr "Посмотреть спереди"
 # AI-Model: claude-opus-5-6
 # English: "Left"
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #, fuzzy
 msgid "editor.paint.view.left"
 msgstr "Слева"
@@ -12463,6 +12504,7 @@ msgstr "Посмотреть слева"
 # AI-Model: claude-opus-5-6
 # English: "Right"
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #, fuzzy
 msgid "editor.paint.view.right"
 msgstr "Справа"
@@ -16629,6 +16671,226 @@ msgstr "Системы"
 #, fuzzy
 msgid "editor.systems.unmeasured"
 msgstr "без замера"
+
+# Source-Hash: 84481f169a806036
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Around"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.around"
+msgstr "Вокруг"
+
+# Source-Hash: 7cc4323f59f77748
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Batter 1 :"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.batter"
+msgstr "Откос 1 :"
+
+# Source-Hash: ae03503e3cf4f2c7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Built wall"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.builtWall"
+msgstr "Построенная стена"
+
+# Source-Hash: 97c292c0268b238a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Earth step"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.earthStep"
+msgstr "Земляной уступ"
+
+# Source-Hash: ddc09e948084d910
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Grade around the outline or across the lot along one side"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.edge"
+msgstr "Планировать вокруг контура или поперёк участка вдоль одной стороны"
+
+# Source-Hash: c3a281f70df9de1f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Flat lawn"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.flatLawn"
+msgstr "Ровный газон"
+
+# Source-Hash: e13aaf14f49ca948
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Grade around house"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.grade"
+msgstr "Спланировать вокруг дома"
+
+# Source-Hash: b4494659ad237a59
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pad at {height} m: cut {cut} m³, fill {fill} m³."
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.graded"
+msgstr "Площадка на {height} м: выемка {cut} м³, насыпь {fill} м³."
+
+# Source-Hash: 170f2ee4fa84b19d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pad at {height} m: cut {cut} m³, fill {fill} m³; the batter has not met the ground within its reach."
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.gradedShort"
+msgstr "Площадка на {height} м: выемка {cut} м³, насыпь {fill} м³; откос не дошёл до земли в пределах своей длины."
+
+# Source-Hash: aa350af512e095fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Grade around the house: a pad at its floor, then a batter down or up to the ground, following its outline."
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.help"
+msgstr "Планировка вокруг дома: площадка на высоте пола, затем откос вниз или вверх до земли вдоль его контура."
+
+# Source-Hash: 2cadcc789491f1fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lawn after the bank"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.lawnAfterBank"
+msgstr "Газон за откосом"
+
+# Source-Hash: 8c876aa88b74481a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lawn height"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.lawnHeight"
+msgstr "Высота газона"
+
+# Source-Hash: 751cf5bbe4d676b7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No lawn"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.noLawn"
+msgstr "Без газона"
+
+# Source-Hash: 6d0518326838a5b5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No terraces"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.noTerraces"
+msgstr "Без террас"
+
+# Source-Hash: 03a9628cc5cab25c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "One pad"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.onePad"
+msgstr "Одна площадка"
+
+# Source-Hash: 14a3d17e615516bd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pad margin"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.padMargin"
+msgstr "Запас площадки"
+
+# Source-Hash: 383145dd1468ee3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pad per level"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.padPerLevel"
+msgstr "Площадка на этаж"
+
+# Source-Hash: 24cf40189f0d6b47
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "One pad or one pad per level"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.pads"
+msgstr "Одна площадка или по одной на этаж"
+
+# Source-Hash: 50e4eaf89aefd674
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Retaining step"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.retainingStep"
+msgstr "Подпорный уступ"
+
+# Source-Hash: 0997cf7214b25c58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Terrace riser"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.terraceRiser"
+msgstr "Высота террасы"
+
+# Source-Hash: 6f4c14095ba572cb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Retaining wall kind"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
+#, fuzzy
+msgid "editor.terrainGrade.wallKind"
+msgstr "Вид: подпорная стена"
+
+# Source-Hash: 6e1bedcb0b7967a1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "This lot is too large for the brush."
+#: packages/editor/src/components/ui/controls/terrain-sculpt-panel.tsx
+#, fuzzy
+msgid "editor.terrainSculpt.tooLarge"
+msgstr "Этот участок слишком велик для кисти."
 
 # Source-Hash: 834de1a7027c4da1
 # Review: human
@@ -24594,6 +24856,8 @@ msgstr "Масштаб"
 # AI-Model: claude-opus-5-6
 # English: "Width"
 #: packages/nodes/src/item/parametrics.ts
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.width"
 msgstr "Ширина"
@@ -25973,6 +26237,288 @@ msgstr "Экспериментальный предмет, собираемый 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.proceduralItem.label"
 msgstr "Параметрический предмет"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "End X {index}"
+# Source-Hash: 963e343da53e1183
+# Review: required
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.centreline.segmentEndX"
+msgstr "X конца {index}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "End Z {index}"
+# Source-Hash: bd4bca3d26e678ff
+# Review: required
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.centreline.segmentEndZ"
+msgstr "Z конца {index}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Arc sweep {index}"
+# Source-Hash: f3f82bac24559971
+# Review: required
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.centreline.segmentSweep"
+msgstr "Угол дуги {index}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Split segment {index}"
+# Source-Hash: a01f7b0ce4a37bbb
+# Review: required
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.centreline.splitSegment"
+msgstr "Разделить отрезок {index}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Straighten segment {index}"
+# Source-Hash: 602f9819a390a01e
+# Review: required
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.centreline.straightenSegment"
+msgstr "Выпрямить отрезок {index}"
+
+# Source-Hash: c836a5659ed00c71
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A line-and-arc ramp with explicit endpoint heights and terrain cut and fill."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.ramp.description"
+msgstr "Пандус из прямых и дуг с заданными высотами концов, выемкой и насыпью рельефа."
+
+# Source-Hash: 6b354e83981f65b2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Click points, then press Enter. Arc: click an endpoint, then its bend."
+#: packages/nodes/src/ramp/drawing.ts
+#, fuzzy
+msgid "node.ramp.draft.points"
+msgstr "Щёлкайте точки, затем нажмите Enter. Дуга: щёлкните конец, затем изгиб."
+
+# Source-Hash: 540caac598af7f37
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Draw ramp centreline"
+#: packages/nodes/src/ramp/drawing.ts
+#, fuzzy
+msgid "node.ramp.draft.title"
+msgstr "Нарисовать ось пандуса"
+
+# Source-Hash: cfe3c76d642be7ea
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "End height"
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.endHeight"
+msgstr "Высота в конце"
+
+# Source-Hash: 7da6d25dcae5fbc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Ramp"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.ramp.label"
+msgstr "Пандус"
+
+# Source-Hash: 9e5cb51f3360316e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cut and fill"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.cutFill"
+msgstr "Выемка и насыпь"
+
+# Source-Hash: 3a8b9f9e5079fb81
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "End transition"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.endTransition"
+msgstr "Переход в конце"
+
+# Source-Hash: 896544454d4959d2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Heights are absolute in the Site frame. Terrain regrades with each edit when cut and fill is on."
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.heights"
+msgstr "Высоты абсолютные в системе участка. При включённых выемке и насыпи рельеф перепланируется при каждой правке."
+
+# Source-Hash: 62906c0b614ea502
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Leave terrain"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.leaveTerrain"
+msgstr "Не менять рельеф"
+
+# Source-Hash: e1ebf1b79d515459
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Length {length} m · Rise {rise} m"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.lengthRise"
+msgstr "Длина {length} м · Подъём {rise} м"
+
+# Source-Hash: 605acaac04e34b66
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Measured profile"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.measured"
+msgstr "Измеренный профиль"
+
+# Source-Hash: f1d5b7e9b050d78c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pedestrian"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.pedestrian"
+msgstr "Пешеходный"
+
+# Source-Hash: 85af22f777603954
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Retaining height"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.retainingHeight"
+msgstr "Высота подпора"
+
+# Source-Hash: 009783e78825a62a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slope limit"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.slopeLimit"
+msgstr "Предел уклона"
+
+# Source-Hash: 4093fc6df972c668
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Average slope {average}% · Maximum {maximum}%"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.slopes"
+msgstr "Средний уклон {average}% · Наибольший {maximum}%"
+
+# Source-Hash: be71f7f64b5a98c3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Start transition"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.startTransition"
+msgstr "Переход в начале"
+
+# Source-Hash: 0336540d24e9eb2c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Start X"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.startX"
+msgstr "X начала"
+
+# Source-Hash: e5d4337428d87aad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Start Z"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.startZ"
+msgstr "Z начала"
+
+# Source-Hash: 91436d6b374e8263
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Use"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.use"
+msgstr "Назначение"
+
+# Source-Hash: 15d698f734a3ae48
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Vehicle"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.panel.vehicle"
+msgstr "Автомобильный"
+
+# Source-Hash: eb8f344a3c137280
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Arc"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.segment.arc"
+msgstr "Дуга"
+
+# Source-Hash: 1a849e52a46d5087
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Line"
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.segment.line"
+msgstr "Линия"
+
+# Source-Hash: 5a943ed54097489d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Start height"
+#: packages/nodes/src/ramp/drawing.ts
+#: packages/nodes/src/ramp/parametrics.ts
+#, fuzzy
+msgid "node.ramp.startHeight"
+msgstr "Высота в начале"
 
 # Source-Hash: 89aaf604a6ef4d34
 # Review: required
@@ -28690,6 +29236,7 @@ msgstr "{count, plural, one {{lineCount} линия съёмки} few {{lineCoun
 # Source-Hash: d457508edd5bb8cf
 # Review: human
 # English: "Terrain"
+#: packages/nodes/src/ramp/parametrics.ts
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.terrain"
 msgstr "Рельеф"
@@ -28758,6 +29305,7 @@ msgstr "Зона"
 # Source-Hash: e360f89d3c0ec456
 # Review: human
 # English: "Front"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.setback.front"
 msgstr "Спереди"
@@ -28772,6 +29320,7 @@ msgstr "Слева (вручную)"
 # Source-Hash: 1a7e8e8f8e9232d7
 # Review: human
 # English: "Rear"
+#: packages/editor/src/components/ui/controls/terrain-grade-section.tsx
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.setback.rear"
 msgstr "Сзади"
@@ -30402,6 +30951,236 @@ msgstr "Постоянная ось строительной сетки с ма�
 msgid "node.structuralGrid.label"
 msgstr "Строительная сетка"
 
+# Source-Hash: ef25a1ccb93d93d3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Terrain break kind"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.breakKind"
+msgstr "Вид уступа рельефа"
+
+# Source-Hash: 2a2d292660fb17d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cliff"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.cliff"
+msgstr "Утёс"
+
+# Source-Hash: ae67d8983c2a969d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "An exact vertical cliff, retaining or soil boundary between two ground elevations."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.terrainBreak.description"
+msgstr "Точная вертикальная граница, утёс, подпор или грунт, между двумя высотами земли."
+
+# Source-Hash: c8493c6670e932ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Elevations are absolute Site metres."
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.draft.elevations"
+msgstr "Высоты указаны в абсолютных метрах участка."
+
+# Source-Hash: 81e08aa8e0635258
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Click two points to set the direction. The straight boundary extends across the lot. Left and right follow that direction."
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.draft.help"
+msgstr "Щёлкните две точки, чтобы задать направление. Прямая граница продолжается через весь участок. Лево и право следуют этому направлению."
+
+# Source-Hash: 507f5f9a7736b46e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Keep ground"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.keepGround"
+msgstr "Оставить землю"
+
+# Source-Hash: 10fdcc5af75ac240
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Terrain break"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.terrainBreak.label"
+msgstr "Уступ рельефа"
+
+# Source-Hash: 53e2239894262baa
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Left elevation"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.leftElevation"
+msgstr "Высота слева"
+
+# Source-Hash: cb59562ba7eb1d25
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Left side"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.leftSide"
+msgstr "Левая сторона"
+
+# Source-Hash: 7429667cf96d1383
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Vertical area: {area} m²"
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.area"
+msgstr "Площадь вертикали: {area} м²"
+
+# Source-Hash: 918d2497f06d0c8c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Drop: {least}–{most} m"
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.drop"
+msgstr "Перепад: {least}–{most} м"
+
+# Source-Hash: 8f28fc27e53392ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Length: {length} m"
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.length"
+msgstr "Длина: {length} м"
+
+# Source-Hash: 0d9b807e5b97399e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Line in Site metres"
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.line"
+msgstr "Линия в метрах участка"
+
+# Source-Hash: 379ab15d46df2947
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Measured boundary"
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.measured"
+msgstr "Измеренная граница"
+
+# Source-Hash: b02a1e7d397f7b46
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Use [x,z] pairs. Open lines must be straight and span the lot. Closed convex rings repeat the first point. Crossings and bent open lines are not supported."
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.pairs"
+msgstr "Используйте пары [x,z]. Открытые линии должны быть прямыми и пересекать весь участок. Замкнутые выпуклые контуры повторяют первую точку. Пересечения и ломаные открытые линии не поддерживаются."
+
+# Source-Hash: 9485e9ef9ad82a81
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Absolute Site elevations in metres. Looking along the line, left is to your left. A closed counterclockwise ring has its inside on the left. Keep ground never blends across the boundary."
+#: packages/nodes/src/terrain-break/parametrics.ts
+#, fuzzy
+msgid "node.terrainBreak.panel.sides"
+msgstr "Абсолютные высоты участка в метрах. Если смотреть вдоль линии, левая сторона слева. У контура, замкнутого против часовой стрелки, внутренняя часть слева. «Оставить землю» никогда не сглаживает переход через границу."
+
+# Source-Hash: 233a3f62addf21db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Retaining"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.retaining"
+msgstr "Подпор"
+
+# Source-Hash: 4ab5fe7fe2970af6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Right elevation"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.rightElevation"
+msgstr "Высота справа"
+
+# Source-Hash: 4ecc493400fb6aa2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Right side"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.rightSide"
+msgstr "Правая сторона"
+
+# Source-Hash: 8ca75be19bdd4756
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Set height"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.setHeight"
+msgstr "Задать высоту"
+
+# Source-Hash: fa3774de133240ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Soil"
+#: packages/nodes/src/terrain-break/options.ts
+#, fuzzy
+msgid "node.terrainBreak.soil"
+msgstr "Почва"
+
+# Source-Hash: 7d5b9911e2bef5e5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "An authored 32 m patch of the continuous site ground."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.terrainTile.description"
+msgstr "Созданный фрагмент 32 м непрерывной земли участка."
+
+# Source-Hash: 323574a3d72a259f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Terrain tile"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.terrainTile.label"
+msgstr "Плитка рельефа"
+
 # Source-Hash: 953a0fa0fa0cdd5a
 # Review: required
 # AI-Provider: claude-code
@@ -31744,6 +32523,7 @@ msgstr "Стойки"
 # Source-Hash: fdbb503f0941bd56
 # Review: human
 # English: "Thickness"
+#: packages/nodes/src/ramp/parametrics.ts
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.panel.thickness"
 msgstr "Толщина"
@@ -33020,6 +33800,16 @@ msgstr "Глухое окно"
 msgid "viewer.callout.window.hopper"
 msgstr "Окно, откидное внутрь"
 
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slatted louver"
+#: packages/viewer/src/systems/interactive/callout-actions.ts
+#, fuzzy
+msgid "viewer.callout.window.louver"
+msgstr "Решётка из ламелей"
+
 # Source-Hash: 7e9cc44d46e0a73e
 # Review: human
 # English: "Louvered window"
@@ -33497,6 +34287,116 @@ msgstr "Тени"
 msgid "viewer.display.title"
 msgstr "Настройки отображения"
 
+# Source-Hash: d176a7ddc0b09cbf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Drive: {state}"
+#: packages/viewer/src/ui/components/viewer-controls-bar.tsx
+#, fuzzy
+msgid "viewer.drive.label"
+msgstr "Вождение: {state}"
+
+# Source-Hash: 440415487ffe093a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto-arrive"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.autoArrive"
+msgstr "Автоприбытие"
+
+# Source-Hash: 9dc43936e5e7686f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cam"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.camera"
+msgstr "Кам."
+
+# Source-Hash: ed9140d42148c99b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Enter"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.enter"
+msgstr "Войти"
+
+# Source-Hash: 491d63216a41ce27
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit car"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.exitCar"
+msgstr "Выйти из машины"
+
+# Source-Hash: bdf4318a23288c58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Free cursor"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.freeCursor"
+msgstr "Освободить курсор"
+
+# Source-Hash: 7fdf475de4e8a9c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Fullscreen"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.fullscreen"
+msgstr "Полный экран"
+
+# Source-Hash: 9477f663422698ae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Leave"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.leave"
+msgstr "Выйти"
+
+# Source-Hash: 4caee706a0273b76
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lights"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.lights"
+msgstr "Фары"
+
+# Source-Hash: 15e0c1a75df0e805
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "or click to look around"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.lookAround"
+msgstr "или щёлкните, чтобы осмотреться"
+
+# Source-Hash: a64e1e34566992eb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Wipers"
+#: packages/viewer/src/ui/components/driving-hud.tsx
+#, fuzzy
+msgid "viewer.drivingHud.wipers"
+msgstr "Дворники"
+
 # Source-Hash: 793135ea48128fa7
 # Review: human
 # English: "Drone: {state}"
@@ -33567,12 +34467,72 @@ msgstr "Отдалить"
 msgid "viewer.header.back"
 msgstr "Назад"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Collapse levels"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.collapseLevels"
+msgstr "Свернуть уровни"
+
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Expand levels"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.expandLevels"
+msgstr "Развернуть уровни"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Filter floors…"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.filterFloors"
+msgstr "Фильтр этажей…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor above"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.floorAbove"
+msgstr "Этаж выше"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor below"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.floorBelow"
+msgstr "Этаж ниже"
+
 # Source-Hash: cc3d601d59e2e26c
 # Review: human
 # English: "Levels"
 #: packages/viewer/src/ui/components/viewer-scene-header.tsx
 msgid "viewer.header.levels"
 msgstr "Этажи"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No matching floors"
+#: packages/viewer/src/ui/components/viewer-scene-header.tsx
+#, fuzzy
+msgid "viewer.header.noMatchingFloors"
+msgstr "Нет подходящих этажей"
 
 # Source-Hash: 3e7408ed44676176
 # Review: human
@@ -33765,6 +34725,166 @@ msgstr "Прогулка: {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Ставни"
 
+# Source-Hash: 956d2aaf6c9cd24a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Call elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.callElevator"
+msgstr "Вызвать лифт"
+
+# Source-Hash: 6133f07ec95471ab
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Change eye height (H): person, small, tall"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.changeEyeHeight"
+msgstr "Изменить высоту глаз (H): обычная, низкая, высокая"
+
+# Source-Hash: 57f7e8e0a1a2bc2e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Choose floor"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.chooseFloor"
+msgstr "Выбрать этаж"
+
+# Source-Hash: d7cf5045c01b2eb9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Close"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.close"
+msgstr "Закрыть"
+
+# Source-Hash: 1b30913e64cfae07
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Current"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.current"
+msgstr "Текущий"
+
+# Source-Hash: 3bff69bd74544339
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Disabled"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.disabled"
+msgstr "Отключён"
+
+# Source-Hash: 07c125d5618cbbfb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.elevator"
+msgstr "лифт"
+
+# Source-Hash: c098699e9ce83b60
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Walker eye height {height}"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.eyeHeight"
+msgstr "Высота глаз: {height}"
+
+# Source-Hash: 47dcbc3528866c2b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Not enough headroom here: you will grow where there is"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.eyeHeightWaiting"
+msgstr "Здесь слишком низко: рост изменится там, где хватит высоты"
+
+# Source-Hash: 2cefc9db69f83c46
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "floor"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.floor"
+msgstr "этаж"
+
+# Source-Hash: eb966a2ddb194ce1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Go to {floor}"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.goToFloor"
+msgstr "Перейти: {floor}"
+
+# Source-Hash: 439db26dee596393
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Click to lock mouse"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.lockMouse"
+msgstr "Щёлкните, чтобы захватить мышь"
+
+# Source-Hash: efa3f845fb3780af
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mute walkthrough audio"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.mute"
+msgstr "Отключить звук прогулки"
+
+# Source-Hash: 85211c80d15a8603
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Open elevator"
+#: packages/viewer/src/components/viewer/first-person/interact-targets.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.openElevator"
+msgstr "Открыть лифт"
+
+# Source-Hash: 6b72c01a50bc886d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Select Floor"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.selectFloor"
+msgstr "Выберите этаж"
+
+# Source-Hash: aa7b49b13f96057f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Service"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.service"
+msgstr "Служебный"
+
 # Source-Hash: a547e001ef36edea
 # Review: required
 # AI-Provider: claude-code
@@ -33784,6 +34904,16 @@ msgstr "день и ночь"
 #, fuzzy
 msgid "viewer.walkthroughHud.sky.weather"
 msgstr "погода"
+
+# Source-Hash: 681145df358ab539
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Unmute walkthrough audio"
+#: packages/viewer/src/ui/components/walkthrough-hud.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.unmute"
+msgstr "Включить звук прогулки"
 
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required

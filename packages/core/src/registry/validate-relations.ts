@@ -2,6 +2,7 @@ import { type ConstructionProfile, constructionProfile } from '../ingress/constr
 import { parseStoredNode } from '../ingress/stored-node'
 import { resolveElementHost, validateElementSurfaceFrame } from '../lib/element-transform'
 import { validatePlacementTable } from '../lib/placement-table'
+import { validateTerrainBreakRelations } from '../lib/terrain-break-validation'
 import { roofBehavior, roofFamily } from '../node-behaviors/roof-relations'
 import { validateProceduralRelations } from '../procedural-items/query'
 import { elementDependents, queryNodes } from '../runtime/node-queries'
@@ -54,6 +55,7 @@ export function validateNodeRelations(
   changedIds: Iterable<AnyNodeId>,
 ) {
   const affected = new Set(changedIds)
+  validateTerrainBreakRelations(before, next, affected)
   validatePortLinkChanges(
     affected,
     (id) => next[id as AnyNodeId],

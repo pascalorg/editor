@@ -1,14 +1,16 @@
 import type { Guard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
 import { findSurvivingLinkedDependents } from '../lib/level-instance'
-import { applySceneChanges } from './apply-changes'
+import { planDeletedRampReleases, requireRampChangeBudget } from '../lib/ramp-terrain'
+import { applySceneChanges, mergeSceneChanges } from './apply-changes'
 import { guardSceneLoss } from './scene-loss'
 import { descendantsOf } from './scene-queries'
 import type { SceneChanges, SceneNodes } from './types'
 
 /**
  * Deleting a node with everything under it, as `delete_node` and `remove_level` both do: refused
- * while a linked level that stays shows it, and until the lights it takes are acknowledged.
+ * while a linked level that stays shows it, and until the lights and terrain it takes are
+ * acknowledged. A ramp gives back the ground it shaped, unless its Site goes with it.
  */
 export function planGuardedDeletion(
   nodes: SceneNodes,
@@ -25,7 +27,11 @@ export function planGuardedDeletion(
       `Cannot ${verb} ${id} because linked level(s) [${dependentLevelIds.join(', ')}] depend on it. Detach with detach_level_instance or delete those linked levels first.`,
       { [idField]: id, dependentLevelIds },
     )
-  const changes: SceneChanges = { delete: [id] }
+  const releases = planDeletedRampReleases(deletedIds, nodes)
+  const changes: SceneChanges = releases.length
+    ? mergeSceneChanges([...releases, { delete: [id] }])
+    : { delete: [id] }
+  if (releases.length) requireRampChangeBudget(changes, nodes)
   guardSceneLoss(nodes, (scene) => applySceneChanges(scene, changes), acknowledge)
   return { deletedIds, changes }
 }

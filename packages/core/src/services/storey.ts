@@ -316,7 +316,7 @@ function isFloorSlab(node: AnyNode | undefined): node is SlabNode {
 /** The top of the highest floor slab a level stands on, in its own Y; 0 for a level with none. */
 function standingSlabTop(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): number {
   let top: number | null = null
-  for (const childId of level.children) {
+  for (const childId of level.children ?? []) {
     const child = nodes[childId as AnyNodeId]
     if (!isFloorSlab(child)) continue
     top = Math.max(top ?? child.elevation, child.elevation)
