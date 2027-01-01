@@ -336,19 +336,11 @@ export function useSiteTerrainGenOverlay(
         snowStrength: spec.snowStrength,
         microGrainStrength: spec.microGrainStrength,
       })
-      if (signal.cancelled) {
-        createdHandle.dispose()
-        createdHandle = null
-        return
-      }
-      setState((prev) => {
-        prev?.handle.dispose()
-        return {
-          handle: createdHandle!,
-          biomeSplatBytes: biomeSplatRgba,
-          width: spec.width,
-          height: spec.height,
-        }
+      setState({
+        handle: createdHandle,
+        biomeSplatBytes: biomeSplatRgba,
+        width: spec.width,
+        height: spec.height,
       })
     })().catch((err) => {
       if (!signal.cancelled) {
@@ -359,10 +351,9 @@ export function useSiteTerrainGenOverlay(
 
     return () => {
       signal.cancelled = true
-      setState((prev) => {
-        prev?.handle.dispose()
-        return null
-      })
+      // React skips a state updater once the component is gone, so the textures go here.
+      createdHandle?.dispose()
+      setState(null)
     }
   }, [spec])
 
