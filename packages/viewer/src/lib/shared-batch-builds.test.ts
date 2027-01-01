@@ -43,7 +43,7 @@ type Built = {
 }
 
 function headlessRenderer() {
-  const canvas = { width: 64, height: 64, style: {}, addEventListener() {} }
+  const canvas = Object.assign(new EventTarget(), { width: 64, height: 64, style: {} })
   const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement })
   renderer.hasFeature = () => false
   renderer.backend.capabilities.getUniformBufferLimit = () => 65536

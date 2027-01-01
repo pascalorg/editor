@@ -85,7 +85,7 @@ import { SelectionManager } from './selection-manager'
 import { UltraPlanarMirrors } from './ultra-planar-mirrors'
 import { UnsupportedGpuViewerFallback } from './unsupported-gpu-fallback'
 import { ViewerCamera } from './viewer-camera'
-import { ViewerCanvas } from './viewer-canvas'
+import { ViewerCanvas, type ViewerCanvasProps } from './viewer-canvas'
 import { useViewerEngine } from './viewer-island'
 import {
   rememberRendererDevice,
@@ -129,33 +129,14 @@ const DIRTY_BUILD_KINDS = new Set([
   'window',
 ])
 
-/**
- * Monitors the WebGPU device for loss / uncaptured errors and logs them.
- * WebGPU device loss can happen when:
- *  - Tab is backgrounded and OS reclaims GPU
- *  - Driver crash or GPU reset
- *  - Browser security policy kills the context
- */
-type WebGPUDeviceLossInfo = {
-  reason?: string
-  message?: string
-}
-
 type WebGPUDeviceLike = {
-  lost: Promise<WebGPUDeviceLossInfo>
   label?: string
   features?: Set<string>
   addEventListener?: (type: string, listener: EventListener) => void
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
-function GPUDeviceWatcher({
-  intentionalWebGL = false,
-  onLost,
-}: {
-  intentionalWebGL?: boolean
-  onLost: (info: WebGPUDeviceLossInfo) => void
-}) {
+function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boolean }) {
   useEffect(
     () => () => {
       clearMaterialTexturePendingWork()
@@ -188,16 +169,6 @@ function GPUDeviceWatcher({
       features: Array.from(device.features ?? []),
     })
 
-    let active = true
-    device.lost.then((info: WebGPUDeviceLossInfo) => {
-      if (!active || info.reason === 'destroyed') return
-      console.error(
-        `[viewer] WebGPU device lost: reason="${info.reason ?? 'unknown'}", message="${info.message ?? ''}". ` +
-          'Recreating the viewer canvas.',
-      )
-      onLost(info)
-    })
-
     // Uncaptured errors are normally silent (only console-warned by Chrome at
     // best). Pipe them to console.error so silent mobile crashes show up.
     const onUncapturedError = (event: any) => {
@@ -206,10 +177,9 @@ function GPUDeviceWatcher({
     device.addEventListener?.('uncapturederror', onUncapturedError)
 
     return () => {
-      active = false
       device.removeEventListener?.('uncapturederror', onUncapturedError)
     }
-  }, [gl, intentionalWebGL, onLost])
+  }, [gl, intentionalWebGL])
 
   return null
 }
@@ -819,20 +789,22 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   const [rendererInitFailed, setRendererInitFailed] = useState(false)
 
-  const [deviceLosses, setDeviceLosses] = useState(0)
-  const recoverDevice = useCallback((info: WebGPUDeviceLossInfo) => {
-    setDeviceLosses((count) => count + 1)
-    useViewer.getState().setRendererHealth({
-      status: 'context_lost',
-      reason: info.message || info.reason || 'WebGPU device lost',
-    })
-    onBreadcrumbRef.current?.({
-      category: 'gpu',
-      message: 'webgpu_device_lost',
-      level: 'warning',
-      data: { reason: info.reason, message: info.message },
-    })
-  }, [])
+  const reportLoss = useCallback<NonNullable<ViewerCanvasProps['onRendererLost']>>(
+    (backend, info) => {
+      useViewer.getState().setRendererHealth({
+        status: 'context_lost',
+        backend,
+        reason: info.message || info.reason || 'Renderer lost',
+      })
+      onBreadcrumbRef.current?.({
+        category: 'gpu',
+        message: backend === 'webgpu' ? 'webgpu_device_lost' : 'webgl_context_lost',
+        level: 'warning',
+        data: { reason: info.reason, message: info.message },
+      })
+    },
+    [],
+  )
   // An immersive session drives its own frame loop, which this does not measure: it reports nothing.
   const telemetry = useViewportTelemetry(
     immersive || rendererInitFailed ? undefined : onTelemetry,
@@ -960,7 +932,6 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   const ImmersiveSession = immersive?.Session
   const immersiveActive = immersive != null
-  const forceWebGL = immersiveActive || deviceLosses >= 2
   const frameErrorHandler = composeRenderErrorHandlers(onRenderError)
 
   if (showGpuFallback) {
@@ -972,18 +943,18 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
           a camera transform that defeats position:fixed (see perf-panel.tsx). */}
       {(perf || PERF_OVERLAY_ENABLED || optViewActive) && <PerfPanel />}
       <ViewerCanvas
-        backend={forceWebGL ? 'webgl' : 'auto'}
+        backend={immersiveActive ? 'webgl' : 'auto'}
         canvasRef={subscribeWallBuildInteractions}
         events={pointerEvents}
         externalLoop={immersiveActive}
-        key={`${forceWebGL ? 'webgl' : 'webgpu'}-${deviceLosses}`}
+        key={immersiveActive ? 'webgl-xr' : 'webgpu'}
         sharpen={sharpen}
         maxDpr={maxDpr}
         maxFps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
         mountHidden={mountHidden}
         onFrameError={frameErrorHandler}
         onRendererFailed={(cause) => {
-          console.error('[viewer] WebGPURenderer init failed', cause)
+          console.error('[viewer] Renderer unavailable', cause)
           useViewer.getState().setRendererHealth({
             status: 'failed',
             reason:
@@ -991,6 +962,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
           })
           setRendererInitFailed(true)
         }}
+        onRendererLost={reportLoss}
         onRendererReady={onRendererReady}
         paused={renderPaused}
         pendingWork={pendingFrameWork}
@@ -1003,7 +975,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         }}
         telemetry={immersiveActive ? undefined : telemetry?.collector}
       >
-        <GPUDeviceWatcher intentionalWebGL={forceWebGL} onLost={recoverDevice} />
+        <GPUDeviceWatcher intentionalWebGL={immersiveActive} />
         <ZoneOverlayProvider enabled={zoneOverlays}>
           <ImmersiveXRPresentationProvider enabled={immersiveActive}>
             {ImmersiveSession ? (
