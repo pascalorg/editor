@@ -2,6 +2,7 @@
 
 import {
   RAISE_METRES_PER_STROKE,
+  resolveSiteTerrainVersion,
   type TerrainVerb,
   useNodesOfKind,
   usePascalI18n,
@@ -10,7 +11,6 @@ import {
 import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { Mountain, Pipette } from 'lucide-react'
 import { brushRadiusRange, flattenSite, resetSiteTerrain } from '../../../lib/terrain-sculpt'
-import { useTerrainVersion } from '../../../hooks/use-terrain-version'
 import { sculptGroundOf } from '../../../lib/sculpt-ground'
 import useEditor from '../../../store/use-editor'
 import { Button } from '@pascal-app/viewer/ui'
@@ -59,7 +59,8 @@ export function TerrainSculptPanel() {
   const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
   const site = selectSceneRoot(sites, rootNodeIds)
   const [minRadius, maxRadius] = brushRadiusRange(site)
-  const tiled = useTerrainVersion() === 2
+  // The site the brush and the grading write to, whichever one the drawing tools are on.
+  const tiled = useScene((state) => !!site && resolveSiteTerrainVersion(site, state.nodes) === 2)
   const tooLarge = useScene((state) => !!site && sculptGroundOf(site, state.nodes).tooLarge)
   const sculpted = useScene((state) => !!site && sculptGroundOf(site, state.nodes).sculpted)
 

@@ -530,7 +530,7 @@ export { useReducedMotion } from './hooks/use-reduced-motion'
 export { useSceneArriving, useSceneIncomplete } from './hooks/use-scene-arriving'
 export { useSelectedRoom } from './hooks/use-selected-room'
 export { type Selection, useSelection } from './hooks/use-selection'
-export { useTerrainVersion } from './hooks/use-terrain-version'
+export { activeTerrainVersion, useTerrainVersion } from './hooks/use-terrain-version'
 export {
   messageSlug,
   nodeDescriptionDescriptor,
