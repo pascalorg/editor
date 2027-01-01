@@ -1,70 +1,28 @@
 'use client'
 import {
-  type AnyNode,
-  type AnyNodeId,
   type CameraPose,
-  closeDoorOpenState,
-  closeWindowOpenState,
-  DOOR_SWING_OPEN_ANGLE,
-  type DoorNode,
-  defaultI18n,
   type ElevatorNode,
   emitter,
-  getDisplayedDoorValue,
-  getDisplayedWindowValue,
-  getElevatorDoorLeafX,
-  getElevatorShaftDepth,
-  getElevatorShaftWidth,
-  getLevelDisplayName,
-  type InteractionSound,
-  isNativeDoor,
   isNativeElevator,
-  isNativeWindow,
-  isOperableWindowType,
-  isOperationDoorType,
-  isScriptedNode,
-  itemPrompt,
-  nodeMechanism,
   openElevatorDoor,
-  operateItem,
-  type PascalI18n,
-  requestElevatorLevel,
-  resolveElevatorDispatchTarget,
   resolveElevatorLevels,
   sceneRegistry,
-  toggleDoorOpenState,
-  toggleNodeMechanism,
-  toggleWindowOpenState,
   useInteractive,
   useNodesOfKind,
   usePascalI18n,
   useScene,
-  type WindowNode,
 } from '@pascal-app/core'
-import {
-  evaluateRecipe,
-  jointReach,
-  operablePartFor,
-  operableParts,
-  type ProceduralItemNode,
-  shapeBounds,
-} from '@pascal-app/core/procedural-items'
 import { KeyboardControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Box3,
   Euler,
   type Group,
   type Intersection,
   Matrix4,
-  Mesh,
-  type Object3D,
+  type Mesh,
   type PerspectiveCamera,
   Quaternion,
-  Ray,
-  Raycaster,
-  Vector2,
   Vector3,
 } from 'three'
 import {
@@ -81,7 +39,6 @@ import {
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
-import { setSurfaceRaycastLayers } from '../../lib/layers'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
   coastalProximity,
@@ -105,72 +62,43 @@ import {
   type WalkthroughSpeeds,
 } from '../../lib/walkthrough-settings'
 import { useAudioSettings } from '../../sfx/audio-settings'
-import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-first-person-hud'
+import { useFirstPersonHud } from '../../store/use-first-person-hud'
 import useViewer from '../../store/use-viewer'
-import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
 import { useDroneHandoff } from './drone-controller'
 import {
-  buildWindowColliderMesh,
-  type DoorColliders,
   deriveFirstPersonSpawn,
   FIRST_PERSON_SPAWN_EYE_HEIGHT,
   type FirstPersonSpawn,
-  isFirstPersonDoorColliderEligible,
-  isFirstPersonWindowColliderEligible,
-  syncDoorColliderMeshes,
   type WalkWorld,
   withinWalkCoverage,
 } from './first-person/build-collider-world'
-import {
-  subscribeFirstPersonColliderInvalidation,
-  walkCellDependenciesReady,
-} from './first-person/collider-invalidation'
-import {
-  disposeColliderMeshes,
-  hasDoorWorldMatrixChanged,
-  hasWindowWorldMatrixChanged,
-  hasWorldMatrixElementsChanged,
-} from './first-person/collider-meshes'
-import {
-  affectsFirstPersonColliderWorld,
-  hasDedicatedCollider,
-  isColliderVisible,
-  isEffectivelyVisible,
-} from './first-person/collider-nodes'
+import { walkCellDependenciesReady } from './first-person/collider-invalidation'
 import { WalkCollisionIndex } from './first-person/collision-index'
-import { drawnPartCount } from './first-person/compiled-parts'
 import { isArrivalSpawn } from './first-person/driveable-car'
-import { useEditGate } from './first-person/edit-gate'
+import { isFirstPersonElevatorColliderEligible } from './first-person/elevator-colliders'
 import { type CabRider, carryCabRider, createCabRide } from './first-person/elevator-transit'
 import {
   attendWalker,
-  buildElevatorColliderMeshesForNode,
   CAB_DOORS_CLEAR,
-  callElevator,
-  doorwayAhead,
-  type ElevatorColliderMesh,
-  elevatorFloors,
-  getElevatorColliderSignature,
   isInsideElevatorCab,
-  landingAction,
   landingEye,
 } from './first-person/elevator-walkable'
 import {
-  hasNativeLeaf,
-  mechanismHudInteract,
-  mechanismTargetIds,
-  nativeOpeningIds,
-  watchScriptedDoors,
-} from './first-person/mechanism-targets'
+  DOOR_INTERACTION_DISTANCE,
+  type FirstPersonInteractableTarget,
+  resolveHudInteract,
+  sameInteractable,
+  selectedInteractableItem,
+} from './first-person/interact-targets'
+import { createNearbyMechanisms } from './first-person/nearby-mechanisms'
+import { closeTarget, toggleTarget } from './first-person/operate-target'
 import { listenToPointerLook } from './first-person/pointer-look'
+import { doorInteractionRaycaster, useInteractResolver } from './first-person/use-interact-resolver'
+import { useMechanismColliders } from './first-person/use-mechanism-colliders'
+import { useStreamedColliderWorld } from './first-person/use-streamed-collider-world'
 import { useWalkerStatus } from './first-person/use-walker-status'
 import { parkedCarColliders } from './first-person/walk-ahead'
-import {
-  acquireWalkColliderCells,
-  advanceWalkCells,
-  type WalkCells,
-} from './first-person/walk-collider-cells'
 import {
   hasHeadroom,
   liveCeilings,
@@ -194,13 +122,10 @@ import { applyWalkthroughCameraClipping } from './viewer-camera'
 import { useViewerEngine } from './viewer-island'
 import { walkerStatus } from './walker-status'
 
-const DOOR_INTERACTION_DISTANCE = 2.5
-const DOOR_LEAF_INTERACTION_DEPTH = 0.08
 const ELEVATOR_SUPPORT_TIMEOUT = 20
 const ELEVATOR_VISUAL_GRACE = 2.5
 const VOID_FALL_RESPAWN_DEPTH = 12
 const PROXIMITY_STEP_SQ = 0.15 ** 2
-const nearbyKinds = ['door', 'window', 'elevator'] as const
 
 const inactiveMovementInput: MovementInput = {
   backward: false,
@@ -230,374 +155,14 @@ function focusFirstPersonCanvas(canvas: HTMLCanvasElement) {
 const cameraOffset = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const droneInput = createDroneInput()
-const centerScreenPoint = new Vector2(0, 0)
-const doorInteractionRaycaster = new Raycaster()
-setSurfaceRaycastLayers(doorInteractionRaycaster.layers)
-doorInteractionRaycaster.firstHitOnly = true
-const proceduralInteractionRaycaster = new Raycaster()
-setSurfaceRaycastLayers(proceduralInteractionRaycaster.layers)
-const doorLeafBox = new Box3()
-const doorLeafInverseMatrix = new Matrix4()
-const doorLeafLocalHit = new Vector3()
-const doorLeafLocalRay = new Ray()
-const doorPoseStep = new Matrix4()
-const targetBounds = new WeakMap<
-  AnyNode,
-  { matrix: Matrix4; bounds: Box3; levels?: ReturnType<typeof useScene.getState>['nodes'] }
->()
-const targetRayHit = new Vector3()
-const rayHits: Intersection[] = []
-const rayMeshes: Mesh[] = []
-function targetHits(ray: Raycaster, object: Object3D) {
-  rayHits.length = 0
-  return ray.intersectObject(object, true, rayHits)
-}
-const interactiveRecipes = new WeakMap<ProceduralItemNode['recipe'], boolean>()
-const proceduralExtents = new WeakMap<ProceduralItemNode, Box3>()
-
-function targetWithinRay(object: Object3D, node: AnyNode, caster: Raycaster): boolean {
-  object.updateWorldMatrix(true, false)
-  // Reuse the broad phase through camera motion. Object transforms can change
-  // independently of the immutable node, including while a door is in view.
-  let cached = targetBounds.get(node)
-  const levels = isNativeElevator(node) ? useScene.getState().nodes : undefined
-  if (!cached || cached.levels !== levels || !cached.matrix.equals(object.matrixWorld)) {
-    if (!cached) {
-      cached = { matrix: new Matrix4(), bounds: new Box3() }
-      targetBounds.set(node, cached)
-    }
-    cached.levels = levels
-    cached.matrix.copy(object.matrixWorld)
-    updateTargetBounds(node, cached.bounds)
-    cached.bounds.applyMatrix4(object.matrixWorld)
-  }
-  const targetBox = cached.bounds
-  if (targetBox.isEmpty() || targetBox.containsPoint(caster.ray.origin)) return true
-  return (
-    caster.ray.intersectBox(targetBox, targetRayHit) !== null &&
-    targetRayHit.distanceToSquared(caster.ray.origin) <= caster.far * caster.far
-  )
-}
-
-function updateTargetBounds(node: AnyNode, targetBox: Box3) {
-  if (isNativeDoor(node) || isNativeWindow(node)) {
-    // Include a fully swung leaf, shutters, fixed lights and frame projections.
-    const width =
-      node.width +
-      (node.type === 'door'
-        ? (node.sidelightLeft ?? 0) + (node.sidelightRight ?? 0)
-        : (node.shutterWidth ?? node.width))
-    const height = node.height + (node.type === 'door' ? (node.transomHeight ?? 0) : 0)
-    targetBox.max.set(width + 0.3, height + 0.3, Math.max(width, height) + 0.3)
-    targetBox.min.copy(targetBox.max).negate()
-  } else if (isNativeElevator(node)) {
-    const { shaftBaseY, shaftTopY } = resolveElevatorLevels(node, useScene.getState().nodes)
-    const w = getElevatorShaftWidth(node) / 2 + 0.6
-    const d = getElevatorShaftDepth(node) / 2 + 0.6
-    targetBox.min.set(-w, shaftBaseY - 0.5, -d)
-    targetBox.max.set(w, shaftTopY + 0.5, d)
-  } else if (node.type === 'item') {
-    const [w, h, d] = node.asset.dimensions
-    targetBox.max.set(
-      Math.abs(w * node.scale[0]),
-      Math.abs(h * node.scale[1]),
-      Math.abs(d * node.scale[2]),
-    )
-    targetBox.min.copy(targetBox.max).negate()
-    targetBox.expandByScalar(0.35)
-  } else if (node.type === 'procedural-item') {
-    let bounds = proceduralExtents.get(node)
-    if (!bounds) {
-      const evaluation = evaluateRecipe(node.recipe, node.parameters)
-      bounds = new Box3(new Vector3(...evaluation.min), new Vector3(...evaluation.max))
-      // Include a slide at full travel and nested hinges at any pose.
-      for (const joint of jointReach(evaluation.motions, evaluation.shapes, shapeBounds)) {
-        bounds.expandByPoint(targetRayHit.fromArray(joint.bounds.min))
-        bounds.expandByPoint(targetRayHit.fromArray(joint.bounds.max))
-      }
-      bounds.expandByScalar(0.3)
-      proceduralExtents.set(node, bounds)
-    }
-    targetBox.copy(bounds)
-  } else targetBox.makeEmpty()
-}
-
-const doorLeafMatrix = new Matrix4()
-const doorLeafWorldHit = new Vector3()
-const doorOpeningBox = new Box3()
-const doorOpeningInverseMatrix = new Matrix4()
-const doorOpeningLocalHit = new Vector3()
-const doorOpeningLocalRay = new Ray()
-const doorOpeningMatrix = new Matrix4()
-const doorOpeningWorldHit = new Vector3()
-const elevatorInteractionRaycaster = new Raycaster()
-const elevatorColliderMatrix = new Matrix4()
-const elevatorColliderLocalMatrix = new Matrix4()
 const elevatorLocalEyePosition = new Vector3()
-const elevatorGaze = new Vector3()
-const elevatorToLocal = new Matrix4()
 const spawnWorldPosition = new Vector3()
 const spawnWorldEuler = new Euler(0, 0, 0, 'YXZ')
-const windowInteractionRaycaster = new Raycaster()
-setSurfaceRaycastLayers(windowInteractionRaycaster.layers)
 const hudWorldEyePosition = new Vector3()
+const rayHits: Intersection[] = []
+const rayMeshes: Mesh[] = []
 
-type FirstPersonInteractableTarget = (
-  | {
-      id: AnyNodeId
-      type: 'door' | 'window'
-    }
-  | {
-      id: AnyNodeId
-      type: 'item'
-    }
-  | {
-      id: AnyNodeId
-      partId?: string
-      kind?: 'hinge' | 'slide' | 'spin'
-      type: 'procedural'
-    }
-  | {
-      id: AnyNodeId
-      type: 'mechanism'
-    }
-  | {
-      action: 'open-door' | 'request-level' | 'choose-floor' | 'ride' | 'call' | 'open'
-      buttonKind: 'cab' | 'landing'
-      id: AnyNodeId
-      levelId?: AnyNodeId
-      type: 'elevator'
-    }
-) & { distance?: number }
-
-function selectedInteractableItem(): FirstPersonInteractableTarget | null {
-  const id = useViewer.getState().selection.selectedIds.at(-1) as AnyNodeId | undefined
-  const node = id ? useScene.getState().nodes[id] : undefined
-  if (
-    node?.type === 'item' &&
-    node.asset.interactive?.controls.some((control) => control.kind === 'toggle')
-  )
-    return { id: node.id, type: 'item' }
-  return null
-}
-
-type ElevatorButtonTarget = {
-  action: 'open-door' | 'request-level'
-  buttonKind: 'cab' | 'landing'
-  elevatorId: AnyNodeId
-  levelId?: AnyNodeId
-}
-
-function resolveHudInteract(
-  target: FirstPersonInteractableTarget | null,
-  i18n: Pick<PascalI18n, '_'> = defaultI18n,
-): WalkthroughInteract {
-  if (!target) return null
-  if (target.type === 'elevator') {
-    const floor = i18n._({ id: 'viewer.walkthroughHud.floor', message: 'floor' })
-    if (target.action === 'choose-floor')
-      return {
-        label: floor,
-        verb: 'choose',
-        prompt: i18n._({ id: 'viewer.walkthroughHud.chooseFloor', message: 'Choose floor' }),
-      }
-    if (target.action === 'ride') {
-      const level = target.levelId ? useScene.getState().nodes[target.levelId] : undefined
-      const label = level?.type === 'level' ? getLevelDisplayName(level) : floor
-      return {
-        label,
-        verb: 'go to',
-        prompt: i18n._({
-          id: 'viewer.walkthroughHud.goToFloor',
-          message: 'Go to {floor}',
-          values: { floor: label },
-        }),
-      }
-    }
-    if (target.action === 'call' || target.action === 'open')
-      return {
-        label: i18n._({ id: 'viewer.walkthroughHud.elevator', message: 'elevator' }),
-        verb: target.action,
-        prompt:
-          target.action === 'call'
-            ? i18n._({ id: 'viewer.walkthroughHud.callElevator', message: 'Call elevator' })
-            : i18n._({ id: 'viewer.walkthroughHud.openElevator', message: 'Open elevator' }),
-      }
-    return {
-      label: target.action === 'open-door' ? 'door button' : 'elevator button',
-      verb: 'press',
-    }
-  }
-
-  const node = useScene.getState().nodes[target.id]
-  if (target.type === 'mechanism') return node ? mechanismHudInteract(node) : null
-  if (target.type === 'item') {
-    if (node?.type !== 'item' || !node.asset.interactive) return null
-    const { label, verb } = itemPrompt(
-      target.id,
-      node.name ?? node.asset.name,
-      node.asset.interactive,
-    )
-    return { label, verb }
-  }
-  if (target.type === 'procedural') {
-    if (node?.type !== 'procedural-item') return null
-    const procedural = node as ProceduralItemNode
-    const parts = operableParts(procedural.recipe)
-    if (parts.length === 0 && procedural.recipe.parts.some((part) => part.light)) {
-      const state = useInteractive.getState()
-      const isOn = state.procedural[target.id]?.lightsOn ?? state.lampDefault
-      return { label: procedural.name ?? 'Lights', verb: isOn ? 'turn off' : 'turn on' }
-    }
-    const part = target.partId ? parts.find((entry) => entry.id === target.partId) : undefined
-    const active = useInteractive.getState().procedural[target.id]?.parts
-    const isOn = part ? Boolean(active?.[part.id]) : parts.some((entry) => active?.[entry.id])
-    const kind = part?.kind ?? (parts.every((entry) => entry.kind === 'spin') ? 'spin' : 'hinge')
-    return {
-      label: part?.label ?? procedural.name ?? 'item',
-      verb: kind === 'spin' ? (isOn ? 'turn off' : 'turn on') : isOn ? 'close' : 'open',
-    }
-  }
-  if (isNativeWindow(target)) {
-    if (!isNativeWindow(node)) return null
-    const isOpen = getDisplayedWindowValue(target.id, node.operationState) > 0
-    return { label: node.name || 'window', verb: isOpen ? 'close' : 'open' }
-  }
-
-  if (!isNativeDoor(node)) return null
-  const isOpen = isOperationDoorType(node.doorType)
-    ? getDisplayedDoorValue(target.id, 'operationState', node.operationState) > 0
-    : getDisplayedDoorValue(target.id, 'swingAngle', node.swingAngle) > 0
-  return { label: node.name || 'door', verb: isOpen ? 'close' : 'open' }
-}
-
-/** The latest close of each mechanism whose latch waits for its parts to land. */
-const pendingMechanismLatches = new Map<string, object>()
-
-/** E plays what the viewer's callout plays for the same door, window or switch. */
-export function playTargetSound(target: FirstPersonInteractableTarget) {
-  const verb = resolveHudInteract(target)?.verb
-  if (target.type === 'elevator') {
-    emitter.emit('interaction:sound', target.action === 'open' ? 'panel-open' : 'switch-on')
-    return
-  }
-  if (!verb) return
-  const node = useScene.getState().nodes[target.id]
-  // A recipe's door or lid swings and claps shut, its drawer slides; both land on the motion's end.
-  if (target.type === 'procedural' && (verb === 'open' || verb === 'close')) {
-    if (verb === 'open') {
-      emitter.emit('interaction:sound', 'panel-open')
-      return
-    }
-    if (target.kind !== 'slide') emitter.emit('interaction:sound', 'panel-swing')
-    void proceduralSettled(target.id).then(() => emitter.emit('interaction:sound', 'panel-close'))
-    return
-  }
-  let sound: InteractionSound
-  if (verb !== 'open' && verb !== 'close')
-    sound = verb === 'turn on' || verb === 'play' ? 'switch-on' : 'switch-off'
-  else if (isNativeDoor(node) && node.doorType?.startsWith('garage-')) sound = 'garage'
-  else if (isNativeWindow(node)) sound = verb === 'open' ? 'window-open' : 'window-close'
-  else sound = verb === 'open' ? 'door-open' : 'door-close'
-  // A built-in leaf or sash swings shut, then latches on the frame it lands.
-  if (
-    (sound === 'door-close' || sound === 'window-close') &&
-    (isNativeDoor(target) || isNativeWindow(target)) &&
-    node
-  ) {
-    emitter.emit('interaction:sound', sound === 'door-close' ? 'door-swing' : 'window-swing')
-    void openingSettled(node).then(() => emitter.emit('interaction:sound', sound))
-    return
-  }
-  // So does a mechanism that reports when its parts land (a gate's leaves), unless another E
-  // has sent them elsewhere before they land: only the latest close, still closed, latches.
-  const mechanism = node && target.type === 'mechanism' ? nodeMechanism(node) : undefined
-  if (sound === 'door-close' && node && mechanism?.settles === true) {
-    const close = {}
-    pendingMechanismLatches.set(node.id, close)
-    emitter.emit('interaction:sound', 'door-swing')
-    void openingSettled(node).then(() => {
-      if (pendingMechanismLatches.get(node.id) !== close) return
-      pendingMechanismLatches.delete(node.id)
-      const current = useScene.getState().nodes[node.id as AnyNodeId]
-      if (current && !mechanism.isOn(current, useInteractive.getState()))
-        emitter.emit('interaction:sound', sound)
-    })
-    return
-  }
-  // Any other press supersedes a close still waiting for its parts.
-  if (node) pendingMechanismLatches.delete(node.id)
-  emitter.emit('interaction:sound', sound)
-}
-
-function resolveElevatorButtonTarget(object: Object3D): ElevatorButtonTarget | null {
-  let current: Object3D | null = object
-
-  while (current) {
-    const candidate = (
-      current.userData as {
-        elevatorButton?: {
-          action?: unknown
-          disabled?: unknown
-          elevatorId?: unknown
-          kind?: unknown
-          levelId?: unknown
-        }
-      }
-    ).elevatorButton
-
-    if (candidate?.disabled === true) {
-      return null
-    }
-
-    if (typeof candidate?.elevatorId === 'string' && candidate.kind === 'cab') {
-      const action = candidate.action === 'open-door' ? 'open-door' : 'request-level'
-      if (action === 'open-door') {
-        return {
-          action,
-          buttonKind: candidate.kind,
-          elevatorId: candidate.elevatorId as AnyNodeId,
-        }
-      }
-    }
-
-    if (
-      typeof candidate?.elevatorId === 'string' &&
-      typeof candidate.levelId === 'string' &&
-      (candidate.kind === 'cab' || candidate.kind === 'landing')
-    ) {
-      return {
-        action: 'request-level',
-        buttonKind: candidate.kind,
-        elevatorId: candidate.elevatorId as AnyNodeId,
-        levelId: candidate.levelId as AnyNodeId,
-      }
-    }
-
-    current = current.parent
-  }
-
-  return null
-}
-
-function sameInteractable(
-  a: FirstPersonInteractableTarget | null,
-  b: FirstPersonInteractableTarget | null,
-) {
-  if (a === b) return true
-  if (!a || !b || a.id !== b.id || a.type !== b.type) return false
-  if (a.type === 'elevator' && b.type === 'elevator')
-    return a.action === b.action && a.buttonKind === b.buttonKind && a.levelId === b.levelId
-  return a.type !== 'procedural' || (b.type === 'procedural' && a.partId === b.partId)
-}
-
-function isFirstPersonElevatorColliderEligible(
-  id: AnyNodeId,
-  nodes = useScene.getState().nodes,
-): boolean {
-  const node = nodes[id]
-  return isNativeElevator(node) && sceneRegistry.nodes.has(id) && isColliderVisible(node, nodes)
-}
+export { playTargetSound } from './first-person/interact-targets'
 
 export type LiveWalkthroughControllerProps = {
   /** Host-owned mix. Explicit walkthrough mute temporarily silences its chosen gain. */
@@ -755,116 +320,16 @@ function LiveWalkthroughSession({
   /** Where the floor is that a rider leaves or arrives at: collision streams there, not in the shaft. */
   const rideFocus = useRef<Vector3 | null>(null)
   const rideLockedRef = useRef(false)
-  const worldRef = useRef<WalkWorld | null>(null)
-  const worldLeaseRef = useRef<WalkCells | null>(null)
-  const installedLease = useRef<WalkCells | null>(null)
-  const editGate = useEditGate()
-  /** The ground under the walker is of a scene that was edited since: no step, and nothing to use. */
-  const isStale = useCallback(() => {
-    if (!editGate.isCurrent()) return true
-    const installed = installedLease.current
-    if (!installed) return true
-    if (installed.revision === useScene.document.revision()) return false
-    // Once the cells of the edited scene have answered, what there is stands, ground or none.
-    const next = worldLeaseRef.current
-    return !next || next === installed || next.stream.building
-  }, [editGate])
   const destination = useRef<((delta: number) => void) | null>(null)
   const safePosition = useRef(new Vector3())
-  const nearby = useRef({
-    door: new Set<string>(),
-    window: new Set<string>(),
-    elevator: new Set<string>(),
-  })
-  const nearbyRevision = useRef(-1)
-  const lastNearbyPosition = useRef(new Vector3(Infinity, Infinity, Infinity))
+  const [nearby] = useState(createNearbyMechanisms)
   const focus = useRef(new Vector3())
-  const nearbyScratch = useRef({
-    door: new Set<string>(),
-    window: new Set<string>(),
-    elevator: new Set<string>(),
-  })
-  const refreshNearby = useCallback((position: Vector3) => {
-    const next = nearbyScratch.current
-    for (const kind of nearbyKinds) {
-      next[kind].clear()
-      for (const id of sceneRegistry.byType[kind] ?? []) {
-        const root = sceneRegistry.nodes.get(id)
-        if (!root) continue
-        root.updateWorldMatrix(true, false)
-        const e = root.matrixWorld.elements
-        const dx = position.x - e[12]!,
-          dz = position.z - e[14]!
-        // A shaft spans multiple storeys; its registered origin is at one landing.
-        if (
-          dx * dx + dz * dz <= 15 ** 2 &&
-          (kind === 'elevator' || Math.abs(position.y - e[13]!) <= 4)
-        )
-          next[kind].add(id)
-      }
-    }
-    let changed = false
-    for (const kind of nearbyKinds) {
-      if (next[kind].size !== nearby.current[kind].size) changed = true
-      if (changed) break
-      for (const id of next[kind])
-        if (!nearby.current[kind].has(id)) {
-          changed = true
-          break
-        }
-    }
-    nearbyScratch.current = nearby.current
-    nearby.current = next
-    lastNearbyPosition.current.copy(position)
-    nearbyRevision.current = sceneRegistry.revision
-    return changed
-  }, [])
-  const lastWorldNodesRef = useRef(useScene.getState().nodes)
-  const colliderRefreshRef = useRef({
-    staticDirty: false,
-    openingsDirty: false,
-  })
-  const dirtyWindowCollidersRef = useRef(new Set<AnyNodeId>())
-  /** The leaves are drawn at rest by the build that follows a motion. */
-  const isRebuilding = useCallback(
-    (id: AnyNodeId) => !!engine?.documentCompiler?.isPending(id),
-    [engine],
-  )
-  const emptyWindowRootsRef = useRef(
-    new Map<AnyNodeId, { root: Object3D | undefined; parts: number }>(),
-  )
-  const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
-  const lastElevatorNodes = useRef(useScene.getState().nodes)
-  const elevatorsRef = useRef(
-    new Map<
-      AnyNodeId,
-      {
-        signature: string
-        root: Object3D
-        worldMatrix: number[]
-        initialized?: boolean
-        visible?: boolean
-        runtime?: ReturnType<typeof useInteractive.getState>['elevators'][AnyNodeId]
-        meshes: ElevatorColliderMesh[]
-      }
-    >(),
-  )
-  const doorsRef = useRef<DoorColliders>(new Map())
-  const windowsRef = useRef(new Map<AnyNodeId, Mesh>())
-  const pendingWindows = useRef(new Set<AnyNodeId>())
-  const [openingMeshes, setOpeningMeshes] = useState<Mesh[]>([])
-  const refreshOpeningMeshes = useCallback(() => {
-    setOpeningMeshes([
-      ...Array.from(doorsRef.current.values()).flat(),
-      ...windowsRef.current.values(),
-    ])
-  }, [])
   const colliders = () => {
     rayMeshes.length = 0
-    if (worldRef.current?.meshes) rayMeshes.push(...worldRef.current.meshes)
-    else if (worldRef.current) rayMeshes.push(worldRef.current.mesh)
+    const standing = ground.world()
+    if (standing) rayMeshes.push(...(standing.meshes ?? [standing.mesh]))
     for (const mesh of openingMeshes) if (mesh.visible) rayMeshes.push(mesh)
-    for (const mesh of elevatorColliderMeshesRef.current) if (mesh.visible) rayMeshes.push(mesh)
+    for (const mesh of mechanisms.elevators.meshes()) if (mesh.visible) rayMeshes.push(mesh)
     return rayMeshes
   }
   const [crouched, setCrouched] = useState(false)
@@ -879,178 +344,6 @@ function LiveWalkthroughSession({
     colliders,
     shells: liveCeilings,
   })
-  const syncDoor = useCallback(
-    (id: DoorNode['id']) => {
-      if (!nearby.current.door.has(id)) return
-      if (syncDoorColliderMeshes(doorsRef.current, id)) refreshOpeningMeshes()
-      controllerRef.current?.wake()
-    },
-    [refreshOpeningMeshes],
-  )
-  const [world, setWorld] = useState<WalkWorld | null>(null)
-  const [elevatorColliderMeshes, setElevatorColliderMeshes] = useState<ElevatorColliderMesh[]>([])
-  const refreshElevatorColliderMeshes = useCallback(() => {
-    const next: ElevatorColliderMesh[] = []
-    for (const entry of elevatorsRef.current.values()) {
-      next.push(...entry.meshes)
-    }
-    elevatorColliderMeshesRef.current = next
-    setElevatorColliderMeshes(next)
-  }, [])
-  const syncElevatorColliderMeshes = useCallback(() => {
-    const nodes = useScene.getState().nodes
-    const interactive = useInteractive.getState()
-    for (const [elevatorId, entry] of elevatorsRef.current) {
-      const node = nodes[elevatorId]
-      const runtime = interactive.elevators[elevatorId]
-      const object = sceneRegistry.nodes.get(elevatorId)
-      if (!object || !isNativeElevator(node) || !isColliderVisible(node, nodes)) {
-        if (entry.visible !== false)
-          for (const mesh of entry.meshes) {
-            mesh.visible = false
-            mesh.layers.disableAll()
-          }
-        entry.visible = false
-        continue
-      }
-      object.updateWorldMatrix(true, false)
-      const moved =
-        entry.root !== object ||
-        hasWorldMatrixElementsChanged(entry.worldMatrix, object.matrixWorld.elements)
-      const full = !entry.initialized || moved || !entry.visible
-      const previous = entry.runtime
-      if (!full && previous === runtime) continue
-      entry.visible = true
-      entry.initialized = true
-      entry.runtime = runtime
-      if (moved) controllerRef.current?.wake()
-      for (const mesh of entry.meshes) {
-        const { doorWidth, dynamic, kind, levelId, localPosition, side } = mesh.userData
-        if (
-          !full &&
-          (!dynamic ||
-            (levelId &&
-              levelId !== previous?.currentLevelId &&
-              levelId !== runtime?.currentLevelId))
-        )
-          continue
-
-        let [localX, localY, localZ] = localPosition
-        const isCabCollider = kind.startsWith('cab-')
-        const isDoorCollider = kind === 'landing-door-left' || kind === 'landing-door-right'
-        const isCabDoorGate = kind === 'cab-door-gate'
-        const isLandingDoorGate = kind === 'landing-door-gate'
-
-        if (isCabCollider) {
-          localY += runtime?.carY ?? 0
-        }
-
-        if (kind === 'cab-door-left' || kind === 'cab-door-right') {
-          if (!runtime) {
-            mesh.visible = false
-            mesh.layers.disableAll()
-            continue
-          }
-          localX = getElevatorDoorLeafX(
-            side ?? 'left',
-            doorWidth ?? node.doorWidth,
-            runtime.doorOpen,
-            node.doorStyle,
-          )
-          mesh.visible = runtime.doorOpen < CAB_DOORS_CLEAR
-        } else if (isCabDoorGate) {
-          if (!runtime) {
-            mesh.visible = false
-            mesh.layers.disableAll()
-            continue
-          }
-          mesh.visible = runtime.doorOpen < CAB_DOORS_CLEAR
-        } else if (isDoorCollider) {
-          const doorOpen = runtime?.currentLevelId === levelId ? (runtime?.doorOpen ?? 0) : 0
-          localX = getElevatorDoorLeafX(
-            side ?? 'left',
-            doorWidth ?? node.doorWidth,
-            doorOpen,
-            node.doorStyle,
-          )
-          mesh.visible = doorOpen < CAB_DOORS_CLEAR
-        } else if (isLandingDoorGate) {
-          const doorOpen = runtime?.currentLevelId === levelId ? (runtime?.doorOpen ?? 0) : 0
-          mesh.visible = doorOpen < CAB_DOORS_CLEAR
-        } else {
-          mesh.visible = true
-        }
-
-        elevatorColliderMatrix.copy(object.matrixWorld)
-        elevatorColliderMatrix.multiply(
-          elevatorColliderLocalMatrix.makeTranslation(localX, localY, localZ),
-        )
-        mesh.matrix.copy(elevatorColliderMatrix)
-        mesh.matrixWorld.copy(elevatorColliderMatrix)
-        // The fallback ground ray observes layers even for invisible gates.
-        if (mesh.visible) mesh.layers.set(0)
-        else mesh.layers.disableAll()
-      }
-    }
-  }, [])
-  const reconcileElevatorColliders = useCallback(() => {
-    const nodes = useScene.getState().nodes
-    const activeElevatorIds = nearby.current.elevator
-    let changed = false
-    let matrixChanged = false
-
-    for (const existingId of elevatorsRef.current.keys()) {
-      if (
-        activeElevatorIds.has(existingId) &&
-        isFirstPersonElevatorColliderEligible(existingId, nodes)
-      ) {
-        continue
-      }
-      const old = elevatorsRef.current.get(existingId)
-      if (old) disposeColliderMeshes(old.meshes)
-      elevatorsRef.current.delete(existingId)
-      changed = true
-    }
-
-    for (const rawId of activeElevatorIds) {
-      const id = rawId as AnyNodeId
-      if (!isFirstPersonElevatorColliderEligible(id, nodes)) continue
-      const node = nodes[id]
-      const root = sceneRegistry.nodes.get(id)
-      if (!isNativeElevator(node) || !root) continue
-
-      root.updateWorldMatrix(true, false)
-      const signature = getElevatorColliderSignature(node, nodes)
-      const existing = elevatorsRef.current.get(id)
-      if (!existing || existing.signature !== signature) {
-        if (existing) disposeColliderMeshes(existing.meshes)
-        const meshes = buildElevatorColliderMeshesForNode(id, node, nodes)
-        elevatorsRef.current.set(id, {
-          signature,
-          root,
-          worldMatrix: root.matrixWorld.toArray(),
-          meshes,
-        })
-        changed = true
-      } else if (
-        existing.root !== root ||
-        hasWorldMatrixElementsChanged(existing.worldMatrix, root.matrixWorld.elements)
-      ) {
-        existing.root = root
-        root.matrixWorld.toArray(existing.worldMatrix)
-        existing.initialized = false
-        matrixChanged = true
-      }
-    }
-
-    lastElevatorNodes.current = nodes
-    if (changed || matrixChanged) {
-      refreshElevatorColliderMeshes()
-      syncElevatorColliderMeshes()
-      controllerRef.current?.wake()
-    }
-    return changed || matrixChanged
-  }, [refreshElevatorColliderMeshes, syncElevatorColliderMeshes])
   const [controllerStart, setControllerStart] = useState<{
     position: [number, number, number]
     yaw: number
@@ -1112,529 +405,7 @@ function LiveWalkthroughSession({
     }
   }, [])
 
-  const interactionIds = useCallback(
-    (kind: (typeof nearbyKinds)[number], distance: number) => {
-      // The local set has a generous margin for movement. A registry edit or
-      // external pose can precede its refresh later in the same frame.
-      return distance <= DOOR_INTERACTION_DISTANCE &&
-        nearbyRevision.current === sceneRegistry.revision &&
-        lastNearbyPosition.current.distanceToSquared(camera.position) < 4
-        ? nearby.current[kind]
-        : sceneRegistry.byType[kind]!
-    },
-    [camera],
-  )
-  const resolveInteractableDoorId = useCallback(
-    (distance = DOOR_INTERACTION_DISTANCE): FirstPersonInteractableTarget | null => {
-      const nodes = useScene.getState().nodes
-      doorInteractionRaycaster.far = distance
-      doorInteractionRaycaster.setFromCamera(centerScreenPoint, camera)
-
-      let closestDoorId: AnyNodeId | null = null
-      let closestDistance = distance
-
-      for (const doorId of interactionIds('door', distance)) {
-        const node = nodes[doorId as AnyNodeId]
-        if (!isNativeDoor(node)) continue
-        if (node.openingKind === 'opening') continue
-        if (!hasNativeLeaf(node)) continue
-        if (node.segments.every((segment) => segment.type === 'empty')) continue
-
-        const object = sceneRegistry.nodes.get(doorId)
-        if (!object || !targetWithinRay(object, node, doorInteractionRaycaster)) continue
-
-        const placementHit = targetHits(doorInteractionRaycaster, object)[0]
-        if (placementHit && placementHit.distance < closestDistance) {
-          closestDoorId = doorId as AnyNodeId
-          closestDistance = placementHit.distance
-        }
-
-        const leafW = node.width - 2 * node.frameThickness
-        const leafH = node.height - node.frameThickness
-        if (leafW <= 0 || leafH <= 0) continue
-
-        const leafCenterY = -node.frameThickness / 2
-
-        if (isOperationDoorType(node.doorType)) {
-          doorOpeningMatrix
-            .copy(object.matrixWorld)
-            .multiply(doorPoseStep.makeTranslation(0, leafCenterY, 0))
-          doorOpeningInverseMatrix.copy(doorOpeningMatrix).invert()
-          doorOpeningBox.min.set(-leafW / 2, -leafH / 2, -DOOR_LEAF_INTERACTION_DEPTH / 2)
-          doorOpeningBox.max.set(leafW / 2, leafH / 2, DOOR_LEAF_INTERACTION_DEPTH / 2)
-          doorOpeningLocalRay
-            .copy(doorInteractionRaycaster.ray)
-            .applyMatrix4(doorOpeningInverseMatrix)
-
-          const localOpeningHit = doorOpeningLocalRay.intersectBox(
-            doorOpeningBox,
-            doorOpeningLocalHit,
-          )
-          if (!localOpeningHit) continue
-
-          doorOpeningWorldHit.copy(localOpeningHit).applyMatrix4(doorOpeningMatrix)
-          const openingHitDistance = doorOpeningWorldHit.distanceTo(
-            doorInteractionRaycaster.ray.origin,
-          )
-
-          if (openingHitDistance <= distance && openingHitDistance < closestDistance) {
-            closestDoorId = doorId as AnyNodeId
-            closestDistance = openingHitDistance
-          }
-          continue
-        }
-
-        const hingeX = node.hingesSide === 'right' ? leafW / 2 : -leafW / 2
-        const swingDirectionSign = node.swingDirection === 'inward' ? 1 : -1
-        const hingeDirectionSign = node.hingesSide === 'right' ? 1 : -1
-        const currentSwingAngle =
-          useInteractive.getState().doors[doorId as AnyNodeId]?.swingAngle ?? node.swingAngle ?? 0
-        const clampedSwingAngle = Math.max(0, Math.min(DOOR_SWING_OPEN_ANGLE, currentSwingAngle))
-        const leafSwingRotation = clampedSwingAngle * swingDirectionSign * hingeDirectionSign
-
-        doorLeafMatrix
-          .copy(object.matrixWorld)
-          .multiply(doorPoseStep.makeTranslation(hingeX, 0, 0))
-          .multiply(doorPoseStep.makeRotationY(leafSwingRotation))
-          .multiply(doorPoseStep.makeTranslation(-hingeX, leafCenterY, 0))
-        doorLeafInverseMatrix.copy(doorLeafMatrix).invert()
-        doorLeafBox.min.set(-leafW / 2, -leafH / 2, -DOOR_LEAF_INTERACTION_DEPTH / 2)
-        doorLeafBox.max.set(leafW / 2, leafH / 2, DOOR_LEAF_INTERACTION_DEPTH / 2)
-        doorLeafLocalRay.copy(doorInteractionRaycaster.ray).applyMatrix4(doorLeafInverseMatrix)
-
-        const localHit = doorLeafLocalRay.intersectBox(doorLeafBox, doorLeafLocalHit)
-        if (!localHit) continue
-
-        doorLeafWorldHit.copy(localHit).applyMatrix4(doorLeafMatrix)
-        const hitDistance = doorLeafWorldHit.distanceTo(doorInteractionRaycaster.ray.origin)
-
-        if (hitDistance <= distance && hitDistance < closestDistance) {
-          closestDoorId = doorId as AnyNodeId
-          closestDistance = hitDistance
-        }
-      }
-
-      return closestDoorId ? { id: closestDoorId, type: 'door', distance: closestDistance } : null
-    },
-    [camera, interactionIds],
-  )
-
-  const resolveInteractableWindowId = useCallback(
-    (distance = DOOR_INTERACTION_DISTANCE): FirstPersonInteractableTarget | null => {
-      const nodes = useScene.getState().nodes
-      windowInteractionRaycaster.far = distance
-      windowInteractionRaycaster.setFromCamera(centerScreenPoint, camera)
-
-      let closestWindowId: AnyNodeId | null = null
-      let closestDistance = distance
-
-      for (const windowId of interactionIds('window', distance)) {
-        const node = nodes[windowId as AnyNodeId]
-        if (!isNativeWindow(node)) continue
-        if (node.openingKind === 'opening') continue
-        if (!hasNativeLeaf(node)) continue
-        if (!isOperableWindowType(node.windowType)) continue
-
-        const object = sceneRegistry.nodes.get(windowId)
-        if (!object || !targetWithinRay(object, node, windowInteractionRaycaster)) continue
-
-        const hit = targetHits(windowInteractionRaycaster, object)[0]
-        if (!(hit && hit.distance < closestDistance)) continue
-
-        closestWindowId = windowId as AnyNodeId
-        closestDistance = hit.distance
-      }
-
-      return closestWindowId
-        ? { id: closestWindowId, type: 'window', distance: closestDistance }
-        : null
-    },
-    [camera, interactionIds],
-  )
-
-  const resolveInteractableElevatorTarget = useCallback(
-    (distance = DOOR_INTERACTION_DISTANCE): FirstPersonInteractableTarget | null => {
-      const nodes = useScene.getState().nodes
-      elevatorInteractionRaycaster.far = distance
-      elevatorInteractionRaycaster.setFromCamera(centerScreenPoint, camera)
-
-      let closestTarget: FirstPersonInteractableTarget | null = null
-      let closestDistance = distance
-
-      for (const elevatorId of interactionIds('elevator', distance)) {
-        const typedElevatorId = elevatorId as AnyNodeId
-        if (!isFirstPersonElevatorColliderEligible(typedElevatorId, nodes)) continue
-        const node = nodes[typedElevatorId]
-        const object = sceneRegistry.nodes.get(typedElevatorId)
-        if (
-          !isNativeElevator(node) ||
-          !object ||
-          !targetWithinRay(object, node, elevatorInteractionRaycaster)
-        ) {
-          continue
-        }
-
-        const runtime = useInteractive.getState().elevators[typedElevatorId]
-        object.worldToLocal(elevatorLocalEyePosition.copy(camera.position))
-        const canUseCabButtons =
-          runtime && isInsideElevatorCab(node, runtime, elevatorLocalEyePosition)
-
-        const { entries } = resolveElevatorLevels(node, nodes)
-        let enabledCount = 0
-        for (const entry of entries) {
-          if (!node.disabledLevelIds.includes(entry.id) && ++enabledCount >= 2) break
-        }
-        const chooseFloor = enabledCount >= 2
-        // In the cab the menu is at hand wherever the walker looks.
-        const base = { id: typedElevatorId, type: 'elevator' } as const
-        if (canUseCabButtons && chooseFloor) {
-          closestTarget = { ...base, action: 'choose-floor', buttonKind: 'cab', distance: 0 }
-          closestDistance = distance
-        }
-        const landing =
-          chooseFloor && !canUseCabButtons
-            ? landingAction(node, entries, runtime, elevatorLocalEyePosition)
-            : null
-        if (landing) {
-          elevatorGaze
-            .copy(elevatorInteractionRaycaster.ray.direction)
-            .transformDirection(elevatorToLocal.copy(object.matrixWorld).invert())
-          const ahead = doorwayAhead(node, entries, elevatorLocalEyePosition, elevatorGaze)
-          if (ahead !== null && ahead <= closestDistance) {
-            closestTarget = { ...base, ...landing, buttonKind: 'landing', distance: ahead }
-            closestDistance = ahead
-          }
-        }
-        for (const hit of targetHits(elevatorInteractionRaycaster, object)) {
-          if (hit.distance > closestDistance) break
-          if (!isEffectivelyVisible(hit.object) || hit.object.userData.type === 'ELEVATOR_COLLIDER')
-            continue
-          if (hit.object instanceof Mesh) {
-            const material = Array.isArray(hit.object.material)
-              ? hit.object.material[hit.face?.materialIndex ?? 0]
-              : hit.object.material
-            if (material?.visible === false) continue
-          }
-          const target = resolveElevatorButtonTarget(hit.object)
-          if (target) {
-            if (
-              target.elevatorId !== elevatorId ||
-              (target.buttonKind === 'cab' && !canUseCabButtons)
-            )
-              continue
-            if (
-              target.action === 'request-level' &&
-              (!target.levelId ||
-                nodes[target.levelId]?.type !== 'level' ||
-                (chooseFloor &&
-                  (!entries.some((entry) => entry.id === target.levelId) ||
-                    node.disabledLevelIds.includes(target.levelId))))
-            )
-              continue
-          } else if (!chooseFloor) continue
-
-          if (target?.buttonKind === 'cab' && chooseFloor) {
-            const action = target.action === 'open-door' ? 'open-door' : 'ride'
-            const { levelId } = target
-            closestTarget = { ...base, action, buttonKind: 'cab', levelId, distance: hit.distance }
-          } else if (canUseCabButtons && chooseFloor) break
-          else if (chooseFloor) {
-            closestTarget = landing && {
-              ...base,
-              ...landing,
-              buttonKind: 'landing',
-              distance: hit.distance,
-            }
-          } else
-            closestTarget = target && {
-              ...base,
-              action: target.action,
-              buttonKind: target.buttonKind,
-              levelId: target.levelId,
-              distance: hit.distance,
-            }
-          closestDistance = hit.distance
-          break
-        }
-      }
-
-      return closestTarget
-    },
-    [camera, interactionIds],
-  )
-
-  const targets = useRef({
-    nodes: useScene.getState().nodes,
-    revision: -1,
-    procedural: [] as AnyNodeId[],
-    items: [] as AnyNodeId[],
-    mechanisms: [] as AnyNodeId[],
-  })
-  const resolveInteractableTarget = useCallback(
-    (distance = DOOR_INTERACTION_DISTANCE): FirstPersonInteractableTarget | null => {
-      camera.updateWorldMatrix(true, false)
-      const elevatorTarget = resolveInteractableElevatorTarget(distance)
-      if (elevatorTarget && elevatorTarget.distance! <= DOOR_INTERACTION_DISTANCE)
-        return elevatorTarget
-
-      const door = resolveInteractableDoorId(distance)
-      if (door && door.distance! <= DOOR_INTERACTION_DISTANCE) return door
-
-      const window = resolveInteractableWindowId(distance)
-      if (window && window.distance! <= DOOR_INTERACTION_DISTANCE) return window
-
-      proceduralInteractionRaycaster.setFromCamera(centerScreenPoint, camera)
-      proceduralInteractionRaycaster.far = distance
-      let closest = elevatorTarget
-      if (door && (!closest || door.distance! < closest.distance!)) closest = door
-      if (window && (!closest || window.distance! < closest.distance!)) closest = window
-      let closestDistance = closest?.distance ?? distance
-      const nodes = useScene.getState().nodes
-      const cache = targets.current
-      if (cache.nodes !== nodes || cache.revision !== sceneRegistry.revision) {
-        cache.nodes = nodes
-        cache.revision = sceneRegistry.revision
-        cache.procedural.length = cache.items.length = 0
-        const covered = new Set<string>(nativeOpeningIds())
-        for (const rawId of sceneRegistry.byType['procedural-item'] ?? []) {
-          covered.add(rawId)
-          const id = rawId as AnyNodeId
-          const node = nodes[id]
-          if (node?.type !== 'procedural-item') continue
-          const { recipe } = node as ProceduralItemNode
-          let operable = interactiveRecipes.get(recipe)
-          if (operable === undefined) {
-            operable = operableParts(recipe).length > 0 || recipe.parts.some((part) => part.light)
-            interactiveRecipes.set(recipe, operable)
-          }
-          if (operable) cache.procedural.push(id)
-        }
-        for (const rawId of sceneRegistry.byType.item ?? []) {
-          covered.add(rawId)
-          const id = rawId as AnyNodeId
-          const node = nodes[id]
-          if (
-            node?.type === 'item' &&
-            node.asset.interactive?.controls.some((control) => control.kind === 'toggle')
-          )
-            cache.items.push(id)
-        }
-        cache.mechanisms = mechanismTargetIds(covered)
-      }
-      for (const id of cache.procedural) {
-        const node = nodes[id]
-        if (node?.type !== 'procedural-item') continue
-        const procedural = node as ProceduralItemNode
-        const object = sceneRegistry.nodes.get(id)
-        if (!object || !targetWithinRay(object, node, proceduralInteractionRaycaster)) continue
-        for (const hit of targetHits(proceduralInteractionRaycaster, object)) {
-          if (hit.distance >= closestDistance) break
-          // Skip what is not drawn: a joint tree's inactive rest or joint meshes.
-          let drawn = true
-          for (let at: Object3D | null = hit.object; at && at !== object; at = at.parent)
-            if (!at.visible) drawn = false
-          if (!drawn) continue
-          let ancestor: Object3D | null = hit.object
-          while (ancestor && ancestor !== object && !ancestor.userData.proceduralMotion)
-            ancestor = ancestor.parent
-          let motion = ancestor?.userData.proceduralMotion as
-            | { nodeId?: string; partId?: string; kind?: 'hinge' | 'slide' | 'spin' }
-            | undefined
-          // An idle joint tree draws one merged mesh per slot; its face ranges name the part.
-          const ranges = hit.object.userData.proceduralRanges as
-            | { end: number; partId: string }[]
-            | undefined
-          if (!motion && ranges && hit.faceIndex != null) {
-            const face = hit.faceIndex
-            const partId = ranges.find((range) => face < range.end)?.partId
-            const part = partId ? operablePartFor(procedural.recipe, partId) : undefined
-            if (part) motion = { nodeId: id, partId: part.id, kind: part.kind }
-          }
-          closest =
-            motion?.nodeId === id && motion.partId
-              ? { id, partId: motion.partId, kind: motion.kind, type: 'procedural' }
-              : { id, type: 'procedural' }
-          closest.distance = hit.distance
-          closestDistance = hit.distance
-          break
-        }
-      }
-      for (const id of cache.items) {
-        const node = nodes[id]
-        if (!node) continue
-        const object = sceneRegistry.nodes.get(id)
-        if (!object || !targetWithinRay(object, node, proceduralInteractionRaycaster)) continue
-        const hit = targetHits(proceduralInteractionRaycaster, object)[0]
-        if (hit && hit.distance < closestDistance) {
-          closest = { id, type: 'item' }
-          closest.distance = hit.distance
-          closestDistance = hit.distance
-        }
-      }
-      for (const id of cache.mechanisms) {
-        const object = sceneRegistry.nodes.get(id)
-        const node = nodes[id]
-        if (!object || !node || !targetWithinRay(object, node, proceduralInteractionRaycaster))
-          continue
-        const hit = targetHits(proceduralInteractionRaycaster, object)[0]
-        if (hit && hit.distance < closestDistance) {
-          closest = { id, type: 'mechanism' }
-          closest.distance = hit.distance
-          closestDistance = hit.distance
-        }
-      }
-      if (!closest && distance === DOOR_INTERACTION_DISTANCE) return selectedInteractableItem()
-      if (closest) return closest
-
-      return null
-    },
-    [
-      camera,
-      resolveInteractableDoorId,
-      resolveInteractableElevatorTarget,
-      resolveInteractableWindowId,
-    ],
-  )
-
-  const toggleInteractableTarget = useCallback(() => {
-    if (isDroneMode || destination.current || isStale()) return
-
-    const target = interactableTargetRef.current ?? resolveInteractableTarget()
-    if (!target) return
-    playTargetSound(target)
-    if (target.type === 'mechanism') {
-      const node = useScene.getState().nodes[target.id]
-      if (node) toggleNodeMechanism(node)
-      return
-    }
-    if (target.type === 'item') {
-      const node = useScene.getState().nodes[target.id]
-      if (node?.type === 'item' && node.asset.interactive)
-        operateItem(target.id, node.asset.interactive)
-      return
-    }
-
-    if (target.type === 'procedural') {
-      const node = useScene.getState().nodes[target.id]
-      if (node?.type !== 'procedural-item') return
-      const parts = operableParts((node as ProceduralItemNode).recipe).map((part) => part.id)
-      const state = useInteractive.getState()
-      if (parts.length === 0) {
-        state.toggleProceduralLights(target.id)
-        return
-      }
-      if (target.partId) state.toggleProceduralPart(target.id, target.partId)
-      else
-        state.setProceduralParts(
-          target.id,
-          parts,
-          !parts.some((id) => state.procedural[target.id]?.parts[id]),
-        )
-      return
-    }
-
-    if (target.type === 'elevator') {
-      const { nodes } = useScene.getState()
-      const node = nodes[target.id]
-      const runtime = useInteractive.getState().elevators[target.id]
-      if (!isNativeElevator(node)) return
-      const hud = useFirstPersonHud.getState()
-      if (target.action === 'choose-floor') {
-        hud.openElevatorPicker(elevatorFloors(node, nodes, runtime))
-        return
-      }
-      if (target.levelId && target.action === 'ride') {
-        hud.requestElevatorTeleport(target.id, target.levelId)
-        return
-      }
-      if (target.levelId && (target.action === 'call' || target.action === 'open')) {
-        callElevator(target.id, target.levelId, runtime)
-        return
-      }
-      if (target.action === 'open-door') {
-        openElevatorDoor(target.id)
-        return
-      }
-      if (target.levelId) {
-        const targetElevatorId =
-          target.buttonKind === 'landing'
-            ? resolveElevatorDispatchTarget({
-                elevators: useInteractive.getState().elevators,
-                levelId: target.levelId,
-                nodes: useScene.getState().nodes,
-                requestedElevatorId: target.id,
-              })
-            : target.id
-        requestElevatorLevel(targetElevatorId, target.levelId)
-      }
-      return
-    }
-
-    if (isNativeWindow(target)) {
-      const node = useScene.getState().nodes[target.id]
-      if (
-        !isNativeWindow(node) ||
-        node.openingKind === 'opening' ||
-        !isOperableWindowType(node.windowType)
-      ) {
-        return
-      }
-
-      toggleWindowOpenState(target.id, { persist: false })
-      return
-    }
-
-    const doorId = target.id
-
-    const node = useScene.getState().nodes[doorId]
-    if (!isNativeDoor(node) || node.openingKind === 'opening') return
-
-    toggleDoorOpenState(doorId, { persist: false })
-  }, [isDroneMode, isStale, resolveInteractableTarget])
-
-  const closeInteractableTarget = useCallback(() => {
-    if (isDroneMode || isStale()) return
-
-    const target = interactableTargetRef.current ?? resolveInteractableTarget()
-    if (!target) return
-
-    if (target.type === 'mechanism') {
-      const node = useScene.getState().nodes[target.id]
-      if (node) nodeMechanism(node)?.set(node, false)
-      return
-    }
-
-    if (target.type === 'procedural') {
-      const node = useScene.getState().nodes[target.id]
-      if (node?.type !== 'procedural-item') return
-      const parts = target.partId
-        ? [target.partId]
-        : operableParts((node as ProceduralItemNode).recipe).map((part) => part.id)
-      useInteractive.getState().setProceduralParts(target.id, parts, false)
-      return
-    }
-
-    if (target.type === 'elevator') return
-
-    if (isNativeWindow(target)) {
-      const node = useScene.getState().nodes[target.id]
-      if (
-        !isNativeWindow(node) ||
-        node.openingKind === 'opening' ||
-        !isOperableWindowType(node.windowType)
-      ) {
-        return
-      }
-
-      closeWindowOpenState(target.id, { persist: false })
-      return
-    }
-
-    const node = useScene.getState().nodes[target.id]
-    if (!isNativeDoor(node) || node.openingKind === 'opening') return
-
-    closeDoorOpenState(target.id, { persist: false })
-  }, [isDroneMode, isStale, resolveInteractableTarget])
+  const resolveInteractableTarget = useInteractResolver(camera, nearby)
 
   const placedSpawn = useMemo<FirstPersonSpawn | null>(() => {
     if (!(placedSpawnNode && placedSpawnNode.type === 'spawn')) return null
@@ -1665,8 +436,8 @@ function LiveWalkthroughSession({
     }
   }, [placedSpawnNode])
 
-  const sessionInputs = useRef({ camera, placedSpawn, engine })
-  sessionInputs.current = { camera, placedSpawn, engine }
+  const sessionInputs = useRef({ camera, placedSpawn })
+  sessionInputs.current = { camera, placedSpawn }
   const collisionFocus = useCallback(() => {
     if (rideFocus.current) return focus.current.copy(rideFocus.current)
     const group = controllerRef.current?.group
@@ -1677,428 +448,37 @@ function LiveWalkthroughSession({
       ? focus.current.fromArray(inputs.placedSpawn.position)
       : focus.current.copy(inputs.camera.position)
   }, [])
-  const advanceWorld = useCallback(() => {
-    const lease = worldLeaseRef.current
-    if (!lease) return
-    const host = sessionInputs.current.engine
-    if (host && !host.frameBudget) {
-      invalidate()
-      return
-    }
-    const { lease: source, world: next } = advanceWalkCells(
-      lease,
-      installedLease.current,
-      collisionFocus(),
-      !(controllerRef.current?.group || spawnPose.current || sessionInputs.current.placedSpawn),
-      host?.frameBudget,
-      !!host && !controllerRef.current?.group,
-    )
-    if (next && !walkCellDependenciesReady(source.stream.entryFocus)) {
-      colliderRefreshRef.current.staticDirty = true
-      if (source !== installedLease.current) {
-        worldLeaseRef.current = null
-        source.discard()
-      }
-      invalidate()
-      return
-    }
-    if (next || (!lease.stream.pending && !installedLease.current)) {
-      if (installedLease.current !== source) {
-        installedLease.current?.release()
-        installedLease.current = source
-      }
-      if (next !== worldRef.current) {
-        worldRef.current = next
-        setWorld(next)
-        controllerRef.current?.wake()
-      }
-    }
-    if (lease.stream.pending) invalidate()
-  }, [collisionFocus, invalidate])
-  const refreshWorld = useCallback(() => {
-    if (!editGate.isCurrent() || !walkCellDependenciesReady(collisionFocus())) {
-      colliderRefreshRef.current.staticDirty = true
-      invalidate()
-      return
-    }
-    colliderRefreshRef.current.staticDirty = false
-    const { engine } = sessionInputs.current
-    const lease = acquireWalkColliderCells(engine?.compiler.workers, !!worldRef.current)
-    if (worldLeaseRef.current !== installedLease.current) worldLeaseRef.current?.release()
-    worldLeaseRef.current = lease
-    lastWorldNodesRef.current = useScene.getState().nodes
-  }, [collisionFocus, editGate, invalidate])
+  const {
+    colliders: mechanisms,
+    openingMeshes,
+    elevatorMeshes,
+  } = useMechanismColliders({
+    active: !isDroneMode,
+    engine,
+    nearby,
+    body: controllerRef,
+    focus: collisionFocus,
+  })
+  const { world, ground } = useStreamedColliderWorld({
+    active: !isDroneMode,
+    engine,
+    body: controllerRef,
+    focus: collisionFocus,
+    isUnplaced: () => !(controllerRef.current?.group || spawnPose.current || placedSpawn),
+    mechanisms,
+    onTimeout: exit,
+  })
 
-  useEffect(() => {
-    if (isDroneMode) return
-    editGate.settle()
-    refreshWorld()
-    advanceWorld()
-    refreshNearby(collisionFocus())
-    colliderRefreshRef.current.openingsDirty = true
-
-    const unsubscribeColliderInvalidation = subscribeFirstPersonColliderInvalidation(
-      (nodeId, kind, poseOnly = false) => {
-        const nodes = useScene.getState().nodes
-        const node = nodeId ? nodes[nodeId as AnyNodeId] : undefined
-        if (kind === 'node' && nodeId && poseOnly) {
-          const interactive = useInteractive.getState()
-          if (
-            (isNativeWindow(node) && nodeId in interactive.windowAnimations) ||
-            (isNativeDoor(node) && nodeId in interactive.doorAnimations)
-          ) {
-            return
-          }
-        }
-
-        const refresh = colliderRefreshRef.current
-        if (
-          (kind === 'node' || kind === 'registry') &&
-          node &&
-          !affectsFirstPersonColliderWorld(node)
-        ) {
-          return
-        }
-        const dedicatedOnly =
-          kind === 'node' &&
-          !!node &&
-          hasDedicatedCollider(node) &&
-          nodes === lastWorldNodesRef.current
-        if (!dedicatedOnly) {
-          refresh.staticDirty = true
-        }
-        refresh.openingsDirty = true
-
-        if (isNativeWindow(node)) {
-          dirtyWindowCollidersRef.current.add(node.id)
-          emptyWindowRootsRef.current.delete(node.id)
-        } else if (kind === 'registry') {
-          if (nodeId) {
-            const id = nodeId as AnyNodeId
-            if (windowsRef.current.has(id) || emptyWindowRootsRef.current.has(id)) {
-              dirtyWindowCollidersRef.current.add(id)
-              emptyWindowRootsRef.current.delete(id)
-            }
-          } else {
-            emptyWindowRootsRef.current.clear()
-            for (const id of windowsRef.current.keys()) {
-              dirtyWindowCollidersRef.current.add(id)
-            }
-          }
-        }
-      },
-    )
-
-    const settleEdit = () => {
-      editGate.settle()
-      colliderRefreshRef.current.openingsDirty = true
-      refreshWorld()
-      advanceWorld()
-    }
-    const stopWatchingEdits = editGate.watch(settleEdit, exit, hasDedicatedCollider)
-
-    return () => {
-      stopWatchingEdits()
-      editGate.close()
-      unsubscribeColliderInvalidation()
-      colliderRefreshRef.current.staticDirty = false
-      colliderRefreshRef.current.openingsDirty = false
-      dirtyWindowCollidersRef.current.clear()
-      emptyWindowRootsRef.current.clear()
-      if (installedLease.current !== worldLeaseRef.current) installedLease.current?.release()
-      installedLease.current = null
-      worldLeaseRef.current?.release()
-      worldLeaseRef.current = null
-      worldRef.current = null
-      for (const entry of elevatorsRef.current.values()) disposeColliderMeshes(entry.meshes)
-      elevatorsRef.current.clear()
-      elevatorColliderMeshesRef.current = []
-      setElevatorColliderMeshes([])
-      for (const leaves of doorsRef.current.values()) disposeColliderMeshes(leaves)
-      doorsRef.current.clear()
-      disposeColliderMeshes(windowsRef.current.values())
-      windowsRef.current.clear()
-      pendingWindows.current.clear()
-      setOpeningMeshes([])
-      setWorld(null)
-    }
-  }, [isDroneMode, editGate, exit, refreshWorld, advanceWorld, refreshNearby, collisionFocus])
-
-  useEffect(() => {
-    if (isDroneMode || !engine?.residency) return
-    return engine.residency.register({
-      acquireSupport(bounds, epoch) {
-        const stream = worldLeaseRef.current?.stream
-        if (!stream) throw new Error('Walk collision index is not available')
-        invalidate()
-        return stream.acquireSupport(bounds, epoch)
-      },
-    })
-  }, [engine, isDroneMode, invalidate])
-
-  useEffect(() => {
-    if (isDroneMode) return
-    const settledDoor = ({ doorId }: { doorId: DoorNode['id'] }) => syncDoor(doorId)
-    const settledWindow = ({ windowId }: { windowId: WindowNode['id'] }) =>
-      pendingWindows.current.add(windowId)
-    emitter.on('door:animation-completed', settledDoor)
-    emitter.on('window:animation-completed', settledWindow)
-    const stopWatching = watchScriptedDoors(() => {
-      for (const id of sceneRegistry.byType.door!) {
-        const node = useScene.getState().nodes[id as AnyNodeId]
-        if (!isScriptedNode(node)) continue
-        // One that is no native door has no leaf of its own among the colliders.
-        if (isNativeDoor(node)) syncDoor(node.id)
-        else colliderRefreshRef.current.staticDirty = true
-      }
-    })
-    return () => {
-      emitter.off('door:animation-completed', settledDoor)
-      emitter.off('window:animation-completed', settledWindow)
-      stopWatching()
-    }
-  }, [isDroneMode, syncDoor])
-
-  // A busy geometry pass can consume the whole work window before priority 3.6.
-  // Give an already requested cell its turn early. New invalidations are still
-  // reconciled after the geometry systems, under the same engine budget.
-  useEffect(() => {
-    if (isDroneMode) return
-    return engine?.onFrame?.('pre', () => {
-      if (!colliderRefreshRef.current.staticDirty && worldLeaseRef.current?.stream.pending)
-        advanceWorld()
-    })
-  }, [advanceWorld, engine, isDroneMode])
-
-  useFrame(() => {
-    if (!pendingWindows.current.size) return
-    const activeWindowAnimations = useInteractive.getState().windowAnimations
-    let changed = false
-    for (const id of pendingWindows.current) {
-      if (isRebuilding(id) || id in activeWindowAnimations) continue
-      pendingWindows.current.delete(id)
-      if (!nearby.current.window.has(id)) continue
-      dirtyWindowCollidersRef.current.delete(id)
-      const old = windowsRef.current.get(id)
-      const next = buildWindowColliderMesh(id)
-      if (old) disposeColliderMeshes([old])
-      if (next) windowsRef.current.set(id, next)
-      else windowsRef.current.delete(id)
-      changed = true
-    }
-    if (changed) {
-      refreshOpeningMeshes()
-      controllerRef.current?.wake()
-    }
-  }, 3.5)
-
-  // Refresh the merged static BVH and dynamic opening colliders once queued wall/geometry
-  // rebuilds settle.
-  useFrame(() => {
-    const refresh = colliderRefreshRef.current
-    if (isDroneMode) return
-    const position = collisionFocus()
-    if (
-      refresh.openingsDirty ||
-      nearbyRevision.current !== sceneRegistry.revision ||
-      lastNearbyPosition.current.distanceToSquared(position) >= 1
-    ) {
-      if (refreshNearby(position)) refresh.openingsDirty = true
-    }
-    if (!refresh.openingsDirty) {
-      const interactive = useInteractive.getState()
-      const currentNodes = useScene.getState().nodes
-      let openingDrift = false
-      for (const existingId of windowsRef.current.keys()) {
-        if (!nearby.current.window.has(existingId)) {
-          dirtyWindowCollidersRef.current.add(existingId)
-          openingDrift = true
-          break
-        }
-      }
-      if (!openingDrift) {
-        for (const rawId of nearby.current.window) {
-          const id = rawId as AnyNodeId
-          if (isRebuilding(id)) continue
-          if (dirtyWindowCollidersRef.current.has(id)) {
-            openingDrift = true
-            break
-          }
-          const existing = windowsRef.current.get(id)
-          const root = sceneRegistry.nodes.get(id)
-          const eligible = isFirstPersonWindowColliderEligible(id)
-          if (existing) {
-            if (
-              !eligible ||
-              existing.userData.windowRoot !== root ||
-              hasWindowWorldMatrixChanged(existing, root)
-            ) {
-              dirtyWindowCollidersRef.current.add(id)
-              emptyWindowRootsRef.current.delete(id)
-              openingDrift = true
-            }
-          } else if (eligible) {
-            if (id in interactive.windowAnimations) continue
-            const empty = emptyWindowRootsRef.current.get(id)
-            if (!empty || empty.root !== root || empty.parts !== drawnPartCount(root)) {
-              dirtyWindowCollidersRef.current.add(id)
-              emptyWindowRootsRef.current.delete(id)
-              openingDrift = true
-            }
-          } else {
-            emptyWindowRootsRef.current.delete(id)
-          }
-        }
-      }
-      if (!openingDrift) {
-        for (const existingId of doorsRef.current.keys()) {
-          if (!nearby.current.door.has(existingId)) {
-            openingDrift = true
-            break
-          }
-        }
-      }
-      if (!openingDrift) {
-        for (const rawId of nearby.current.door) {
-          const id = rawId as DoorNode['id']
-          const existing = doorsRef.current.get(id)
-          const root = sceneRegistry.nodes.get(id)
-          const eligible = isFirstPersonDoorColliderEligible(id)
-          if (
-            Boolean(existing) !== eligible ||
-            (existing?.[0] &&
-              (existing[0].userData.doorRoot !== root ||
-                hasDoorWorldMatrixChanged(existing[0], root)))
-          ) {
-            openingDrift = true
-            break
-          }
-        }
-      }
-      if (!openingDrift) {
-        const activeElevators = nearby.current.elevator
-        for (const existingId of elevatorsRef.current.keys()) {
-          if (
-            !activeElevators?.has(existingId) ||
-            !isFirstPersonElevatorColliderEligible(existingId, currentNodes)
-          ) {
-            openingDrift = true
-            break
-          }
-        }
-        if (!openingDrift && activeElevators) {
-          for (const rawId of activeElevators) {
-            const id = rawId as AnyNodeId
-            if (!isFirstPersonElevatorColliderEligible(id, currentNodes)) continue
-            const node = currentNodes[id]
-            const root = sceneRegistry.nodes.get(id)
-            const existing = elevatorsRef.current.get(id)
-            if (!isNativeElevator(node) || !root || !existing) {
-              openingDrift = true
-              break
-            }
-            root.updateWorldMatrix(true, false)
-            if (
-              existing.root !== root ||
-              hasWorldMatrixElementsChanged(existing.worldMatrix, root.matrixWorld.elements) ||
-              (currentNodes !== lastElevatorNodes.current &&
-                existing.signature !== getElevatorColliderSignature(node, currentNodes))
-            ) {
-              openingDrift = true
-              break
-            }
-          }
-        }
-      }
-      if (openingDrift) refresh.openingsDirty = true
-      else lastElevatorNodes.current = currentNodes
-    }
-
-    // Ground that was behind when it came is only good until there is some that is not.
-    const behind =
-      installedLease.current?.behind && installedLease.current === worldLeaseRef.current
-    if (refresh.staticDirty || (behind && walkCellDependenciesReady(position))) refreshWorld()
-    if (
-      worldLeaseRef.current &&
-      (worldLeaseRef.current !== installedLease.current ||
-        worldLeaseRef.current.stream.pending ||
-        worldLeaseRef.current.stream.needsUpdate(position))
-    )
-      advanceWorld()
-    if (!refresh.openingsDirty) return
-    refresh.openingsDirty = false
-
-    let openingsChanged = false
-    const activeDoorIds = nearby.current.door
-    for (const existingId of doorsRef.current.keys()) {
-      if (activeDoorIds.has(existingId)) continue
-      const old = doorsRef.current.get(existingId)
-      if (old) disposeColliderMeshes(old)
-      doorsRef.current.delete(existingId)
-      openingsChanged = true
-    }
-    for (const id of activeDoorIds) {
-      if (syncDoorColliderMeshes(doorsRef.current, id as DoorNode['id'])) {
-        openingsChanged = true
-      }
-    }
-
-    const activeWindowAnimations = useInteractive.getState().windowAnimations
-    const activeWindowIds = nearby.current.window
-    for (const existingId of windowsRef.current.keys()) {
-      if (activeWindowIds.has(existingId)) continue
-      const old = windowsRef.current.get(existingId)
-      if (old) disposeColliderMeshes([old])
-      windowsRef.current.delete(existingId)
-      dirtyWindowCollidersRef.current.delete(existingId)
-      emptyWindowRootsRef.current.delete(existingId)
-      openingsChanged = true
-    }
-    for (const rawId of activeWindowIds) {
-      const id = rawId as AnyNodeId
-      const hasDirtyCollider = dirtyWindowCollidersRef.current.has(id)
-      if (isRebuilding(id) || (id in activeWindowAnimations && !hasDirtyCollider)) {
-        continue
-      }
-      const existing = windowsRef.current.get(id)
-      const root = sceneRegistry.nodes.get(id)
-      const eligible = isFirstPersonWindowColliderEligible(id)
-      if (!existing && !eligible) {
-        dirtyWindowCollidersRef.current.delete(id)
-        emptyWindowRootsRef.current.delete(id)
-        continue
-      }
-      if (
-        existing &&
-        eligible &&
-        existing.userData.windowRoot === root &&
-        !hasDirtyCollider &&
-        !hasWindowWorldMatrixChanged(existing, root)
-      ) {
-        continue
-      }
-      dirtyWindowCollidersRef.current.delete(id)
-      const next = eligible ? buildWindowColliderMesh(id) : null
-      if (eligible && !next) {
-        emptyWindowRootsRef.current.set(id, { root, parts: drawnPartCount(root) })
-      } else {
-        emptyWindowRootsRef.current.delete(id)
-      }
-      if (existing) {
-        disposeColliderMeshes([existing])
-        openingsChanged = true
-      }
-      if (next) {
-        windowsRef.current.set(id, next)
-        openingsChanged = true
-      } else {
-        windowsRef.current.delete(id)
-      }
-    }
-    if (openingsChanged) refreshOpeningMeshes()
-    const elevatorsChanged = reconcileElevatorColliders()
-    if (openingsChanged || elevatorsChanged || activeDoorIds.size > 0) controllerRef.current?.wake()
-  }, 3.6)
+  const toggleInteractableTarget = useCallback(() => {
+    if (isDroneMode || destination.current || ground.isStale()) return
+    const target = interactableTargetRef.current ?? resolveInteractableTarget()
+    if (target) toggleTarget(target)
+  }, [ground, isDroneMode, resolveInteractableTarget])
+  const closeInteractableTarget = useCallback(() => {
+    if (isDroneMode || ground.isStale()) return
+    const target = interactableTargetRef.current ?? resolveInteractableTarget()
+    if (target) closeTarget(target)
+  }, [ground, isDroneMode, resolveInteractableTarget])
 
   // A walk session started before a drone detour would otherwise resume at its
   // original spawn; drop it so the next walk re-derives one.
@@ -2198,11 +578,14 @@ function LiveWalkthroughSession({
           pose.position[1] - eyeOffsetRef.current,
           pose.position[2],
         )
+        const standing = ground.world()
         if (
           engine &&
-          (!worldRef.current ||
-            !withinWalkCoverage(worldRef.current, proposed) ||
-            !walkCellDependenciesReady(proposed))
+          !(
+            standing &&
+            withinWalkCoverage(standing, proposed) &&
+            walkCellDependenciesReady(proposed)
+          )
         )
           return
         controllerRef.current.group.position.copy(proposed)
@@ -2223,7 +606,7 @@ function LiveWalkthroughSession({
 
     emitter.on('camera-controls:apply-pose', handleApplyPose)
     return () => emitter.off('camera-controls:apply-pose', handleApplyPose)
-  }, [camera, engine, isDroneMode])
+  }, [camera, engine, ground, isDroneMode])
 
   const pickerWasOpen = useRef(false)
   useEffect(() => {
@@ -2305,15 +688,13 @@ function LiveWalkthroughSession({
     hud.setHud({ interact: null, seenInteract: null })
 
     const arrive = (next: WalkWorld) => {
-      worldRef.current = next
-      setWorld(next)
+      ground.install(next)
       rideFocus.current = position
       floors.update(eye, true)
-      refreshNearby(eye)
-      colliderRefreshRef.current.openingsDirty = true
+      mechanisms.moveTo(eye)
       emitter.emit('interaction:sound', 'panel-open')
     }
-    let stream = worldLeaseRef.current?.stream
+    let stream = ground.stream()
     const epoch = engine?.residency.epoch ?? { ...useScene.document.revision(), generation: 0 }
     let ticket: ReturnType<NonNullable<typeof stream>['acquireSupport']> | undefined
     let elapsed = 0
@@ -2339,17 +720,17 @@ function LiveWalkthroughSession({
         useScene.getState().nodes !== nodes
       )
         return cancel()
-      if (stream !== worldLeaseRef.current?.stream) {
+      if (stream !== ground.stream()) {
         ticket?.cancel()
         ticket = undefined
         queued = false
         supportedAt = undefined
-        stream = worldLeaseRef.current?.stream
+        stream = ground.stream()
       }
       const stable =
         !!controllerRef.current?.group &&
-        worldLeaseRef.current === installedLease.current &&
-        !colliderRefreshRef.current.staticDirty &&
+        ground.isInstalled() &&
+        !ground.isDirty() &&
         walkCellDependenciesReady(position)
       if (stable && stream && !ticket) {
         ticket = stream.acquireSupport(position, epoch)
@@ -2405,7 +786,8 @@ function LiveWalkthroughSession({
     invalidate,
     isDroneMode,
     pendingElevatorTeleport,
-    refreshNearby,
+    ground,
+    mechanisms,
     touch,
   ])
 
@@ -2667,12 +1049,6 @@ function LiveWalkthroughSession({
     if (consumeWalkthroughClose()) closeInteractableTarget()
   }, -1)
 
-  useFrame(() => {
-    if (isDroneMode) return
-    for (const id in useInteractive.getState().doorAnimations) syncDoor(id as DoorNode['id'])
-    if (elevatorsRef.current.size) syncElevatorColliderMeshes()
-  }, -1)
-
   const attendElevators = useCallback(
     (body: Group, delta: number, now: number) => {
       const nodes = useScene.getState().nodes
@@ -2680,7 +1056,7 @@ function LiveWalkthroughSession({
       const rider = ridingElevatorRef.current
       let aboard: CabRider | null = null
       let locked = false
-      for (const id of nearby.current.elevator as Set<ElevatorNode['id']>) {
+      for (const id of nearby.ids.elevator as Set<ElevatorNode['id']>) {
         if (!isFirstPersonElevatorColliderEligible(id, nodes)) continue
         const node = nodes[id]
         const root = sceneRegistry.nodes.get(id)
@@ -2724,7 +1100,7 @@ function LiveWalkthroughSession({
       ridingElevatorRef.current = aboard
       setElevatorRideLocked(locked)
     },
-    [camera, stance, setElevatorRideLocked],
+    [camera, nearby, stance, setElevatorRideLocked],
   )
 
   // Snapshot before physics, then reject a step outside the world actually
@@ -2738,7 +1114,7 @@ function LiveWalkthroughSession({
     if (isDroneMode || !api?.group || !world || rideLockedRef.current || destination.current) return
     if (
       !withinWalkCoverage(world, api.group.position) ||
-      (colliderRefreshRef.current.staticDirty && !walkCellDependenciesReady(api.group.position))
+      (ground.isDirty() && !walkCellDependenciesReady(api.group.position))
     ) {
       api.group.position.copy(safePosition.current)
       api.resetLinVel()
@@ -2776,7 +1152,7 @@ function LiveWalkthroughSession({
     // Crouch follows the held key; standing back up waits for headroom.
     // Frozen while the cursor pause or an active host overlay is active, and while the ground
     // waits for an edit: the camera and its cab still go on.
-    const stale = isStale()
+    const stale = ground.isStale()
     if (
       !(stale || suspendRef.current || hostRef.current.overlayActive || destination.current) &&
       crouchKeyRef.current !== crouched
@@ -2794,7 +1170,7 @@ function LiveWalkthroughSession({
     // up below every collider it can never land, so put it back at the spawn.
     // Prefer the live spawn node over the mount-time start position so a spawn
     // moved mid-walkthrough doesn't respawn the player at stale coordinates.
-    const worldBounds = stale ? null : worldRef.current?.bounds
+    const worldBounds = stale ? null : ground.world()?.bounds
     if (worldBounds && group.position.y < worldBounds.min.y - VOID_FALL_RESPAWN_DEPTH) {
       const respawnPosition = placedSpawn
         ? [
@@ -2861,11 +1237,11 @@ function LiveWalkthroughSession({
       scan.target = near ? null : hit
       const object = hit && sceneRegistry.nodes.get(hit.id)
       if (object) scan.targetMatrix.copy(object.matrixWorld)
-      if (scan.target?.distance != null && worldRef.current) {
+      const standing = ground.world()
+      if (scan.target?.distance != null && standing) {
         doorInteractionRaycaster.far = scan.target.distance
         rayMeshes.length = rayHits.length = 0
-        if (worldRef.current.meshes) rayMeshes.push(...worldRef.current.meshes)
-        else rayMeshes.push(worldRef.current.mesh)
+        rayMeshes.push(...(standing.meshes ?? [standing.mesh]))
         for (const mesh of openingMeshes)
           if (mesh.userData.openingNodeId !== scan.target.id) rayMeshes.push(mesh)
         const blocker = doorInteractionRaycaster.intersectObjects(rayMeshes, false, rayHits)[0]
@@ -2921,7 +1297,7 @@ function LiveWalkthroughSession({
     floors,
     present: () => controllerRef.current !== null,
     frozen: () =>
-      hostRef.current.paused || hostRef.current.overlayActive || (!isDroneMode && isStale()),
+      hostRef.current.paused || hostRef.current.overlayActive || (!isDroneMode && ground.isStale()),
     carried: () => rideLockedRef.current || destination.current !== null,
   })
 
@@ -3045,12 +1421,12 @@ function LiveWalkthroughSession({
           ? [
               ...(world.meshes ?? [world.mesh]),
               ...openingMeshes,
-              ...elevatorColliderMeshes,
+              ...elevatorMeshes,
               ...parkedCarColliders(),
             ]
-          : elevatorColliderMeshes,
+          : elevatorMeshes,
       ),
-    [world, openingMeshes, elevatorColliderMeshes],
+    [world, openingMeshes, elevatorMeshes],
   )
   // Run after moving doors and the cab, before BVHEcctrl's priority-zero tick.
   useFrame(() => {
@@ -3074,7 +1450,7 @@ function LiveWalkthroughSession({
             colliderCapsuleArgs={stance.capsule}
             colliderMeshes={walkIndex.meshes}
             collisionCheckIteration={3}
-            collidersCurrent={() => !isStale()}
+            collidersCurrent={() => !ground.isStale()}
             collisionPushBackDamping={0.1}
             collisionPushBackThreshold={0.001}
             debug={false}
