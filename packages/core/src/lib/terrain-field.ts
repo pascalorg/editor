@@ -90,6 +90,15 @@ export function heightAtSample(field: TerrainField, col: number, row: number): n
   return (field.heights[r * field.cols + c] ?? 0) * field.step
 }
 
+/** Invert the mesh vertex calculation. A decimal spacing can round the
+ * quotient to either side of a grid line, especially far from the origin.
+ * Only snap if that exact vertex would produce this world coordinate. */
+export function sampleCoordinate(position: number, origin: number, spacing: number) {
+  const value = (position - origin) / spacing
+  const line = Math.round(value)
+  return origin + line * spacing === position ? line : value
+}
+
 /**
  * The ground height in metres at a world XZ, on the rendered triangle plane.
  *
@@ -102,8 +111,8 @@ export function heightAt(field: TerrainField, x: number, z: number): number {
 
   return heightAtGrid(
     field,
-    (x - field.origin[0]) / field.spacing,
-    (z - field.origin[1]) / field.spacing,
+    sampleCoordinate(x, field.origin[0], field.spacing),
+    sampleCoordinate(z, field.origin[1], field.spacing),
   )
 }
 

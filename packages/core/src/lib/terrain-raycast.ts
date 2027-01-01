@@ -1,4 +1,4 @@
-import { heightAt, heightAtGrid, type TerrainField } from './terrain-field'
+import { heightAt, heightAtGrid, sampleCoordinate, type TerrainField } from './terrain-field'
 
 export type TerrainHit = {
   /** Parameter along the (unnormalized) direction vector. */
@@ -96,8 +96,8 @@ export function raycastTerrain(
   if (!clip(y, dy, (min - 1) * step, (max + 1) * step) || !Number.isFinite(tExit)) return null
 
   // Work in sample coordinates to avoid adding a large site offset at each edge.
-  const ou = (x - x0) / spacing
-  const ov = (z - z0) / spacing
+  const ou = sampleCoordinate(x, x0, spacing)
+  const ov = sampleCoordinate(z, z0, spacing)
   const ow = ou + ov
   const du = dx / spacing
   const dv = dz / spacing
@@ -113,15 +113,17 @@ export function raycastTerrain(
     return Math.abs(gap) <= tolerance ? 0 : gap
   }
   let prevT = tEnter
-  let prevGap = gapAt(prevT, ou + du * prevT, ov + dv * prevT)
+  const entryU = snapLine(ou + du * tEnter, ou)
+  const entryV = snapLine(ov + dv * tEnter, ov)
+  let prevGap = gapAt(prevT, entryU, entryV)
   if (prevGap === 0) return hitAt(field, origin, direction, tEnter)
   const startedAbove = prevGap > 0
 
   // Next line of each family, and the t at which the ray reaches it. Each t is
   // derived from its integer line, so error does not accumulate along the ray.
-  let ku = nextLine(ou + du * tEnter, du)
-  let kv = nextLine(ov + dv * tEnter, dv)
-  let kw = nextLine(ow + dw * tEnter, dw)
+  let ku = nextLine(entryU, du)
+  let kv = nextLine(entryV, dv)
+  let kw = nextLine(entryU + entryV, dw)
   let tu = du === 0 ? Infinity : (ku - ou) / du
   let tv = dv === 0 ? Infinity : (kv - ov) / dv
   let tw = dw === 0 ? Infinity : (kw - ow) / dw
