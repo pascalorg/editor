@@ -3,24 +3,7 @@
 import { KeyboardControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  Box3,
-  BoxGeometry,
-  type BufferAttribute,
-  BufferGeometry,
-  Euler,
-  Float32BufferAttribute,
-  type InterleavedBufferAttribute,
-  Matrix4,
-  Mesh,
-  MeshBasicMaterial,
-  type Object3D,
-  type PerspectiveCamera,
-  Quaternion,
-  Vector3,
-} from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
+import { Euler, type Object3D, type PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { useGLTFKTX2 } from '../../hooks/use-gltf-ktx2'
 import {
   useWalkthroughInputLifecycle,
@@ -28,7 +11,6 @@ import {
 } from '../../hooks/use-walkthrough-input-lifecycle'
 import { turnFirstPersonLook } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
-import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { passWalkthroughEvent } from '../../lib/walkthrough-events'
 import { consumeWalkthroughFrame } from '../../lib/walkthrough-input'
 import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
@@ -40,6 +22,7 @@ import {
 } from '../../lib/walkthrough-settings'
 import useViewer from '../../store/use-viewer'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus } from './bvh-ecctrl'
+import { buildGlbColliderWorld, type GlbColliderWorld } from './first-person/baked-collider-world'
 import {
   carryEyes,
   createGait,
@@ -80,170 +63,11 @@ export {
   STAND_FLOAT_HEIGHT,
 } from './first-person/walk-scale'
 
-// Kinds that must not block the player: room helpers, the spawn marker, the
-// ceiling/roof shell (you walk under them), and door/window leaves — excluding
-// the latter lets you pass any doorway whether the leaf is open or shut (the
-// wall already has the opening cut into its baked geometry).
-const COLLIDER_EXCLUDED_KINDS = new Set(['zone', 'spawn', 'ceiling', 'roof', 'door', 'window'])
-
-const colliderMaterial = new MeshBasicMaterial({ visible: false })
-
 const cameraOffset = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnQuat = new Quaternion()
 const spawnEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnPos = new Vector3()
-
-/** `shells` are the ceilings and roofs: walked under, seen, and no obstacle but to who grows. */
-type GlbColliderWorld = { mesh: Mesh; shells: Mesh[]; minY: number; dispose: () => void }
-
-/** Effective visibility — an invisible ancestor hides the whole subtree. */
-function isEffectivelyVisible(object: Object3D) {
-  let current: Object3D | null = object
-  while (current) {
-    if (!current.visible) return false
-    current = current.parent
-  }
-  return true
-}
-
-function kindOf(object: Object3D): string | undefined {
-  let current: Object3D | null = object
-  while (current) {
-    const kind = (current.userData as { kind?: string }).kind
-    if (kind) return kind
-    current = current.parent
-  }
-  return undefined
-}
-
-// Coerce any position attribute (quantized/interleaved) to a plain Float32 one
-// so mergeGeometries can combine geometries that don't share an array type.
-function toFloat32Position(source: BufferAttribute | InterleavedBufferAttribute) {
-  const array = new Float32Array(source.count * 3)
-  for (let i = 0; i < source.count; i++) {
-    array[i * 3] = source.getX(i)
-    array[i * 3 + 1] = source.getY(i)
-    array[i * 3 + 2] = source.getZ(i)
-  }
-  return new Float32BufferAttribute(array, 3)
-}
-
-const FALLBACK_THICKNESS = 0.08
-const GROUND_MIN = 2000
-
-/** A thin position-only floor box whose top face sits at `topY`. */
-function boxFloorGeometry(
-  cx: number,
-  topY: number,
-  cz: number,
-  width: number,
-  depth: number,
-): BufferGeometry {
-  const box = new BoxGeometry(width, FALLBACK_THICKNESS, depth).toNonIndexed()
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', (box.getAttribute('position') as BufferAttribute).clone())
-  box.dispose()
-  geometry.applyMatrix4(new Matrix4().makeTranslation(cx, topY - FALLBACK_THICKNESS / 2, cz))
-  return geometry
-}
-
-// Fallback ground so the player never falls into the void: a single large
-// ground plane at the lowest level (level 0). Upper levels rely on their own
-// baked slabs — a slab-less upper floor lets you fall down to the ground, which
-// the ground plane catches. (Mirrors the live walkthrough's site ground.)
-function addFallbackFloors(scene: Object3D, geometries: BufferGeometry[]) {
-  const sceneBounds = new Box3()
-  for (const geometry of geometries) {
-    geometry.computeBoundingBox()
-    if (geometry.boundingBox) sceneBounds.union(geometry.boundingBox)
-  }
-
-  const center = new Vector3()
-  const levelPos = new Vector3()
-  let lowestLevelY = Number.POSITIVE_INFINITY
-
-  scene.traverse((object) => {
-    if ((object.userData as { kind?: string }).kind !== 'level') return
-    object.updateWorldMatrix(true, false)
-    object.getWorldPosition(levelPos)
-    lowestLevelY = Math.min(lowestLevelY, levelPos.y)
-  })
-
-  if (sceneBounds.isEmpty()) return
-  sceneBounds.getCenter(center)
-  const groundY = Number.isFinite(lowestLevelY) ? lowestLevelY : sceneBounds.min.y
-  geometries.push(boxFloorGeometry(center.x, groundY, center.z, GROUND_MIN, GROUND_MIN))
-}
-
-/** Merge the baked GLB's walkable/blocking meshes into one BVH collider. */
-function buildGlbColliderWorld(scene: Object3D): GlbColliderWorld | null {
-  scene.updateWorldMatrix(true, true)
-  const geometries: BufferGeometry[] = []
-  const shells: Mesh[] = []
-
-  scene.traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh) return
-    // Zone fills live on a separate layer (and never collide). Merged originals sit on the
-    // batched layer and still collide; their batches don't (each original keeps its kind rules).
-    if (mesh.userData.glbBatch) return
-    if (!mesh.layers.isEnabled(SCENE_LAYER) && !mesh.layers.isEnabled(BATCHED_LAYER)) return
-    if (!isEffectivelyVisible(mesh)) return
-    let ancestor: Object3D | null = mesh
-    while (ancestor && !ancestor.userData.proceduralMotion) ancestor = ancestor.parent
-    if (ancestor) return
-    const kind = kindOf(mesh)
-    if (kind === 'ceiling' || kind === 'roof') shells.push(mesh)
-    if (kind && COLLIDER_EXCLUDED_KINDS.has(kind)) return
-    const position = mesh.geometry?.getAttribute('position')
-    if (!position || position.count < 3) return
-
-    const geometry = new BufferGeometry()
-    const source = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry
-    geometry.setAttribute('position', toFloat32Position(source.getAttribute('position')))
-    if (mesh.geometry.index) source.dispose()
-    geometry.applyMatrix4(mesh.matrixWorld)
-    geometries.push(geometry)
-  })
-
-  if (geometries.length === 0) return null
-
-  addFallbackFloors(scene, geometries)
-
-  const merged = mergeGeometries(geometries, false)
-  for (const geometry of geometries) geometry.dispose()
-  if (!merged || merged.getAttribute('position') == null) {
-    merged?.dispose()
-    return null
-  }
-  ;(merged as any).computeBoundsTree = computeBoundsTree
-  ;(merged as any).disposeBoundsTree = disposeBoundsTree
-  ;(merged as any).computeBoundsTree({ targetLeafSize: 12, strategy: 0 })
-  merged.computeBoundingBox()
-
-  const mesh = new Mesh(merged, colliderMaterial)
-  mesh.raycast = acceleratedRaycast
-  mesh.visible = true
-  mesh.userData = {
-    type: 'STATIC',
-    friction: 0.8,
-    restitution: 0.05,
-    excludeFloatHit: false,
-    excludeCollisionCheck: false,
-  }
-  mesh.updateMatrixWorld(true)
-
-  return {
-    mesh,
-    shells,
-    minY: merged.boundingBox?.min.y ?? 0,
-    dispose: () => {
-      ;(merged as any).disposeBoundsTree?.()
-      merged.dispose()
-    },
-  }
-}
 
 /** The baked spawn marker's eye position + yaw, if the artifact carries one. */
 function resolveGlbSpawn(

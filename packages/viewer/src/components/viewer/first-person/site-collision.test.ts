@@ -10,7 +10,11 @@ import {
   heightAt,
   LevelNode,
   nodeRegistry,
+  planRampCreation,
   RampNode,
+  rampHeightAt,
+  rampOutline,
+  rampProjectPoint,
   SiteNode,
   SlabNode,
   sceneRegistry,
@@ -209,6 +213,97 @@ describe('a ramp over the ground', () => {
     const end = walk(world(), [0, -1], [0, 8])
     expect(end.y).toBeCloseTo(end.z / 10 + CENTRE - 0.5, 1)
     expect(floorUnder(world(), 0, 8)).toBeCloseTo(0.8, 3)
+  })
+})
+
+describe('a ramp dug into the ground', () => {
+  const LENGTH = 10
+  type Layout = { yawDeg?: number; width?: number; endHeight?: number; level?: boolean }
+
+  /** A ramp from the origin of a flat lot that it is graded into, and a place along and across it. */
+  function dig({ yawDeg = 0, width = 3, endHeight = -1, level = false }: Layout) {
+    register('ramp', 'site', RampNode, {
+      siteGround: 'solid',
+      groundOpenings: (node) => {
+        const ramp = node as RampNode
+        const floor = (x: number, z: number) =>
+          rampHeightAt(ramp, rampProjectPoint(ramp, [x, z]).distance)
+        return [{ outline: rampOutline(ramp), floor }]
+      },
+    })
+    const yaw = (yawDeg * Math.PI) / 180
+    const at = (along: number, across = 0): [number, number] => [
+      Math.cos(yaw) * along - Math.sin(yaw) * across,
+      Math.sin(yaw) * along + Math.cos(yaw) * across,
+    ]
+    const storey = LevelNode.parse({ id: 'level_g', parentId: 'site_a', level: 0 })
+    const site = SiteNode.parse({
+      id: 'site_a',
+      terrainVersion: 2,
+      children: level ? [storey.id] : [],
+      polygon: { type: 'polygon', points: square(25) },
+    })
+    useScene
+      .getState()
+      .setScene({ [site.id]: site, ...(level ? { [storey.id]: storey } : {}) }, [site.id])
+    const ramp = RampNode.parse({
+      id: 'ramp_a',
+      parentId: site.id,
+      start: at(0),
+      segments: [{ type: 'line', end: at(LENGTH) }],
+      width,
+      endHeight,
+    })
+    const { create = [], update = [] } = planRampCreation(ramp, useScene.getState().nodes)
+    useScene.getState().applyNodeChanges({ create, update } as never)
+    const deck = new BoxGeometry(Math.hypot(LENGTH, endHeight), 0.15, width)
+      .translate(0, -0.075, 0)
+      .rotateZ(Math.atan2(endHeight, LENGTH))
+      .translate(LENGTH / 2, endHeight / 2, 0)
+      .rotateY(-yaw)
+    for (const node of Object.values(useScene.getState().nodes) as AnyNode[])
+      mount(node, ...(node.id === ramp.id ? [mesh('ramp', deck, 0, 0, 0)] : []))
+    return { at, deckAt: (along: number) => (endHeight * along) / LENGTH }
+  }
+
+  const layouts = worlds.flatMap(([name]) =>
+    [0, 33].flatMap((yawDeg) =>
+      [3, 1.2].flatMap((width) =>
+        [false, true].map((level) => [name, yawDeg, width, level] as const),
+      ),
+    ),
+  )
+  const around = (name: string, x: number, z: number) =>
+    name === 'streamed' ? streamed(x, 1, z) : worlds[1][1]()
+
+  test.each(layouts)(
+    'carries a walker down to its end (%s, %p°, %p m wide, a storey: %p)',
+    (...of) => {
+      const [name, yawDeg, width, level] = of
+      const { at, deckAt } = dig({ yawDeg, width, level })
+      const end = walk(around(name, ...at(LENGTH / 2)), at(1), at(LENGTH - 1))
+      const along = Math.hypot(end.x, end.z)
+      expect(along).toBeGreaterThan(LENGTH - 1.3)
+      expect(end.y).toBeLessThan(CENTRE + 0.05)
+      expect(end.y).toBeGreaterThan(deckAt(along) + CENTRE - 0.55)
+    },
+  )
+
+  // Deep enough that a walker would pass under the cut edge of the ground beside the deck.
+  test.each(worlds)('its sides hold a walker in a deep cut (%s)', (name) => {
+    const { at, deckAt } = dig({ endHeight: -3, level: true })
+    const world = around(name, ...at(8))
+    for (const across of [4, -4]) {
+      const end = walk(world, at(9), at(9, across), deckAt(9))
+      expect(Math.abs(end.z)).toBeLessThan(1.5 - 0.2)
+    }
+  })
+
+  // And on a fill: under the deck the ground is open, and its side is closed down to the ground.
+  test.each(worlds)('nobody walks into a fill from beside it (%s)', (name) => {
+    const { at } = dig({ endHeight: 3 })
+    const end = walk(around(name, ...at(8)), at(9, 5), at(9, 0))
+    expect(end.z).toBeGreaterThan(1.5)
   })
 })
 

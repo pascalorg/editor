@@ -9,13 +9,16 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { exportSceneToGlb } from '@pascal-app/editor'
 import { poolPlugin } from '@pascal-app/plugin-pool'
 import {
   buildFirstPersonColliderWorldFromRegistry,
+  buildGlbColliderWorld,
   type GroundOpeningContext,
   type ViewerContribution,
 } from '@pascal-app/viewer'
 import { BoxGeometry, Group, Mesh, PlaneGeometry, Raycaster, Vector3 } from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { withPoolWalk } from './pool-walk'
 
 const restoreRegistry = nodeRegistry._snapshot()
@@ -58,14 +61,46 @@ function mount(node: { id: string; type: string }, ...meshes: Mesh[]) {
   root.updateMatrixWorld(true)
   sceneRegistry.nodes.set(node.id, root)
   sceneRegistry.byType[node.type]!.add(node.id)
+  return root
 }
 const surface = (name: string, y: number) =>
   Object.assign(new Mesh(new PlaneGeometry(6, 6).rotateX(-Math.PI / 2).translate(0, y, 0)), {
     name,
   })
 
+/** Bun has no FileReader; the exporter reads its own blobs with one. */
+class BlobReader {
+  result?: ArrayBuffer
+  onloadend?: () => void
+  async readAsArrayBuffer(blob: Blob) {
+    this.result = await blob.arrayBuffer()
+    this.onloadend?.()
+  }
+}
+
+/** The world of the walk in a published scene: written to a file, and read back from it. */
+async function published(scene: Group) {
+  const { nodes } = useScene.getState()
+  const reader = globalThis.FileReader
+  globalThis.FileReader = BlobReader as unknown as typeof FileReader
+  try {
+    const file = await exportSceneToGlb(scene, nodes, { purpose: 'viewer' })
+    return buildGlbColliderWorld((await new GLTFLoader().parseAsync(file, '')).scene)!
+  } finally {
+    globalThis.FileReader = reader
+  }
+}
+
+type World = { mesh: Mesh; dispose: () => void }
+const live = async (): Promise<World> => buildFirstPersonColliderWorldFromRegistry()!
+
 /** What a walker stands on over the middle of the basin. */
-async function floorIn(type: string, owner: string, id: string) {
+async function floorIn(
+  type: string,
+  owner: string,
+  id: string,
+  build: (scene: Group) => Promise<World> = live,
+) {
   await loadPlugin(withPoolWalk(poolPlugin))
   const basin = { id, type, object: 'node', visible: true, parentId: level.id, children: [] }
   const nodes = [site, level, helper(owner), basin] as unknown as AnyNode[]
@@ -73,8 +108,8 @@ async function floorIn(type: string, owner: string, id: string) {
     nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
     installedPlugins: [poolPlugin.id],
   })
-  for (const node of [site, level]) mount(node)
-  mount(
+  const [ground, storey] = [site, level].map((node) => mount(node))
+  const drawn = mount(
     basin,
     surface('pool-shell-floor', -DEPTH),
     surface('pool-water', -0.1),
@@ -82,7 +117,8 @@ async function floorIn(type: string, owner: string, id: string) {
     surface('waterfall-bubble-cloud-mist', -0.1),
     new Mesh(new BoxGeometry(0.2, DEPTH, 6).translate(HALF + 0.1, -DEPTH / 2, 0)),
   )
-  const world = buildFirstPersonColliderWorldFromRegistry()!
+  const scene = new Group().add(ground!.add(storey!.add(drawn)))
+  const world = await build(scene)
   const ray = new Raycaster(new Vector3(0.3, 20, 0.4), new Vector3(0, -1, 0))
   const floor = ray.intersectObject(world.mesh, false)[0]?.point.y
   world.dispose()
@@ -92,6 +128,10 @@ async function floorIn(type: string, owner: string, id: string) {
 describe('the pool plugin, as this app registers it', () => {
   test('a walker stands on the floor of a pool, and not on its water or the ground over it', async () => {
     expect(await floorIn('pool:pool', 'pool_a', 'pool_a')).toBeCloseTo(-DEPTH, 4)
+  })
+
+  test('nor in the published scene', async () => {
+    expect(await floorIn('pool:pool', 'pool_a', 'pool_a', published)).toBeCloseTo(-DEPTH, 4)
   })
 
   test('and on that of a channel between two pools', async () => {

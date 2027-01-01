@@ -407,7 +407,7 @@ export {
 } from './asset-views'
 export { addLiquidLineBeside, offsetPathHorizontal } from './liquid-line'
 export { type PhotoFacePlan, planPhotoElevation } from './photo-elevation'
-export { withoutRampReceipt } from './ramp-receipt'
+export { withoutPlannedFields } from './planned-fields'
 export { recordMade } from './record-made'
 export { type RemoveLevelInput, removeLevel } from './remove-level'
 export { type ReorderLevelInput, reorderLevel } from './reorder-level'

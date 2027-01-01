@@ -1,22 +1,22 @@
-import { withoutRampReceipt } from '@pascal-app/core/agent-operations'
+import { withoutPlannedFields } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { AnyNode } from '@pascal-app/core/schema'
 import type { Patch } from '../bridge/scene-bridge'
 import { type PatchRefusalCode, PatchRefusedError, registerPatchGuard } from './patch-guards'
 
-/** Keeps a ramp's ground receipt the planner's, on the ramps a patch creates as on those it edits. */
-function rampReceipts(patches: Patch[], scene: Readonly<Record<string, AnyNode>>) {
+/** Keeps the fields only a planner writes out of a patch, on the nodes it creates as on those it edits. */
+function plannedFields(patches: Patch[], scene: Readonly<Record<string, AnyNode>>) {
   const created = new Map<string, AnyNode>()
   for (const [index, patch] of patches.entries()) {
     if (patch.op !== 'create' && patch.op !== 'update') continue
     const id = patch.op === 'create' ? patch.node.id : patch.id
     try {
       if (patch.op === 'create') {
-        patch.node = withoutRampReceipt(patch.node, patch.node)
+        patch.node = withoutPlannedFields(patch.node, patch.node)
         created.set(id, patch.node)
       } else {
-        const ramp = created.get(id) ?? scene[patch.id]
-        if (ramp && patch.data) patch.data = withoutRampReceipt(ramp, patch.data, ramp)
+        const node = created.get(id) ?? scene[patch.id]
+        if (node && patch.data) patch.data = withoutPlannedFields(node, patch.data, node)
       }
     } catch (error) {
       if (!isAgentRefusal(error)) throw error
@@ -26,4 +26,4 @@ function rampReceipts(patches: Patch[], scene: Readonly<Record<string, AnyNode>>
 }
 
 // Before the honest-updates check, which writes a null as a field to remove.
-registerPatchGuard({ name: 'ramp-receipts', order: 10, run: rampReceipts })
+registerPatchGuard({ name: 'planned-fields', order: 10, run: plannedFields })

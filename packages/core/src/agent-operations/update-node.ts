@@ -11,7 +11,7 @@ import { fillLevelHeights } from './level-height-fill'
 import { unknownMaterialPresetRefusal } from './material-preset'
 import { guardNodeIdentity } from './node-identity'
 import { honestNodePatch } from './node-patch'
-import { withoutRampReceipt } from './ramp-receipt'
+import { withoutPlannedFields } from './planned-fields'
 import { seatWrittenRoofs } from './roof-writes'
 import { guardSceneLoss } from './scene-loss'
 import { queryNodes } from './scene-queries'
@@ -46,7 +46,7 @@ export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, contex
   const { id } = input
   const node = nodes[id]
   if (!node) refuse('node_not_found', `Node "${id}" not found`, { id })
-  const data = withoutRampReceipt(node, input.data, node)
+  const data = withoutPlannedFields(node, input.data, node)
 
   guardNodeIdentity(nodes, node, data)
 

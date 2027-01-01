@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { Reference } from '../intent'
+import { plannedField } from '../planned-field'
 
 const Point = z.tuple([z.number().finite(), z.number().finite()])
 const HeightUnit = z.number().int().min(-32768).max(32767)
@@ -38,7 +39,11 @@ export const RampNode = BaseNode.extend({
   endTarget: Reference.optional(),
   terrainMode: z.enum(['cut-fill', 'none']).default('cut-fill'),
   retainingHeight: z.number().finite().nonnegative().default(0),
-  terrainEffect: TerrainEffect.optional(),
+  // It says what a deletion gives back: cleared or replaced, the ground would stay cut for good.
+  terrainEffect: plannedField(
+    TerrainEffect.optional(),
+    "the record of the ground it moved, written with its grading. Leave it out: the ground follows the ramp's own fields, and comes back when it is deleted.",
+  ),
   slots: z.record(z.string(), z.string()).default({}),
 })
 export type RampNode = z.infer<typeof RampNode>

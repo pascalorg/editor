@@ -10,15 +10,22 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { Group } from 'three'
+import { exportSceneToGlb } from '@pascal-app/editor'
 import {
-  CENTRE,
-  floorUnder,
-  releaseWorlds,
-  streamed,
-  walk,
-} from '../../../viewer/src/components/viewer/first-person/__tests__/walk-world.fixture'
-import { buildFirstPersonColliderWorldFromRegistry } from '../../../viewer/src/components/viewer/first-person/build-collider-world'
+  buildFirstPersonColliderWorldFromRegistry,
+  buildGlbColliderWorld,
+} from '@pascal-app/viewer'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Raycaster,
+  Vector3,
+} from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { createBuiltinGeometryBuilder } from '../geometry'
 import { rampDefinition } from './definition'
 import { buildRampGeometry } from './geometry'
 
@@ -27,23 +34,34 @@ const RAMP = 'ramp_r'
 const LENGTH = 10
 const restoreRegistry = nodeRegistry._snapshot()
 const before = useScene.getState()
-const raf = globalThis.requestAnimationFrame
+const { requestAnimationFrame: raf, FileReader: reader } = globalThis
+
+/** Bun has no FileReader; the exporter reads its own blobs with one. */
+class BlobReader {
+  result?: ArrayBuffer
+  onloadend?: () => void
+  async readAsArrayBuffer(blob: Blob) {
+    this.result = await blob.arrayBuffer()
+    this.onloadend?.()
+  }
+}
 
 beforeEach(() => {
   globalThis.requestAnimationFrame = ((run: FrameRequestCallback) => {
     run(0)
     return 0
   }) as typeof requestAnimationFrame
+  globalThis.FileReader = BlobReader as unknown as typeof FileReader
 })
 const releases: Array<() => void> = []
 afterEach(() => {
-  releaseWorlds()
   for (const release of releases.splice(0)) release()
   sceneRegistry.clear()
   restoreRegistry()
   useScene.setState(before)
   clearSceneHistory()
   globalThis.requestAnimationFrame = raf
+  globalThis.FileReader = reader
 })
 
 type Layout = { yawDeg: number; width: number; endHeight: number; level: boolean }
@@ -86,27 +104,42 @@ function layRamp({ yawDeg, width, endHeight, level }: Layout) {
   const { create = [], update = [] } = planRampCreation(ramp, useScene.getState().nodes)
   useScene.getState().applyNodeChanges({ create, update } as never)
   const { nodes } = useScene.getState()
+  const build = createBuiltinGeometryBuilder(nodes)
+  const scene = new Group()
   for (const node of Object.values(nodes) as AnyNode[]) {
     const root = new Group()
     if (node.id === RAMP) root.add(buildRampGeometry(node as RampNode))
-    root.updateMatrixWorld(true)
+    else if (node.type === 'terrain-tile')
+      for (const { positions, normals, indices } of build(node)?.parts ?? []) {
+        const geometry = new BufferGeometry()
+        geometry.setAttribute('position', new BufferAttribute(positions, 3))
+        geometry.setAttribute('normal', new BufferAttribute(normals, 3))
+        geometry.setIndex(new BufferAttribute(indices!, 1))
+        root.add(new Mesh(geometry, new MeshStandardMaterial()))
+      }
     sceneRegistry.nodes.set(node.id, root)
     sceneRegistry.byType[node.type]?.add(node.id)
   }
-  return { at, deckAt: (along: number) => (endHeight * along) / LENGTH }
+  for (const node of Object.values(nodes) as AnyNode[])
+    (sceneRegistry.nodes.get(node.parentId ?? '') ?? scene).add(sceneRegistry.nodes.get(node.id)!)
+  scene.updateMatrixWorld(true)
+  return { scene, at, deckAt: (along: number) => (endHeight * along) / LENGTH }
 }
 
-const worlds = [
-  ['streamed', (x: number, z: number) => streamed(x, 1, z)],
-  [
-    'merged',
-    () => {
-      const world = buildFirstPersonColliderWorldFromRegistry()!
-      releases.push(world.dispose)
-      return world
-    },
-  ],
-] as const
+type World = { mesh: Mesh; dispose: () => void }
+const live = async (): Promise<World> => buildFirstPersonColliderWorldFromRegistry()!
+/** The world of the walk in a published scene: written to a file, and read back from it. */
+async function published(scene: Group): Promise<World> {
+  const { nodes } = useScene.getState()
+  const file = await exportSceneToGlb(scene, nodes, { purpose: 'viewer' })
+  const loaded = await new GLTFLoader().parseAsync(file, '')
+  return buildGlbColliderWorld(loaded.scene)!
+}
+
+function floorUnder({ mesh }: World, x: number, z: number) {
+  const ray = new Raycaster(new Vector3(x, 50, z), new Vector3(0, -1, 0))
+  return ray.intersectObject(mesh, false)[0]?.point.y
+}
 
 const layouts: [string, Layout][] = [
   ['straight', { yawDeg: 0, width: 3, endHeight: -1, level: false }],
@@ -114,7 +147,12 @@ const layouts: [string, Layout][] = [
   ['rotated', { yawDeg: 33, width: 3, endHeight: -1, level: false }],
   ['narrow and rotated', { yawDeg: 33, width: 1.2, endHeight: -1, level: false }],
 ]
-const cases = worlds.flatMap(([name, world]) =>
+const cases = (
+  [
+    ['live', live],
+    ['published', published],
+  ] as const
+).flatMap(([name, world]) =>
   layouts.flatMap(([shape, layout]) =>
     [false, true].map(
       (level) =>
@@ -128,10 +166,11 @@ const cases = worlds.flatMap(([name, world]) =>
 )
 
 describe('a ramp dug into the ground', () => {
-  test.each(cases)('is walked on its deck: %s', (_, layout, build) => {
-    const { at, deckAt } = layRamp(layout)
+  test.each(cases)('is walked on its deck: %s', async (_, layout, build) => {
+    const { scene, at, deckAt } = layRamp(layout)
     const edge = layout.width / 2 - 0.15
-    const world = build(...at(LENGTH / 2))
+    const world = await build(scene)
+    releases.push(world.dispose)
     for (const [along, across] of [
       [5, 0],
       [5, edge],
@@ -153,31 +192,5 @@ describe('a ramp dug into the ground', () => {
       [LENGTH + 1, 0],
     ] as const)
       expect(floorUnder(world, ...at(along, across))).toBeCloseTo(0, 4)
-  })
-
-  test.each(cases)('carries a walker down to its end: %s', (_, layout, build) => {
-    const { at, deckAt } = layRamp(layout)
-    const end = walk(build(...at(LENGTH / 2)), at(1), at(LENGTH - 1))
-    const along = Math.hypot(end.x, end.z)
-    expect(along).toBeGreaterThan(LENGTH - 1.3)
-    expect(end.y).toBeLessThan(CENTRE + 0.05)
-    expect(end.y).toBeGreaterThan(deckAt(along) + CENTRE - 0.55)
-  })
-
-  // Deep enough that a walker would pass under the cut edge of the ground beside the deck.
-  test.each(worlds)('its sides hold a walker in a deep cut (%s)', (_, build) => {
-    const { at, deckAt } = layRamp({ yawDeg: 0, width: 3, endHeight: -3, level: true })
-    const world = build(...at(8))
-    for (const across of [4, -4]) {
-      const end = walk(world, at(9), at(9, across), deckAt(9))
-      expect(Math.abs(end.z)).toBeLessThan(1.5 - 0.2)
-    }
-  })
-
-  // And on a fill: under the deck the ground is open, and its side is closed down to the ground.
-  test.each(worlds)('nobody walks into a fill from beside it (%s)', (_, build) => {
-    const { at } = layRamp({ yawDeg: 0, width: 3, endHeight: 3, level: false })
-    const end = walk(build(...at(8)), at(9, 5), at(9, 0))
-    expect(end.z).toBeGreaterThan(1.5)
   })
 })
