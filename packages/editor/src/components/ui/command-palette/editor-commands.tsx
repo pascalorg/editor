@@ -340,6 +340,14 @@ export function EditorCommands() {
         execute: () => run(() => useViewer.getState().setRenderQuality('high')),
       },
       {
+        id: 'editor.viewer.quality-ultra',
+        label: i18n._({ id: 'editor.commands.qualityUltra', message: 'Quality: Ultra' }),
+        group: 'Viewer controls',
+        icon: <Sparkles className="h-4 w-4" />,
+        keywords: ['quality', 'ultra', 'water', 'reflections', 'render'],
+        execute: () => run(() => useViewer.getState().setRenderQuality('ultra')),
+      },
+      {
         id: 'editor.viewer.lights-on',
         label: i18n._({ id: 'editor.commands.allLightsOn', message: 'Turn all lights on' }),
         group: 'Viewer controls',

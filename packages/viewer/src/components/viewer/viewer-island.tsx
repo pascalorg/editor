@@ -27,7 +27,20 @@ export function useViewerEngine(): ViewerEngine | null {
 export const VIEWER_WAKE_SOURCES: readonly EngineWakeSource[] = [
   { reason: 'scene', subscribe: (listener) => useScene.subscribe(() => listener()) },
   { reason: 'viewer', subscribe: (listener) => useViewer.subscribe(() => listener()) },
-  { reason: 'interactive', subscribe: (listener) => useInteractive.subscribe(() => listener()) },
+  {
+    reason: 'interactive',
+    subscribe: (listener) =>
+      useInteractive.subscribe(() => {
+        if (!useScene.getState().hydrationToken) listener()
+      }),
+  },
+  {
+    reason: 'interactive-hydration',
+    subscribe: (listener) =>
+      useInteractive.subscribe(() => {
+        if (useScene.getState().hydrationToken) listener()
+      }),
+  },
 ]
 
 function noop() {}
@@ -70,6 +83,11 @@ export function ViewerIsland({
     engine.setPaused(paused)
     return () => engine.setPaused(true)
   }, [engine, paused])
+
+  const published = useViewer((state) => state.renderContext === 'viewer')
+  useLayoutEffect(() => {
+    engine.setImmutabilityMode(published ? 'full' : 'hybrid')
+  }, [engine, published])
 
   useLayoutEffect(() => {
     if (drivesFrames) return

@@ -22,7 +22,7 @@ import {
   type WallMiterData,
   type WallNode,
 } from '@pascal-app/core'
-import { getSceneTheme, useViewer } from '@pascal-app/viewer'
+import { getSceneTheme, STATIC_RENDER_LIVE_USER_DATA, useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal, useFrame } from '@react-three/fiber'
 import { useMemo, useState } from 'react'
@@ -557,7 +557,7 @@ function WallMeasurementAnnotation({ wall }: { wall: WallNode }) {
   if (!(guide && Number.isFinite(length) && length >= 0.01)) return null
 
   return (
-    <group>
+    <group userData={STATIC_RENDER_LIVE_USER_DATA}>
       <MeasurementPath color={color} path={guide.guidePath} />
       <MeasurementBar color={color} end={guide.extStartEnd} start={guide.extStartStart} />
       <MeasurementBar color={color} end={guide.extEndEnd} start={guide.extEndStart} />

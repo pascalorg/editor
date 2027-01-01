@@ -28,9 +28,10 @@ import {
   writeUnjitteredProjection,
 } from './camera-projection'
 import { SCENE_LAYER } from './layers'
+import { disableTextureMatrix } from './three-internals'
 
 /**
- * Shader builds shared by every BatchedMesh of one material and pass.
+ * Shader builds shared by every BatchedMesh of one material and pass, or of any façade pane.
  *
  * three (r187) keys a BatchedMesh's node build on its own matrices and colours textures and
  * bakes those textures into the build as constants, so every BatchedMesh pays a full TSL build
@@ -67,7 +68,7 @@ class ObjectTextureNode extends TextureNode {
     super(...args)
     ;(this as { updateType: string }).updateType = 'object'
     // Integer texel loads: no uv transform (three's own batch passes coordinates directly).
-    this.updateMatrix = false
+    disableTextureMatrix(this)
   }
   override updateReference(state?: unknown): Texture {
     const texture = this.resolve((state as { object?: BatchInternals } | undefined)?.object)
@@ -80,7 +81,7 @@ class ObjectTextureNode extends TextureNode {
   override clone(): this {
     const node = super.clone() as this
     node.resolve = this.resolve
-    node.updateMatrix = false
+    disableTextureMatrix(node)
     return node
   }
 }
@@ -313,7 +314,7 @@ export function isBatchDrawParametersCurrent(
  * neither the camera nor the page changed. Each camera keeps the list it last got here, keyed on
  * every input three reads (unjittered camera, mesh and instance matrices, instance and geometry
  * layout, material sort mode and draw format); an unchanged key restores that list instead, and
- * skips copying or dirtying `_indirectTexture` when that exact entry is already live on the mesh.
+ * skips copying or dirtying `_indirectTexture` when its content is already live on the mesh.
  */
 // Standalone helper so the installed wrapper never closes over a caller's `camera`.
 function trackDrawUpdates(m: DrawState): void {
@@ -358,7 +359,15 @@ export function updateDrawParameters(
   const merged = drawFormat === 'merged'
   if (entry && sameKey(entry.key, key)) {
     if (appliedEntries.get(m) === entry && !m._visibilityChanged) return
-    indirect.set(entry.indirect)
+    // Two cameras often draw the same instances in the same order: only a list that differs
+    // from the resident one is worth an upload.
+    let indirectChanged = false
+    for (let i = 0; i < entry.multiDrawCount && !indirectChanged; i++)
+      indirectChanged = indirect[i] !== entry.indirect[i]
+    if (indirectChanged) {
+      indirect.set(entry.indirect)
+      m._indirectTexture.needsUpdate = true
+    }
     if (merged) {
       m._mergedDrawStarts.set(entry.first)
       m._mergedDrawCounts.set(entry.second)
@@ -370,7 +379,6 @@ export function updateDrawParameters(
     m._multiDrawCount = entry.multiDrawCount
     m._mergedDrawCount = entry.mergedDrawCount
     m._multiDrawBytesPerElement = entry.bytesPerElement
-    m._indirectTexture.needsUpdate = true
     m._visibilityChanged = false
     appliedEntries.set(m, entry)
     return
@@ -485,6 +493,19 @@ type NodeManagerLike = {
   __pascalSharedBatch?: boolean
 }
 
+/**
+ * What stands for the material in the build key. Its own identity, which keeps custom inputs apart,
+ * except for a façade pane made of values only: every curtain wall owns its panes, and a build that
+ * reads the values of the material it draws serves them all.
+ */
+function buildIdentity(material: Material): string {
+  if (material.userData.isOpeningGlass !== true) return material.uuid
+  const custom = Object.values(material).some(
+    (value) => typeof value === 'function' || value?.isNode === true || value?.isTexture === true,
+  )
+  return custom ? material.uuid : 'pascal:opening-glass'
+}
+
 /** The render object's build key with the batch textures' identities left out. */
 function sharedCacheKey(renderObject: RenderObjectLike): unknown {
   const { _matricesTexture: matrices, _colorsTexture: colors } = renderObject.object
@@ -503,8 +524,10 @@ function sharedCacheKey(renderObject: RenderObjectLike): unknown {
     // rebuilds of that same instance and object-dependent daylight branches three omits.
     return JSON.stringify([
       renderObject.getCacheKey(),
-      material.uuid,
+      buildIdentity(material),
       material.version,
+      // Three's key only says whether there is a depth test. `cutByDepth` depends on which.
+      material.depthFunc,
       material.roughness,
       material.metalness,
       material.emissive?.getHex(),

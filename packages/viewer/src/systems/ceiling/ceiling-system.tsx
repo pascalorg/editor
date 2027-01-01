@@ -28,7 +28,10 @@ import { forEachDirtyMount } from '../../lib/dirty-mounts'
 import { liveFrameNodes } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
-import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
+import {
+  bumpLegacyGeometryRevision,
+  notifyNodeGeometryRebuilt,
+} from '../geometry/geometry-rebuild-notifications'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 import {
   buildPlainCeilingGeometry,
@@ -107,6 +110,7 @@ export const CeilingSystem = () => {
         const itemHoles = collectCeilingHoles(effective, nodes)
         const roomShape = updateCeilingGeometry(effective, mesh, itemHoles, nodes)
         clearDirty(id as AnyNodeId)
+        bumpLegacyGeometryRevision()
         notifyNodeGeometryRebuilt(id, roomShape)
       }
       // If mesh not found, keep it dirty for next frame

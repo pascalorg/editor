@@ -1,11 +1,19 @@
 'use client'
 
 import { useEffect } from 'react'
+import RockBatchSystem from './batch-system'
 import { initializeRockCutInvalidation } from './cut-invalidation'
 
-const RockCutSystem = () => {
+export const RockCutSystem = () => {
   useEffect(() => initializeRockCutInvalidation(), [])
   return null
 }
 
-export default RockCutSystem
+export default function RockSystem() {
+  return (
+    <>
+      <RockCutSystem />
+      <RockBatchSystem />
+    </>
+  )
+}

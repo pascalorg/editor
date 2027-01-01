@@ -3697,6 +3697,14 @@ msgstr "品質：低"
 msgid "editor.commands.qualityMedium"
 msgstr "品質：中"
 
+# Source-Hash: c4dfe39df6fb5feb
+# Review: required
+# English: "Quality: Ultra"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.qualityUltra"
+msgstr "品質：ウルトラ"
+
 # Source-Hash: 34b7ca7ff46c44a9
 # Review: required
 # AI-Provider: claude-code
@@ -10840,6 +10848,16 @@ msgstr "曲線"
 msgid "editor.inspector.option.cylinder.eol6vj"
 msgstr "円柱"
 
+# Source-Hash: 0b56aec680e60761
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cypress"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.cypress.1roy60g"
+msgstr "イトスギ"
+
 # Source-Hash: 53f224e2828d5ab7
 # Review: required
 # AI-Provider: claude-code
@@ -11466,6 +11484,16 @@ msgstr "なし"
 msgid "editor.inspector.option.oak.30bb4i"
 msgstr "オーク"
 
+# Source-Hash: 9ad4e02255dfd3b8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Olive"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.olive.4du25o"
+msgstr "オリーブ"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -11505,6 +11533,16 @@ msgstr "オープンラック"
 #, fuzzy
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "楕円"
+
+# Source-Hash: e13b23a5792ab324
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Palm"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.palm.1un0tn1"
+msgstr "ヤシ"
 
 # Source-Hash: 9c7957ed641f6c33
 # Review: required
@@ -12242,6 +12280,16 @@ msgstr "上"
 #, fuzzy
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "トランジション"
+
+# Source-Hash: 1ed4ad7745acaa36
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Umbrella"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.umbrella.1uf4xl1"
+msgstr "傘形"
 
 # Source-Hash: 798f6822fbf3a89a
 # Review: required
@@ -18953,6 +19001,56 @@ msgstr "床"
 #, fuzzy
 msgid "editor.roomHandles.typeASizeToMoveThe"
 msgstr "寸法を入力して壁を移動"
+
+# Source-Hash: 3e34ae481590865f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit (/)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exit"
+msgstr "終了 (/)"
+
+# Source-Hash: bc4fbf9a847bec30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit isolation for {roomName}"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitFor"
+msgstr "{roomName} の分離表示を終了"
+
+# Source-Hash: 7f9582f1bebfc048
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit room isolation (/ or Esc)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitHint"
+msgstr "部屋の分離表示を終了 (/ または Esc)"
+
+# Source-Hash: 8dd3fc45168937ae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Isolated"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.isolated"
+msgstr "分離表示中"
+
+# Source-Hash: 612dcd5bf06a79c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Room"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.unnamed"
+msgstr "部屋"
 
 # Source-Hash: 612dcd5bf06a79c4
 # Review: required
@@ -35120,6 +35218,366 @@ msgstr "棚"
 msgid "node.site.description"
 msgstr "建物、ゾーン、敷地境界を含む最上位のコンテナ。"
 
+# Source-Hash: e5e59620f757cec2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Alpine"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.alpine"
+msgstr "高山"
+
+# Source-Hash: 05b65242d8c48791
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.auto"
+msgstr "自動"
+
+# Source-Hash: a1873ae574e44c7e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Auto (where the ground falls)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.autoDirection"
+msgstr "自動（地面が下がる方向）"
+
+# Source-Hash: 634635a2166efa2a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.automatic"
+msgstr "自動"
+
+# Source-Hash: 095f97b48aa63723
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bank"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bank"
+msgstr "土手"
+
+# Source-Hash: d707b269019821e7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bay / cove / fjord"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bay"
+msgstr "湾・入り江・フィヨルド"
+
+# Source-Hash: ac5bbb66c76e27ad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Beach"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.beach"
+msgstr "砂浜"
+
+# Source-Hash: a1975d79b8155ff1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Bearing {degrees}°"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.bearing"
+msgstr "方位 {degrees}°"
+
+# Source-Hash: 87ade08d112e565b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Canyon"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.canyon"
+msgstr "峡谷"
+
+# Source-Hash: 2a2d292660fb17d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Cliff"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.cliff"
+msgstr "崖"
+
+# Source-Hash: 7dd0526b8a643784
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Ocean coast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.coast"
+msgstr "海岸"
+
+# Source-Hash: 4ca0e0e73229540c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Default"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.default"
+msgstr "デフォルト"
+
+# Source-Hash: a5ee3b67d0c0c9f4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Desert"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.desert"
+msgstr "砂漠"
+
+# Source-Hash: 48fc8c7b641cac2a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "East"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.east"
+msgstr "東"
+
+# Source-Hash: 9cab4d4c95f63cdd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Flat"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.flat"
+msgstr "平坦"
+
+# Source-Hash: d76749697eb2cf14
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Hills"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.hills"
+msgstr "丘陵"
+
+# Source-Hash: 020e9d907cba4ba1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Island (sea all round)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.island"
+msgstr "島（周囲が海）"
+
+# Source-Hash: e725f02886c1b4cb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Lakefront"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.lake"
+msgstr "湖畔"
+
+# Source-Hash: 0013b0f9a5b5a570
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Inside lot"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.lot"
+msgstr "敷地内"
+
+# Source-Hash: 142bcb2841f423c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mediterranean"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.mediterranean"
+msgstr "地中海性"
+
+# Source-Hash: 47288a19b2c56748
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Mountain"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.mountain"
+msgstr "山岳"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "None"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.none"
+msgstr "なし"
+
+# Source-Hash: f94cb8139f3bbeba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "North"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.north"
+msgstr "北"
+
+# Source-Hash: 66382fa7cf1a0dfd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Northeast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.northeast"
+msgstr "北東"
+
+# Source-Hash: 9b36558b79a50eec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Northwest"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.northwest"
+msgstr "北西"
+
+# Source-Hash: c151bebbc4507caf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Peninsula / cape"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.peninsula"
+msgstr "半島・岬"
+
+# Source-Hash: 3c1b30adaaf24e2f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Custom outline"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.polygon"
+msgstr "カスタム輪郭"
+
+# Source-Hash: bdaf7f5a8b7f7f85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Real ground (address)"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.realGround"
+msgstr "実際の地形（住所）"
+
+# Source-Hash: 8fc2c4f2bc846a83
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Reset to auto"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.resetToAuto"
+msgstr "自動に戻す"
+
+# Source-Hash: c4a0c715c6492911
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "River / canal"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.river"
+msgstr "川・運河"
+
+# Source-Hash: 6e2d8dd7cad4cf79
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "South"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.south"
+msgstr "南"
+
+# Source-Hash: 6b24d6c8c5bad80e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Southeast"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.southeast"
+msgstr "南東"
+
+# Source-Hash: 6d6713e82770b065
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Southwest"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.southwest"
+msgstr "南西"
+
+# Source-Hash: d96ce21cd1535c9b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Temperate"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.temperate"
+msgstr "温帯"
+
+# Source-Hash: 494c50f4ed228357
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Tropical"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.tropical"
+msgstr "熱帯"
+
+# Source-Hash: 4fc5ba99effb12f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "West"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.environment.west"
+msgstr "西"
+
 # Source-Hash: 91f90818d42a984e
 # Review: required
 # AI-Provider: claude-code
@@ -35160,6 +35618,14 @@ msgstr "区画番号"
 msgid "node.site.panel.autoMostNorthFacingEdge"
 msgstr "自動 — 最も北向きの辺"
 
+# Source-Hash: ab2fff4b35baa59f
+# Review: required
+# English: "Biome"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.biome"
+msgstr "バイオーム"
+
 # Source-Hash: bc493d7655b3e3ad
 # Review: required
 # AI-Provider: claude-code
@@ -35199,6 +35665,14 @@ msgstr "例：RS-60"
 #, fuzzy
 msgid "node.site.panel.eGTampaLdc27156"
 msgstr "例：Tampa LDC §27-156"
+
+# Source-Hash: 7cb84457d52cfe74
+# Review: required
+# English: "Environment"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.environment"
+msgstr "環境"
 
 # Source-Hash: 187e11889d08a2dc
 # Review: required
@@ -35269,6 +35743,14 @@ msgstr "前面（道路側）の辺"
 #, fuzzy
 msgid "node.site.panel.historicGround"
 msgstr "過去の地盤高"
+
+# Source-Hash: 4f6989d93a47a102
+# Review: required
+# English: "Horizon"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.horizonTerrain"
+msgstr "地平線"
 
 # Source-Hash: 4232218226616327
 # Review: required
@@ -35410,6 +35892,14 @@ msgstr "現在の照明と表示をこのプロジェクトの既定として保
 msgid "node.site.panel.setbacks"
 msgstr "セットバック"
 
+# Source-Hash: c481513011236930
+# Review: required
+# English: "Shoreline"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.shoreStyle"
+msgstr "水際線"
+
 # Source-Hash: 9ede31abea7ad545
 # Review: required
 # AI-Provider: claude-code
@@ -35529,6 +36019,46 @@ msgstr "先に住所を入力してください。"
 #, fuzzy
 msgid "node.site.panel.useProjectLook"
 msgstr "プロジェクトの外観を使う"
+
+# Source-Hash: 0f4fad921188a737
+# Review: required
+# English: "Water side"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterDirection"
+msgstr "水面側"
+
+# Source-Hash: 04e2fe221ac3b26e
+# Review: required
+# English: "Water"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterGeography"
+msgstr "水"
+
+# Source-Hash: 3957d302b404abb5
+# Review: required
+# English: "Water level"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterLevel"
+msgstr "水位"
+
+# Source-Hash: 406219bb4f441acb
+# Review: required
+# English: "Far shore"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterReach"
+msgstr "対岸"
+
+# Source-Hash: 3a0ccd6c46877a87
+# Review: required
+# English: "Width"
+#: packages/nodes/src/site/environment-section.tsx
+#, fuzzy
+msgid "node.site.panel.waterWidth"
+msgstr "幅"
 
 # Source-Hash: a107b4d76d6972e3
 # Review: required
@@ -41296,6 +41826,26 @@ msgstr "オフ"
 msgid "viewer.common.on"
 msgstr "オン"
 
+# Source-Hash: 0145e2e184ab5fad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Pause day and night"
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+#, fuzzy
+msgid "viewer.daylight.cycle.pause"
+msgstr "昼夜を一時停止"
+
+# Source-Hash: 1f474a95406e8412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Play day and night"
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+#, fuzzy
+msgid "viewer.daylight.cycle.play"
+msgstr "昼夜を再生"
+
 # Source-Hash: 922fc552e352165f
 # Review: required
 # AI-Provider: claude-code
@@ -41437,6 +41987,22 @@ msgstr "半解像度のアンビエントオクルージョン"
 msgid "viewer.daylight.quality.title"
 msgstr "品質"
 
+# Source-Hash: c9a89c3c58ba180c
+# Review: required
+# English: "Ultra"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultra"
+msgstr "ウルトラ"
+
+# Source-Hash: 877fceed7917b1d9
+# Review: required
+# English: "High lighting quality and sharper water reflections"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "高品質の照明とより鮮明な水面反射"
+
 # Source-Hash: 5cdc78a33073e842
 # Review: required
 # AI-Provider: claude-code
@@ -41457,31 +42023,21 @@ msgstr "太陽をドラッグして時刻を設定"
 msgid "viewer.daylight.sky.close"
 msgstr "閉じる"
 
-# Source-Hash: 047f94cfff30d159
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Cloud cover"
-#: packages/viewer/src/ui/components/sky-control.tsx
-#, fuzzy
-msgid "viewer.daylight.sky.cloudCover"
-msgstr "雲量"
-
+# English: "Weather: {current}. Change to {next}"
 # Source-Hash: 0e5d4e93c4f657d4
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Cloud cover: {current}. Change to {next}"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeather"
 msgstr "雲量: {current}。{next} に変更"
 
-# Source-Hash: 485715dce7741562
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Cycle cloud cover"
+# English: "Cycle weather"
+# Source-Hash: 485715dce7741562
+# Review: required
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeatherTip"
@@ -41668,8 +42224,7 @@ msgstr "時間帯"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Clear"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.clear"
 msgstr "快晴"
@@ -41679,8 +42234,7 @@ msgstr "快晴"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Cloudy"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.cloudy"
 msgstr "くもり"
@@ -41690,8 +42244,7 @@ msgstr "くもり"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Fair"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.fair"
 msgstr "晴れ"
@@ -41701,11 +42254,30 @@ msgstr "晴れ"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Overcast"
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 #, fuzzy
 msgid "viewer.daylight.weather.overcast"
 msgstr "曇天"
+
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Rain"
+#: packages/viewer/src/ui/lib/weather.ts
+#, fuzzy
+msgid "viewer.daylight.weather.rain"
+msgstr "雨"
+
+# Source-Hash: 44659c576dcdb62e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Storm"
+#: packages/viewer/src/ui/lib/weather.ts
+#, fuzzy
+msgid "viewer.daylight.weather.storm"
+msgstr "嵐"
 
 # Source-Hash: a1100ef1041993bd
 # Review: required
@@ -41713,6 +42285,7 @@ msgstr "曇天"
 # AI-Model: claude-opus-5-6
 # English: "Weather"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
+#: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.title"
 msgstr "天気"
@@ -42053,6 +42626,26 @@ msgstr "ウォークスルー：{state}"
 #, fuzzy
 msgid "viewer.walkthrough.shutters"
 msgstr "雨戸"
+
+# Source-Hash: a547e001ef36edea
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "day and night"
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.sky.cycle"
+msgstr "昼夜"
+
+# Source-Hash: b079edf2f20726e2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "weather"
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+#, fuzzy
+msgid "viewer.walkthroughHud.sky.weather"
+msgstr "天気"
 
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required

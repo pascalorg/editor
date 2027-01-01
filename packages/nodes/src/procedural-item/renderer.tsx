@@ -22,10 +22,14 @@ import {
 import {
   cloneWithProceduralEmission,
   createSurfaceRoleMaterial,
+  linkedVisualSources,
+  lod0Locked,
   materialCastsShadow,
   NodeRenderer,
   notifyRoomMaterialsChanged,
   proceduralSlotMeshes,
+  projectedLevel,
+  registerVisualOwner,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   setProceduralEmission,
@@ -33,11 +37,13 @@ import {
   useLibraryMaterialsVersion,
   useNodeEvents,
   useViewer,
+  type VisualLevel,
+  visualBudgetForCamera,
   withLiveTransform,
 } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { type Group, Mesh, Vector3 } from 'three'
+import { Box3, Group, Mesh, Vector3 } from 'three'
 import { canRegisterItemLight } from '../shared/item-light-placement'
 import { releaseFromBatch } from '../shared/node-batch/release'
 import { setProceduralMotionPlaying } from './animation'
@@ -71,6 +77,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
   // The commanded run whose end is still to be announced (a door or drawer landing).
   const settling = useRef<number | null>(null)
   const awake = useRef(false)
+  const get = useThree((state) => state.get)
   const invalidate = useThree((state) => state.invalidate)
   const overrides = useDrawnOverrides((s) => s.overrides.get(node.id))
   const live = useDrawnTransforms((s) => s.get(node.id as AnyNodeId))
@@ -96,7 +103,10 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     colorPreset = useViewer((s) => s.colorPreset),
     sceneTheme = useViewer((s) => s.sceneTheme)
   const libraryVersion = useLibraryMaterialsVersion()
-  const key = geometrySignature(effective)
+  const [tier, setTier] = useState<VisualLevel>(0)
+  const key = geometrySignature(effective, tier)
+  const pendingBuild = useRef<(() => void) | null>(null)
+  const leaseValue = useRef<BuiltItem | null>(null)
   const [built, setBuilt] = useState<BuiltItem | null>(null)
   const lightsOn = useInteractive(
     (state) => state.procedural[node.id]?.lightsOn ?? state.lampDefault,
@@ -111,11 +121,29 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     useScene.getState().markDirty(node.id as AnyNodeId)
   }, [poseKey, node.id])
   useLayoutEffect(() => {
-    const [recipe, parameters] = JSON.parse(key)
-    const lease = acquireProceduralGeometry({ recipe, parameters } as ProceduralItemNode)
-    setBuilt(lease.value)
-    return lease.release
-  }, [key])
+    let release: (() => void) | undefined
+    const build = () => {
+      if (!leaseValue.current && !lod0Locked()) {
+        const { gl, camera, clock } = get()
+        if (!visualBudgetForCamera(gl, clock.elapsedTime, camera).tryAdmit(1, 'missing')) {
+          pendingBuild.current = build
+          invalidate()
+          return
+        }
+      }
+      pendingBuild.current = null
+      const [recipe, parameters, , level] = JSON.parse(key)
+      const lease = acquireProceduralGeometry({ recipe, parameters } as ProceduralItemNode, level)
+      leaseValue.current = lease.value
+      release = lease.release
+      setBuilt(lease.value)
+    }
+    build()
+    return () => {
+      pendingBuild.current = null
+      release?.()
+    }
+  }, [get, invalidate, key])
   useEffect(() => () => void setProceduralMotionPlaying(node.id, false), [node.id])
   // A recessed design's host ceiling re-cuts whenever its cut can move, live values included.
   const cutKey = effective.recipe.cuts
@@ -187,7 +215,66 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       }),
     [node.id, invalidate],
   )
-  useFrame((_, delta) => {
+  const localBounds = useMemo(
+    () =>
+      built
+        ? new Box3(new Vector3(...built.evaluation.min), new Vector3(...built.evaluation.max))
+        : null,
+    [built],
+  )
+  const committed = useRef<VisualLevel | null>(null)
+  const settled = useRef(new Set<() => void>())
+  useLayoutEffect(() => {
+    // setBuilt runs in the preceding layout effect. Its geometry is committed on the following render.
+    if (!built || built !== leaseValue.current) return
+    committed.current = tier
+    if (!tier) {
+      for (const done of settled.current) done()
+      settled.current.clear()
+    }
+  }, [built, tier])
+  useLayoutEffect(() => {
+    const unregister = registerVisualOwner(async () => {
+      setTier(0)
+      pendingBuild.current?.()
+      if (committed.current === 0) return
+      releaseFromBatch(node.id)
+      await new Promise<void>((resolve) => settled.current.add(resolve))
+    }, invalidate)
+    return () => {
+      unregister()
+      for (const done of settled.current) done()
+      settled.current.clear()
+    }
+  }, [node.id, invalidate])
+  useFrame(({ gl, camera, size, clock }, delta) => {
+    pendingBuild.current?.()
+    if (
+      ref.current &&
+      localBounds &&
+      built &&
+      !built.evaluation.motions.length &&
+      !built.evaluation.lights.length
+    ) {
+      const locked = lod0Locked()
+      const next = locked
+        ? 0
+        : projectedLevel(localBounds, ref.current.matrixWorld, camera, size.height, tier)
+      if (next !== tier) {
+        if (
+          !locked &&
+          !visualBudgetForCamera(gl, clock.elapsedTime, camera).tryAdmit(
+            1,
+            next < tier ? 'upgrade' : 'downgrade',
+          )
+        ) {
+          invalidate()
+          return
+        }
+        releaseFromBatch(node.id)
+        setTier(next)
+      }
+    }
     if (!awake.current || !built || !ref.current) return
     const state = useInteractive.getState().procedural[node.id]
     if (state?.motionCommand && state.motionCommand.sequence > lastCommand.current) {
@@ -316,6 +403,40 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     },
     [materials],
   )
+  const holder = useRef<Group>(null)
+  useLayoutEffect(() => {
+    const root = holder.current
+    if (
+      !root ||
+      !built ||
+      !localBounds ||
+      built.evaluation.motions.length ||
+      built.evaluation.lights.length
+    )
+      return
+    const [recipe, parameters] = JSON.parse(key)
+    const source = { recipe, parameters } as ProceduralItemNode
+    linkedVisualSources.set(root, {
+      viewer: get,
+      templateNodeId: node.id,
+      bounds: localBounds,
+      hash: (level) => String(level),
+      load: async (hash) => {
+        const lease = acquireProceduralGeometry(source, Number(hash) as VisualLevel)
+        const group = new Group()
+        for (const batch of lease.value.rest ?? lease.value.batches) {
+          const mesh = new Mesh(batch.geometry, materials.get(batch.slot))
+          mesh.castShadow = materialCastsShadow(mesh.material)
+          mesh.receiveShadow = true
+          group.add(mesh)
+        }
+        return { root: group, release: lease.release }
+      },
+    })
+    return () => {
+      linkedVisualSources.delete(root)
+    }
+  }, [built, get, key, localBounds, materials, node.id])
   const meshes = useMemo(() => {
     const make = (batch: NonNullable<BuiltItem['rest']>[number], geometry = batch.geometry) => {
       const mesh = new Mesh(geometry, materials.get(batch.slot))
@@ -377,20 +498,22 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       visible={effective.visible}
       {...handlers}
     >
-      {meshes.rest.length ? (
-        <>
-          <group ref={restRef} userData={{ pascalProceduralRest: true }}>
-            {meshes.rest.map(({ mesh }) => (
-              <primitive key={mesh.uuid} object={mesh} dispose={null} />
-            ))}
-          </group>
-          <group ref={splitRef} userData={{ pascalProceduralSplit: true }} visible={false}>
-            {split}
-          </group>
-        </>
-      ) : (
-        split
-      )}
+      <group ref={holder}>
+        {meshes.rest.length ? (
+          <>
+            <group ref={restRef} userData={{ pascalProceduralRest: true }}>
+              {meshes.rest.map(({ mesh }) => (
+                <primitive key={mesh.uuid} object={mesh} dispose={null} />
+              ))}
+            </group>
+            <group ref={splitRef} userData={{ pascalProceduralSplit: true }} visible={false}>
+              {split}
+            </group>
+          </>
+        ) : (
+          split
+        )}
+      </group>
       {effective.children.map((id) => {
         const surface = built?.evaluation.surfaces.find((s) => s.id === effective.attachments[id])
         return (

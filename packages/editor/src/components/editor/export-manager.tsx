@@ -1,13 +1,14 @@
 'use client'
 
-import { emitter, getProjectFileSink, type ProjectFileSink } from '@pascal-app/core'
-import { disposeObject3DResources, snapLevelsToTruePositions, useViewer } from '@pascal-app/viewer'
+import { getProjectFileSink, type ProjectFileSink } from '@pascal-app/core'
+import { disposeObject3DResources, useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { downloadProjectFile } from '../../lib/download-project-file'
+import { captureBuilding } from '../../lib/export-capture'
 import {
   exportDeadline,
   exportSceneToGlb,
@@ -114,22 +115,14 @@ export function ExportManager() {
           return finishArtifact(blob, `model_${date}.usdz`, options.download, undefined, warnings)
         }
 
-        // Hide editor affordances that live on the scene layer (selection handles,
-        // ceiling/site brackets) and let wall-cutout reveal all walls — the same
-        // synchronous capture path thumbnails use. We clone the scene inside the
-        // window, so the export snapshots the clean building, then restore.
-        emitter.emit('thumbnail:before-capture', undefined)
-        const restoreLevels = snapLevelsToTruePositions()
-        let prepared: ReturnType<typeof prepareSceneForExport>
-        try {
-          prepared = prepareSceneForExport(sceneGroup, nodes, {
-            ...options,
-            requireSynchronousBake: format === 'stl' || format === 'obj' || format === 'ifc',
-          })
-        } finally {
-          restoreLevels()
-          emitter.emit('thumbnail:after-capture', undefined)
-        }
+        const prepared = await captureBuilding(
+          () =>
+            prepareSceneForExport(sceneGroup, nodes, {
+              ...options,
+              requireSynchronousBake: format === 'stl' || format === 'obj' || format === 'ifc',
+            }),
+          signal,
+        )
         try {
           taken()
           let { scene: exportScene } = prepared

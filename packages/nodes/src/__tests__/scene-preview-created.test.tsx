@@ -14,7 +14,7 @@ import {
 } from '@pascal-app/core'
 import { ConstructionReveal, useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
-import { BatchedMesh, type Object3D } from 'three'
+import { Mesh, type Object3D } from 'three'
 import { NodeBatchSystem } from '../shared/node-batch/system'
 import {
   boxAsset as asset,
@@ -86,19 +86,26 @@ function agentFurnishes() {
 const ids = Array.from({ length: PIECES }, (_, i) => `item_piece_${i}`)
 const registered = () => ids.filter((id) => sceneRegistry.nodes.has(id as AnyNodeId))
 
-/** Instances a batch still draws, anywhere under the mounted scene. */
-function visibleBatchedInstances() {
-  let count = 0
+/** Hidden slices have three sentinel indices. Inspect the actual draw geometry. */
+function hasVisibleBatchTriangles() {
+  let drawn = false
   const root = sceneRegistry.nodes.get(level.id) as Object3D
-  root.traverse((object) => {
-    if (!(object instanceof BatchedMesh) || !object.visible) return
-    for (let i = 0; i < object.instanceCount; i++) {
-      try {
-        if (object.getVisibleAt(i)) count++
-      } catch {}
+  root.traverseVisible((object) => {
+    if (!(object instanceof Mesh) || !object.userData.nodeBatch) return
+    const index = object.geometry.index
+    if (!index) return
+    for (let i = 0; i < index.count; i += 3) {
+      if (
+        index.getX(i) !== index.getX(i + 1) &&
+        index.getX(i + 1) !== index.getX(i + 2) &&
+        index.getX(i) !== index.getX(i + 2)
+      ) {
+        drawn = true
+        break
+      }
     }
   })
-  return count
+  return drawn
 }
 
 test('the pieces are not on screen while the before is held, and are back after', async () => {
@@ -146,15 +153,14 @@ test('batched pieces leave the screen with the hold too', async () => {
   await preloadItemModels()
   // Past the quiet window the batch waits for, so the pieces are joined into it.
   await settle(renderer, 30)
-  const drawn = visibleBatchedInstances()
-  expect(drawn).toBeGreaterThan(0)
+  expect(hasVisibleBatchTriangles()).toBe(true)
 
   const before = useScene.temporal.getState().pastStates[0] as never
   const preview = beginScenePreview(before)
   expect(preview).not.toBeNull()
   await settle(renderer, 30)
   expect(registered()).toHaveLength(0)
-  expect(visibleBatchedInstances()).toBe(0)
+  expect(hasVisibleBatchTriangles()).toBe(false)
 
   preview?.end()
   endScenePreview()
@@ -183,7 +189,7 @@ test('a build the construction reveal played is out of the before too', async ()
   expect(preview).not.toBeNull()
   await settle(renderer, 30)
   expect(registered()).toHaveLength(0)
-  expect(visibleBatchedInstances()).toBe(0)
+  expect(hasVisibleBatchTriangles()).toBe(false)
   preview?.end()
   endScenePreview()
 })

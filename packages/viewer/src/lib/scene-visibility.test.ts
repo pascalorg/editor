@@ -64,7 +64,7 @@ describe('scene visibility', () => {
     hideFromScene(isolated, 'isolated')
     hideFromScene(soloed, 'shadow-only')
     hideFromScene(batched, 'isolated')
-    hideFromScene(batched, 'wall-batched')
+    hideFromScene(batched, 'batched')
     hideFromScene(elsewhere, 'isolated')
     const original = [isolated, soloed, batched, elsewhere].map((obj) => obj.layers.mask)
     const captureLayers = new THREE.Layers()
@@ -261,4 +261,160 @@ test('compiled storeys can ignore ancestor isolation while respecting temporary 
   expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SHADOW_ONLY_LAYER)
   showInScene(level, 'shadow-only')
   expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SCENE_LAYER)
+})
+
+test('room-isolated and capture-hidden own distinct holds and nest cleanly with temporarilyShowPresentation', async () => {
+  const { effectiveHeldReasons, sceneMaskIgnoring, temporarilyHideFromScene, temporarilyShowHeld } =
+    await import('./scene-visibility')
+  const level = sceneObject()
+  const roomAWall = sceneObject()
+  const roomBWall = sceneObject()
+  level.add(roomAWall, roomBWall)
+
+  // Manual room isolation hides roomBWall (which is also batched); roomAWall is shown.
+  hideFromScene(roomBWall, 'batched')
+  hideFromScene(roomBWall, 'room-isolated')
+  expect(roomBWall.layers.mask).toBe(0)
+  expect(sceneMaskIgnoring(level, ['isolated', 'xray'])).toBe(1 << SCENE_LAYER)
+
+  // Step 1: Capture lifts manual room-isolated holds.
+  const restoreManual = temporarilyShowHeld(level, ['room-isolated'])
+  expect(roomBWall.layers.isEnabled(BATCHED_LAYER)).toBe(true)
+  expect(roomBWall.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(effectiveHeldReasons(roomBWall)?.has('room-isolated')).toBe(false)
+  expect(effectiveHeldReasons(roomBWall)?.has('batched')).toBe(true)
+
+  // Step 2: Capture reveals batched walls via temporary lift, then hides roomAWall with capture-hidden.
+  const restoreBatched = temporarilyShowHeld(roomBWall, ['batched'])
+  expect(roomBWall.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  const restoreCaptureHide = temporarilyHideFromScene(roomAWall, 'capture-hidden')
+  expect(roomAWall.layers.mask).toBe(0)
+
+  // Step 3: Calling temporarilyShowPresentation must NEVER strip capture-hidden on roomAWall.
+  const restorePres = temporarilyShowPresentation(level)
+  expect(roomAWall.layers.mask).toBe(0)
+  expect(roomBWall.layers.isEnabled(SCENE_LAYER)).toBe(true)
+
+  // Unwind in exact reverse order: original room-isolated + batched state returns losslessly.
+  restorePres()
+  restoreCaptureHide()
+  restoreBatched()
+  restoreManual()
+
+  expect(roomAWall.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(roomBWall.layers.mask).toBe(0)
+  expect(effectiveHeldReasons(roomBWall)?.has('room-isolated')).toBe(true)
+  expect(effectiveHeldReasons(roomBWall)?.has('batched')).toBe(true)
+})
+
+test('temporarilyHideNodeTypes hides both ordinary meshes and CompilerStandIn without mutating visible', async () => {
+  const { sceneRegistry, useScene } = await import('@pascal-app/core')
+  const { RenderCompiler } = await import('../engine/compiler/render-compiler')
+  const { temporarilyHideNodeTypes } = await import('./hero-pose')
+  const { BoxGeometry, Matrix4, MeshStandardMaterial } = await import('three')
+
+  const root = new THREE.Group()
+  const compiler = new RenderCompiler(root)
+  const disconnect = compiler.connectRegistry(sceneRegistry)
+  const box = new BoxGeometry(1, 1, 1)
+  const pos = box.getAttribute('position')
+  const norm = box.getAttribute('normal')
+  const idx = box.getIndex()
+  const revision = { epoch: 't', sequence: 1 }
+  compiler.expectRevision(revision)
+  compiler.apply({
+    revision,
+    upsert: [
+      {
+        key: 'scan_1#0',
+        nodeId: 'scan_1',
+        nodeType: 'scan',
+        storeyId: 'level_0',
+        address: 'body',
+        geometryHash: 'box1',
+        material: new MeshStandardMaterial(),
+        matrix: new Matrix4(),
+        part: {
+          positions: new Float32Array(pos.array),
+          normals: new Float32Array(norm.array),
+          indices: idx ? new Uint16Array(idx.array) : undefined,
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+          castShadow: true,
+          receiveShadow: true,
+        },
+      },
+    ],
+  })
+
+  const ordinary = sceneObject()
+  sceneRegistry.nodes.set('guide_1', ordinary)
+  sceneRegistry.byType.guide!.add('guide_1')
+  const prevNodes = useScene.getState().nodes
+  useScene.setState({ nodes: {} } as never)
+  try {
+    const standIn = compiler.standIns.get('scan_1')!
+    expect(standIn).toBeDefined()
+    expect(standIn.layers.isEnabled(SCENE_LAYER)).toBe(true)
+
+    const restore = temporarilyHideNodeTypes(['guide', 'scan'])
+    expect(ordinary.visible).toBe(true)
+    expect(ordinary.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    expect(standIn.visible).toBe(true)
+    expect(standIn.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    // Compiler reflected the hidden mask on the compiled slot.
+    expect(
+      (
+        compiler as unknown as { nodeVisibility: Map<string, { mask?: number }> }
+      ).nodeVisibility.get('scan_1')?.mask,
+    ).toBe(0)
+
+    restore()
+    expect(ordinary.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(standIn.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(
+      (
+        compiler as unknown as { nodeVisibility: Map<string, { mask?: number }> }
+      ).nodeVisibility.get('scan_1')?.mask,
+    ).toBe(1 << SCENE_LAYER)
+  } finally {
+    useScene.setState({ nodes: prevNodes } as never)
+    sceneRegistry.nodes.delete('guide_1')
+    sceneRegistry.byType.guide!.delete('guide_1')
+    compiler.clear()
+    disconnect()
+  }
+})
+
+test('distance-cull clears SCENE_LAYER, SHADOW_ONLY_LAYER, and BATCHED_LAYER while lifting in captures', () => {
+  const root = sceneObject()
+  const item = sceneObject()
+  root.add(item)
+
+  hideFromScene(item, 'batched')
+  hideFromScene(item, 'distance-cull')
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(item.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(false)
+  expect(item.layers.isEnabled(BATCHED_LAYER)).toBe(false)
+
+  const restore = temporarilyShowPresentation(root)
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(item.layers.isEnabled(BATCHED_LAYER)).toBe(true)
+  restore()
+  expect(item.layers.isEnabled(BATCHED_LAYER)).toBe(false)
+
+  showInScene(item, 'distance-cull')
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(item.layers.isEnabled(BATCHED_LAYER)).toBe(true)
+
+  showInScene(item, 'batched')
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(true)
+
+  hideFromScene(item, 'distance-cull')
+  const restoreUnbatched = temporarilyShowPresentation(root)
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  restoreUnbatched()
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+  showInScene(item, 'distance-cull')
+  expect(item.layers.isEnabled(SCENE_LAYER)).toBe(true)
 })

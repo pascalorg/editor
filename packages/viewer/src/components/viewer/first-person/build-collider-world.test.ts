@@ -31,6 +31,8 @@ import { holdLiveFrame } from '../../../lib/live-frame-hold'
 import { buildFirstPersonColliderWorldFromRegistry } from './build-collider-world'
 import { watchColliderEdits } from './collider-edits'
 
+const OPENS = { extensions: { 'pascal:viewer': { opens: true } } }
+
 function registerColliderDefinition(
   kind: AnyNode['type'],
   schema: AnyNodeDefinition['schema'],
@@ -45,6 +47,7 @@ function registerColliderDefinition(
     category,
     surfaceRole,
     capabilities: {},
+    ...((kind === 'door' || kind === 'window') && OPENS),
   } as AnyNodeDefinition)
 }
 
@@ -462,6 +465,7 @@ describe('a door built from a script', () => {
       schemaVersion: 3,
       category: 'structure',
       capabilities: { mechanism },
+      ...OPENS,
     } as unknown as AnyNodeDefinition)
     registerColliderDefinition('column', ColumnNode, 'structure')
     const door = DoorNode.parse({

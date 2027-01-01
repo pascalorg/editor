@@ -38,12 +38,22 @@ import {
   type GeometryWorkerRequest,
 } from '@pascal-app/core/document'
 import { geometryBufferHash, type JsonValue } from '@pascal-app/core/geometry'
+import { getNodePluginId } from '@pascal-app/core/registry'
 import type { EventHandlers, ThreeEvent } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
-import { BoxGeometry, type Material, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
+import {
+  BoxGeometry,
+  type Material,
+  Matrix4,
+  MeshStandardMaterial,
+  type Object3D,
+  Vector3,
+} from 'three'
 import type { ViewerEngine } from '../../engine'
 import { keepInputs } from '../../engine/compiler/document-compiler'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
+import { createLease } from '../../engine/residency'
+import { resetViewMotion } from '../../engine/view-motion'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { AssetTemplates, assetTemplateKey, compiledAssetMatrix } from '../../lib/compiled-asset'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
@@ -67,7 +77,9 @@ import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
 import { isRevealWaiting } from '../../lib/reveal-pending'
-import { sceneMaskIgnoring } from '../../lib/scene-visibility'
+import { storeyFrame } from '../../lib/scene-matrices'
+import { withCompilerShadowSource } from '../../lib/shadow-cache'
+import { storeyUrgency, withStorey } from '../../lib/storey-urgency'
 import useViewer from '../../store/use-viewer'
 import { openGroups, settleOpening } from '../../systems/door/opening-motion'
 import { animationsByFrame, attachScriptMotion } from '../../systems/door/script-motion'
@@ -84,6 +96,7 @@ import type { WallFinishGeometryData } from '../../systems/wall/wall-finish-data
 import type { ResolvedWallCuts } from '../../systems/wall/wall-geometry'
 import {
   markWallsForZoneFinishChanges,
+  registerPendingNodeReader,
   WallNeighbours,
   wallAssetCutters,
   wallGeometryChildren,
@@ -94,7 +107,11 @@ import {
   wallHiddenFromFacing,
 } from '../../systems/wall/wall-presentation'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
+import { RoomShapes } from './room-shapes'
 import { SectionGroup } from './section-group'
+import { noteStoreysMoved } from './shadow-bounds-fit'
+import { createSceneGuard, viewerRenderResources } from './viewer-render-resources'
+import { VisualTiers } from './visual-tiers'
 
 /** Predicted main-thread build time above which a compiled build goes to a worker. */
 const MAIN_BUILD_MS = 1
@@ -103,11 +120,21 @@ const HAND_BUILD_MS = 8
 /** Vertices of scripts a part nobody has built yet may bring to be built with the hand. */
 const HAND_VERTICES = 60_000
 
-import { canCompileNode, drawnNode, ownsCompiledNode } from '../../lib/compiler-ownership'
+/** Nobody waits for the build any more: a newer one follows it, or its compiler is gone. */
+const isSuperseded = (error: unknown) =>
+  error instanceof Error && ['StaleWorkerResultError', 'AbortError'].includes(error.name)
+
+import {
+  canCompileNode,
+  drawnBeforeCompile,
+  drawnNode,
+  ownsCompiledNode,
+} from '../../lib/compiler-ownership'
 import { DocumentSupport } from '../../lib/document-support'
 import { documentMatrix, liveFrameNodes, shownIds } from '../../lib/element-group-transform'
 
 export { canCompileNode, ownsCompiledNode, rendersCompiled } from '../../lib/compiler-ownership'
+export { viewerRenderResources } from './viewer-render-resources'
 
 /** The island supplies registry/material policy; the engine owns document compilation and GPU state. */
 export function CompilerBridge({
@@ -118,6 +145,11 @@ export function CompilerBridge({
   support?: DocumentSupport
 }) {
   useLayoutEffect(() => {
+    const sceneGuard = createSceneGuard(engine)
+    const disconnectResources = engine.connectRenderResources?.({
+      ...viewerRenderResources,
+      readSceneGuard: sceneGuard.read,
+    })
     // Detached pick meshes have no scene ancestors for Fiber to bubble through.
     // Route their pointer events through the one island handler, retaining the hit mesh.
     const root = engine.compiledRoot
@@ -140,8 +172,29 @@ export function CompilerBridge({
     const standing = (id: string | null) => (id ? document.transient.standing(id) : undefined)
     const geometryWorkers =
       typeof Worker === 'undefined' ? undefined : connectGeometryWorkers(document)
-    engine.compiler.workers = geometryWorkers?.pool
-    engine.compiler.onShadowsChanged = () => engine.invalidateShadows()
+    const geometryPool = geometryWorkers?.pool
+    /** Finishes what a worker answered on this thread, a frame's share at a time. */
+    const admit = async <T,>(run: () => T): Promise<T> =>
+      engine.documentCompiler ? engine.documentCompiler.admitResult(run) : run()
+    engine.compiler.workers = geometryPool && {
+      get available() {
+        return geometryPool.available
+      },
+      get ready() {
+        return geometryPool.ready
+      },
+      async run(input, options) {
+        const result = await geometryPool.run(input, options)
+        // Merges unblock a page. Walk polls the others under its own frame cursor.
+        return input.kind === 'merge' ? admit(() => result) : result
+      },
+    }
+    const invalidateDepth = () => engine.invalidateShadows(storeyUrgency())
+    // A publication tells its shadows through `takeShadowChange`. This is previews, material
+    // overrides and visibility, even while an upload goes on.
+    engine.compiler.onShadowsChanged = () =>
+      withCompilerShadowSource('presentation', invalidateDepth)
+    engine.compiler.heldTiers.suspended = viewerRenderResources.captureActive
     const disconnectRegistry = engine.compiler.connectRegistry(sceneRegistry)
     const stopLegacyFollowerPreview = attachLegacyIntentFollowerPreview(
       document,
@@ -158,6 +211,11 @@ export function CompilerBridge({
     // A floor plate reads the whole scene. During a sequence of edits to a single
     // door, only that door can differ. Never keep a snapshot of the whole scene.
     let plateEdit: { revision: DocumentCommit['revision']; door: AnyNode } | undefined
+    const tiers = new VisualTiers(engine, {
+      world: (node) => compiledAssetMatrix(node, false, support),
+      storeyOf: (id) => storeyOf(id),
+      madeLevel: (id) => assets.madeLevel(id),
+    })
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
       const item = standing(id)
@@ -180,7 +238,7 @@ export function CompilerBridge({
     }
     const neighbours = new WallNeighbours()
     let previewWalls = new Set<string>()
-    const roomInputs = new Map<string, string>()
+    const rooms = new RoomShapes()
     const walls = new WallPresentation(engine.compiler)
     const stopWalls = walls.connect(() => engine.requestFrame('wall-materials'))
     const workers = new Map<
@@ -227,6 +285,34 @@ export function CompilerBridge({
       string,
       { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
     >()
+    const pageClaims = new Set<() => void>()
+    const unregisterResidency = engine.residency?.register({
+      prepareMode(_mode, _pose, epoch) {
+        const lease = createLease(epoch.generation)
+        engine.workBudget.enqueue(epoch, 0, 0, 0, lease.signal, () => {
+          // The currently drawn pages remain pinned by the compiler across camera changes.
+          tiers.refresh()
+          lease.resolve()
+        })
+        return lease
+      },
+      claimResidency(view, handles) {
+        const ids = handles.filter((id): id is number => typeof id === 'number')
+        if (!ids.length) return undefined
+        const lease = createLease(view.epoch.generation, () => pageClaims.delete(check))
+        const check = () => {
+          if (ids.every((id) => engine.compiler.pages.has(id))) {
+            pageClaims.delete(check)
+            lease.resolve()
+          } else if (!engine.documentCompiler?.pendingCount && !assets.pendingCount)
+            lease.fail(new Error('Requested compiler page is missing'))
+        }
+        pageClaims.add(check)
+        check()
+        if (!lease.isReady) engine.requestFrame('compiler-residency')
+        return lease
+      },
+    })
     const poolCensus = (pool: DocumentWorkerPool<unknown, unknown>) => ({
       available: pool.available,
       pending: pool.pending,
@@ -238,6 +324,11 @@ export function CompilerBridge({
       openings: openings.census(),
       cuts: cuts.census(),
       plates: plates.census(),
+      residency: {
+        ...engine.residency?.stats,
+        ...tiers.stats,
+        pendingAssets: assets.pendingCount,
+      },
       assetStarts: assets.starts,
       assetFailures: assets.failures,
       fallbackObjects: sceneRegistry.mounted.size,
@@ -463,18 +554,23 @@ export function CompilerBridge({
     const assetInputs = (stored: AnyNode, asset: Parameters<typeof assets.inputs>[1]) => {
       const node = shownNode(stored.id) ?? stored
       return {
-        ...assets.inputs(node, asset, context(node), storeyOf(node.id)),
+        ...assets.inputs(node, asset, context(node), storeyOf(node.id), tiers.selected(node)),
         above: ancestry(node),
       }
     }
     const detach = engine.compileDocument(document, {
       wake: () => engine.requestFrame('compiler-work'),
       owns: (node) => canCompileNode(node, engine),
+      pluginOf: getNodePluginId,
+      drawnBefore: drawnBeforeCompile,
+      order: tiers.order,
+      isVisualTierOnly: tiers.isTierOnly,
+      hydrating: () => useScene.getState().hydrationToken !== null,
       reset: () => {
         walls.reset()
         clearAnimations()
         neighbours.clear()
-        roomInputs.clear()
+        rooms.clear()
         jointChanges.clear()
         roofLevels.clear()
         cutterModels.clear()
@@ -483,6 +579,7 @@ export function CompilerBridge({
         cuts.clear()
         plates.clear()
         plateEdit = undefined
+        tiers.reset()
         support.reset()
         builtFrom.clear()
       },
@@ -504,12 +601,15 @@ export function CompilerBridge({
           }
           for (const ref of Object.values('slots' in stored ? (stored.slots ?? {}) : {}))
             if (ref.startsWith('scene:')) dependencies.push(`material:${ref.slice(6)}`)
+          const node = shownNode(stored.id) ?? stored
+          const tier = tiers.select(node)
           return assets.build(
-            shownNode(stored.id) ?? stored,
+            node,
             compiledAsset!,
-            context(shownNode(stored.id) ?? stored),
+            context(node),
             assetInputs(stored, compiledAsset!),
             dependencies,
+            tier,
           )
         }
         const resolved = resolvedFor.get(told as object) ?? resolveInputs(stored, definition, rows)
@@ -795,14 +895,19 @@ export function CompilerBridge({
                     )
                     .then((output) => output.result),
                 )
-                return finish(shape, slice)
+                return await admit(() => finish(shape, slice))
               } catch (error) {
-                if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
+                if (isSuperseded(error)) throw error
               }
             }
             try {
-              return finish(await template(band, () => build(band)), slice)
+              if (reuseCut || (openingTemplate && !scriptsReady)) {
+                const shape = await template(band, () => admit(() => build(band)))
+                return await admit(() => finish(shape, slice))
+              }
+              return await admit(() => finish(build(band), slice))
             } catch (error) {
+              if (isSuperseded(error)) throw error
               inputs = undefined
               // A failed band or malformed recipe has no legacy renderer to take
               // ownership. Preserve the last good draws, including their hit chart.
@@ -902,8 +1007,8 @@ export function CompilerBridge({
             .then(
               (output) => output.result,
               (error) => {
-                if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
-                return build()
+                if (isSuperseded(error)) throw error
+                return admit(() => build())
               },
             )
         }
@@ -921,7 +1026,9 @@ export function CompilerBridge({
           reusePlate && plateEdit
             ? plates.get(definition, { node, door: plateEdit.door }, make)
             : make()
-        return result instanceof Promise ? result.then((output) => finish(output)) : finish(result)
+        return result instanceof Promise
+          ? result.then((output) => admit(() => finish(output)))
+          : finish(result)
       },
       inputs: (stored, rows) => {
         const { compiledGeometry, compiledAsset } = drawnNode(stored).definition!
@@ -1037,6 +1144,7 @@ export function CompilerBridge({
       changed: (ids) => {
         const scene = useScene.getState()
         const isWall = (id: AnyNodeId) => standing(id)?.type === 'wall'
+        let posedOnly = ids.length > 0
         for (const id of [...ids.filter((id) => !isWall(id)), ...ids.filter(isWall)]) {
           const node = standing(id)
           if (node && ownsCompiledNode(node, engine)) scene.clearDirty(id)
@@ -1065,18 +1173,19 @@ export function CompilerBridge({
           if (isNativeDoor(node) || isNativeWindow(node))
             settleOpening(engine.compiler.standIns.get(id))
           if (isNativeWall(node) || isNativeDoor(node) || isNativeWindow(node)) {
-            const parts = engine.compiler.identity.nodes.get(id)
-            const signature = Array.from(parts ?? [], (key) => {
-              const entry = engine.compiler.identity.slots.get(key)!.primitive
-              return `${entry.geometryHash}@${entry.matrix.elements.join(',')}`
-            }).join('|')
-            const changed = jointChanges.delete(id) || roomInputs.get(id) !== signature
-            roomInputs.set(id, signature)
-            if (isNativeWall(node)) notifyWallRebuilt(id, changed)
-            else notifyNodeGeometryRebuilt(id, changed)
+            const { nodes, slots } = engine.compiler.identity
+            const seen = rooms.read(
+              node,
+              Array.from(nodes.get(id) ?? [], (key) => slots.get(key)!.primitive),
+            )
+            const change = jointChanges.delete(id) ? 'room' : seen
+            if (change !== 'pose') posedOnly = false
+            if (isNativeWall(node)) notifyWallRebuilt(id, change === 'room')
+            else notifyNodeGeometryRebuilt(id, change === 'room', change === 'pose')
           } else {
+            posedOnly = false
             jointChanges.delete(id)
-            roomInputs.delete(id)
+            rooms.forget(id)
           }
           if (node && isRevealWaiting(node.id))
             engine.compiler.setVisibility('node', node.id, { visible: false })
@@ -1084,14 +1193,12 @@ export function CompilerBridge({
             scene.clearDirty(id)
           } else {
             assets.release(id)
+            tiers.remove(id)
             support.remove(id)
             if (node) scene.markDirty(id)
           }
         }
-        // A publication that moved parts between pages without changing any shadow (a paint)
-        // keeps the cached maps.
-        if (engine.compiler.takeShadowChange()) engine.invalidateShadows()
-        useViewer.getState().bumpGeometryRevision()
+        tiers.published(ids, posedOnly)
       },
     })
     const invalidate = () => {
@@ -1102,6 +1209,7 @@ export function CompilerBridge({
       cuts.clear()
       plates.clear()
       plateEdit = undefined
+      tiers.reset()
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -1175,64 +1283,82 @@ export function CompilerBridge({
     })
     // The legacy level system owns animated floor display. Carry its presentation delta
     // onto compiled storeys without changing semantic placement matrices or page membership.
-    const syncFrames = () => {
-      const changedStoreys = new Set<string>()
-      for (const [id, group] of engine.compiler.storeys) {
-        const source = sceneRegistry.nodes.get(id)
-        if (!source) continue
-        source.updateWorldMatrix(true, false)
+    const frames = new WeakMap<Object3D, ReturnType<typeof storeyFrame>>()
+    const changedStoreys = new Set<string>()
+    let revision = document.revision()
+    const syncStorey = (group: Object3D, id: string) => {
+      const source = sceneRegistry.nodes.get(id)
+      if (!source) return
+      let frame = frames.get(group)
+      if (frame?.revision !== revision || frame.source !== source) {
         const level = standing(id)
-        if (!level) continue
-        const matrix = source.matrixWorld.clone().multiply(documentMatrix(level.id).invert())
-        if (!matrix.equals(group.matrix)) {
-          group.matrixAutoUpdate = false
-          group.matrix.copy(matrix)
-          group.matrixWorldNeedsUpdate = true
-          changedStoreys.add(id)
-        }
-        let visible = true
-        for (let parent: typeof source | null = source; parent; parent = parent.parent)
-          if (!parent.visible) visible = false
-        if (group.visible !== visible) changedStoreys.add(id)
-        engine.compiler.setVisibility('storey', id, {
-          visible,
-          mask: sceneMaskIgnoring(source, ['isolated', 'xray']),
+        if (!level) return
+        frame = storeyFrame(source, revision, documentMatrix(level.id).invert(), (state) => {
+          if (group.visible !== state.visible) changedStoreys.add(id)
+          withStorey(() => engine.compiler.setVisibility('storey', id, state))
         })
+        frames.set(group, frame)
       }
+      if (frame.sync(group)) {
+        changedStoreys.add(id)
+        return true
+      }
+    }
+    const syncFrames = () => {
+      revision = document.revision()
+      let moved = false
+      for (const [id, group] of engine.compiler.storeys) if (syncStorey(group, id)) moved = true
+      if (!changedStoreys.size) return
       engine.compiler.syncFrames(changedStoreys)
+      changedStoreys.clear()
+      if (!moved) return
+      noteStoreysMoved()
+      tiers.refresh()
+      withCompilerShadowSource('storey', invalidateDepth)
     }
     const pending = pendingPerfWork('compiler')
     const sync = engine.onFrame('compile', () => {
       syncFrames()
+      for (const check of pageClaims) check()
+      tiers.update()
       walls.update(engine.camera)
       pending.set((engine.documentCompiler?.pendingCount ?? 0) > 0)
     })
     const stopSync = registerCompiledFrameSync({
       pending: () => engine.documentCompiler?.pendingCount ?? 0,
-      settle: async (signal) => {
-        await engine.documentCompiler?.settle(undefined, signal)
-      },
+      pendingBesideDrag: () => engine.documentCompiler?.pendingBesideDrag ?? 0,
+      settle: (signal) => tiers.settle(signal),
       sync: () => {
         void engine.documentCompiler?.flush(Infinity, true)
         syncFrames()
         walls.update(engine.camera)
       },
+      storeyGroup: (levelId) => engine.compiler.storeys.get(levelId),
+      compiledRoot: () => engine.compiledRoot,
     })
+    const stopPendingReader = registerPendingNodeReader(
+      (id) => engine.documentCompiler?.isPending(id) ?? false,
+    )
     const dirty = onSceneDirty((id) => {
       if (id === reportingCut) return
+      tiers.forget(id)
       const node = standing(id)
       if (node?.type === 'item' && node.parentId) {
         const wall = standing(node.parentId)
         if (isNativeWall(wall)) engine.documentCompiler?.invalidateNode(wall.id)
       }
       if (node && !isGeneralElement(node) && canCompileNode(node, engine)) {
-        engine.documentCompiler?.invalidateNode(id)
+        // An edit marks its node a frame later, when it may be drawn anew already. An asset tells
+        // all it is made from, so it is only built again where that has changed since.
+        if (nodeRegistry.forNode(node)?.compiledAsset) engine.documentCompiler?.recheckNodes([id])
+        else engine.documentCompiler?.invalidateNode(id)
         engine.requestFrame('compiler-dirty')
       }
     })
     const currentAssetKey = (node: AnyNode) => {
       const asset = nodeRegistry.forNode(node)?.compiledAsset
-      if (asset && canCompileNode(node, engine)) return assetTemplateKey(node, asset, context(node))
+      if (asset && canCompileNode(node, engine))
+        return assetTemplateKey(node, asset, context(node), tiers.selected(node))
       return undefined
     }
     /**
@@ -1299,6 +1425,7 @@ export function CompilerBridge({
           plates.clear()
         plateEdit = { revision, door }
       }
+      tiers.commit(commit)
       followStoreys(commit)
       if (commit.patch.materialChanges.length) assets.cancelPending()
       if (commit.base.epoch === commit.revision.epoch) {
@@ -1319,6 +1446,10 @@ export function CompilerBridge({
       }
     })
     return () => {
+      resetViewMotion()
+      tiers.dispose()
+      unregisterResidency?.()
+      pageClaims.clear()
       fallbackMaterial.dispose()
       stopMountedItems()
       dirty()
@@ -1340,6 +1471,7 @@ export function CompilerBridge({
       pending.set(false)
       root.raycast = raycast
       stopSync()
+      stopPendingReader()
       eligibility()
       library()
       registry()
@@ -1348,6 +1480,8 @@ export function CompilerBridge({
       detach()
       stopLegacyFollowerPreview()
       disconnectRegistry()
+      disconnectResources?.()
+      sceneGuard.clear()
     }
   }, [engine, provided])
 

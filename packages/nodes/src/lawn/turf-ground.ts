@@ -1,14 +1,35 @@
 import type { LawnNode } from '@pascal-app/core'
 import { DoubleSide } from 'three'
-import { attribute, Fn, float, If, mix, positionLocal, texture, uniform, vec2 } from 'three/tsl'
+import {
+  attribute,
+  Fn,
+  float,
+  If,
+  mix,
+  normalWorldGeometry,
+  positionLocal,
+  smoothstep,
+  texture,
+  uniform,
+  vec2,
+} from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { swardTexture } from './turf-textures'
 
-export function lawnGroundMaterial(node: LawnNode, painted: boolean) {
+export function lawnGroundMaterial(node: LawnNode, painted: boolean, feathered = false) {
   const material = new MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.98,
     side: DoubleSide,
+    ...(feathered
+      ? {
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        }
+      : {}),
   })
   material.name = 'lawn-sward'
   const detailed = uniform(1)
@@ -25,5 +46,11 @@ export function lawnGroundMaterial(node: LawnNode, painted: boolean) {
     })
     return shade
   })()
+  if (feathered) {
+    // Smooth boundary feathering + automatic steep-slope yield so lawns draped across hillsides
+    // dissolve naturally into the ground and never cover exposed vertical cliff rock.
+    const slopeYield = smoothstep(0.68, 0.84, normalWorldGeometry.y)
+    material.opacityNode = attribute('lawnEdgeAlpha', 'float').mul(slopeYield)
+  }
   return { material, detailed }
 }

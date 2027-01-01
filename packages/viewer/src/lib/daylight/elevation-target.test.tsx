@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { SiteNode, useInteractive, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
-import { Box3, Color } from 'three'
+import { Box3, Color, Vector3 } from 'three'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import {
   type SceneAtmosphereSource,
@@ -277,6 +277,113 @@ test('a resting -2.5 degree sun keeps lamps on and exposure settles with the liv
   }
 })
 
+test('Ultra relights the day for a viewer or a walk, never for the editor, and leaves no trace', async () => {
+  const gains = () => [
+    daylightRooms.portalGain.value,
+    daylightRooms.bounceGain.value,
+    daylightRooms.indoorEnv.value,
+    daylightUniforms.ultraWindowGain.value,
+    daylightUniforms.ultraCloseLight.value,
+    daylightUniforms.emitterDisplay.value,
+  ]
+  const legacy = gains()
+  expect(legacy).toEqual([2.5, 1.5, 0.1, 1, 0, 4])
+  useViewer.setState({
+    timeOfDay: 'midday',
+    timeOfDayMinutes: null,
+    skyLive: false,
+    renderQuality: 'ultra',
+    renderContext: 'editor',
+    walkthroughMode: false,
+  })
+  const renderer = await create(<DaylightAtmosphere />)
+  const show = (state: Partial<typeof previous>) => act(async () => useViewer.setState(state))
+  try {
+    expect(gains()).toEqual(legacy)
+    for (const state of [{ renderContext: 'viewer' }, { walkthroughMode: true }] as const) {
+      await show(state)
+      expect(gains()).toEqual([2.95, 1.35, 0.055, 2.3, 1, 4])
+      await show({ renderContext: 'editor', walkthroughMode: false })
+      expect(gains()).toEqual(legacy)
+    }
+    await show({ renderContext: 'viewer', renderQuality: 'high' })
+    expect(gains()).toEqual(legacy)
+    await show({ renderQuality: 'ultra' })
+    expect(gains()).not.toEqual(legacy)
+  } finally {
+    await renderer.unmount()
+  }
+  expect(gains()).toEqual(legacy)
+})
+
+test('Ultra opens up a dim daylit room around the camera, and gives it back outside', async () => {
+  useViewer.setState({
+    timeOfDay: 'midday',
+    timeOfDayMinutes: null,
+    renderQuality: 'high',
+    renderContext: 'viewer',
+  })
+  let source: DaylightAtmosphereSource | null = null
+  function Probe() {
+    source = useSceneAtmosphere() as DaylightAtmosphereSource | null
+    return null
+  }
+  const bathroom = {
+    dayE: 0.24,
+    centroid: new Vector3(),
+    portals: [
+      {
+        kind: 0,
+        gain: 1,
+        width: 1.8,
+        height: 1.4,
+        center: new Vector3(),
+        normal: new Vector3(0, 0, 1),
+      },
+    ],
+  } as unknown as (typeof daylightRooms.rooms)[number]
+  const spies = [
+    spyOn(daylightRooms, 'meter').mockReturnValue(0.55),
+    spyOn(daylightRooms, 'updateSky').mockImplementation(() => {}),
+    spyOn(daylightRooms, 'roomIlluminant').mockReturnValue(null),
+  ]
+  const enclosure = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({ room: 0, inside: true })
+  const renderer = await create(
+    <>
+      <DaylightAtmosphere />
+      <Probe />
+    </>,
+  )
+  const fill = () =>
+    daylightUniforms.ultraRoomFill.value.toArray().map((value) => Number(value.toFixed(6)))
+  const settle = async (state: Partial<typeof previous> = {}) => {
+    await act(async () => useViewer.setState(state))
+    // The scene graph is empty: its own rebuild has to be over before the room moves in.
+    await renderer.advanceFrames(60, 1 / 60)
+    daylightRooms.rooms = [bathroom]
+    await renderer.advanceFrames(180, 1 / 60)
+    return Math.log2(source!.exposure)
+  }
+  try {
+    const high = await settle()
+    expect(fill()).toEqual([0, 0, 0, 0])
+    expect((await settle({ renderQuality: 'ultra' })) - high).toBeCloseTo(0.6, 5)
+    expect(daylightUniforms.emitterExpInv.value).toBeCloseTo(1 / source!.exposure, 8)
+    expect(fill()).toEqual([0, 0, 3.25, 2])
+    enclosure.mockReturnValue({ room: 0, inside: false })
+    await settle()
+    expect(fill()).toEqual([0, 0, 0, 0])
+    enclosure.mockReturnValue({ room: 0, inside: true })
+    expect(await settle({ renderQuality: 'high' })).toBeCloseTo(high, 5)
+    await settle({ renderQuality: 'ultra' })
+  } finally {
+    await renderer.unmount()
+    for (const spy of [...spies, enclosure]) spy.mockRestore()
+    daylightRooms.rooms = []
+  }
+  expect(fill()).toEqual([0, 0, 0, 0])
+})
+
 test.each([2, 60])(
   'atmosphere applies changed room metering over about 350 ms of rendered time at %i fps',
   async (fps) => {
@@ -330,3 +437,57 @@ test.each([2, 60])(
     }
   },
 )
+
+test('the live atmosphere meters the PMREM sky at winter noon and eases through a doorway', async () => {
+  setSystemTime(new Date(2026, 11, 12, 12))
+  useViewer.setState({ timeOfDay: 'midday', timeOfDayMinutes: null })
+  let source: DaylightAtmosphereSource | null = null
+  function Probe() {
+    source = useSceneAtmosphere() as DaylightAtmosphereSource | null
+    return null
+  }
+  const enclosure = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({
+    room: -1,
+    inside: false,
+  })
+  const renderer = await create(
+    <>
+      <DaylightAtmosphere />
+      <Probe />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(180, 1 / 60)
+    expect(source!.elevation).toBeCloseTo(18.1, 1)
+    expect(source!.exposure).toBeCloseTo(1.465, 2)
+    await act(async () =>
+      useViewer.setState({ daylightSite: { lat: 25.2, lng: 55.27, northRotation: 0 } }),
+    )
+    await renderer.advanceFrames(180, 1 / 60)
+    expect(source!.elevation).toBeCloseTo(41.73, 1)
+    expect(source!.exposure).toBeCloseTo(1.081, 2)
+    const meter = spyOn(daylightRooms, 'meter').mockReturnValue(0.35)
+    const illuminant = spyOn(daylightRooms, 'roomIlluminant').mockReturnValue(null)
+    try {
+      enclosure.mockReturnValue({ room: 0, inside: true })
+      await renderer.advanceFrames(1, 1 / 60)
+      expect(daylightUniforms.cameraOutside.value).toBeGreaterThan(0)
+      expect(daylightUniforms.cameraOutside.value).toBeLessThan(1)
+      const first = source!.exposure
+      await renderer.advanceFrames(180, 1 / 60)
+      expect(daylightUniforms.cameraOutside.value).toBeCloseTo(0, 4)
+      expect(source!.exposure).toBeGreaterThan(first)
+      expect(source!.exposure).toBeCloseTo(2 ** 1.68, 5)
+      expect(daylightUniforms.emitterExpInv.value).toBeCloseTo(2 ** -1.68, 5)
+      meter.mockReturnValue(0.8)
+      await renderer.advanceFrames(180, 1 / 60)
+      expect(source!.exposure).toBeCloseTo(2 ** 1.04, 5)
+    } finally {
+      meter.mockRestore()
+      illuminant.mockRestore()
+    }
+  } finally {
+    await renderer.unmount()
+    enclosure.mockRestore()
+  }
+})

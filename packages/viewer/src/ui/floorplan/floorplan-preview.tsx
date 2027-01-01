@@ -128,6 +128,7 @@ type FloorplanRenderEntry = {
   geometry: FloorplanGeometry
   includeInInitialFit: boolean
 }
+const EMPTY_RENDER_ENTRIES: FloorplanRenderEntry[] = []
 type FloorplanSourceEntry = {
   node: AnyNode
   contextOverrides?: Pick<GeometryContext, 'children' | 'siblings' | 'parent'>
@@ -307,10 +308,20 @@ export function FloorplanPreview({
   )
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)
+  // A hidden plan still drives the 3D compass. Delay just the drawing until
+  // first use, then keep it mounted across layout switches to preserve pan/zoom.
+  const [opened, setOpened] = useState(navigationVisible)
+  useEffect(() => {
+    if (navigationVisible) setOpened(true)
+  }, [navigationVisible])
+  const drawPlan = navigationVisible || opened
   const externalNodes = useMemo(() => {
     void registryVersion
-    return scene?.nodes ? normalizeFloorplanPreviewNodes(scene.nodes) : null
-  }, [scene?.nodes, registryVersion])
+    if (!scene?.nodes) return null
+    return drawPlan
+      ? normalizeFloorplanPreviewNodes(scene.nodes)
+      : (scene.nodes as Record<string, AnyNode>)
+  }, [drawPlan, scene?.nodes, registryVersion])
   const nodes = externalNodes ?? storeNodes
   const installedPlugins = scene ? scene.installedPlugins : storeInstalledPlugins
   const levels = useMemo(
@@ -340,19 +351,20 @@ export function FloorplanPreview({
   )
   const buildingRotationY = activeBuilding?.type === 'building' ? activeBuilding.rotation[1] : 0
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
-  // A hidden plan still drives the 3D compass. Delay just the drawing until
-  // first use, then keep it mounted across layout switches to preserve pan/zoom.
-  const [opened, setOpened] = useState(navigationVisible)
-  useEffect(() => {
-    if (navigationVisible) setOpened(true)
-  }, [navigationVisible])
-  const drawPlan = navigationVisible || opened
+  // Out of view it keeps the drawing it was left with: an edit made in 3D is drawn on the way back.
+  const drawnRef = useRef<{ nodes: typeof nodes; level: typeof activeLevel } | null>(null)
+  if (
+    navigationVisible &&
+    (drawnRef.current?.nodes !== nodes || drawnRef.current.level !== activeLevel)
+  )
+    drawnRef.current = { nodes, level: activeLevel }
+  const drawn = drawnRef.current
   const renderEntries = useMemo(() => {
     void registryVersion
-    return activeLevel && drawPlan
-      ? buildFloorplanGeometries(nodes, installedPlugins, activeLevel, unit, metricNotation)
-      : []
-  }, [activeLevel, drawPlan, installedPlugins, metricNotation, nodes, unit, registryVersion])
+    return drawn?.level
+      ? buildFloorplanGeometries(drawn.nodes, installedPlugins, drawn.level, unit, metricNotation)
+      : EMPTY_RENDER_ENTRIES
+  }, [drawn, installedPlugins, metricNotation, unit, registryVersion])
   const framingEntries = useMemo(() => {
     const structural = renderEntries.filter((entry) => entry.includeInInitialFit)
     return structural.length > 0 ? structural : renderEntries

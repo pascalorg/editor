@@ -269,8 +269,8 @@ test.each(['#617c36', '#fafafa'])(
                 const shade =
                   tone * (sample(picture, 2, (u + column) / 2, (progress + row) / 2) * 1.48 + 0.22)
                 const expected = [
-                  tint.r * (0.64 + ripe * 0.48) * shade,
-                  tint.g * (0.81 + ripe * 0.17) * shade,
+                  tint.r * (0.83 + ripe * 0.63) * shade,
+                  tint.g * (1.05 + ripe * 0.22) * shade,
                   tint.b * (1.22 - ripe * 0.14) * shade,
                 ]
                 for (const [channel, component] of ['r', 'g', 'b'].entries())

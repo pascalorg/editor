@@ -53,6 +53,7 @@ import { resolveSlabGeometryContext } from '../../slab/plain-geometry'
 import { wallPaint } from '../../wall/paint'
 import { windowPaint } from '../../window/paint'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { projectedBatchDraws } from './__tests__/projected-draws'
 import {
   collectBatchCandidate,
   collectTintedNodes,
@@ -168,12 +169,23 @@ function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
     })
     return candidate!
   })
-  const joined = store.join(candidates, 3).length
+  const joined = store.join(candidates, 3)
   for (const candidate of candidates) hideBatchedNode(candidate)
   const camera = new PerspectiveCamera(50, 1, 0.1, 100)
   camera.position.set(10, 5, 20)
   camera.lookAt(10, 1, 0)
-  return { sourceMeshes, joined, draws: countBatchedDraws(level.children, camera) }
+  const draws = projectedBatchDraws(level.children, camera)
+  const sourceIndices = joined.reduce(
+    (sum, { geometry }) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count),
+    0,
+  )
+  expect(
+    draws.reduce(
+      (sum, mesh) => sum + Math.min(mesh.geometry.index!.count, mesh.geometry.drawRange.count),
+      0,
+    ),
+  ).toBe(sourceIndices)
+  return { sourceMeshes, joined: joined.length, draws: draws.length }
 }
 
 test.each([
@@ -220,7 +232,7 @@ test.each([
   {
     // Decorated columns merge into base, shaft and capital slots.
     kind: 'column',
-    expected: { sourceMeshes: 18, joined: 18, draws: 3 },
+    expected: { sourceMeshes: 18, joined: 18, draws: 1 },
     scene: () => {
       const level = LevelNode.parse({})
       const columns = Array.from({ length: 6 }, (_, i) =>
@@ -502,8 +514,11 @@ test.each([
       expect(view.snapshot(id)).not.toEqual(before)
       expect(view.promoted(id)).toBe(true)
       start(id, { ...animation, from: 0.5, to: 0 } as never)
-      time.mockReturnValue(0.31)
-      await view.settle()
+      // A door moves by at most 100 ms a frame, whatever the frame took.
+      for (const seconds of [0.25, 0.35, 0.45]) {
+        time.mockReturnValue(seconds)
+        await view.settle()
+      }
       await view.settle()
       expect(view.snapshot(id)).toEqual(before)
       expect(view.promoted(id)).toBe(false)

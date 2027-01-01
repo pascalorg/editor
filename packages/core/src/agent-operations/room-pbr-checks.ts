@@ -3,10 +3,11 @@ import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
 import {
   getCatalogMaterialById,
   isCommunityMaterialId,
+  parseMaterialColor,
   parseMaterialRef,
 } from '../material-library'
 import { levelOf } from '../runtime/dependencies'
-import type { AnyNode, AnyNodeId, SceneMaterial, WallNode, ZoneNode } from '../schema'
+import type { AnyNode, AnyNodeId, ItemNode, SceneMaterial, WallNode, ZoneNode } from '../schema'
 import {
   isNativeRoof,
   isNativeRoofSegment,
@@ -40,6 +41,7 @@ export const PBR_CHECK_CODES = [
   'structure_slots_unset',
   'script_unbound_slots',
   'script_all_flat_materials',
+  'script_textile_missing_sheen',
   'script_interior_glass_hijack',
   'room_no_active_light',
   'room_blind_no_light',
@@ -664,6 +666,60 @@ export function scriptUnboundSlotsIssue(nodes: Record<string, RawNode>): PbrChec
   }
 }
 
+const TEXTILE =
+  /\b(?:textiles?|fabrics?|velvets?|drapes?|drapery|draperies|curtains?(?! (?:walls?|rods?|rails?|tracks?)\b)|rugs?|carpets?|upholstery|upholstered|silks?|damasks?|wool)\b/i
+const words = (label: string) => label.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\d-]+/g, ' ')
+
+const scriptItems = (nodes: SceneNodes) =>
+  queryNodes<ItemNode>(nodes, { type: 'item' }).filter(
+    (item) => item.visible !== false && item.source?.kind === 'script',
+  )
+
+function textileSheenIssue(
+  nodes: SceneNodes,
+  materials?: Readonly<Record<string, SceneMaterial>>,
+): PbrCheckIssue | null {
+  const slots: { id: string; slot: string; ref: string; missing: string[] }[] = []
+  for (const item of scriptItems(nodes)) {
+    const bindings = Object.entries(item.slots ?? {})
+    const textileItem =
+      bindings.length === 1 && TEXTILE.test(words(item.name ?? item.asset?.name ?? ''))
+    for (const [slot, ref] of bindings) {
+      if (typeof ref !== 'string') continue
+      const hint = item.source?.manifest?.slots?.find((s) => s?.id === slot)
+      if (hint?.emissive) continue
+      const parsed = parseMaterialRef(ref)
+      const scene = parsed?.kind === 'scene' ? materials?.[parsed.id] : undefined
+      const library =
+        parsed?.kind === 'library' && !isCommunityMaterialId(parsed.id)
+          ? getCatalogMaterialById(parsed.id)
+          : undefined
+      if (!scene && !library && !parseMaterialColor(ref)) continue
+      const props = scene?.material?.properties ?? library?.preset.mapProperties
+      const role = words(`${slot} ${hint?.label ?? ''}`)
+      const materialName = words(scene?.name ?? library?.label ?? '')
+      if (/\bpaper\b/i.test(role) || /\bleather\b/i.test(materialName)) continue
+      if (!textileItem && !TEXTILE.test(role) && !TEXTILE.test(materialName)) continue
+      const missing: string[] = []
+      const { sheen, sheenRoughness, sheenColor } = props ?? {}
+      if (!(typeof sheen === 'number' && sheen > 0 && sheen <= 1)) missing.push('sheen')
+      if (!(typeof sheenRoughness === 'number' && sheenRoughness >= 0 && sheenRoughness <= 1))
+        missing.push('sheenRoughness')
+      if (typeof sheenColor !== 'string' || /^(?:black|#000(?:000)?)?$/i.test(sheenColor.trim()))
+        missing.push('sheenColor')
+      if (missing.length) slots.push({ id: item.id, slot, ref, missing })
+    }
+  }
+  if (!slots.length) return null
+  return {
+    type: 'script_textile_missing_sheen',
+    severity: 'warning',
+    nodeIds: [...new Set(slots.map((s) => s.id))],
+    message: `Textile slots with missing or ineffective sheen (${slots.length}): ${listed(slots.map((s) => `${s.id}.${s.slot} [${s.missing.join(', ')}]`))}. Set positive sheen, sheenRoughness in [0, 1] and a non-black sheenColor.`,
+    details: { slots },
+  }
+}
+
 /** Check 4: Multi-slot authored script items bound exclusively to flat mapless materials. */
 export function scriptAllFlatMaterialsIssue(
   nodes: Record<string, RawNode>,
@@ -671,9 +727,7 @@ export function scriptAllFlatMaterialsIssue(
 ): PbrCheckIssue | null {
   const offending: { id: string; name: string; slotCount: number }[] = []
 
-  for (const node of queryNodes(nodes as SceneNodes, { type: 'item' }) as RawNode[]) {
-    if (!node || node.visible === false) continue
-    if (node.source?.kind !== 'script') continue
+  for (const node of scriptItems(nodes as SceneNodes)) {
     const boundEntries = Object.entries<string>(node.slots ?? {}).filter(
       ([, v]) => typeof v === 'string' && v.length > 0,
     )
@@ -1387,6 +1441,7 @@ export function roomPbrCheckIssues(
   nodes: SceneNodes,
   options: { materials?: Readonly<Record<string, SceneMaterial>> } = {},
 ): PbrCheckIssue[] {
+  const sheen = textileSheenIssue(nodes, options.materials)
   const rawNodes = nodes as unknown as Record<string, RawNode>
   const rooms = readRooms(nodes, { materials: options.materials })
 
@@ -1411,6 +1466,7 @@ export function roomPbrCheckIssues(
 
   const allFlat = scriptAllFlatMaterialsIssue(rawNodes, options.materials)
   if (allFlat) issues.push(allFlat)
+  if (sheen) issues.push(sheen)
 
   const procFlat = proceduralItemAllFlatIssue(rawNodes, options.materials)
   if (procFlat) issues.push(procFlat)

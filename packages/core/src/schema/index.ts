@@ -107,6 +107,8 @@ export {
 } from './geometry-source'
 export * from './intent'
 export type {
+  MaterialManifest,
+  MaterialManifestRegion,
   MaterialMapProperties,
   MaterialMaps,
   MaterialPresetPayload,
@@ -117,6 +119,8 @@ export type {
 export {
   DEFAULT_MATERIALS,
   MaterialClass,
+  MaterialManifestRegionSchema,
+  MaterialManifestSchema,
   MaterialMapPropertiesSchema,
   MaterialMapsSchema,
   MaterialPreset,
@@ -351,7 +355,7 @@ export {
   TRANSVERSAL_HOSTS,
   TRANSVERSAL_KINDS,
 } from './nodes/item'
-export { LAWN_LIMITS, LawnFlower, LawnNode, LawnStroke } from './nodes/lawn'
+export { LAWN_LIMITS, LAWN_TINT, LawnFlower, LawnNode, LawnStroke } from './nodes/lawn'
 export {
   LeanToCanopyForm,
   LeanToConnectionMode,
@@ -531,7 +535,25 @@ export {
 } from './nodes/scan'
 export { SeparatorNode } from './nodes/separator'
 export { ShelfNode } from './nodes/shelf'
-export { SiteDossier, SiteNode } from './nodes/site'
+export {
+  ENVIRONMENT_BIOMES,
+  type EnvironmentBiome,
+  SHORE_DIRECTIONS,
+  SHORE_STYLES,
+  type ShoreDirection,
+  type ShoreStyle,
+  SiteDossier,
+  SiteEnvironment,
+  SiteNode,
+  SiteSurroundDem,
+  SiteSurroundingBuilding,
+  SiteWater,
+  SiteWaterBody,
+  SURROUND_PROFILES,
+  type SurroundProfile,
+  WATER_EXTENTS,
+  type WaterExtent,
+} from './nodes/site'
 export {
   migrateSiteMetadata,
   SiteAddress,

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { BuildingNode, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { create } from '@react-three/test-renderer'
+import { act, create } from '@react-three/test-renderer'
+import { useLayoutEffect } from 'react'
 import { createTestEngine } from './__tests__/test-engine'
 import { composeRenderErrorHandlers, SceneErrorBoundary } from './render-error'
 import { ViewerIsland } from './viewer-island'
@@ -24,11 +26,14 @@ const originalListeners = {
   remove: globalThis.removeEventListener,
 }
 const originalReport = globalThis.reportError
+let previousScene = useScene.getState()
 beforeEach(() => {
+  previousScene = useScene.getState()
   console.error = () => {}
   globalThis.reportError = () => {}
 })
 afterEach(() => {
+  useScene.setState(previousScene, true)
   console.error = originalError
   globalThis.reportError = originalReport
 })
@@ -50,6 +55,76 @@ test('a render error in the viewer scene reaches both the immersive session and 
     'immersive: Error: Failed to fetch dynamically imported module: /plugin-renderer.js',
     'host: Error: Failed to fetch dynamically imported module: /plugin-renderer.js',
   ])
+})
+
+/** A scene child that throws while `broken()`, counting its mounts. */
+function sceneChild(broken: () => boolean) {
+  const seen = { attempts: 0, reports: 0 }
+  function Child() {
+    useLayoutEffect(() => {
+      seen.attempts++
+      if (broken()) throw new Error('Missing element: item_old_parent')
+    }, [])
+    return <group name="scene" />
+  }
+  const element = (
+    <SceneErrorBoundary handlers={[() => seen.reports++]}>
+      <Child />
+    </SceneErrorBoundary>
+  )
+  return { seen, element }
+}
+const nextRevision = () =>
+  act(async () => {
+    const building = BuildingNode.parse({ children: [] })
+    useScene.setState({ nodes: { [building.id]: building }, rootNodeIds: [building.id] })
+  })
+
+test('a scene that throws once over a healthy graph comes back without an edit', async () => {
+  let throws = 1
+  const { seen, element } = sceneChild(() => throws-- > 0)
+  const renderer = await create(element)
+  expect(renderer.scene.children).toHaveLength(1)
+  expect(seen).toEqual({ attempts: 2, reports: 1 })
+  await renderer.unmount()
+})
+
+test('a scene that keeps throwing stays down until the graph changes, then comes back', async () => {
+  let broken = true
+  const { seen, element } = sceneChild(() => broken)
+  const renderer = await create(element)
+  expect(renderer.scene.children).toHaveLength(0)
+  expect(seen).toEqual({ attempts: 2, reports: 1 })
+  // The same revision again: no further attempt.
+  await renderer.update(element)
+  await act(async () => useScene.setState({}))
+  expect(seen).toEqual({ attempts: 2, reports: 1 })
+  // Another revision, as broken: bounded the same way.
+  await nextRevision()
+  expect(renderer.scene.children).toHaveLength(0)
+  expect(seen).toEqual({ attempts: 4, reports: 2 })
+
+  broken = false
+  await nextRevision()
+  expect(renderer.scene.children).toHaveLength(1)
+  expect(seen).toEqual({ attempts: 5, reports: 2 })
+  await renderer.unmount()
+})
+
+test('a revision does not render a healthy scene again', async () => {
+  let renders = 0
+  const Child = () => {
+    renders++
+    return null
+  }
+  const renderer = await create(
+    <SceneErrorBoundary handlers={[]}>
+      <Child />
+    </SceneErrorBoundary>,
+  )
+  await nextRevision()
+  expect(renders).toBe(1)
+  await renderer.unmount()
 })
 
 test('a handler that throws does not stop the others', () => {

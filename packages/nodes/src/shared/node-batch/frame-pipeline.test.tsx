@@ -9,6 +9,7 @@ import {
   type AnyNode,
   BuildingNode,
   CeilingNode,
+  ColumnNode,
   DoorNode,
   elementBaseKind,
   emitter,
@@ -25,13 +26,15 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { SelectionManager } from '@pascal-app/editor'
+import { exportSceneToGlb, SelectionManager } from '@pascal-app/editor'
 import {
+  acquireLod0Lock,
   CeilingSystem,
   clearMaterialCache,
   disposeObject3DResources,
   FloorElevationSystem,
   flushAfterViewerFrame,
+  lod0Locked,
   resolveSlotDefaultMaterial,
   SCENE_LAYER,
   useViewer,
@@ -538,17 +541,20 @@ test('a selected slab whose material cache is cleared never gets a disposed orig
   expect(disposed).toBe(false)
   await frame()
   expect(disposed).toBe(true)
-  const current = (slabs[0]!.children[0] as Mesh).material as Material
-  let currentDisposed = false
-  current.addEventListener('dispose', () => {
-    currentDisposed = true
-  })
+  // The selected slab may already wear a fresh highlight. Its unselected peer
+  // uses the same preset and exposes the base material that deselection must restore.
+  const current = (slabs[1]!.children[0] as Mesh).material as Material
+  const selected = (slabs[0]!.children[0] as Mesh).material as Material
+  expect(current).not.toBe(original)
+  const baseDisposals = onDispose(current)
+  const highlightDisposals = selected === current ? null : onDispose(selected)
   await act(async () =>
     useViewer.setState({ selection: { ...useViewer.getState().selection, selectedIds: [] } }),
   )
   await frame()
   expect((slabs[0]!.children[0] as Mesh).material).toBe(current)
-  expect(currentDisposed).toBe(false)
+  expect(baseDisposals()).toBe(0)
+  if (highlightDisposals) expect(highlightDisposals()).toBe(1)
 })
 
 test('a scripted door with a clip keeps drawing its own leaves while plain doors beside it batch', async () => {
@@ -660,6 +666,10 @@ test('thumbnail release wakes a resting batch and rejoins after the settle windo
     wakes = 0
     emitter.emit('thumbnail:before-capture', undefined)
     expect(meshes.some(batched)).toBe(false)
+    // The picture is still being taken: nothing wakes the batch to take the sources back.
+    expect(timers).toHaveLength(0)
+    emitter.emit('thumbnail:after-capture', undefined)
+    expect(meshes.some(batched)).toBe(false)
     expect(timers).toHaveLength(1)
     now += 201
     timers.shift()!()
@@ -668,6 +678,238 @@ test('thumbnail release wakes a resting batch and rejoins after the settle windo
     expect(meshes.every(batched)).toBe(true)
   } finally {
     timer.mockRestore()
+    material.dispose()
+    geometry.dispose()
+  }
+})
+
+/** A floor of finished columns, each one mesh of the same shape and material. */
+function columns(prefix: string, count: number) {
+  registerNode({
+    kind: 'column',
+    elementBase: true,
+    schemaVersion: 4,
+    capabilities: { batchable: columnBatchable },
+  } as never)
+  const { node: levelNode, root } = level()
+  const material = new MeshBasicMaterial()
+  const geometry = new BoxGeometry()
+  const nodes: Record<string, AnyNode> = { [levelNode.id]: levelNode }
+  const meshes = Array.from({ length: count }, (_, i) => {
+    const id = `${prefix}${i}`
+    nodes[id] = ColumnNode.parse({ id, parentId: levelNode.id, position: [i, 0, 0] })
+    const mesh = new Mesh(geometry, material)
+    mesh.position.x = i
+    root.add(mesh)
+    sceneRegistry.nodes.set(id, mesh)
+    sceneRegistry.byType.column!.add(id)
+    return mesh
+  })
+  useScene.setState({ nodes, dirtyNodes: new Set() })
+  // The meshes are complete already: no renderer is mounted to clear these marks.
+  for (const node of Object.values(nodes)) useScene.getState().clearDirty(node.id)
+  return { nodes, root, meshes, material, geometry }
+}
+
+test('a full capture keeps every source drawing itself until the last capture in flight ends', async () => {
+  const { root, meshes, material, geometry } = columns('column_pair', 3)
+  const { frame, settle } = await mount(<NodeBatchSystem />)
+  await settle()
+  expect(meshes.every(batched)).toBe(true)
+  const before = (event?: { preserveLod?: boolean }) =>
+    emitter.emit('thumbnail:before-capture', event)
+  const after = () => emitter.emit('thumbnail:after-capture', undefined)
+  /** A second of frames: well past the quiet window a join waits for. */
+  const second = async () => {
+    now += 1000
+    for (let i = 0; i < 5; i++) await frame()
+  }
+  try {
+    // A routine look starts inside a full capture and one of the two ends: `after-capture`
+    // names neither, so the sources stay out until both have ended.
+    before(undefined)
+    before({ preserveLod: true })
+    expect(meshes.some(batched)).toBe(false)
+    after()
+    await second()
+    expect(meshes.some(batched)).toBe(false)
+    expect(batches(root)).toHaveLength(0)
+    after()
+    await settle()
+    expect(meshes.every(batched)).toBe(true)
+
+    // The other order, and a capture long enough for any wake to have fired.
+    before({ preserveLod: true })
+    expect(meshes.every(batched)).toBe(true)
+    before(undefined)
+    await second()
+    expect(meshes.some(batched)).toBe(false)
+    after()
+    await second()
+    expect(meshes.some(batched)).toBe(false)
+    after()
+    await settle()
+    expect(meshes.every(batched)).toBe(true)
+
+    // An `after-capture` with no capture in flight ends nothing: the next capture still pairs.
+    after()
+    before(undefined)
+    await second()
+    expect(meshes.some(batched)).toBe(false)
+    after()
+    await settle()
+    expect(meshes.every(batched)).toBe(true)
+
+    // A routine look alone ends without standing anything down.
+    before({ preserveLod: true })
+    after()
+    await second()
+    expect(meshes.every(batched)).toBe(true)
+
+    // An export: the LOD0 lock, then the capture pair around its clone, ended under the lock.
+    const release = await acquireLod0Lock()
+    before(undefined)
+    expect(meshes.some(batched)).toBe(false)
+    after()
+    await second()
+    expect(meshes.some(batched)).toBe(false)
+    release()
+    await settle()
+    expect(meshes.every(batched)).toBe(true)
+  } finally {
+    material.dispose()
+    geometry.dispose()
+  }
+})
+
+test('a capture whose listener throws still ends: the probe and an export rethrow, and the sources rejoin', async () => {
+  // The scripted probe mounts for `?perf` pages only.
+  ;(window as unknown as { location: { search: string } }).location.search = '?perf'
+  const { nodes, root, meshes, material, geometry } = columns('column_thrown', 3)
+  const { frame, settle } = await mount(<NodeBatchSystem />)
+  await settle()
+  expect(meshes.every(batched)).toBe(true)
+  const { simulateCapture } = (
+    window as unknown as {
+      __itemBatch: { simulateCapture: () => { batchMeshes: number; held: number } }
+    }
+  ).__itemBatch
+  /** The sources drawing themselves now, and batched again a second of frames later. */
+  const rejoins = async () => {
+    expect(meshes.some(batched)).toBe(false)
+    now += 1000
+    for (let i = 0; i < 5; i++) await frame()
+    expect(meshes.every(batched)).toBe(true)
+    expect(batches(root).length).toBeGreaterThan(0)
+  }
+  const thrownBy = async (capture: () => unknown) => {
+    try {
+      await capture()
+    } catch (error) {
+      return error
+    }
+  }
+  // Registered after the batch system's own listener: its capture is already counted when this throws.
+  const failure = new Error('capture listener failed')
+  const thrower = () => {
+    throw failure
+  }
+  let ended = 0
+  const onEnd = () => {
+    ended++
+  }
+  emitter.on('thumbnail:before-capture', thrower)
+  emitter.on('thumbnail:after-capture', onEnd)
+  // Bun has no FileReader: the GLB writer reads its blobs through this one.
+  const reader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader')
+  Object.defineProperty(globalThis, 'FileReader', {
+    configurable: true,
+    value: class {
+      result?: ArrayBuffer
+      onloadend?: () => void
+      async readAsArrayBuffer(blob: Blob) {
+        this.result = await blob.arrayBuffer()
+        this.onloadend?.()
+      }
+    },
+  })
+  try {
+    expect(await thrownBy(simulateCapture)).toBe(failure)
+    await rejoins()
+    expect(ended).toBe(1)
+    expect(await thrownBy(() => exportSceneToGlb(root, nodes))).toBe(failure)
+    expect(lod0Locked()).toBe(false)
+    await rejoins()
+    expect(ended).toBe(2)
+
+    // Clean captures after them pair as usual.
+    emitter.off('thumbnail:before-capture', thrower)
+    expect(simulateCapture()).toMatchObject({ batchMeshes: 0, held: 0 })
+    await rejoins()
+    const glb = Buffer.from(await exportSceneToGlb(root, nodes))
+    expect(glb.toString('ascii', 0, 4)).toBe('glTF')
+    expect(lod0Locked()).toBe(false)
+    await rejoins()
+    expect(ended).toBe(4)
+  } finally {
+    emitter.off('thumbnail:before-capture', thrower)
+    emitter.off('thumbnail:after-capture', onEnd)
+    if (reader) Object.defineProperty(globalThis, 'FileReader', reader)
+    else Reflect.deleteProperty(globalThis, 'FileReader')
+    material.dispose()
+    geometry.dispose()
+  }
+})
+
+test('a routine look keeps the batches, gives back what changed since their last frame, and stands down for a changed look', async () => {
+  const { nodes, root, meshes, material, geometry } = columns('column_look', 4)
+  const { frame, settle } = await mount(<NodeBatchSystem />)
+  await settle()
+  expect(meshes.every(batched)).toBe(true)
+  const drawn = batches(root)
+  expect(drawn).toHaveLength(1)
+  /** How many source parts the batch still draws. */
+  const parts = () => (drawn[0] as Mesh & { instanceCount: number }).instanceCount
+  expect(parts()).toBe(4)
+  try {
+    // view_scene: a capture session freezes batch frames, then the picture is announced.
+    emitter.emit('camera-controls:capture-session', { owner: 'look', active: true })
+    emitter.emit('thumbnail:before-capture', { preserveLod: true })
+    expect(meshes.every(batched)).toBe(true)
+    expect(batches(root)).toEqual(drawn)
+
+    // An agent's edit lands between two looks of one session: no batch frame has seen it.
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        column_look0: { ...nodes.column_look0!, position: [9, 0, 0] } as never,
+      },
+    })
+    meshes[0]!.position.x = 9
+    useScene.getState().markDirty('column_look0' as never)
+    await frame()
+    expect(batched(meshes[0]!)).toBe(true)
+    emitter.emit('thumbnail:before-capture', { preserveLod: true })
+    expect(meshes.map(batched)).toEqual([false, true, true, true])
+    expect(parts()).toBe(3)
+
+    // A node deleted the same way stops drawing from the batch.
+    const { column_look1: _gone, ...rest } = useScene.getState().nodes as Record<string, AnyNode>
+    useScene.setState({ nodes: rest as never })
+    sceneRegistry.nodes.delete('column_look1')
+    sceneRegistry.byType.column!.delete('column_look1')
+    root.remove(meshes[1]!)
+    emitter.emit('thumbnail:before-capture', { preserveLod: true })
+    expect(meshes.map(batched)).toEqual([false, false, true, true])
+    expect(parts()).toBe(2)
+
+    // The session changed the look after the batches' last frame: every source draws itself.
+    useViewer.setState({ textures: !useViewer.getState().textures })
+    emitter.emit('thumbnail:before-capture', { preserveLod: true })
+    expect(meshes.some(batched)).toBe(false)
+    expect(batches(root)).toHaveLength(0)
+  } finally {
+    emitter.emit('camera-controls:capture-session', { owner: 'look', active: false })
     material.dispose()
     geometry.dispose()
   }

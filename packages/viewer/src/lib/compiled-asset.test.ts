@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
-import type { AnyNode } from '@pascal-app/core'
+import { type AnyNode, areSemanticValuesEqual, type GeometryContext } from '@pascal-app/core'
 import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from 'three'
 import { RenderCompiler } from '../engine/compiler/render-compiler'
-import { compileAssetPrimitives } from './compiled-asset'
+import { AssetTemplates, type AssetTier, compileAssetPrimitives } from './compiled-asset'
+import { DocumentSupport } from './document-support'
+import type { VisualLevel } from './visual-lod'
 
 test('repeated GLB primitives share buffers and preserve authored materials, slots, transforms and ray hits', () => {
   const geometry = new BoxGeometry(1, 1, 1)
@@ -65,4 +67,43 @@ test('scalar GLB materials ignore geometry groups and non-slot assets do not inv
   compiler.clear()
   geometry.dispose()
   material.dispose()
+})
+
+test('each level of detail of a model has a template of its own, and a node that changes level is made again', async () => {
+  const fetched: string[] = []
+  const freed: string[] = []
+  const load = (mesh: string) => async () => {
+    fetched.push(mesh)
+    const root = new Group()
+    root.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()))
+    return { root, release: () => void freed.push(mesh) }
+  }
+  const asset = { eligible: () => true, key: () => 'chair', load: load('model') }
+  const tier = (level: VisualLevel): AssetTier => ({
+    level,
+    mesh: `mesh_${level}`,
+    load: load(`mesh_${level}`),
+  })
+  const node = { id: 'item_chair', type: 'item', visible: true } as AnyNode
+  const ctx = {} as GeometryContext
+  const templates = new AssetTemplates(new DocumentSupport())
+  const inputs = (level: VisualLevel) => templates.inputs(node, asset, ctx, 'level_a', tier(level))
+  const build = async (level: VisualLevel) =>
+    (await templates.build(node, asset, ctx, inputs(level), [], tier(level))).primitives
+
+  const far = await build(2)
+  expect(far.map((primitive) => primitive.visualLevel)).toEqual([2])
+  expect(templates.madeLevel(node.id)).toBe(2)
+  // The compiler makes a node again only when its inputs differ.
+  expect(areSemanticValuesEqual(inputs(2), inputs(2))).toBe(true)
+  expect(areSemanticValuesEqual(inputs(2), inputs(0))).toBe(false)
+
+  const near = await build(0)
+  expect(near.map((primitive) => primitive.visualLevel)).toEqual([0])
+  expect(templates.madeLevel(node.id)).toBe(0)
+  expect(near[0]!.part.positions).not.toBe(far[0]!.part.positions)
+  expect(fetched).toEqual(['mesh_2', 'mesh_0'])
+  expect(freed).toEqual(['mesh_2'])
+  templates.clear()
+  expect(freed).toEqual(['mesh_2', 'mesh_0'])
 })

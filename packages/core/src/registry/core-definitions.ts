@@ -18,6 +18,15 @@ import { cabinetSurfaceHost } from '../node-behaviors/cabinet-surfaces'
 import { ceilingSurfaceHost } from '../node-behaviors/ceiling-surfaces'
 import { columnSurfaceHost } from '../node-behaviors/column-surfaces'
 import { dormerSurfaceHost } from '../node-behaviors/dormer-surfaces'
+import {
+  ceilingEncloses,
+  doorEncloses,
+  roofEncloses,
+  slabEncloses,
+  wallEncloses,
+  windowEncloses,
+  zoneEncloses,
+} from '../node-behaviors/enclosure'
 import { fenceSurfaceHost } from '../node-behaviors/fence-surfaces'
 import { gutterSurfaceHost } from '../node-behaviors/gutter-surfaces'
 import { itemSurfaceHost } from '../node-behaviors/item-surfaces'
@@ -80,6 +89,7 @@ import type {
   TreeNode,
   WallNode,
 } from '../schema'
+import { nativeRecord } from '../schema/element-base-kinds'
 import { isGeneralElement } from '../schema/element-class-names'
 import { bimClassOf } from '../schema/element-classes'
 import { getScaledDimensions } from '../schema/nodes/item'
@@ -118,7 +128,7 @@ const contributions: Record<string, Capabilities> = {
   'element-type': { levelCopy: structure },
   'fence-gate': { bimClass: 'railing', levelCopy: structure },
   'fence-opening': { bimClass: 'railing', levelCopy: structure },
-  'imported-mesh': { levelCopy: structure },
+  'imported-mesh': { levelCopy: structure, furnishes: () => ({}) },
   beam: { levelCopy: structure, slots: (node) => beamSlots(node as BeamNode) },
   'structural-grid': { levelCopy: structure },
   'roof-vent': {
@@ -157,6 +167,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   cabinet: {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: cabinetSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
@@ -168,6 +179,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'cabinet-module': {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: cabinetModuleSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
@@ -185,6 +197,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   ceiling: {
+    encloses: ceilingEncloses,
     surfaceHost: ceilingSurfaceHost,
     levelCopy: finish,
     grid: {
@@ -194,6 +207,7 @@ const contributions: Record<string, Capabilities> = {
     slots: (node) => ceilingSlots(node as CeilingNode),
   },
   column: {
+    cullableDetail: true,
     surfaceHost: columnSurfaceHost,
     levelCopy: finish,
     sceneBounds(raw, y) {
@@ -225,6 +239,8 @@ const contributions: Record<string, Capabilities> = {
   },
   cupola: { levelCopy: structure, slots: cupolaSlots },
   door: {
+    encloses: doorEncloses,
+    cullableDetail: true,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace'],
     levelCopy: finish,
     slots: (node) => doorSlots(node as DoorNode),
@@ -245,7 +261,10 @@ const contributions: Record<string, Capabilities> = {
       applies: (node) => (node as DuctTerminalNode).mount === 'floor',
     },
   },
-  elevator: { levelCopy: structure, slots: (node) => elevatorSlots(node as ElevatorNode) },
+  elevator: {
+    levelCopy: structure,
+    slots: (node) => elevatorSlots(node as ElevatorNode),
+  },
   facade: {
     duplicable: false,
   },
@@ -263,7 +282,7 @@ const contributions: Record<string, Capabilities> = {
     slots: (node) => fenceSlots(node as FenceNode),
   },
   'floor-opening': { levelCopy: structure, duplicable: false },
-  guide: { levelCopy: false, duplicable: false },
+  guide: { levelCopy: false, duplicable: false, roomProbes: 'ignore' },
   gutter: {
     surfaceHost: gutterSurfaceHost,
     levelCopy: structure,
@@ -271,6 +290,7 @@ const contributions: Record<string, Capabilities> = {
   },
   hedge: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as HedgeNode
       return extent(n.path, y, n.height, n.width / 2)
@@ -285,6 +305,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   item: {
+    furnishes: () => ({}),
     bimClass: 'furnishing-element',
     surfaceHost: itemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -298,9 +319,32 @@ const contributions: Record<string, Capabilities> = {
       applies: (node) => !(node as ItemNode).asset.attachTo && !(node as ItemNode).transversal,
       collides: true,
     },
+    transversal(raw) {
+      const item = raw as ItemNode
+      if (!item.transversal) return null
+      const height = (item.asset?.dimensions?.[1] ?? 0) * (item.scale?.[1] ?? 1)
+      return {
+        bottomY: item.position[1],
+        topY: item.position[1] + height,
+        exploded: 'hidden',
+        sliceable: !(
+          item.asset?.interactive ||
+          item.children?.length ||
+          item.source?.manifest.animations.length
+        ),
+        unclippedRole: item.transversal,
+      }
+    },
+    exteriorGlazing(raw) {
+      const item = raw as ItemNode
+      const flag = (item.metadata as { exteriorGlazing?: unknown } | undefined)?.exteriorGlazing
+      if (flag != null && flag !== true) return null
+      return item.transversal === 'envelope' ? 'envelope' : null
+    },
   },
   lawn: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds: (raw, y) => extent((raw as LawnNode).outline, y, 0.3),
   },
   'lean-to-extension': {
@@ -330,6 +374,7 @@ const contributions: Record<string, Capabilities> = {
   },
   planting: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as PlantingNode
       const tallest = Math.max(...n.plants.map((plant) => plant.height))
@@ -339,6 +384,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'procedural-item': {
+    furnishes: () => ({}),
     bimClass: 'furnishing-element',
     surfaceHost: proceduralItemSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -352,9 +398,11 @@ const contributions: Record<string, Capabilities> = {
   },
   rock: {
     duplicable: false,
+    roomProbes: 'exterior-build',
     sceneBounds: (raw, y) => extent((raw as RockNode).polygon, y, (raw as RockNode).height),
   },
   roof: {
+    encloses: roofEncloses,
     surfaceHost: roofSurfaceHost,
     levelCopy: {
       ...structure,
@@ -370,7 +418,7 @@ const contributions: Record<string, Capabilities> = {
     duplicateWith: 'create_roof',
     moveWith: 'create_roof',
   },
-  scan: { levelCopy: false, duplicable: false },
+  scan: { levelCopy: false, duplicable: false, roomProbes: 'ignore' },
   separator: {
     levelCopy: structure,
     boundsRooms: 'line',
@@ -378,6 +426,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   shelf: {
+    furnishes: true,
     bimClass: 'furnishing-element',
     surfaceHost: shelfSurfaceHost,
     duplicable: { subtree: 'with-children' },
@@ -394,8 +443,10 @@ const contributions: Record<string, Capabilities> = {
   site: {
     surfaceHost: siteSurfaceHost,
     duplicable: false,
+    roomProbes: 'ignore',
   },
   slab: {
+    encloses: slabEncloses,
     surfaceHost: slabSurfaceHost,
     levelCopy: finish,
     grid: { changes: { outline: floorOutline, placement: [...floorOutline, 'holes'] } },
@@ -440,6 +491,7 @@ const contributions: Record<string, Capabilities> = {
   'stair-segment': { levelCopy: finish, slots: stairSegmentSlots, duplicable: false },
   tree: {
     duplicable: false,
+    roomProbes: 'ignore',
     sceneBounds(raw, y) {
       const n = raw as TreeNode
       const spread = n.spreadM ?? defaultTreeSpread(n.form, n.heightM)
@@ -450,6 +502,8 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   wall: {
+    encloses: wallEncloses,
+    cullableDetail: true,
     surfaceHost: wallSurfaceHost,
     levelCopy: { ...structure, materials: ['material', 'interiorMaterial', 'exteriorMaterial'] },
     boundsRooms: 'body',
@@ -469,13 +523,28 @@ const contributions: Record<string, Capabilities> = {
       follows: ['floor', 'covering', 'level'],
     },
     slots: (node) => wallSlots(node as WallNode),
+    exteriorGlazing(raw) {
+      if (!nativeRecord(raw)) return null
+      const wall = raw as WallNode
+      const glass = (ref?: string) => /^library:preset-glass(?:-tinted|-frosted)?$/.test(ref ?? '')
+      return wall.visible !== false &&
+        (!wall.wallType || wall.wallType === 'standard') &&
+        (wall.frontSide === 'exterior' || wall.backSide === 'exterior') &&
+        glass(wall.slots?.a) &&
+        glass(wall.slots?.b)
+        ? 'facade'
+        : null
+    },
   },
   window: {
+    encloses: windowEncloses,
+    cullableDetail: true,
     hostRefFields: ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'],
     levelCopy: finish,
     slots: windowSlots,
   },
   zone: {
+    encloses: zoneEncloses,
     surfaceHost: { topFields: ['top'] },
     levelCopy: structure,
     duplicateWith: 'duplicate_zone',

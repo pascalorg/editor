@@ -3,6 +3,7 @@ import {
   resolveTreeGround,
   resolveTreeParameters,
   type TreeBark,
+  type TreeForm,
   type TreeMesh,
   type TreeNode,
   type TreeParameters,
@@ -25,7 +26,13 @@ import {
 import { siteContextNodes } from '../shared/site-context'
 import { buildTree } from './build'
 import { TREE_BARK_TONE } from './mesh-writer'
-import { disposeTreeAtlas, treeAtlas, treeAtlasUV } from './sprig-atlas'
+import {
+  disposeTreeAtlas,
+  type SprigStyle,
+  type TreeSheet,
+  treeAtlas,
+  treeAtlasUV,
+} from './sprig-atlas'
 import { type TreeMaterial, weatheredTreeMaterial } from './weather'
 
 type TreeLevel = 'near' | 'far'
@@ -41,6 +48,7 @@ export type TreeDetailLevels = {
   heightM: number
   bark: TreeBark
   weather: TreeWeather
+  sheet: TreeSheet
 }
 const detailLevels = new WeakMap<Mesh, TreeDetailLevels>()
 
@@ -97,6 +105,19 @@ function barkPhotoColours(mesh: TreeMesh): Float32Array {
   return color
 }
 
+const SPRIG_STYLES: Readonly<Record<TreeForm, SprigStyle>> = {
+  round: 'broad',
+  spreading: 'broad',
+  upright: 'small',
+  multistem: 'small',
+  olive: 'small',
+  weeping: 'willow',
+  conifer: 'pine',
+  cypress: 'pine',
+  umbrella: 'pine',
+  palm: 'palm',
+}
+
 function treeBufferGeometry(
   mesh: TreeMesh,
   form: TreeParameters['form'],
@@ -109,17 +130,12 @@ function treeBufferGeometry(
     'color',
     new BufferAttribute(bark === 'pear' ? mesh.color : barkPhotoColours(mesh), 3),
   )
-  const style =
-    form === 'conifer'
-      ? 'pine'
-      : form === 'weeping'
-        ? 'willow'
-        : form === 'multistem' || form === 'upright'
-          ? 'small'
-          : 'broad'
   geometry.setAttribute(
     'uv',
-    new BufferAttribute(treeAtlasUV(mesh.barkUV, mesh.sprigs, mesh.sprigCorners, style), 2),
+    new BufferAttribute(
+      treeAtlasUV(mesh.barkUV, mesh.sprigs, mesh.sprigCorners, SPRIG_STYLES[form]),
+      2,
+    ),
   )
   geometry.setIndex(new BufferAttribute(mesh.index, 1))
   geometry.computeBoundingBox()
@@ -192,11 +208,12 @@ function treeSilhouetteRaycast(atlas: DataTexture, cutoff: number) {
 export function createTreeMaterial(
   bark: TreeBark = 'pear',
   weather: TreeWeather = 'none',
+  sheet: TreeSheet = 'leaves',
 ): TreeMaterial {
-  if (weather !== 'none') return weatheredTreeMaterial(treeAtlas(bark), weather)
+  if (weather !== 'none') return weatheredTreeMaterial(treeAtlas(bark, sheet), weather)
   const material = new MeshStandardMaterial({
     vertexColors: true,
-    map: treeAtlas(bark),
+    map: treeAtlas(bark, sheet),
     // Keep surviving fragments opaque when the browser composites the canvas over the page.
     alphaTest: 0.29,
     roughness: 0.88,
@@ -217,13 +234,14 @@ function buildTreeLevel(
   const parameters = resolveTreeParameters(node)
   const bark = treeBarkOf(node)
   const weather = treeWeatherOf(node)
+  const sheet = parameters.form === 'palm' ? 'palm' : 'leaves'
   const lease = acquireTree(parameters, bark)
   // Each subtree owns its ordinary material; its disposal releases one shared geometry lease.
-  const material = createTreeMaterial(bark, weather)
+  const material = createTreeMaterial(bark, weather, sheet)
   material.addEventListener('dispose', lease.release)
   const mesh = new Mesh(lease.entry[level], material)
   // Selection highlights may replace the material, but not the tree's leaf silhouette.
-  mesh.raycast = treeSilhouetteRaycast(treeAtlas(bark), material.alphaTest)
+  mesh.raycast = treeSilhouetteRaycast(treeAtlas(bark, sheet), material.alphaTest)
   ownedMaterials.set(mesh, material)
   if (level === 'near')
     detailLevels.set(mesh, {
@@ -232,6 +250,7 @@ function buildTreeLevel(
       heightM: parameters.heightM,
       bark,
       weather,
+      sheet,
     })
   mesh.name = `tree-${level}`
   mesh.position.y = resolveTreeGround(node, siteContextNodes(node, ctx)).heightAt(

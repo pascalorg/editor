@@ -22,6 +22,7 @@ import {
 } from '@pascal-app/core'
 import { type Matrix4, type Mesh, type Object3D, Vector3 } from 'three'
 import type { CompilerStandIn } from '../../engine/compiler/stand-in'
+import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
 import { documentMatrix } from '../../lib/element-group-transform'
 import { isRevealWaiting } from '../../lib/reveal-pending'
 import { wallCompilerHooks } from './compiler-hooks'
@@ -96,7 +97,37 @@ export function wallGeometryChildren(
       return live?.position ? { ...effective, position: live.position } : effective
     })
 }
-export { pendingCompiledFrameCount as getPendingWallRebuildCount } from '../../lib/compiled-frame-sync'
+
+/** Everything the compilers still owe, walls or not. */
+export { pendingCompiledFrameCount as getPendingWallRebuildCount }
+
+const pendingNodeReaders = new Set<(id: AnyNodeId) => boolean>()
+
+/** Each compiler tells here whether it still owes a node its geometry. */
+export function registerPendingNodeReader(reader: (id: AnyNodeId) => boolean): () => void {
+  pendingNodeReaders.add(reader)
+  return () => {
+    pendingNodeReaders.delete(reader)
+  }
+}
+
+/** Whether a compiler still owes a node its geometry. */
+export function isGeometryPending(id: AnyNodeId): boolean {
+  for (const isPending of pendingNodeReaders) if (isPending(id)) return true
+  return false
+}
+
+/** The walls alone, of one level when it is given, whose geometry the compilers still owe. */
+export function getPendingWallCount(levelId?: string): number {
+  if (!pendingCompiledFrameCount()) return 0
+  let count = 0
+  const walls = queryNodes(useScene.getState().nodes, {
+    type: 'wall',
+    ...(levelId === undefined ? {} : { parentId: levelId }),
+  })
+  for (const { id } of walls) if (isGeometryPending(id)) count++
+  return count
+}
 
 let zoneFinishEpoch: string | undefined
 let zoneFinishNodes: Record<AnyNodeId, AnyNode> | null = null

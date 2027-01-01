@@ -1,6 +1,22 @@
-import { DataTexture, DoubleSide, RGBAFormat } from 'three'
-import { normalViewGeometry, positionViewDirection, smoothstep, texture, uv } from 'three/tsl'
+import { DataTexture, DoubleSide, type Material, RGBAFormat } from 'three'
+import {
+  attribute,
+  cameraPosition,
+  Fn,
+  mix,
+  modelWorldMatrix,
+  normalViewGeometry,
+  positionGeometry,
+  positionPrevious,
+  positionViewDirection,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  vec4,
+} from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { LAWN_RING } from './blade-material'
 import { sharedTexture } from './turf-textures'
 
 const TILE = 128
@@ -147,6 +163,13 @@ function makeCorollas() {
 
 export const corollaMap = sharedTexture(makeCorollas)
 
+const budgets = new WeakMap<Material, { value: number }>()
+
+export function setLawnFlowerBudget(material: Material, budget: number) {
+  const value = budgets.get(material)
+  if (value) value.value = budget
+}
+
 export function lawnFlowerMaterial() {
   const material = new MeshStandardNodeMaterial({
     vertexColors: true,
@@ -156,6 +179,23 @@ export function lawnFlowerMaterial() {
     alphaToCoverage: true,
   })
   material.name = 'lawn-flowers'
+  // A single distance and rank for every vertex of a head, including its stem.
+  // A negative budget bypasses the perspective rings for locked and plan views.
+  const budget = uniform(-1)
+  budgets.set(material, budget)
+  const root = attribute('lawnFlowerRoot', 'vec4')
+  const world = modelWorldMatrix.mul(vec4(root.xyz, 1)).xyz
+  const distance = world.sub(cameraPosition).length()
+  const fraction = smoothstep(LAWN_RING.full, LAWN_RING.skirt, distance).oneMinus()
+  const remaining = fraction.mul(budget).sub(root.w)
+  const fade = smoothstep(0, root.w.oneMinus().min(0.12), remaining)
+  const weight = budget.lessThan(0).select(1, fade)
+  material.positionNode = Fn((builder) => {
+    const placed = mix(root.xyz, positionGeometry, weight).toVar()
+    if ((builder as typeof builder & { needsPreviousData(): boolean }).needsPreviousData())
+      positionPrevious.assign(placed)
+    return placed
+  })()
   const pigment = texture(corollaMap(material))
   const clover = uv().x.greaterThan(0.5).and(uv().y.lessThan(0.5))
   // On the rim of a clover head the raised lips project past their neighbours.

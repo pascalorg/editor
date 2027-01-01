@@ -31,6 +31,7 @@ import {
 import { Vector2 } from 'three/webgpu'
 import { GroundPit, setGroundPitEdge } from './ground-pit'
 import { buildPitWalls, type PitWalls } from './ground-pit-geometry'
+import { groundDrawnToEyeNode } from './ground-veil'
 import { fractalNoise3 } from './hole-noise'
 import { EDGE_LOOKS, type EdgeLook } from './underground-edge'
 
@@ -290,6 +291,28 @@ export function solidGroundMaskNode() {
   return groundWindowMaskNode().and(holePieces().inHole.not())
 }
 
+/**
+ * Gives a solid ground surface (the lot's ground, its skirt, the horizon) the mask it draws with:
+ * out of the ground window and, where the scene has a level below grade, out of the hole. With the
+ * earth implied under the ground (`undergroundLook.ground`), the surface is also not drawn to an
+ * eye under it; its shadow still falls as it does in daylight, so what stands on the ground is lit
+ * the same.
+ */
+export function setSolidGroundMask(
+  material: object,
+  hasBasement: boolean,
+  impliedBelow: boolean,
+): void {
+  const drawn = hasBasement ? solidGroundMaskNode() : groundWindowMaskNode()
+  const masked = material as { maskNode: unknown; maskShadowNode: unknown }
+  if (!impliedBelow) {
+    masked.maskNode = drawn
+    return
+  }
+  masked.maskNode = drawn.and(groundDrawnToEyeNode())
+  masked.maskShadowNode = drawn
+}
+
 /** Whether a fragment is in the hole, a hand's width over: what the pit's floor is drawn in. */
 export function groundHoleFloorNode() {
   return holePieces().floorInHole
@@ -308,11 +331,12 @@ export function groundHoleShadowNode(): () => any {
 
 /**
  * The ground's colour with a soft shade (`shadeColor`) feathered along the hole's cut and a thin
- * light line on the cut itself; the plain colour with the hole closed.
+ * light line on the cut itself, over the ground's own colour (`base`); that colour alone with the
+ * hole closed.
  */
-export function groundHoleColorNode(shadeColor: string) {
+export function groundHoleColorNode(shadeColor: string, base: any = materialColor) {
   const { feather, line } = holePieces()
-  const shaded = mix(materialColor as any, color(shadeColor), feather.mul(featherStrength))
+  const shaded = mix(base, color(shadeColor), feather.mul(featherStrength))
   return mix(shaded, lineColor, line)
 }
 
@@ -328,6 +352,7 @@ export function groundHoleColorNode(shadeColor: string) {
  */
 export function GroundHole({
   footprints,
+  openings,
   present,
   floorY,
   drawnFloorY,
@@ -336,6 +361,7 @@ export function GroundHole({
   topsoil,
 }: {
   footprints: ReadonlyArray<ReadonlyArray<Point>>
+  openings?: ReadonlyArray<ReadonlyArray<Point>>
   present: boolean
   floorY: number | null
   drawnFloorY: number | null
@@ -385,6 +411,7 @@ export function GroundHole({
       drawnFloorY={drawnFloorY}
       floorY={floorY}
       inHole={groundHoleFloorNode()}
+      openings={openings}
       topsoil={topsoil}
       topY={topY}
       walls={pit?.walls ?? null}

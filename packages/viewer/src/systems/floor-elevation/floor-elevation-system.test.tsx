@@ -1,13 +1,17 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
+  type AnyNode,
+  type AnyNodeId,
   ElementNode,
   ItemNode,
   LevelNode,
   nodeRegistry,
+  RoofSegmentNode,
   sceneRegistry,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import { create } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
@@ -171,3 +175,121 @@ test('31,800 compiler frames cost zero fallback lookups on mount, registry churn
     useScene.document.load(previous)
   }
 }, 120_000)
+
+/** Mounts nodes of made-up kinds, each on an empty group, and marks them all dirty. */
+async function mountMarked(
+  definitions: Record<string, object>,
+  nodes: readonly { id: string; type: string }[],
+  run: (frames: (count: number) => Promise<void>, meshes: Map<string, Group>) => Promise<void>,
+) {
+  const previous = useScene.getState()
+  const restore = nodeRegistry._snapshot()
+  for (const [kind, definition] of Object.entries(definitions))
+    nodeRegistry._register({
+      kind,
+      schemaVersion: 1,
+      schema: ItemNode,
+      capabilities: {},
+      ...definition,
+    } as never)
+  const meshes = new Map(nodes.map(({ id }) => [id, new Group()]))
+  const cancelAnimationFrame = globalThis.cancelAnimationFrame
+  globalThis.cancelAnimationFrame ??= () => {}
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) as never,
+  })
+  useScene.setState({ dirtyNodes: new Set(nodes.map(({ id }) => id as AnyNodeId)) })
+  for (const [id, mesh] of meshes) sceneRegistry.nodes.set(id, mesh)
+  const renderer = await create(<FloorElevationSystem />)
+  try {
+    await run((count) => renderer.advanceFrames(count, 1 / 60), meshes)
+  } finally {
+    await renderer.unmount()
+    globalThis.cancelAnimationFrame = cancelAnimationFrame
+    for (const id of meshes.keys()) sceneRegistry.nodes.delete(id)
+    useScene.setState(previous, true)
+    restore()
+  }
+}
+
+test('consumes renderer-only marks and leaves system-owned work dirty until its producer clears it', async () => {
+  const renderer = () => null
+  const kinds = {
+    'pool:waterfall': { renderer },
+    'pool:reactive': { renderer, system: { module: renderer, consumesDirty: false } },
+    'pool:pool': { renderer, system: { module: renderer } },
+    'pool:built': { renderer, geometry: renderer },
+    'pool:vent': { renderer, capabilities: { roofAccessory: {} } },
+    'roof-segment': {
+      renderer,
+      elementBase: true,
+      schemaVersion: FAMILY_VERSIONS['roof-segment'],
+    },
+    'pool:loading': {
+      renderer,
+      capabilities: { batchable: { settled: (data: { loading?: boolean }) => !data.loading } },
+    },
+  }
+  const segment = RoofSegmentNode.parse({ id: 'rseg_1' })
+  const nodes = [
+    ...Object.keys(kinds)
+      .filter((type) => type !== segment.type)
+      .map((type) => ({ id: `${type}_1`, type, parentId: null })),
+    segment,
+  ]
+  await mountMarked(kinds, nodes, async (frames, meshes) => {
+    const loading = meshes.get('pool:loading_1')!
+    loading.userData.loading = true
+    const left = () => [...useScene.getState().dirtyNodes].sort()
+    // Elapsed frames cannot signal that a producer is done.
+    for (let frame = 0; frame < 3; frame++) {
+      await frames(1)
+      expect(left()).toEqual([
+        'pool:built_1',
+        'pool:loading_1',
+        'pool:pool_1',
+        'pool:vent_1',
+        'rseg_1',
+      ] as never)
+    }
+    loading.userData.loading = false
+    useScene.getState().markDirty('pool:loading_1' as AnyNodeId)
+    await frames(1)
+    expect(left()).toEqual(['pool:built_1', 'pool:pool_1', 'pool:vent_1', 'rseg_1'] as never)
+  })
+})
+
+test('cold meshes share a 3.5 ms scan across frames, and each is lifted once', async () => {
+  const visits: string[] = []
+  let now = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const prop = {
+    capabilities: {
+      floorPlaced: {
+        applies(node: AnyNode) {
+          visits.push(node.id)
+          now++
+          return false
+        },
+      },
+    },
+  }
+  const nodes = Array.from({ length: 12 }, (_, i) => ({
+    id: `budget_${i}`,
+    type: 'budget:prop',
+    parentId: 'level_budget',
+    position: [0, 0, 0],
+  }))
+  try {
+    await mountMarked({ 'budget:prop': prop }, nodes, async (frames) => {
+      await frames(1)
+      expect(visits.length).toBeGreaterThan(0)
+      expect(visits.length).toBeLessThan(nodes.length)
+      await frames(6)
+      expect(visits).toEqual(nodes.map(({ id }) => id))
+      expect(useScene.getState().dirtyNodes.size).toBe(0)
+    })
+  } finally {
+    clock.mockRestore()
+  }
+})

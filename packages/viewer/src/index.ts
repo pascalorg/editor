@@ -71,12 +71,19 @@ export {
   type LiveWalkthroughControllerProps,
 } from './components/viewer/live-walkthrough-controller'
 export type { HoverStyle, HoverStyles } from './components/viewer/post-processing'
-export { DEFAULT_HOVER_STYLES } from './components/viewer/post-processing'
+export {
+  DEFAULT_HOVER_STYLES,
+  getViewerSceneSnapshot,
+  onViewerSceneSnapshotChange,
+  sceneSnapshotNodes,
+  type ViewerSceneSnapshotNodes,
+} from './components/viewer/post-processing'
 export {
   SceneAtmosphere,
   type SceneAtmosphereSource,
   useSceneAtmosphere,
 } from './components/viewer/scene-atmosphere'
+export { isAcceleratedRaycast } from './components/viewer/scene-bvh'
 export { SceneEnvironment } from './components/viewer/scene-environment'
 export {
   claimSceneGround,
@@ -115,6 +122,7 @@ export {
   traverseCompiled,
   visitGeometry,
 } from './engine/compiler/stand-in'
+export { STATIC_RENDER_LIVE_USER_DATA } from './engine/static-render-types'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
@@ -125,7 +133,10 @@ export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
 export {
+  compiledRoots,
+  compiledStoreyGroups,
   pendingCompiledFrameCount,
+  registerCompiledFrameSync,
   settleCompiledFrames,
   syncCompiledFrames,
 } from './lib/compiled-frame-sync'
@@ -146,6 +157,7 @@ export {
   prepareBrushForCSG,
   SUBTRACTION,
 } from './lib/csg-utils'
+export { horizonAerialFade } from './lib/daylight/atmospheric-horizon'
 export {
   createDaylightGroundMaterial,
   DAYLIGHT_GROUND,
@@ -161,7 +173,16 @@ export {
 } from './lib/daylight/location'
 export { type DaylightAtmosphereSource, isDaylightAtmosphere } from './lib/daylight/look'
 export { notifyRoomMaterialsChanged } from './lib/daylight/material-events'
-export { WEATHER_COVER, type Weather } from './lib/daylight/sky'
+export {
+  OPENING_GLASS_MIRROR_END_M,
+  OPENING_GLASS_MIRROR_START_M,
+} from './lib/daylight/material-hooks'
+export {
+  type ActiveDaylightAtmosphere,
+  getActiveDaylightAtmosphere,
+  subscribeActiveDaylightAtmosphere,
+} from './lib/daylight/runtime'
+export { paneTintNode, WEATHER_COVER, type Weather } from './lib/daylight/sky'
 export {
   presetInstant,
   type SkyPhase,
@@ -178,6 +199,23 @@ export {
   timeTargetMinutes,
   transitionTimeOfDay,
 } from './lib/daylight/time-transition'
+export {
+  type AttachedPlanarMirror,
+  createPlanarMirrorMaterial,
+} from './lib/daylight/ultra-planar-mirror'
+export { publishedKind } from './lib/daylight/ultra-sdf-foliage'
+export { surfaceFromBelow, underwaterFactorNode } from './lib/daylight/underwater-volume'
+export { CAUSTIC_MEAN, causticLight, waterOverBed } from './lib/daylight/water-caustics'
+export {
+  type AttachedWaterReflector,
+  createWaterReflectorMaterial,
+} from './lib/daylight/water-reflector'
+export { windowGainNode } from './lib/daylight/window-radiance'
+export {
+  DEBUG_AOVS,
+  type DebugAov,
+  parseDebugAov,
+} from './lib/debug-aov'
 export type { DisplayState } from './lib/display-state'
 export { disposeObject3DResources } from './lib/dispose-object3d'
 export {
@@ -205,6 +243,7 @@ export {
   holdViewerFrames,
   requestViewerFrame,
 } from './lib/frame-demand'
+export { setGroupsSortedByMaterial } from './lib/geometry-groups'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
 export { GltfNestedUrlRefused, refuseDisallowedGltfUrls } from './lib/gltf-nested-urls'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
@@ -247,6 +286,7 @@ export {
   isGlassMaterial,
   renderIdBuffer,
 } from './lib/id-pass'
+export { expandByMesh } from './lib/instance-bounds'
 export {
   attachLegacyIntentFollowerPreview,
   getLegacyIntentFollowerPreviewIds,
@@ -263,17 +303,25 @@ export {
   refreshIsolation,
 } from './lib/isolation'
 export { setKeyLightDirectionOverride } from './lib/key-light-override'
-export { configureKtx2Support, ensureKtx2Support, ktx2TextureLoadState } from './lib/ktx2-loader'
+export {
+  configureKtx2Support,
+  ensureKtx2Support,
+  ktx2TextureLoadState,
+  resetKtx2SupportForTests,
+  withKtx2Levels,
+} from './lib/ktx2-loader'
 export { LayerPassIndex } from './lib/layer-pass'
 export {
   BATCHED_LAYER,
   GRID_LAYER,
   OVERLAY_LAYER,
+  POOLED_LIGHT_LAYER,
   SCENE_LAYER,
   SHADOW_ONLY_LAYER,
   setSurfaceRaycastLayers,
   ZONE_LAYER,
 } from './lib/layers'
+export { linkedVisualSources } from './lib/linked-visual'
 export { holdLiveFrame } from './lib/live-frame-hold'
 export { materialShows } from './lib/material-shows'
 export {
@@ -298,9 +346,13 @@ export {
   DEFAULT_WALL_MATERIAL,
   DEFAULT_WINDOW_MATERIAL,
   disposeMaterial,
+  drainTexturePrewarmQueue,
+  enqueueTexturePrewarm,
   getMaterialTextureVersion,
   getSolarPanelDefaultMaterial,
   glassMaterial,
+  hasPendingTexturePrewarm,
+  isSharedCachedTexture,
   MONO_PALETTE,
   materialCastsShadow,
   materialMapsSettled,
@@ -325,6 +377,7 @@ export {
   setOverlaySceneDepth,
   subscribeOverlaySceneDepth,
 } from './lib/overlay-scene-depth'
+export { createRefractiveGlass } from './lib/pbr-micro-detail'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
 export { pendingPerfWork, pendingSceneWork } from './lib/perf-pending-work'
@@ -334,6 +387,7 @@ export {
   materialForGeometrySlot,
   type PlainGeometryAppearance,
   plainGeometryToObject3D,
+  releasePlainGeometry,
 } from './lib/plain-geometry'
 export {
   hasMaterialsForGroups,
@@ -397,15 +451,22 @@ export {
   type SceneTheme,
 } from './lib/scene-themes'
 export {
+  effectiveHeldReasons,
+  expandHiddenHostIds,
   type HiddenReason,
   heldReasons,
   hideFromScene,
   isIsolatedOut,
   modelLayerMask,
   registerIsolationBatch,
+  sceneMaskIgnoring,
   showInScene,
+  syncIsolationBatches,
+  temporarilyHideFromScene,
+  temporarilyShowHeld,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,
+  traverseSceneVisibility,
 } from './lib/scene-visibility'
 export { SCRIPTED_MODEL_FLAG } from './lib/scripted-opening'
 export { filterSectionHits, type SectionAxis, type SectionShadows } from './lib/section'
@@ -447,6 +508,10 @@ export {
   stampPascalTextureRef,
   textureMapForSlot,
 } from './lib/texture-reference'
+export {
+  isSupportedThreeRevision,
+  SUPPORTED_THREE_REVISIONS,
+} from './lib/three-internals'
 export { packNormalToRGB, unpackRGBToNormal } from './lib/tsl-compat'
 export { isTypingTarget } from './lib/typing-target'
 export {
@@ -470,6 +535,12 @@ export {
   type ViewerConfig,
 } from './lib/viewer-config'
 export {
+  type RainPlate,
+  type ThingLabels,
+  type ViewerContribution,
+  viewerContribution,
+} from './lib/viewer-contribution'
+export {
   beginViewportInput,
   commitViewportInput,
   discardViewportInput,
@@ -483,6 +554,23 @@ export {
   type ViewportTelemetryOptions,
   viewportBuildBaseline,
 } from './lib/viewport-telemetry'
+export {
+  acquireLod0Lock,
+  boundsInView,
+  getLodCaptureView,
+  getViewerVisualBudget,
+  type LodCaptureView,
+  levelForPixels,
+  lod0Locked,
+  projectedLevel,
+  registerVisualOwner,
+  tierPoseChanged,
+  tryAdmitVisualChange,
+  type VisualAdmissionBudget,
+  type VisualAdmissionPriority,
+  type VisualLevel,
+  visualBudgetForCamera,
+} from './lib/visual-lod'
 export { createWalkthroughInput, type WalkthroughInput } from './lib/walkthrough-input'
 export {
   WALKTHROUGH_DEFAULT_SPEEDS,
@@ -505,20 +593,29 @@ export {
   DEFAULT_UNDERGROUND_LOOK,
   default as useViewer,
   type GroundMode,
+  type GroundPastLot,
   groundVeiled,
   type MetricNotation,
+  type RendererHealth,
+  type RendererHealthStatus,
   type RenderQuality,
   type RenderQualityChoice,
   siteGroundShown,
   type UndergroundEdge,
+  type UndergroundGround,
   type UndergroundLook,
   type UndergroundTransition,
   type WalkthroughMovement,
   type WallMode,
 } from './store/use-viewer'
 export {
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
+} from './systems/ceiling/ceiling-recipe'
+export {
   CEILING_CAP_MESH,
   CEILING_REGION_MESH,
+  type CeilingOrnamentMaterial,
   type CeilingRegionMaterial,
   CeilingSystem,
 } from './systems/ceiling/ceiling-system'
@@ -574,6 +671,7 @@ export { ElevatorInteractionSystem } from './systems/elevator/elevator-interacti
 // that used to live inside `ItemSystem`.
 export { FloorElevationSystem } from './systems/floor-elevation/floor-elevation-system'
 export {
+  bumpLegacyGeometryRevision,
   notifyNodeGeometryRebuilt,
   subscribeNodeGeometryRebuilds,
 } from './systems/geometry/geometry-rebuild-notifications'
@@ -582,6 +680,10 @@ export {
   setGeometryFailure,
   useGeometryStatus,
 } from './systems/geometry/geometry-status'
+export {
+  disposeGeometryChildren,
+  markGeometryBuildOutput,
+} from './systems/geometry/geometry-system'
 export { GuideSystem } from './systems/guide/guide-system'
 export {
   InteractiveSystem,
@@ -599,15 +701,46 @@ export {
 export { ItemSystem } from './systems/item/item-system'
 export { ItemLightSystem } from './systems/item-light/item-light-system'
 export { itemLightsForCapture } from './systems/item-light/pooled-lights'
+export type {
+  InteriorCullController,
+  InteriorCullUpdateOptions,
+} from './systems/level/interior-cull/cull-view'
+export {
+  type InteriorCullEligibilityOptions,
+  isEligibleInteriorCullNode,
+} from './systems/level/interior-cull/eligibility'
+export { createInteriorCullController } from './systems/level/interior-cull/frame-controller'
+export {
+  getDistanceCullRevision,
+  hasDistanceCulledNodes,
+  isDistanceCulledNode,
+  isDistanceCullTransientToggle,
+  subscribeDistanceCullChanges,
+  withDistanceCullSuspended,
+} from './systems/level/interior-cull/suspension'
+export {
+  INTERIOR_CULL_ENTER_M,
+  INTERIOR_CULL_EXIT_M,
+  INTERIOR_CULL_HULL_ENTER_M,
+  INTERIOR_CULL_HULL_EXIT_M,
+  INTERIOR_CULL_MAX_EXTENT_M,
+} from './systems/level/interior-cull/thresholds'
+export { InteriorCullSystem } from './systems/level/interior-cull-system'
 export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
   isLevelInView,
+  isTransversalHiddenByPresentation,
   levelVisibilityKey,
   presentLevelsForCapture,
+  resolveTransversalPresentation,
   snapLevelsToTruePositions,
+  type TransversalPresentation,
 } from './systems/level/level-utils'
+export { LINKED_FURNITURE_CULL_DISTANCE_M } from './systems/level/linked-level/eye-visits'
+export { LinkedLevelSystem } from './systems/level/linked-level-system'
+export { getRoofSegmentHostSolid } from './systems/roof/roof-host-solid'
 export {
   ROOF_GABLE_LEFT_MATERIAL_INDEX,
   ROOF_GABLE_RIGHT_MATERIAL_INDEX,
@@ -675,7 +808,7 @@ export {
   repairDeferredWallTJunctions,
   type WallTJunctionMode,
 } from './systems/wall/wall-geometry'
-export { getPendingWallRebuildCount } from './systems/wall/wall-inputs'
+export { getPendingWallCount, getPendingWallRebuildCount } from './systems/wall/wall-inputs'
 export {
   getMaterialsForWall,
   getVisibleWallMaterials,
@@ -691,6 +824,12 @@ export {
 } from './systems/window/window-animation-system'
 export { restoreWindowRollerShutter } from './systems/window/window-roller-shutter'
 export { buildWindowPreviewMesh } from './systems/window/window-system'
+export {
+  createRoomIsolationController,
+  type RoomIsolationController,
+  RoomIsolationSystem,
+  temporarilyLiftManualRoomIsolation,
+} from './systems/zone/room-isolation-system'
 export { ZoneSystem } from './systems/zone/zone-system'
 export * from './telemetry'
 export { useImmersiveXRPresentation } from './xr/presentation-context'

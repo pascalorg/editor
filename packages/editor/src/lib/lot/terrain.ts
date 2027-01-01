@@ -26,7 +26,7 @@ export type Pt = readonly [number, number]
 
 /** apps/editor/lib/parcel/project.ts — the plan frame's degree scale. */
 export const FEET_PER_DEG_LAT = 364000
-const METRES_PER_FOOT = 0.3048
+export const METRES_PER_FOOT = 0.3048
 const DEG2RAD = Math.PI / 180
 /** Grid points per side (81 points — well under the route's 256 cap). */
 export const DEFAULT_GRID_N = 9
@@ -39,8 +39,11 @@ const FIELD_CELLS = 64
 const MIN_SPACING_M = 0.5
 const MAX_SPACING_M = 4
 
+const ELEVATION_SOURCES = ['USGS EPQS', 'USGS 3DEP', 'Terrarium DEM', 'Copernicus DEM'] as const
+type ElevationSource = (typeof ELEVATION_SOURCES)[number]
+
 export interface TerrainSampleSummary {
-  source: 'USGS EPQS'
+  source: ElevationSource
   /** Grid side (n × n points). */
   grid: number
   /** Points with a reading / without one. */
@@ -170,9 +173,35 @@ export function fieldFromSamples(
   return field
 }
 
-type ElevationResponse = {
+/**
+ * The readings of a grid with each missing one (`null`) taken from the four nearest that
+ * were read, by inverse square distance: a mean over the whole lot would leave a crater or a spike
+ * on a slope. `fallback` where nothing was read.
+ */
+export function fillHolesFromNeighbors(
+  { n }: Pick<SampleGrid, 'n'>,
+  elev: readonly (number | null)[],
+  fallback: number,
+): number[] {
+  const read = elev.flatMap((v, i) => (v === null ? [] : [{ r: Math.floor(i / n), c: i % n, v }]))
+  if (read.length === 0) return elev.map(() => fallback)
+  return elev.map((v, i) => {
+    if (v !== null) return v
+    const r = Math.floor(i / n)
+    const c = i % n
+    const nearest = read
+      .map((cell) => ({ weight: 1 / ((cell.r - r) ** 2 + (cell.c - c) ** 2), v: cell.v }))
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 4)
+    const total = nearest.reduce((sum, cell) => sum + cell.weight, 0)
+    return nearest.reduce((sum, cell) => sum + cell.v * cell.weight, 0) / total
+  })
+}
+
+export type ElevationResponse = {
   ok?: boolean
   error?: string
+  source?: string
   results?: { lat?: number; lng?: number; elevation?: number | null }[]
 }
 
@@ -222,10 +251,11 @@ export async function sampleLotTerrain(
     return { ok: false, reason: `too few elevations (${valid.length} of ${elevFt.length})` }
   const mean = valid.reduce((s, v) => s + v, 0) / valid.length
   const datumAt = options.datumAt ?? centroidOf(ring)
-  const datumFt = coarseHeightAt(grid, elevFt, datumAt[0], datumAt[1], mean)
+  const filledFt = fillHolesFromNeighbors(grid, elevFt, mean)
+  const datumFt = coarseHeightAt(grid, filledFt, datumAt[0], datumAt[1], mean)
   const reliefFt = Math.max(...valid) - Math.min(...valid)
   const summary: TerrainSampleSummary = {
-    source: 'USGS EPQS',
+    source: ELEVATION_SOURCES.find((source) => source === body.source) ?? 'USGS EPQS',
     grid: grid.n,
     sampled: valid.length,
     holes: elevFt.length - valid.length,
@@ -235,12 +265,12 @@ export async function sampleLotTerrain(
     at: (options.now ?? (() => new Date().toISOString()))(),
   }
   if (summary.flat) return { ok: true, summary }
-  const elevM = elevFt.map((e) => (e === null ? null : e * METRES_PER_FOOT))
+  const elevM = filledFt.map((e) => e * METRES_PER_FOOT)
   const field = fieldFromSamples(grid, elevM, datumFt * METRES_PER_FOOT, mean * METRES_PER_FOOT)
   return { ok: true, terrain: commitTerrainField(field), summary }
 }
 
-function centroidOf(ring: readonly Pt[]): Pt {
+export function centroidOf(ring: readonly Pt[]): Pt {
   let x = 0
   let z = 0
   for (const p of ring) {
@@ -256,9 +286,10 @@ export function describeTerrainSample(
   failure: string,
 ): string {
   if (summary) {
-    if (summary.flat) return `ground flat within ${Math.round(summary.reliefFt * 12)}" (USGS)`
+    const source = summary.source.startsWith('USGS') ? 'USGS' : summary.source
+    if (summary.flat) return `ground flat within ${Math.round(summary.reliefFt * 12)}" (${source})`
     const holes = summary.holes > 0 ? `, ${summary.holes} unread` : ''
-    return `terrain: ${summary.reliefFt.toFixed(1)}' of fall across the lot (USGS, ${summary.sampled} pts${holes})`
+    return `terrain: ${summary.reliefFt.toFixed(1)}' of fall across the lot (${source}, ${summary.sampled} pts${holes})`
   }
   if (failure && failure !== 'skipped')
     return `terrain read failed (${failure}) — the ground is flat until it is read`
