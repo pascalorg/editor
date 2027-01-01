@@ -1,19 +1,4 @@
-import {
-  type Brush,
-  createGeometryBrush,
-  csgEvaluator,
-  csgGeometry,
-  prepareBrushForCSG,
-  SUBTRACTION,
-} from '@pascal-app/viewer/geometry'
-import {
-  BoxGeometry,
-  CylinderGeometry,
-  Group,
-  RingGeometry,
-  SphereGeometry,
-  TorusGeometry,
-} from 'three'
+import { CylinderGeometry, Group, RingGeometry, SphereGeometry, TorusGeometry } from 'three'
 import {
   type GeometryMaterial as Material,
   GeometryMesh as Mesh,
@@ -23,7 +8,6 @@ import {
   FAUCET_BASE_RADIUS,
   type SinkBowlSpec,
   sinkFaucetFootprint,
-  sinkOpening,
 } from '../appliance-layout'
 
 export { FAUCET_SETBACK, type SinkBowlSpec, sinkBowls } from '../appliance-layout'
@@ -31,51 +15,6 @@ export { FAUCET_SETBACK, type SinkBowlSpec, sinkBowls } from '../appliance-layou
 import { createWorldScaleBoxGeometry, refrigeratorDarkTrimMaterial, stampSlot } from './shared'
 
 const BASIN_DEPTH = 0.19
-
-/**
- * Subtract the sink bowl openings from a countertop mesh via three-bvh-csg.
- * `cutCenterX/Z` position the sink footprint in the countertop mesh's local
- * frame (the run countertop spans several modules, so the sink is off-center
- * there). Returns a replacement mesh; the caller swaps it into the group.
- */
-export function cutSinkIntoCountertop(
-  countertop: Mesh,
-  bowls: SinkBowlSpec[],
-  cutCenterX: number,
-  cutCenterZ: number,
-  countertopThickness: number,
-): Mesh {
-  const slotId = countertop.userData.slotId
-  let result = createGeometryBrush(countertop.geometry)
-  result.position.copy(countertop.position)
-  prepareBrushForCSG(result)
-
-  for (const bowl of bowls) {
-    // Rim reveal: the opening is slightly smaller than the basin shell so
-    // the undermount lip tucks under the countertop.
-    const opening = sinkOpening(bowl)
-    const cutter = createGeometryBrush(
-      new BoxGeometry(opening.width, countertopThickness * 4, opening.depth),
-    )
-    cutter.position.set(cutCenterX + bowl.centerX, countertop.position.y, cutCenterZ)
-    prepareBrushForCSG(cutter)
-    const next = csgEvaluator.evaluate(result, cutter, SUBTRACTION) as Brush
-    prepareBrushForCSG(next)
-    cutter.geometry.dispose()
-    if (result.geometry !== countertop.geometry) result.geometry.dispose()
-    result = next
-  }
-
-  const mesh = new Mesh(csgGeometry(result), countertop.material)
-  mesh.userData.slotId = slotId
-  mesh.name = countertop.name
-  // Brush geometry is baked in brush-local space with the brush transform
-  // applied at evaluate time — position stays at the original mesh position.
-  mesh.position.copy(countertop.position)
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  return mesh
-}
 
 function addBasinShell(
   group: Group,
@@ -421,7 +360,7 @@ function addFaucet(
 
 /**
  * Undermount sink: basin shells + faucet, positioned under a countertop
- * opening the caller has already cut via {@link cutSinkIntoCountertop}.
+ * opening cut by the run or standalone module.
  * `rimY` is the underside of the countertop (= carcass top);
  * `countertopThickness` is the effective slab thickness above the rim (the
  * parent run's when the module doesn't own its countertop).

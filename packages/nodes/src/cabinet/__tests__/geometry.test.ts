@@ -3253,7 +3253,7 @@ describe('buildCabinetGeometry — sink compartments', () => {
     expect(names).not.toContain('cabinet-deck-0')
   })
 
-  test('module countertop is CSG-cut with a bowl opening', () => {
+  test('module countertop has a bowl opening', () => {
     const node = sinkModule()
     const group = buildCabinetGeometry(node, undefined, 'rendered', false)
     const countertop = findMeshByName(group, 'cabinet-countertop')
