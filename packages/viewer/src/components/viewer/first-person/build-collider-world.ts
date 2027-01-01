@@ -12,7 +12,6 @@ import { createEmptyColliderMesh, disposeColliderMesh, fillColliderMesh } from '
 import { colliderSourceRevision } from './collider-invalidation'
 import {
   affectsFirstPersonColliderWorld,
-  isApartFromHost,
   isColliderVisible,
   isGenericColliderNode,
   type SceneNodes,
@@ -79,8 +78,7 @@ function collectHouseGeometries(nodes: SceneNodes) {
   const boundaries = new Set<THREE.Object3D>()
   const openings = new Set(openingIds)
   for (const [id, root] of sceneRegistry.nodes) {
-    const node = nodes[id as AnyNodeId]
-    if (nodeIds.has(id) || openings.has(id) || !node || isApartFromHost(node)) boundaries.add(root)
+    if (nodeIds.has(id) || openings.has(id)) boundaries.add(root)
   }
 
   for (const nodeId of nodeIds) {

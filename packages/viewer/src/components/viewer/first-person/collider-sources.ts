@@ -14,12 +14,7 @@ import { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import { isEdited } from '../../../lib/live-edits'
 import { installedContribution } from '../../../lib/viewer-contribution'
 import { applyWorldMatrixPreservingWinding } from './collider-geometry'
-import {
-  isApartFromHost,
-  isColliderVisible,
-  isGenericColliderNode,
-  type SceneNodes,
-} from './collider-nodes'
+import { isColliderVisible, isGenericColliderNode, type SceneNodes } from './collider-nodes'
 import { CollisionIndex } from './collision-index'
 import { compiledMeshes, ownBounds } from './compiled-parts'
 import { buildFloorCutSkirtColliderGeometry } from './floor-cut-skirts'
@@ -157,7 +152,7 @@ export function* indexColliderSources(
       boundaries.add(root)
       // The driven car is a collider of its own, wherever it is left.
       if (isEdited(id)) ids.push(id)
-    } else if (!node || isApartFromHost(node)) boundaries.add(root)
+    }
     yield
   }
   for (const id of ids) {

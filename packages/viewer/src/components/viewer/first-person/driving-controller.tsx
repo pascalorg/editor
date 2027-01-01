@@ -154,7 +154,7 @@ function createDrivingSession({
   body.setVisible(false)
 
   function toGates(pose: Drive.CarPose, route = Drive.buildArrivalWaypoints(pose)) {
-    const gates = atGates(probe.cast, pose, route)
+    const gates = probe.batch(() => atGates(probe.cast, pose, route))
     // At the gates only: on the way, the nearest floor can be the top of a wall.
     gates.position[1] = probe.landing(gates) ?? gates.position[1]
     const { cameraView, seatAhead } = state
@@ -386,7 +386,8 @@ function createDrivingSession({
     }
     const [x, , z] = state.position
     const sequence = stepSequence(dt)
-    const load = sequence ? 0 : drive(dt)
+    // What the car feels for in a frame is all of the same scene.
+    const load = sequence ? 0 : probe.batch(() => drive(dt))
     prewarm.lookAhead(state, dt)
     driver.step(state, load, dt)
     settleGlance(dt)

@@ -6,6 +6,7 @@ import {
   isMesh,
   VERTICES_PER_SLICE,
 } from './collider-geometry'
+import { isApartObject } from './collider-nodes'
 import { compiledMeshes } from './compiled-parts'
 import { furnishColliderGeometry } from './furnish-proxy'
 
@@ -22,6 +23,10 @@ function skipColliderPart(object: THREE.Object3D) {
     object.name === 'segments-wrapper'
   )
 }
+
+/** `boundaries` are the roots of what collides by itself. What is nobody's, or hidden, never does. */
+const endsAt = (child: THREE.Object3D, boundaries: ReadonlySet<THREE.Object3D> | undefined) =>
+  boundaries?.has(child) || isApartObject(child)
 
 export function collectColliderGeometriesFromNode(
   root: THREE.Object3D,
@@ -50,7 +55,7 @@ export function collectColliderGeometriesFromNode(
     }
 
     for (const child of object.children) {
-      if (boundaries?.has(child)) continue
+      if (endsAt(child, boundaries)) continue
       visit(child)
     }
   }
@@ -68,7 +73,7 @@ export function* sourceMeshes(root: THREE.Object3D, boundaries: Set<THREE.Object
     const object = stack.pop()!
     if (skipColliderPart(object)) continue
     if (object !== root) object.updateWorldMatrix(false, false)
-    for (const child of object.children) if (!boundaries.has(child)) stack.push(child)
+    for (const child of object.children) if (!endsAt(child, boundaries)) stack.push(child)
     yield isMesh(object) ? object : null
   }
 }

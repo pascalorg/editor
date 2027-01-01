@@ -1,17 +1,19 @@
 import {
   type AnyNode,
+  type AnyNodeId,
   isNativeDoor,
   isNativeElevator,
   isNativeWindow,
   isOperableWindowType,
   nodeRegistry,
   sceneRegistry,
-  type useScene,
+  useScene,
 } from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { heldReasons } from '../../../lib/scene-visibility'
 import { isKindInstalled } from '../../../lib/viewer-contribution'
 import useViewer from '../../../store/use-viewer'
+import { isLeftBehind, nodeOfRootObject } from './registered-roots'
 
 export type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
 
@@ -79,6 +81,15 @@ export function hasDedicatedCollider(node: AnyNode) {
  */
 export function isApartFromHost(node: AnyNode) {
   return node.visible === false || hasDedicatedCollider(node) || !isKindInstalled(node.type)
+}
+
+/** The same for an object below that solid: it is, or was, the root of a node of its own. */
+export function isApartObject(object: Object3D) {
+  const id = nodeOfRootObject(object)
+  if (id === undefined) return false
+  if (isLeftBehind(object)) return true
+  const node = useScene.getState().nodes[id as AnyNodeId]
+  return !node || isApartFromHost(node)
 }
 
 export function isGenericColliderNode(node: AnyNode) {

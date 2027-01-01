@@ -2,7 +2,8 @@ import type { createProbe } from './drive-probe'
 import * as Drive from './driving-physics'
 import { FLOOR_STEP, freeWay, isAcross, MARGIN, NOSE, nextFloor } from './way-ahead'
 
-type Probe = Pick<ReturnType<typeof createProbe>, 'cast'>
+type Probe = Pick<ReturnType<typeof createProbe>, 'cast'> &
+  Partial<Pick<ReturnType<typeof createProbe>, 'batch'>>
 
 /** Seconds that the car waits for its way: a garage that opens to it needs them. */
 const PATIENCE = 2
@@ -67,10 +68,9 @@ export function createSelfDriving(route: Drive.ArrivalWaypoint[], probe: Probe) 
 
   return {
     step(state: Drive.DrivingState, dt: number, ground: Drive.GroundSample) {
-      const next = Drive.stepAutoArrival(state, route, dt, {
-        ...ground,
-        clearAhead: clearance(state),
-      })
+      const look = () => clearance(state)
+      const clearAhead = probe.batch ? probe.batch(look) : look()
+      const next = Drive.stepAutoArrival(state, route, dt, { ...ground, clearAhead })
       waited = next.phase === 'auto-arriving' && next.speed === 0 ? waited + dt : 0
       if (waited > PATIENCE) Object.assign(next, { phase: 'driving', gear: 'P' })
       return next

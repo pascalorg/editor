@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { type AnyNode, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
@@ -10,9 +10,14 @@ import {
   Ray,
   type Raycaster,
   Scene,
+  Vector3,
 } from 'three'
+import { MeshBVH } from 'three-mesh-bvh'
 import { RenderCompiler } from '../../../engine/compiler/render-compiler'
 import type { ViewerEngine } from '../../../engine/viewer-engine'
+import { hideFromScene } from '../../../lib/scene-visibility'
+import { guardedAcceleratedRaycast } from '../scene-bvh'
+import { mount, setNodes } from './__tests__/walk-world.fixture'
 import { createProbe } from './drive-probe'
 import {
   buildArrivalWaypoints,
@@ -21,6 +26,7 @@ import {
   createDrivingState,
   stepDrivingPhysics,
 } from './driving-physics'
+import { exitSide } from './exit-side'
 import { createSelfDriving } from './self-driving'
 import { type Cast, clearanceOf, freeWay, isAcross } from './way-ahead'
 
@@ -142,10 +148,11 @@ test('what stands beside the way, before it or over it costs a look nothing', ()
   const bridge = box([20, 0.3, 4], [0, 6, -5])
   const [way, bollard] = [road(), post(0.1, 0.65, -6)]
   const solids = [way, bollard, bridge, ...crowd]
-  const probe = probeOf(solids)
   const state = { ...createDrivingState({ position: [0, 0, 0], yaw: 0 }), speed: 8 }
-  probe.clearance(state, 1)
+  // Before the crowd is put into a scene: this takes the two of them into one of their own.
   const alone = tried([way, bollard], () => probeOf([way, bollard]).clearance(state, 1))
+  const probe = probeOf(solids)
+  probe.clearance(state, 1)
   const [boxes, meshes] = tried(solids, () => probe.clearance(state, 1))
   // The bridge is over the floor that is looked down on, from under it.
   expect(boxes).toBeLessThanOrEqual(alone[0]! * 1.6)
@@ -212,6 +219,189 @@ test('B4: warm-cache probe detects a registered obstacle moved into the driving 
   bollard.updateMatrixWorld(true)
   expect(probe.clearance({ ...at, speed: 8 }, 1)).toBeCloseTo(5.95 - 2.35, 3)
   expect(pedal(probe, 1).position[2]).toBeGreaterThan(-3.6)
+})
+
+describe('a scene that changes while the car stands in it', () => {
+  const restore = nodeRegistry._snapshot()
+  const at = { ...createDrivingState({ position: [0, 0, 0], yaw: 0 }), speed: 8 }
+  /** To a bollard of 10 cm at z = -6. */
+  const TO_BOLLARD = 5.95 - 2.35
+  const FREE = Number.POSITIVE_INFINITY
+  const car: CarPose = { position: [0, 0, 0], yaw: 0 }
+  const node = (id: string) => ({ id, type: 'host:post', object: 'node', visible: true }) as never
+  beforeEach(() => {
+    nodeRegistry._register({
+      kind: 'host:post',
+      schema: { parse: (n: unknown) => n },
+      schemaVersion: 1,
+      category: 'structure',
+      capabilities: {},
+    } as never)
+  })
+  afterEach(() => {
+    sceneRegistry.clear()
+    restore()
+    useScene.setState({ nodes: {} })
+  })
+  const fresh = (scene: Scene) => createProbe(scene, null, [], () => undefined)
+  /** A road, and a registered node with these meshes. */
+  function sceneWith(...parts: Mesh[]) {
+    setNodes(node('post_1'))
+    const root = mount(node('post_1'), ...parts)
+    const scene = new Scene().add(road(), root)
+    scene.updateMatrixWorld(true)
+    return { scene, root }
+  }
+  const beams = () => [-1, 1].map((side) => box([0.4, 0.2, 60], [side * 2.06, 2.05, 0]))
+  const pavements = () => [-1, 1].map((side) => box([3, 0.3, 60], [side * 2.6, 0.15, 0]))
+
+  test('B2: vertices moved in place are met by a probe that looked before, and by a new one', () => {
+    const bollard = post(0.1, 45.65, -6)
+    const { scene } = sceneWith(bollard)
+    bollard.geometry.computeBoundingBox()
+    bollard.geometry.computeBoundingSphere()
+    const warm = fresh(scene)
+    expect(warm.clearance(at, 1)).toBe(FREE)
+    bollard.geometry.translate(-45, 0, 0)
+    // The new one looks first: what it sees is no news that the other one misses.
+    expect(fresh(scene).clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+    expect(warm.clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+    bollard.geometry.translate(-45, 0, 0)
+    expect(warm.clearance(at, 1)).toBe(FREE)
+  })
+
+  test('B2: also where its bounds still say what was before the edit', () => {
+    const bollard = post(0.1, 45.65, -6)
+    const { scene } = sceneWith(bollard)
+    const { geometry } = bollard
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    const [stale, sphere] = [geometry.boundingBox, geometry.boundingSphere]
+    const probe = fresh(scene)
+    expect(probe.clearance(at, 1)).toBe(FREE)
+    const position = geometry.attributes.position!
+    for (let i = 0; i < position.count; i++) position.setX(i, position.getX(i) - 45)
+    position.needsUpdate = true
+    for (const look of [probe, fresh(scene)])
+      expect(look.clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+    // Its bounds are its owner's to keep.
+    expect(geometry.boundingBox).toBe(stale)
+    expect(geometry.boundingSphere).toBe(sphere)
+    // Another set of vertices in the place of those, with the same version.
+    const moved = position.clone()
+    for (let i = 0; i < moved.count; i++) moved.setX(i, moved.getX(i) + 45)
+    moved.version = position.version
+    geometry.setAttribute('position', moved)
+    expect(probe.clearance(at, 1)).toBe(FREE)
+  })
+
+  test('B2: also with the tree that the viewer keeps on a geometry, which is of before', () => {
+    const bollard = post(0.1, 45.65, -6)
+    const { scene } = sceneWith(bollard)
+    bollard.geometry.boundsTree = new MeshBVH(bollard.geometry)
+    bollard.raycast = guardedAcceleratedRaycast
+    const warm = fresh(scene)
+    expect(warm.clearance(at, 1)).toBe(FREE)
+    bollard.geometry.translate(-45, 0, 0)
+    expect(warm.clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+    bollard.geometry.boundsTree = new MeshBVH(bollard.geometry)
+    expect(warm.clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+  })
+
+  test('B2: and a beam that is moved in place is in the way of a body', () => {
+    const beam = box([0.4, 0.2, 60], [47.06, 2.05, 0])
+    const { scene } = sceneWith(beam)
+    const probe = fresh(scene)
+    const body = [new Vector3(1.68, 1.05, 1), new Vector3(1.68, 1.85, 1), 0.28] as const
+    expect(probe.capsuleClear(...body)).toBe(true)
+    beam.geometry.translate(-45, 0, 0)
+    expect(probe.capsuleClear(...body)).toBe(false)
+    expect(fresh(scene).capsuleClear(...body)).toBe(false)
+  })
+
+  test('B3: a mesh that takes the place of another under the same root is met at once', () => {
+    const old = post(0.1, 0.65, -6)
+    const { scene, root } = sceneWith(old)
+    const probe = fresh(scene)
+    expect(probe.clearance(at, 1)).toBeCloseTo(TO_BOLLARD, 3)
+    root.remove(old)
+    root.add(post(0.1, 0.65, -5))
+    root.updateMatrixWorld(true)
+    expect(probe.clearance(at, 1)).toBeCloseTo(TO_BOLLARD - 1, 3)
+    root.clear()
+    expect(probe.clearance(at, 1)).toBe(FREE)
+  })
+
+  test('B3: what is hidden lets out at once, and what is shown keeps in, by itself or above it', () => {
+    const over = beams()
+    const { scene, root } = sceneWith(...over, ...pavements())
+    const group = new Group()
+    root.add(group)
+    group.add(...over)
+    const probe = fresh(scene)
+    const out = () => exitSide(car, {}, probe)?.side ?? null
+    expect(out()).toBeNull()
+    for (const set of [over, [group]]) {
+      for (const object of set) object.visible = false
+      expect(out()).toBe(1)
+      for (const object of set) object.visible = true
+      expect(out()).toBeNull()
+    }
+  })
+
+  test('B3: beams that were hidden from the start are met once they are shown', () => {
+    const over = beams()
+    for (const beam of over) beam.visible = false
+    const { scene } = sceneWith(...over, ...pavements())
+    const probe = fresh(scene)
+    expect(exitSide(car, {}, probe)?.side).toBe(1)
+    for (const beam of over) beam.visible = true
+    expect(exitSide(car, {}, probe)).toBeNull()
+  })
+
+  test('B3: what a batch draws in its place is hidden, and as solid as before', () => {
+    const over = beams()
+    const { scene, root } = sceneWith(...over, ...pavements())
+    const probe = fresh(scene)
+    for (const object of [root, ...over]) {
+      hideFromScene(object, 'batched')
+      object.visible = false
+    }
+    // The pavements too are under the root.
+    expect(exitSide(car, {}, probe)).toBeNull()
+    expect(exitSide(car, {}, fresh(scene))).toBeNull()
+  })
+
+  test('S1: looks that belong together go through the scene once', () => {
+    const { scene } = sceneWith(post(0.1, 0.65, -6), ...pavements())
+    let walks = 0
+    const children = scene.children
+    Object.defineProperty(scene, 'children', {
+      get() {
+        walks++
+        return children
+      },
+    })
+    const probe = fresh(scene)
+    probe.ground(car)
+    const count = (look: () => unknown) => {
+      walks = 0
+      look()
+      return walks
+    }
+    expect(count(() => exitSide(car, {}, probe))).toBe(1)
+    expect(count(() => probe.clearance(at, 1))).toBe(1)
+    expect(count(() => probe.ground(car))).toBe(1)
+    expect(count(() => probe.batch(() => [probe.ground(car), probe.clearance(at, 1)]))).toBe(1)
+    // One that fails does not leave the next ones with what it saw.
+    expect(() =>
+      probe.batch(() => {
+        probe.ground(car)
+        throw new Error('no road')
+      }),
+    ).toThrow()
+    expect(count(() => [probe.ground(car), probe.ground(car)])).toBe(2)
+  })
 })
 
 test('S1: real RenderCompiler broad-phase catches 10 cm bollards at ±0.65 m in both directions', () => {

@@ -125,6 +125,53 @@ test.each(worlds)('nor does it through the solid that it hangs on: %s', (_, worl
   expect(tops()).toEqual([0, 2])
 })
 
+test.each(worlds)('nor does what is left of it once nobody knows of its root: %s', (_, world) => {
+  const { nodes } = useScene.getState()
+  const crate = node('crate_a', 'host:crate')
+  setNodes(...Object.values(nodes), crate)
+  const bench = sceneRegistry.nodes.get('bench_a')!
+  mount(crate, new Mesh(block(2).translate(9, 0, 0))).add(bench)
+  const tops = () => {
+    const floors = [5, 9].map((x) => Math.abs(Math.round(floorUnder(world(), x, 0) ?? Number.NaN)))
+    releaseWorlds()
+    return floors
+  }
+  install(PLUGIN)
+  expect(tops()).toEqual([1, 2])
+  install()
+  const { bench_a: _removed, ...remaining } = useScene.getState().nodes
+  useScene.setState({ nodes: remaining })
+  expect(tops()).toEqual([0, 2])
+  sceneRegistry.nodes.delete('bench_a')
+  sceneRegistry.byType['acme:bench']!.delete('bench_a')
+  expect(tops()).toEqual([0, 2])
+  bench.removeFromParent()
+  expect(tops()).toEqual([0, 2])
+})
+
+test.each(worlds)('a root that got a wrapper is a part of its node as before: %s', (_, world) => {
+  const crate = node('crate_a', 'host:crate')
+  setNodes(...Object.values(useScene.getState().nodes), crate)
+  const inner = mount(crate, new Mesh(block(2).translate(9, 0, 0)))
+  const wrapper = mount(crate)
+  wrapper.add(inner)
+  expect(floorUnder(world(), 9, 0)).toBeCloseTo(2, 5)
+})
+
+test('a root that leaves the registry makes the cells of a walk old, wherever its group is', () => {
+  install(PLUGIN)
+  const told: unknown[] = []
+  const stop = subscribeFirstPersonColliderInvalidation((...news) => told.push(news))
+  const held = acquireWalkColliderCells(undefined)
+  sceneRegistry.nodes.delete('bench_a')
+  const next = acquireWalkColliderCells(undefined)
+  expect(next.behind).toBe(true)
+  expect(told).toEqual([['bench_a', 'registry', false]])
+  next.release()
+  held.release()
+  stop()
+})
+
 test('the cells of a walk are taken again when a plugin comes or goes, and only then', () => {
   const told: unknown[] = []
   const stop = subscribeFirstPersonColliderInvalidation((...news) => told.push(news))
@@ -256,6 +303,26 @@ describe('a drive that goes on while a thing in its way goes', () => {
     sceneRegistry.byType['acme:bench']!.delete('bench_floor')
     useScene.setState({ nodes: {} })
     expect(probe.ground({ position: [0, 0, 0], yaw: 0 })).toEqual({})
+  })
+
+  test('B2: the first look down after only the mesh of a floor has gone meets nothing', () => {
+    const floor = node('crate_floor', 'host:crate')
+    setNodes(floor)
+    const mesh = new Mesh(
+      new BoxGeometry(10, 0.2, 10).translate(0, -0.1, 0),
+      new MeshBasicMaterial(),
+    )
+    const root = mount(floor, mesh)
+    const scene = new Scene().add(root)
+    scene.updateMatrixWorld(true)
+    const probe = createProbe(scene, null, [], () => undefined)
+    const down = () => probe.cast(new Vector3(0, 1, 0), new Vector3(0, -1, 0), 5, true)
+    expect(down()).toBeCloseTo(1, 6)
+    root.removeFromParent()
+    sceneRegistry.nodes.delete('crate_floor')
+    sceneRegistry.byType['host:crate']!.delete('crate_floor')
+    expect(useScene.getState().nodes).toHaveProperty('crate_floor')
+    expect(down()).toBe(Number.POSITIVE_INFINITY)
   })
 
   test('B3: deleted compiled plugin obstacles do not turn solid again', () => {
