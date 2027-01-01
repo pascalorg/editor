@@ -87,8 +87,9 @@ export function openGaragesFor(car: Object3D): boolean {
   return opens
 }
 
-/** The garages that were opened for the car are again as the scene has them. */
+/** The garages that were opened for the car are again as the scene has them, and it is let go of. */
 export function giveGaragesBack() {
   for (const garage of opened.values()) garage.giveBack()
   opened.clear()
+  known = undefined
 }

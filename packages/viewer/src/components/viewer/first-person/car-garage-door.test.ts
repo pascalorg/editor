@@ -110,6 +110,17 @@ describe('the door of a garage', () => {
     expect(kind.state.givenBack).toBe(1)
   })
 
+  test('is looked for once in a scene, which is let go of with the drive', () => {
+    build()
+    at(40)
+    at(39)
+    expect(kind.state.asked).toBe(1)
+    // The same scene is read again: nothing of it was kept.
+    giveGaragesBack()
+    at(40)
+    expect(kind.state.asked).toBe(2)
+  })
+
   test('stays as it is when it is open already, or no garage, or of a kind that is gone', () => {
     build()
     kind.state.opened = 1
@@ -120,7 +131,7 @@ describe('the door of a garage', () => {
     build()
     kind.forget()
     expect(at(20)).toBe(false)
-    expect(kind.state).toEqual({ opened: 0, openings: [], givenBack: 0 })
+    expect(kind.state).toMatchObject({ opened: 0, openings: [], givenBack: 0 })
   })
 
   test('its opening, that the pointer finds, does not stop the car, and its panels do', () => {

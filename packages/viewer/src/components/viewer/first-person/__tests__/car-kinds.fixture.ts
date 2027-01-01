@@ -44,10 +44,11 @@ export function registerCarKinds(kart: object = {}) {
 /** A kind whose nodes are garages: what each was asked, and how far it is open. */
 export function registerGarageKind(size: Pick<Garage, 'width' | 'height'>) {
   const forget = nodeRegistry._snapshot()
-  const state = { opened: 0, openings: [] as number[], givenBack: 0 }
+  const state = { asked: 0, opened: 0, openings: [] as number[], givenBack: 0 }
   register('acme:shutter', {
-    garage: (node) =>
-      (node.id as string).startsWith('shut')
+    garage: (node) => {
+      state.asked++
+      return (node.id as string).startsWith('shut')
         ? {
             ...size,
             opened: () => state.opened,
@@ -59,7 +60,8 @@ export function registerGarageKind(size: Pick<Garage, 'width' | 'height'>) {
               state.givenBack++
             },
           }
-        : null,
+        : null
+    },
   })
   return { state, forget }
 }
