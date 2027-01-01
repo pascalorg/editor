@@ -1,3 +1,8 @@
+import {
+  type GutterWithSegment,
+  gutterRunNodes,
+  gutterSiblings,
+} from '../../node-behaviors/roof-relations'
 import { computeGutterEaveY, type GutterNode } from '../../schema/nodes/gutter'
 import type { RoofSegmentNode } from '../../schema/nodes/roof-segment'
 import type { AnyNode } from '../../schema/types'
@@ -28,12 +33,6 @@ import { CORNER_EPSILON_SQ, gutterEndpointsInFrame, planDistSq } from './gutter-
  *
  * Pure: no React, no scene access, no store mutation.
  */
-
-/** A sibling gutter paired with its FULL host segment (needs the eave-Y inputs). */
-export type GutterWithSegment = {
-  gutter: GutterNode
-  segment: RoofSegmentNode
-}
 
 export function prescribedLeanToEaveY(gutter: GutterNode): number | null {
   const metadata = gutter.metadata
@@ -103,47 +102,6 @@ export function computeSharedEaveY(
 }
 
 type Nodes = Readonly<Record<string, AnyNode | undefined>>
-
-/** Older scenes can mount the gutter with just the parent link. */
-export function gutterSegment(gutter: GutterNode | undefined, nodes: Nodes) {
-  const id = gutter?.roofSegmentId ?? gutter?.parentId
-  const segment = id ? nodes[id] : undefined
-  return segment?.type === 'roof-segment' ? segment : undefined
-}
-
-/** Only a common roof gives endpoints a common frame. Lean-to assemblies
- * prescribe their cross-roof joints using the wall transforms at assembly time.
- * Preserve object identities so live views can shallow-compare the members. */
-export function gutterRunNodes(node: GutterNode, segment: RoofSegmentNode, nodes: Nodes) {
-  const roof = segment.parentId ? nodes[segment.parentId] : undefined
-  const members: (GutterNode | RoofSegmentNode)[] = []
-  if (roof?.type !== 'roof') return members
-  for (const sid of roof.children) {
-    const seg = nodes[sid]
-    if (seg?.type !== 'roof-segment') continue
-    members.push(seg)
-    for (const gid of seg.children) {
-      const g = nodes[gid]
-      if (g?.type === 'gutter' && g.id !== node.id) members.push(g)
-    }
-  }
-  return members
-}
-
-export function gutterSiblings(members: readonly (GutterNode | RoofSegmentNode)[]) {
-  const segById = new Map<string, RoofSegmentNode>()
-  const siblings: GutterWithSegment[] = []
-  for (const member of members) {
-    if (member.type === 'roof-segment') segById.set(member.id, member)
-  }
-  for (const g of members) {
-    if (g.type !== 'gutter') continue
-    const id = g.roofSegmentId ?? g.parentId
-    const seg = id ? segById.get(id) : undefined
-    if (seg) siblings.push({ gutter: g, segment: seg })
-  }
-  return siblings
-}
 
 /** Read only the height for a frame. A prescribed joint needs no scene-wide mitre search. */
 export function resolveGutterFrameEaveY(

@@ -3,7 +3,7 @@ import {
   type Point2D,
   polygonsOverlap,
 } from '../lib/polygon-relations'
-import { levelById } from '../runtime/node-queries'
+import { levelById, queryNodes } from '../runtime/node-queries'
 import { isNativeWall } from '../schema/element-base-kinds'
 import type { ItemNode } from '../schema/nodes/item'
 import type { AnyNode } from '../schema/types'
@@ -194,7 +194,10 @@ function checkRelations(
       node.position[2] < 0
     )
       throw new Error('The mounted item must fit on the wall')
-    if (placing) checkWallOccupancy(node, nodes, b)
+    if (placing) {
+      const designs = queryNodes(nodes, { parentId: wall.id }).filter(isProceduralItem)
+      checkWallOccupancy(node, nodes, b, designs)
+    }
   } else if (
     node.wallId ||
     (node.parentId && ['wall', 'ceiling'].includes(nodes[node.parentId]?.type ?? ''))

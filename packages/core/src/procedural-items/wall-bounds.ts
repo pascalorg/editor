@@ -1,6 +1,6 @@
-import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
+import { isImmutableNodeRecord } from '../runtime/node-queries'
 import type { ProceduralItemNode } from './node'
-import { isProceduralItem, resolveLocalPose } from './node-frames'
+import { resolveLocalPose } from './node-frames'
 import type { QueryNodes } from './query'
 import { evaluateRecipe } from './recipe'
 import { type Bounds, boundsOf, boxCorners, frame, transformPoint } from './spatial'
@@ -29,24 +29,29 @@ function sameFace(a: ProceduralItemNode, b: ProceduralItemNode) {
   return a.wallId === b.wallId && (a.side ?? 'front') === (b.side ?? 'front')
 }
 
-export function checkWallOccupancy(node: ProceduralItemNode, nodes: QueryNodes, bounds: Bounds) {
+export function checkWallOccupancy(
+  node: ProceduralItemNode,
+  nodes: QueryNodes,
+  bounds: Bounds,
+  designs: readonly ProceduralItemNode[],
+) {
   let boxes = snapshots.get(nodes)
   if (!boxes && isImmutableNodeRecord(nodes)) {
     boxes = new Map()
     snapshots.set(nodes, boxes)
   }
   let previous: Bounds | undefined
-  for (const other of queryNodes(nodes, { parentId: node.wallId })) {
-    if (!isProceduralItem(other) || other.id === node.id || !sameFace(other, node)) continue
+  for (const other of designs) {
+    if (other.id === node.id || !sameFace(other, node)) continue
     let box = boxes?.get(other.id)
     if (!box) {
       box = wallBounds(other, nodes)
       boxes?.set(other.id, box)
     }
     if (bounds.min.some((_, i) => depth(bounds, box, i) <= 1e-6)) continue
-    const current = nodes[node.id]
+    const current = designs.find((design) => design.id === node.id)
     if (
-      isProceduralItem(current) &&
+      current &&
       sameFace(current, node) &&
       !current.metadata?.isNew &&
       !current.metadata?.isTransient
