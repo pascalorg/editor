@@ -33,6 +33,15 @@ function hitAt(field: TerrainField, origin: Vec3, direction: Vec3, t: number): T
   return { t, x, y: heightAt(field, x, z), z }
 }
 
+// Two coincident grid crossings can differ by a few ulps after division
+// by spacing. Snap in sample coordinates, independent of ray speed.
+function snapLine(value: number, start: number) {
+  const line = Math.round(value)
+  return Math.abs(value - line) <= 8 * Number.EPSILON * (1 + Math.abs(start) + Math.abs(value))
+    ? line
+    : value
+}
+
 function nextLine(p: number, d: number) {
   return d > 0 ? Math.floor(p) + 1 : Math.ceil(p) - 1
 }
@@ -123,8 +132,8 @@ export function raycastTerrain(
     const t = Math.min(tu, tv, tw, tExit)
     // Use the known integer coordinate at an edge, including a zero-height
     // crest. Reconstructing both coordinates from t can round off the crest.
-    const u = t === tu ? ku : ou + du * t
-    const v = t === tv ? kv : t === tw ? kw - u : ov + dv * t
+    const u = t === tu ? ku : snapLine(ou + du * t, ou)
+    const v = t === tv ? kv : t === tw ? kw - u : snapLine(ov + dv * t, ov)
     const gap = gapAt(t, u, v)
     if (gap === 0) return hitAt(field, origin, direction, t)
     if (gap > 0 !== startedAbove) {
