@@ -1,10 +1,13 @@
 import {
+  type AnyNodeId,
   coreDefinitions,
   type DoorNode as DoorNodeType,
   doorWallOpening,
+  getWallThickness,
   isNativeDoor,
   isNativeWall,
   useInteractive,
+  worldPoses,
 } from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
@@ -48,6 +51,49 @@ function doorPerfCost(node: DoorNodeType) {
   return { drawsEstimate, lights: 0, shadowLights: 0, waterSurfaces: 0 }
 }
 
+// A native door translated along a straight wall cannot change contacts
+// outside this strip. Cover the entire wall (including both cuts) and the
+// full sweep of the leaf on either side, even while its mechanism moves.
+const walkCollisionStrip: NonNullable<
+  NodeRenderDefinition<typeof DoorNode>['walkCollisionStrip']
+> = (door, previous, nodes) => {
+  if (
+    !isNativeDoor(door) ||
+    door.source ||
+    door.width <= 0 ||
+    door.frameThickness < 0 ||
+    door.rotation[0] ||
+    door.rotation[2] ||
+    Math.abs(Math.sin(door.rotation[1])) > 1e-6 ||
+    !door.parentId ||
+    door.parentId !== door.wallId ||
+    door.roofSegmentId ||
+    !Array.isArray(previous) ||
+    previous.length !== 3 ||
+    previous[1] !== door.position[1] ||
+    previous[2] !== door.position[2] ||
+    door.position[2] !== 0
+  )
+    return
+  const wall = nodes[door.parentId as AnyNodeId]
+  if (!isNativeWall(wall) || wall.curveOffset) return
+  let pose
+  try {
+    pose = worldPoses(nodes, { explicitParents: true }).pose(wall.id)
+  } catch {
+    // Cyclic or excessively deep hosts must still schedule the normal rebuild.
+    return
+  }
+  if (!pose || Math.abs(pose.axes[2][1]) > 1e-6) return
+  const [x, , z] = pose.position
+  const [nx, , nz] = pose.axes[2]
+  const trim = Math.max(
+    ...[wall.skirting, wall.crown, wall.chairRail].map((t) => Math.abs(t?.proud ?? 0)),
+  )
+  const depth = Math.abs(getWallThickness(wall)) + trim + door.width + 0.05
+  return { host: wall.id, x, z, nx, nz, depth }
+}
+
 export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   kind: 'door'
   compiledGeometry: { wall: WallCompilerHooks }
@@ -60,6 +106,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   perfCost: doorPerfCost,
   frame: openingFrame,
   wallOpening: doorWallOpening,
+  walkCollisionStrip,
   category: 'structure',
   surfaceRole: 'joinery',
   // Leverage the schema's zod `.default()` annotations to compute the
