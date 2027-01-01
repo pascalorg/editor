@@ -29,7 +29,7 @@ export function isGlassMaterial(material: THREE.Material | THREE.Material[]): bo
 }
 
 const isCollectiveBatch = (object: THREE.Object3D) =>
-  (object.name === 'item-batch' || object.name === 'wall-batch') && !object.userData.nodeIds
+  object.name === 'item-batch' && !object.userData.nodeIds
 
 /**
  * Snapshot the registered owners in this scene. Kit instances inherit their semantic owner;
@@ -235,7 +235,10 @@ export function renderIdBuffer(
       isBatchedMesh?: boolean
       maxInstanceCount?: number
     }
-    const merged = object.userData.compilerMerged === true
+    // A row per vertex range: a merged compiler page, or a node batch that tells its parts apart.
+    const merged =
+      object.userData.compilerMerged === true ||
+      (object.userData.nodeBatch === true && !!object.userData.nodeIds)
     const multi = instances.isInstancedMesh || instances.isBatchedMesh || merged
     const key = `${source.side}|${from.wireframe === true}|${keyOf(from.positionNode)}|${keyOf(from.maskNode)}|${keyOf(source.clippingPlanes)}:${source.clipIntersection}|${cut ? `${source.alphaTest}:${source.opacity}:${keyOf(from.map)}:${keyOf(from.alphaMap)}` : '-'}|${multi ? object.uuid : ''}`
     const cached = materials.get(key)

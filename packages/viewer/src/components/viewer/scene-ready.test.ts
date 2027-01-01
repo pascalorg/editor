@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { ElementNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  type AnyNodeId,
+  ElementNode,
+  elementBaseKind,
+  LevelNode,
+  nodeRegistry,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import { Group } from 'three'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { pendingFrameWork, pendingSceneBuildCount } from './index'
@@ -74,6 +84,100 @@ test('scene build counts follow each compiler publication without waiting for di
   }
 })
 
+test('pool:pool (floorPlaced + system) does not stall readiness while column and geometry plugin nodes still block until settled', () => {
+  const original = useScene.getState()
+  const level = LevelNode.parse({
+    id: 'level_mixed',
+    children: ['pool_1', 'column_1', 'geom_plugin_1'],
+  })
+  const poolNode = {
+    object: 'node',
+    id: 'pool_1',
+    type: 'pool:pool',
+    parentId: level.id,
+    visible: true,
+    metadata: {},
+    position: [0, 0, 0],
+  } as unknown as AnyNode
+  const columnNode = {
+    object: 'node',
+    id: 'column_1',
+    type: 'column',
+    parentId: level.id,
+    visible: true,
+    metadata: {},
+    position: [2, 0, 2],
+  } as unknown as AnyNode
+  const geomPluginNode = {
+    object: 'node',
+    id: 'geom_plugin_1',
+    type: 'test:geom-plugin',
+    parentId: level.id,
+    visible: true,
+    metadata: {},
+    position: [4, 0, 2],
+  } as unknown as AnyNode
+
+  const restore = nodeRegistry._snapshot()
+  const register = (definition: Partial<AnyNodeDefinition>) =>
+    nodeRegistry._register({ schemaVersion: 1, ...definition } as AnyNodeDefinition)
+  register({
+    kind: 'pool:pool',
+    capabilities: { floorPlaced: {} },
+    system: { module: async () => ({ default: () => null }) },
+  })
+  register({
+    kind: 'column',
+    elementBase: true,
+    schemaVersion: elementBaseKind('column')!.version,
+    capabilities: { floorPlaced: {} },
+  })
+  register({ kind: 'test:geom-plugin', capabilities: {}, geometry: () => new Group() })
+
+  const dirtyNodes = new Set<AnyNodeId>([
+    'pool_1' as AnyNodeId,
+    'column_1' as AnyNodeId,
+    'geom_plugin_1' as AnyNodeId,
+  ])
+  const state = {
+    ...original,
+    nodes: {
+      [level.id]: level,
+      [poolNode.id]: poolNode,
+      [columnNode.id]: columnNode,
+      [geomPluginNode.id]: geomPluginNode,
+    } as Record<AnyNodeId, AnyNode>,
+    rootNodeIds: [level.id],
+    dirtyNodes,
+    installedPlugins: ['pascal:pool', 'pascal:test'],
+  }
+  const read = spyOn(useScene, 'getState').mockImplementation(() => state)
+  sceneRegistry.nodes.set(level.id, new Group())
+  sceneRegistry.nodes.set(poolNode.id, new Group())
+  sceneRegistry.nodes.set(columnNode.id, new Group())
+  sceneRegistry.nodes.set(geomPluginNode.id, new Group())
+  try {
+    // pool:pool has floorPlaced + system (no geometry) and is NOT cleared by FloorElevationSystem,
+    // so only column (floorPlaced without system) and test:geom-plugin (geometry) block readiness.
+    expect(pendingSceneBuildCount()).toBe(2)
+
+    // Settling the column leaves only the geometry plugin node blocking.
+    dirtyNodes.delete('column_1' as AnyNodeId)
+    expect(pendingSceneBuildCount()).toBe(1)
+
+    // Settling the geometry plugin node reaches readiness even while pool:pool remains dirty.
+    dirtyNodes.delete('geom_plugin_1' as AnyNodeId)
+    expect(pendingSceneBuildCount()).toBe(0)
+  } finally {
+    read.mockRestore()
+    restore()
+    sceneRegistry.nodes.delete(level.id)
+    sceneRegistry.nodes.delete(poolNode.id)
+    sceneRegistry.nodes.delete(columnNode.id)
+    sceneRegistry.nodes.delete(geomPluginNode.id)
+  }
+})
+
 test('frame demand probes only to the first build and still ignores dangling marks', () => {
   const wall = 'wall_ready'
   const ids = Array.from({ length: 3000 }, (_, i) => `wall_orphan${i}` as const)
@@ -95,6 +199,8 @@ test('frame demand probes only to the first build and still ignores dangling mar
     dirtyNodes,
   })
   sceneRegistry.nodes.set(wall, new Group())
+  // Mounting tells the registry's listeners, which read the node themselves.
+  probes = 0
   try {
     expect(pendingFrameWork()).toBeGreaterThan(0)
     expect(probes).toBe(1)
@@ -203,6 +309,53 @@ describe('deferred first draw', () => {
     } finally {
       clock.mockRestore()
       stop()
+    }
+  })
+
+  test('a scene is not ready while its picture lacks surfaces, up to the deadline', async () => {
+    const { create } = await import('@react-three/test-renderer')
+    const { createElement } = await import('react')
+    const { SceneReadyTracker } = await import('./index')
+    const { ViewerEngineContext } = await import('./viewer-island')
+    const clock = spyOn(performance, 'now').mockReturnValue(0)
+    // Nothing is missing from a picture that has not been drawn: the frame after it tells.
+    const initialPresentation = { complete: true }
+    const events: boolean[] = []
+    const mount = () =>
+      create(
+        createElement(
+          ViewerEngineContext.Provider,
+          { value: { initialPresentation } as never },
+          createElement(SceneReadyTracker, {
+            onSceneReadyChange: (ready: boolean) => events.push(ready),
+            sceneReadyMaxWaitMs: 100,
+          }),
+        ),
+      )
+    try {
+      for (const end of [
+        () => {
+          initialPresentation.complete = true
+        },
+        () => clock.mockReturnValue(101),
+      ]) {
+        initialPresentation.complete = true
+        events.length = 0
+        const renderer = await mount()
+        try {
+          await renderer.advanceFrames(1, 0.02)
+          initialPresentation.complete = false
+          await renderer.advanceFrames(20, 0.02)
+          expect(events).toEqual([false])
+          end()
+          await renderer.advanceFrames(2, 0.02)
+          expect(events).toEqual([false, true])
+        } finally {
+          await renderer.unmount()
+        }
+      }
+    } finally {
+      clock.mockRestore()
     }
   })
 })

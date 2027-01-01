@@ -49,7 +49,7 @@ export type GlbMerge = {
 }
 
 const KEPT_KINDS = new Set(['ceiling', 'roof', 'roof-segment', 'site', 'zone', 'spawn', 'level'])
-const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'] as const
+const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color', '_weathering'] as const
 /** Cell size (m) batches are split by, so frustum culling still drops what's behind the eye. */
 const CELL = 24
 const NO_RAYCAST = () => {}

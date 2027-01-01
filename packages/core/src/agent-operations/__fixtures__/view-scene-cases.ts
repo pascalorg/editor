@@ -359,10 +359,13 @@ export const VIEW_SCENE_CASES: readonly ViewSceneCase[] = [
     input: { from: 'back-left', lighting: 'day' },
     expect: { eyeToward: [-H, H], frames: WHOLE_HOUSE, lighting: 'day' },
   },
-  ...(['day', 'overcast', 'sunset', 'dusk', 'night'] as const).map(
+  ...(['day', 'overcast', 'rain', 'storm', 'sunset', 'dusk', 'night'] as const).map(
     (lighting): ViewSceneCase => ({
       name: `in the ${lighting} light`,
-      was: `screenshot_3d { lighting: '${lighting}' }`,
+      was:
+        lighting === 'rain' || lighting === 'storm'
+          ? 'nothing: no picture could be taken in the rain'
+          : `screenshot_3d { lighting: '${lighting}' }`,
       scene: eastFront,
       input: { from: 'street', lighting },
       expect: { eyeToward: [1, 0], lighting },

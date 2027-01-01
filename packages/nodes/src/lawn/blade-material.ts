@@ -1,4 +1,4 @@
-import type { LawnNode } from '@pascal-app/core'
+import { LAWN_TINT, type LawnNode } from '@pascal-app/core'
 import { DoubleSide, type Material } from 'three'
 import {
   attribute,
@@ -27,45 +27,65 @@ import {
 import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
 import { tuftTexture } from './turf-textures'
 
+// Metres from the eye. The CPU bounds each draw by the closest root in its box.
+// The vertex stage evaluates the same curve at the individual tuft.
+export const LAWN_RING = {
+  full: 16,
+  flat: 21,
+  mid: 34,
+  skirt: 42,
+  end: 52,
+  midDensity: 0.4,
+  skirtDensity: 0.15,
+} as const
+
 type LawnBladeControls = {
-  near: { value: number }
-  midCount: { value: number }
-  projectionScale: { value: number }
-  perspective: { value: number }
+  population: { value: number }
+  nearBudget: { value: number }
+  midBudget: { value: number }
+  rings: { value: number }
 }
 const controls = new WeakMap<Material, LawnBladeControls>()
 
-export function setLawnBladeDraw(material: Material, near: boolean, midCount: number) {
+export function setLawnBladeDraw(material: Material, population: number) {
   const values = controls.get(material)
-  if (!values) return
-  values.near.value = near ? 1 : 0
-  values.midCount.value = midCount
+  if (values) values.population.value = population
 }
 
 export function setLawnBladeView(
   material: Material,
-  projectionScale: number,
-  perspective: boolean,
+  rings: boolean,
+  nearBudget: number,
+  midBudget: number,
 ) {
   const values = controls.get(material)
   if (!values) return
-  values.projectionScale.value = projectionScale
-  values.perspective.value = perspective ? 1 : 0
+  values.rings.value = rings ? 1 : 0
+  values.nearBudget.value = nearBudget
+  values.midBudget.value = midBudget
 }
 
-function detailWeight(root: Node<'vec4'>, material: Material) {
-  const near = uniform(1),
-    midCount = uniform(0),
-    projectionScale = uniform(900),
-    perspective = uniform(1)
-  controls.set(material, { near, midCount, projectionScale, perspective })
-  const worldRoot = modelWorldMatrix.mul(vec4(root.xyz, 1)).xyz
-  const distance = worldRoot.sub(cameraPosition).length().max(0.1)
-  const pixels = root.w.mul(projectionScale).div(mix(1, distance, perspective))
-  const midFade = smoothstep(0.25, 0.8, pixels)
-  const prefix = step(float(instanceIndex), midCount.sub(0.5))
-  const nearFade = mix(smoothstep(1.6, 3.5, pixels), 1, prefix)
-  return mix(midFade, nearFade, near)
+function bladeDetail(root: Node<'vec4'>, material: Material) {
+  const population = uniform(1),
+    nearBudget = uniform(1),
+    midBudget = uniform(1),
+    rings = uniform(0)
+  controls.set(material, { population, nearBudget, midBudget, rings })
+  const { full, flat, mid, skirt, end, midDensity, skirtDensity } = LAWN_RING
+  const world = modelWorldMatrix.mul(vec4(root.xyz, 1)).xyz
+  const distance = world.sub(cameraPosition).length().mul(rings)
+  const flatten = smoothstep(full, flat, distance)
+  const taper = smoothstep(full, mid, distance)
+  const outer = smoothstep(mid, skirt, distance)
+  const density = mix(mix(1, midDensity, taper), skirtDensity, outer)
+  const budget = mix(nearBudget, midBudget, flatten)
+  // Core stores each 8 m chunk in deterministic hash order. Fade a narrow band
+  // *inside* the prefix, so an instance is already degenerate when it leaves.
+  const rank = float(instanceIndex).div(population)
+  const fraction = density.mul(budget)
+  const fringe = smoothstep(0, rank.oneMinus().min(fraction.mul(0.12)), fraction.sub(rank))
+  const height = fringe.mul(smoothstep(skirt, end, distance).oneMinus())
+  return { flatten, height, widen: taper.mul(0.32).add(outer.mul(0.13)).add(1) }
 }
 
 export function lawnBladeMaterial(
@@ -76,7 +96,7 @@ export function lawnBladeMaterial(
   material.name = 'lawn-curved-blades'
   const root = attribute('lawnRootHeight', 'vec4')
   const traits = attribute('lawnTraits', 'vec4')
-  const detail = detailWeight(root, material)
+  const { flatten, height, widen } = bladeDetail(root, material)
   const progress = positionGeometry.y
   const plane = positionGeometry.z
   const yaw = traits.x.add(plane.mul(1.83))
@@ -94,8 +114,14 @@ export function lawnBladeMaterial(
   const wind = uniform(node.wind)
   const bendX = sin(yaw).mul(traits.y).mul(1.6).add(gust.mul(wind).mul(0.42))
   const bendZ = cos(yaw).mul(traits.y).mul(1.6).add(gust.mul(wind).mul(0.22))
-  const bend = progress.mul(progress).mul(root.w).mul(detail)
-  const width = positionGeometry.x.mul(traits.w).mul(tuftWidthScale).mul(detail)
+  // By the mesh handoff the crossed card has vanished and the middle row lies
+  // exactly on the straight card used by the two-triangle mesh.
+  const detail = height.mul(plane.mul(flatten).oneMinus())
+  const bend = progress
+    .mul(mix(progress, 1, flatten))
+    .mul(root.w)
+    .mul(detail)
+  const width = positionGeometry.x.mul(traits.w).mul(tuftWidthScale).mul(detail).mul(widen)
   const placed = root.xyz.add(
     vec3(
       cos(yaw).mul(width).add(bendX.mul(bend)),
@@ -120,13 +146,15 @@ export function lawnBladeMaterial(
     return position
   })()
   // Each plane contains leaves facing both ways. A mostly upward canopy normal
-  // avoids lighting the whole silhouette as one vertical sheet.
+  // avoids lighting the whole silhouette as one vertical sheet. It is no relief on the mesh, whose
+  // own normal is that of the unplaced card: the viewer must not fade one into the other.
+  material.userData.completeNormal = true
   material.normalNode = transformNormalToView(
     vec3(sin(yaw).mul(0.26), 1, cos(yaw).mul(0.26)).normalize(),
   )
   const ripe = row.mul(smoothstep(0.36, 1, progress)).mul(smoothstep(0.88, 1.14, traits.z))
   material.colorNode = color(node.color)
-    .rgb.mul(mix(vec3(0.64, 0.81, 1.22), vec3(1.12, 0.98, 1.08), ripe))
+    .rgb.mul(mix(vec3(...LAWN_TINT.blade), vec3(...LAWN_TINT.ripe), ripe))
     .mul(traits.z)
     .mul(leaf.r.mul(1.48).add(0.22))
   return material

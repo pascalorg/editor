@@ -229,7 +229,7 @@ export function roomGeometryBusy(rooms?: readonly Box3[]): boolean {
     if (!isNativeWall(node)) return false
     if (!usesDocumentRoomGeometry(node, nodes) && relevant(id)) return true
     // A document wall may still change a neighbouring mesh wall's miter, even
-    // before WallSystem has consumed the first worker and queued that neighbour.
+    // before the wall compiler has consumed the first worker and queued that neighbour.
     if (node.parentId && node.start && node.end) {
       let walls = wallsByLevel.get(node.parentId)
       if (!walls) {

@@ -38,7 +38,10 @@ import { markLiveOverridesDirty } from '../../lib/live-override-changes'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import useViewer from '../../store/use-viewer'
 import { isRevealAssembling } from '../construction-reveal/construction-reveal'
-import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
+import {
+  bumpLegacyGeometryRevision,
+  notifyNodeGeometryRebuilt,
+} from '../geometry/geometry-rebuild-notifications'
 import { setGeometryFailure, useGeometryStatus } from '../geometry/geometry-status'
 
 import {
@@ -446,6 +449,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
           nodeGeometryChanged(effectiveSegment, roomNodes.current.get(mesh)) ||
           mesh.geometry !== previousGeometry
         if (mesh) roomNodes.current.set(mesh, effectiveSegment)
+        bumpLegacyGeometryRevision()
         notifyNodeGeometryRebuilt(id, roomShape)
       } else if (isNativeRoof(node)) {
         queueSiblingRoofUpdates(id as AnyNodeId, nodes)
@@ -498,6 +502,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
         nodeGeometryChanged(node, roomNodes.current.get(group)) ||
         mergedMesh.geometry !== previousGeometry
       roomNodes.current.set(group, node)
+      bumpLegacyGeometryRevision()
       notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 5) // Priority 5: run after all other systems have settled

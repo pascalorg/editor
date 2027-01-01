@@ -15,6 +15,7 @@ import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 import {
+  acquireLod0Lock,
   combinePaintPreviews,
   createPaintPreviewOwner,
   createTestEngine,
@@ -59,21 +60,22 @@ function item() {
     },
   })
 }
-async function fixture() {
+async function fixture(node = item()) {
+  const urls: string[] = []
   const loads: ReturnType<typeof Promise.withResolvers<Loaded>>[] = []
   registerNode({
     ...itemRenderDefinition,
     renderer: { kind: 'parametric', module: async () => ({ default: island }) },
     compiledAsset: {
       ...itemRenderDefinition.compiledAsset!,
-      load: () => {
+      load: (view) => {
+        urls.push(view.asset.src)
         const request = Promise.withResolvers<Loaded>()
         loads.push(request)
         return request.promise
       },
     },
   })
-  const node = item()
   useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
   const { engine } = await createTestEngine({ paused: true, externalLoop: true })
   const renderer = await create(
@@ -89,6 +91,7 @@ async function fixture() {
     engine,
     renderer,
     loads,
+    urls,
     async dispose() {
       await renderer.unmount()
       await engine.dispose()
@@ -248,6 +251,54 @@ test('the real static asset adapter shares the island loader and releases its GL
   second!.release()
   jest.runOnlyPendingTimers()
   expect(disposed).toBe(1)
+})
+
+test('the static asset adapter reports the scene materials its model names, slot by slot', async () => {
+  const { loadCompiledItem } = await import('./renderer')
+  const { ItemGLTFLoader } = await import('./model-loader')
+  const { useLoader } = await import('@react-three/fiber')
+  const node = {
+    ...item(),
+    asset: { ...item().asset, src: 'https://example.test/model-authored-material.glb' },
+  }
+  // The item names no material itself: `scene:mat_a` is written in the model.
+  expect(node.slots ?? {}).toEqual({})
+  useLoader.preload(ItemGLTFLoader, node.asset.src)
+  await Promise.resolve()
+  await Promise.resolve()
+  const read = useLoader
+  const gltf = read(ItemGLTFLoader, node.asset.src)
+  const authored = new MeshStandardMaterial()
+  authored.name = 'slot_seat'
+  authored.userData.pascal_material = 'scene:mat_a'
+  const loose = new MeshStandardMaterial()
+  loose.userData.pascal_material = 'scene:mat_b'
+  ;(gltf.scene.children[0] as Mesh).material = authored
+  gltf.scene.add(new Mesh((gltf.scene.children[0] as Mesh).geometry, loose))
+  const paint = (id: string) => ({ id, name: id, material: { properties: { color: '#808080' } } })
+  const ctx = {
+    resolve: () => undefined,
+    children: [],
+    siblings: [],
+    parent: null,
+    materials: { mat_a: paint('mat_a'), mat_b: paint('mat_b'), mat_c: paint('mat_c') },
+    sceneNodes: {},
+    extensions: {
+      'pascal:viewer': { renderer: {}, shading: 'rendered', textures: true, colorPreset: 'clay' },
+    },
+  } as never
+  const ids = async (slots?: Record<string, string>) => {
+    const loaded = await loadCompiledItem({ ...node, slots }, ctx)
+    loaded!.release()
+    return loaded!.root.userData.pascalSceneMaterialIds
+  }
+  // A material outside any slot keeps its authored look: `mat_b` is not read.
+  expect(await ids()).toEqual(['mat_a'])
+  // An override that resolves takes the slot; one that dangles leaves the model's ref in force.
+  expect(await ids({ seat: '#336699' })).toEqual([])
+  expect(await ids({ seat: 'scene:mat_c' })).toEqual(['mat_c'])
+  expect(await ids({ seat: 'scene:mat_missing' })).toEqual(['mat_a', 'mat_missing'])
+  jest.runOnlyPendingTimers()
 })
 
 test.each(['cutout', 'groups'] as const)(
@@ -481,6 +532,15 @@ test('a changed asset can publish before its superseded decode returns', async (
   }
 })
 
+test('one model glazes a cabinet and a facade from two templates', () => {
+  const { key } = itemRenderDefinition.compiledAsset!
+  const context = { materials: {} } as never
+  const cabinet = item()
+  const facade = ItemNode.parse({ ...cabinet, metadata: { exteriorGlazing: true } })
+  expect(key(ItemNode.parse({ ...cabinet, id: 'item_peer' }), context)).toBe(key(cabinet, context))
+  expect(key(facade, context)).not.toBe(key(cabinet, context))
+})
+
 test('asset revision, corrective transform and material split templates within the decode and fallback budgets', async () => {
   const gate = Promise.withResolvers<void>()
   let loading = 0,
@@ -667,4 +727,164 @@ test('a queued placement retries a rejected template while failed users still aw
     await engine.dispose()
   }
   expect(model.release).toHaveBeenCalledTimes(1)
+})
+
+test('compiled cold load selects a sidecar and the capture lock awaits the LOD0 page', async () => {
+  jest.useRealTimers()
+  const base = 'a'.repeat(64),
+    far = 'b'.repeat(64)
+  const cost = {
+    storedBytes: 1024,
+    geometryBytes: 128,
+    drawGroups: 1,
+    drawnTriangles: 12,
+    storedTriangles: 12,
+  }
+  const node = ItemNode.parse({
+    ...item(),
+    position: [0, 0, -500],
+    source: {
+      kind: 'script',
+      artifact: base,
+      script: 'c'.repeat(64),
+      manifest: {
+        triangles: 1200,
+        bounds: { min: [-0.1, 0, -0.1], max: [0.1, 0.2, 0.1] },
+        lods: {
+          version: 1,
+          generatorVersion: 1,
+          lod0: cost,
+          lod1: { kind: 'reuse', level: 0 },
+          lod2: { kind: 'mesh', artifact: far, slotIds: [], cost },
+        },
+      },
+    },
+  })
+  const f = await fixture(node)
+  try {
+    expect(f.urls).toEqual(['artifact://' + far])
+    await complete(f, 0, asset())
+    await act(async () => {
+      await f.engine.documentCompiler!.settle()
+    })
+    expect(f.engine.compiler.identity.nodes.has(node.id)).toBe(true)
+    const lock = acquireLod0Lock()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(f.urls).toEqual(['artifact://' + far, 'artifact://' + base])
+    expect(f.engine.compiler.identity.nodes.has(node.id)).toBe(true)
+    f.loads[1]!.resolve(asset())
+    const release = await lock
+    expect(
+      [...f.engine.compiler.identity.slots.values()].every((s) => s.primitive.visualLevel === 0),
+    ).toBe(true)
+    release()
+  } finally {
+    await f.dispose()
+    jest.useFakeTimers()
+  }
+})
+
+test('catalog asset.visualLods compiles without island fallback and stays off-compiler on prototype levels', async () => {
+  jest.useRealTimers()
+  const { loadCompiledItem } = await import('./renderer')
+  const { ItemGLTFLoader } = await import('./model-loader')
+  const { useLoader } = await import('@react-three/fiber')
+  const baseHash = '1'.repeat(64)
+  const midHash = '2'.repeat(64)
+  const farHash = '3'.repeat(64)
+  const visualLods = {
+    version: 1 as const,
+    bounds: {
+      min: [-0.5, 0, -0.5] as [number, number, number],
+      max: [0.5, 1, 0.5] as [number, number, number],
+    },
+    base: { url: 'https://example.test/catalog-base.glb', hash: baseHash, triangles: 1200 },
+    mid: { url: 'https://example.test/catalog-mid.glb', hash: midHash, triangles: 400 },
+    far: { url: 'https://example.test/catalog-far.glb', hash: farHash, triangles: 40, proxy: true },
+  }
+  const catalogNode = ItemNode.parse({
+    ...item(),
+    id: 'item_catalog_lod',
+    position: [0, 0, -500],
+    asset: {
+      ...item().asset,
+      src: visualLods.base.url,
+      visualLods,
+    },
+  })
+  useLoader.preload(ItemGLTFLoader, visualLods.base.url)
+  await Promise.resolve()
+  await Promise.resolve()
+  const direct = await loadCompiledItem(catalogNode, {
+    resolve: () => undefined,
+    children: [],
+    siblings: [],
+    parent: null,
+    materials: {},
+    sceneNodes: {},
+    extensions: {
+      'pascal:viewer': { renderer: {}, shading: 'rendered', textures: false, colorPreset: 'clay' },
+    },
+  })
+  expect(direct).not.toBeNull()
+  direct!.release()
+
+  const f = await fixture(catalogNode)
+  try {
+    expect(f.urls).toEqual([visualLods.far.url])
+    await complete(f, 0, asset())
+    await act(async () => {
+      await f.engine.documentCompiler!.settle()
+    })
+    expect(f.engine.compiler.identity.nodes.has(catalogNode.id)).toBe(true)
+    const lock = acquireLod0Lock()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(f.urls).toEqual([visualLods.far.url, visualLods.base.url])
+    f.loads[1]!.resolve(asset())
+    const release = await lock
+    expect(
+      [...f.engine.compiler.identity.slots.values()].every((s) => s.primitive.visualLevel === 0),
+    ).toBe(true)
+    release()
+
+    // Prototype-level catalog items with visualLods stay on the island for LinkedLevelSystem.
+    await act(async () => {
+      useScene.setState({
+        nodes: {
+          level_proto: {
+            id: 'level_proto',
+            type: 'level',
+            object: 'node',
+            visible: true,
+            metadata: {},
+            children: ['item_proto_lod'],
+            level: 0,
+            height: 3,
+          },
+          level_inst: {
+            id: 'level_inst',
+            type: 'level',
+            object: 'node',
+            visible: true,
+            metadata: {},
+            children: [],
+            level: 1,
+            height: 3,
+            instanceOf: { prototypeLevelId: 'level_proto' },
+          },
+          item_proto_lod: {
+            ...catalogNode,
+            id: 'item_proto_lod',
+            parentId: 'level_proto',
+          },
+        } as never,
+        rootNodeIds: ['level_proto', 'level_inst'],
+      })
+      await f.engine.documentCompiler!.flush()
+    })
+    expect(f.engine.compiler.identity.nodes.has('item_proto_lod' as never)).toBe(false)
+  } finally {
+    await f.dispose()
+    jest.useFakeTimers()
+  }
 })

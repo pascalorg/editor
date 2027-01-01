@@ -1,4 +1,4 @@
-import { hash3, linearColor, type Rgb, type TreeParameters } from '@pascal-app/core'
+import { hash3, linearColor, type Rgb, TREE_HABITS, type TreeParameters } from '@pascal-app/core'
 import { type FoliagePalette, foliagePaletteOf } from '../shared/foliage'
 
 /**
@@ -10,9 +10,9 @@ import { type FoliagePalette, foliagePaletteOf } from '../shared/foliage'
 /** Share of the summer leaves a broadleaf carries. Winter keeps a few dead ones hanging on. */
 const BROADLEAF_SHARE = { spring: 0.72, summer: 1, autumn: 0.82, winter: 0.012 } as const
 
-/** Needles stay all year; new growth in spring only lightens their tips. */
+/** Evergreen leaves stay all year; new growth in spring only lightens their tips. */
 export function seasonalLeafShare(input: Pick<TreeParameters, 'form' | 'season'>): number {
-  return input.form === 'conifer' ? 1 : BROADLEAF_SHARE[input.season]
+  return TREE_HABITS[input.form].evergreen ? 1 : BROADLEAF_SHARE[input.season]
 }
 
 /**
@@ -21,14 +21,14 @@ export function seasonalLeafShare(input: Pick<TreeParameters, 'form' | 'season'>
  */
 const SEASON_FOLIAGE = {
   broadleaf: { spring: '#86b84a', summer: '#609343', autumn: '#c8742a', winter: '#6e4a2c' },
-  conifer: { spring: '#5f9a4a', summer: '#609343', autumn: '#4f7f3c', winter: '#3f6545' },
+  evergreen: { spring: '#5f9a4a', summer: '#609343', autumn: '#4f7f3c', winter: '#3f6545' },
 } as const
 
 export function seasonFoliage(
   form: TreeParameters['form'],
   season: TreeParameters['season'],
 ): string {
-  return SEASON_FOLIAGE[form === 'conifer' ? 'conifer' : 'broadleaf'][season]
+  return SEASON_FOLIAGE[TREE_HABITS[form].evergreen ? 'evergreen' : 'broadleaf'][season]
 }
 
 /**
@@ -64,7 +64,7 @@ export function seasonalPalette(
 ): FoliagePalette {
   const own = linearColor(treeFoliage(input))
   const draw = hash3(shootSeed, 41, 17, 5)
-  if (input.form === 'conifer') {
+  if (TREE_HABITS[input.form].evergreen) {
     // New growth lightens the tips of some shoots in spring.
     if (input.season === 'spring' && draw < 0.4) return foliagePaletteOf(tint(own, 1.45, 1.4, 0.75))
     return foliagePaletteOf(own)

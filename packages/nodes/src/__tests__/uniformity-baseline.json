@@ -251,7 +251,7 @@
     "core/src/agent-operations/room-findings.ts": 5,
     "core/src/agent-operations/room-finishes.ts": 5,
     "core/src/agent-operations/room-floor-script.ts": 1,
-    "core/src/agent-operations/room-isolation.ts": 31,
+    "core/src/agent-operations/room-isolation.ts": 30,
     "core/src/agent-operations/room-pbr-checks.ts": 32,
     "core/src/agent-operations/room-readings.ts": 24,
     "core/src/agent-operations/room-structure.ts": 4,

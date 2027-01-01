@@ -12,7 +12,7 @@ import {
   Sphere,
   Vector3,
 } from 'three'
-import type { RoomSceneInput } from './rooms'
+import type { RoomInstance, RoomSceneInput } from './rooms'
 
 /** Copy only the ray inputs. No live geometry, transforms, materials or photometry survive prepare. */
 export function snapshotRoomInput(input: RoomSceneInput) {
@@ -91,7 +91,18 @@ export function* snapshotRoomInputSteps(
     const visit = (source: Object3D, world: boolean): Object3D | null => {
       const mesh = source as Mesh
       let copy: Object3D
-      if (mesh.isMesh && mesh.geometry && (!opening || mesh.userData.slotId === 'glass')) {
+      // An architectural pane may use a curtain-wall material slot. Only treat
+      // the entire mesh as a pane when every submaterial was tagged as glazing.
+      const pane =
+        opening &&
+        mesh.isMesh &&
+        (mesh.userData.slotId === 'glass' ||
+          (Array.isArray(mesh.material)
+            ? mesh.material.length > 0 &&
+              mesh.material.every((m) => m.userData.isOpeningGlass === true)
+            : mesh.material?.userData.isOpeningGlass === true))
+      const slotId = pane ? 'glass' : source.userData.slotId
+      if (mesh.isMesh && mesh.geometry && (!opening || pane)) {
         const material = Array.isArray(mesh.material)
           ? mesh.material.map(copyMaterial)
           : copyMaterial(mesh.material)
@@ -138,7 +149,7 @@ export function* snapshotRoomInputSteps(
               instanceGeometry = part
             }
             const instance = new Mesh(instanceGeometry, material)
-            instance.userData = { slotId: source.userData.slotId, roomRevision: ++revision }
+            instance.userData = { slotId, roomRevision: ++revision }
             instance.layers.mask = source.layers.mask
             instance.matrixAutoUpdate = false
             if (batch.isBatchedMesh) batch.getMatrixAt(i, instance.matrix)
@@ -150,9 +161,9 @@ export function* snapshotRoomInputSteps(
       copy.name = source.name
       copy.matrixAutoUpdate = false
       copy.matrix.copy(world ? source.matrixWorld : source.matrix)
-      copy.userData = { slotId: source.userData.slotId, roomRevision: ++revision }
+      copy.userData = { slotId, roomRevision: ++revision }
       copy.layers.mask = source.layers.mask
-      if (opening && door && mesh.isMesh && mesh.geometry && mesh.userData.slotId !== 'glass') {
+      if (opening && door && mesh.isMesh && mesh.geometry && !pane) {
         const instances = mesh as InstancedMesh | BatchedMesh
         const boundsOwner = 'boundingBox' in instances ? instances : mesh.geometry
         if (!boundsOwner.boundingBox) boundsOwner.computeBoundingBox()
@@ -187,6 +198,20 @@ export function* snapshotRoomInputSteps(
     copy.updateMatrixWorld(true)
     copy.userData.roomSourceId = root.uuid
     objects.set(root, copy)
+    return copy
+  }
+  // Linked storeys share the copied triangle buffers and closed opening pose. Only their
+  // matrices and cache identities differ. Snapshot meshes have no live callbacks or children.
+  const placed = (source: Object3D, instance?: RoomInstance) => {
+    if (!instance) return source
+    const copy = source.clone()
+    // A linked mesh at a different world pose cannot share the prototype's cache key.
+    copy.traverse((part) => {
+      part.userData.roomRevision = ++revision
+    })
+    copy.matrix.premultiply(instance.transform)
+    copy.updateMatrixWorld(true)
+    copy.userData.roomSourceId = `${instance.linkedLevelId}:${source.userData.roomSourceId}`
     return copy
   }
   const ray = new Raycaster()
@@ -230,20 +255,34 @@ export function* snapshotRoomInputSteps(
       yield
     }
     for (const wall of input.walls) {
-      snapshot.walls.push({ ...wall, object: copyRoot(wall.object) })
+      snapshot.walls.push({
+        levelIndex: wall.levelIndex,
+        object: placed(copyRoot(wall.object), wall.instance),
+      })
       yield
     }
     for (const cover of input.covers) {
-      snapshot.covers.push({ ...cover, object: copyRoot(cover.object) })
+      const { instance, object, ...surface } = cover
+      snapshot.covers.push({ ...surface, object: placed(copyRoot(object), instance) })
       yield
     }
+    const openingKeys = new Map<string, number>()
     for (const opening of input.openings) {
-      const restore = restOpening?.(opening.object, opening.id)
+      const restore = !objects.has(opening.object)
+        ? restOpening?.(opening.object, opening.id)
+        : undefined
       try {
-        snapshot.openings.push({
-          ...opening,
-          object: copyRoot(opening.object, true, opening.kind === 'door'),
-        })
+        const object = placed(
+          copyRoot(opening.object, true, opening.kind === 'door'),
+          opening.instance,
+        )
+        // The live root of a document opening is rebuilt for every collection; its id is not.
+        const { instance } = opening
+        const key = instance ? `${instance.linkedLevelId}:${opening.id}` : opening.id
+        const repeats = openingKeys.get(key) ?? 0
+        openingKeys.set(key, repeats + 1)
+        object.userData.roomSourceId = repeats ? `${key}#${repeats}` : key
+        snapshot.openings.push({ id: opening.id, kind: opening.kind, object })
       } finally {
         restore?.()
       }
@@ -272,28 +311,14 @@ export function* reuseRoomInputRevisions(
 ): Generator<void> {
   if (!previous) return
   const previousRoots = new Map<string, Object3D>()
-  const previousOpenings = new Map<string, Object3D>()
-  for (const entry of [...previous.walls, ...previous.covers])
+  for (const entry of [...previous.walls, ...previous.covers, ...previous.openings])
     previousRoots.set(entry.object.userData.roomSourceId, entry.object)
-  for (const entry of previous.openings) {
-    previousRoots.set(entry.object.userData.roomSourceId, entry.object)
-    previousOpenings.set(entry.id, entry.object)
-  }
   const seen = new Set<Object3D>()
   let checked = 0
-  for (const { object } of [...input.walls, ...input.covers]) {
+  for (const { object } of [...input.walls, ...input.covers, ...input.openings]) {
     if (seen.has(object)) continue
     seen.add(object)
     matchRevisions(object, previousRoots.get(object.userData.roomSourceId))
-    if ((++checked & 15) === 0) yield
-  }
-  for (const { id, object } of input.openings) {
-    if (seen.has(object)) continue
-    seen.add(object)
-    matchRevisions(
-      object,
-      previousRoots.get(object.userData.roomSourceId) ?? previousOpenings.get(id),
-    )
     if ((++checked & 15) === 0) yield
   }
   if (checked > 0) yield

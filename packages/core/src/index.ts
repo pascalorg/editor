@@ -124,6 +124,7 @@ export type {
 export { emitter, eventSuffixes } from './events/bus'
 export {
   isCaptureSessionOn,
+  isFullDetailCaptureSessionOn,
   subscribeCaptureSessions,
 } from './events/capture-sessions'
 export {
@@ -131,8 +132,13 @@ export {
   holdHiddenWallPointerEvents,
 } from './events/hidden-wall-pointer-hold'
 export {
+  activeItemAnimationCount,
+  clearActiveItemAnimations,
   type ItemClipEntry,
+  isItemAnimationActive,
   itemClipRegistry,
+  setItemAnimationActive,
+  subscribeItemPlayback,
 } from './hooks/scene-registry/item-clip-registry'
 export { sceneRegistry } from './hooks/scene-registry/scene-registry'
 export {
@@ -616,6 +622,14 @@ export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy
 export { type CutPublisher, cutRing, cutsOnHost, throughCut } from './lib/host-cuts'
 export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
 export {
+  kelvinToLinear,
+  LAMP_OPTICS,
+  type LampOptic,
+  type LampWords,
+  lampIntensityAt,
+  lampOpticOf,
+} from './lib/lamp-optics'
+export {
   buildLawn,
   buildLawnChunk,
   buildLawnChunkFlowers,
@@ -690,6 +704,7 @@ export {
 export { ancestorAt, childrenAt, nodeAt, nodesOfKind } from './lib/node-lookup'
 export { HIDDEN_SITE_NOTE, hidesDescendants } from './lib/node-visibility'
 export {
+  createHostedCutterHoleLookup,
   cutterContextNodes,
   getEffectiveCutterNode,
   hostedCutterHoles,
@@ -1208,6 +1223,7 @@ export { levelLocalToWorldXZ } from './lib/terrain-support-query'
 export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
+  normalizeTreeForm,
   resolveTreeParameters,
   TREE_BARKS,
   TREE_DEFAULT_BRANCH_DENSITY,
@@ -1302,6 +1318,7 @@ export {
   unregisterLibraryMaterials,
 } from './material-library'
 export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-pose'
+export { isOpenOrOutdoorZone, OUTDOOR_ZONE_RE } from './node-behaviors/enclosure'
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export {
@@ -1329,7 +1346,29 @@ export type {
 export * from './registry'
 export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
 export { coreDefinition, coreDefinitions, isManagedColumn } from './registry/core-definitions'
-export { capabilityOf, declaredClass } from './registry/registry'
+export {
+  type EnclosesCapability,
+  type EnclosureContribution,
+  enclosesOf,
+  enclosureOf,
+  type FurnishesCapability,
+  type Furnishing,
+  furnishingKinds,
+  furnishingOf,
+  type RoomProbeParticipation,
+  roomProbeParticipationOf,
+} from './registry/enclosure'
+export { capabilityOf, declaredClass, perRegistry } from './registry/registry'
+export {
+  type ExteriorGlazingCapability,
+  type ExteriorGlazingRole,
+  exteriorGlazingKinds,
+  exteriorGlazingOf,
+  type TransversalCapability,
+  type TransversalSpan,
+  transversalKinds,
+  transversalSpanOf,
+} from './registry/transversal'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.

@@ -365,8 +365,8 @@ function isDefaultSitePolygon(points: unknown[]): boolean {
 }
 
 /**
- * Compute the 3D world-space bounding box of a scene, including sculpted terrain
- * and building levels.
+ * Compute the 3D world-space bounding box of a scene, including sculpted terrain,
+ * building levels, and site water elevation.
  * Returns `null` for an empty flat scene.
  */
 export function computeSceneBounds3D(
@@ -415,6 +415,12 @@ export function computeSceneBounds3D(
     minY = Math.min(minY, tMin)
     maxY = Math.max(maxY, tMax)
     hasPoint = true
+  }
+
+  for (const body of [site?.water, ...(site?.waters ?? [])]) {
+    if (!body || !Number.isFinite(body.levelM)) continue
+    minY = Math.min(minY, body.levelM)
+    maxY = Math.max(maxY, body.levelM)
   }
 
   const elevations = getLevelElevations(record)

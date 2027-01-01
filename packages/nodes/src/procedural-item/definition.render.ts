@@ -16,15 +16,24 @@ import {
   transformPoint,
 } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
+import { proceduralItemFurnishes } from './furnishes'
+import { proceduralItemLabels } from './labels'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
   kind: 'procedural-item'
 } = {
   kind: 'procedural-item',
-  extensions: { 'pascal:viewer': { family: 'items' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'items',
+      rainShelter: 'model',
+      thingLabels: proceduralItemLabels,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['procedural-item'],
   schema: ProceduralItemNode,
   frame: itemFrame,
@@ -46,6 +55,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   }),
   capabilities: {
     ...coreDefinitions['procedural-item'],
+    furnishes: proceduralItemFurnishes,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['recipe'],
     batchable: {

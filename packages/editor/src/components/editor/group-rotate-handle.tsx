@@ -1,7 +1,7 @@
 'use client'
 
 import { collectParticipants, groupParticipants, placedPoints, useScene } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { STATIC_RENDER_LIVE_USER_DATA, useViewer } from '@pascal-app/viewer'
 import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { OrthographicCamera, Plane, type Ray, Vector2, Vector3 } from 'three'
@@ -265,11 +265,11 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
   return createPortal(
     <>
       {(isHovered || isDragging) && (
-        <group position={[corner.x, corner.y, corner.z]}>
+        <group position={[corner.x, corner.y, corner.z]} userData={STATIC_RENDER_LIVE_USER_DATA}>
           <GuideRing radius={0.2 * scale} y={0} />
         </group>
       )}
-      <group position={[corner.x, corner.y, corner.z]}>
+      <group position={[corner.x, corner.y, corner.z]} userData={STATIC_RENDER_LIVE_USER_DATA}>
         {/* Fat invisible grab target (torus wrapping the arrow). A plain
             default-layer mesh with the standard raycast — the shared
             `InvisibleHandleHitArea` (EDITOR_LAYER + custom raycast) never

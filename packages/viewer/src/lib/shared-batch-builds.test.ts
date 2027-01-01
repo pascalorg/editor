@@ -671,3 +671,49 @@ test('BatchedMesh draw-list cache invalidates on instance matrix, visibility, ad
   updateDrawParameters(mesh as never, cam as never, material, 'merged')
   expect(mesh._multiDrawCount).toBe(1)
 })
+
+test('a cached list restored for another camera uploads exactly when its order differs', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = page(material, 0)
+  const camera = (x: number) => {
+    const c = new PerspectiveCamera(50, 1, 0.1, 100)
+    c.position.set(x, 0, 10)
+    c.lookAt(1, 0, 0)
+    c.updateMatrixWorld()
+    return c
+  }
+  const order = () => [...(mesh._indirectTexture.image.data as Uint32Array).slice(0, 3)]
+  // What the GPU holds: the renderer copies the texture when its version moved.
+  const gpu = { version: -1, order: [] as number[] }
+  const draw = (c: PerspectiveCamera) => {
+    updateDrawParameters(mesh as never, c, material, 'merged')
+    if (gpu.version === mesh._indirectTexture.version) return false
+    gpu.version = mesh._indirectTexture.version
+    gpu.order = order()
+    return true
+  }
+  const left = camera(-8)
+  const nearLeft = camera(-7)
+  const right = camera(8)
+  for (const c of [left, nearLeft, right]) draw(c)
+  const fromRight = gpu.order
+
+  // Every camera has its list by now: these are all restores.
+  expect(draw(left)).toBe(true)
+  const fromLeft = gpu.order
+  expect(fromLeft).not.toEqual(fromRight)
+  expect(draw(right)).toBe(true)
+  expect(gpu.order).toEqual(fromRight)
+  expect(draw(left)).toBe(true)
+  expect(gpu.order).toEqual(fromLeft)
+  // Same instances in the same order: the resident copy already serves this camera.
+  expect(draw(nearLeft)).toBe(false)
+  expect(order()).toEqual(gpu.order)
+})
+
+test('sharing batch builds preserves the renderer texture upload method', () => {
+  const updateTexture = () => {}
+  const backend = { isWebGPUBackend: true, updateTexture, get: () => ({}) }
+  shareBatchBuilds({ backend, _nodes: { getForRenderCacheKey: () => 'key' } })
+  expect(backend.updateTexture).toBe(updateTexture)
+})

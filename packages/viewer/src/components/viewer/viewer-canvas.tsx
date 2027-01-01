@@ -30,7 +30,6 @@ import {
   type EngineRenderMode,
   ViewerEngine,
 } from '../../engine'
-import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
 import { inspectionDpr } from './inspection-resolution'
@@ -73,6 +72,7 @@ export type ViewerCanvasProps = {
   /** The renderer is initialized; runs before the first frame. */
   onRendererReady?: (renderer: WebGPURenderer, backend: EngineBackend) => void
   onRendererFailed?: (cause: unknown) => void
+  onRendererLost?: (backend: EngineBackend, info: EngineDeviceLossInfo) => void
 }
 
 class IslandErrorBoundary extends Component<{
@@ -149,6 +149,18 @@ function useCanvasSize(container: HTMLElement | null): CanvasSize {
 }
 
 /**
+ * Events that name their element from the first render. R3F names it once the island mounted: a
+ * label that mounts with the island hangs on the canvas first, then builds its DOM root again on
+ * the host element, inside the host's own commit, which React reports as an error.
+ */
+export function connectedTo(
+  element: HTMLElement | null,
+  manager: EventManager<HTMLElement>,
+): EventManager<HTMLElement> {
+  return element ? { ...manager, connected: element } : manager
+}
+
+/**
  * The viewer's canvas. A `ViewerEngine` owns the renderer, scene, camera,
  * frame loop and frame demand; the react-three-fiber tree mounts into it as an
  * island (`createRoot(canvas).configure({ gl, scene, frameloop: 'never' })`,
@@ -166,6 +178,7 @@ export function ViewerCanvas(props: ViewerCanvasProps) {
     }
     console.warn('[viewer] Recreating canvas after renderer loss', { backend, next, info })
     setAttempt({ backend: next, retries: attempt.retries + 1 })
+    props.onRendererLost?.(backend, info)
   }
   return (
     <FiberProvider>
@@ -285,7 +298,6 @@ function ViewerCanvasHost({
       powerPreference: 'high-performance',
       shadows: shadows.enabled,
       toneMappingExposure: useViewer.getState().sceneAppearance.toneMappingExposure,
-      trackTimestamp: PERF_OVERLAY_ENABLED,
       onDeviceLost: (info) => {
         const active = engineRef.current
         if (active) latest.current.onLost(active.backend ?? 'webgpu', info)
@@ -332,7 +344,7 @@ function ViewerCanvasHost({
         gl: engine.renderer,
         scene: engine.scene,
         camera: DEFAULT_CAMERA,
-        events,
+        events: (store) => connectedTo(divRef.current, events(store)),
         frameloop: 'never',
         dpr: [1, maxDpr],
         size,

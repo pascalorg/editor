@@ -40,6 +40,7 @@ export const TerrainRenderer = ({
   site,
   holes,
   polygon,
+  showSkirt = true,
 }: {
   /** Owned by `SiteRenderer` so the ground material stays defined in one place. */
   material: Material
@@ -53,6 +54,8 @@ export const TerrainRenderer = ({
    * base — rather than the field's padded box.
    */
   polygon?: ReadonlyArray<readonly [number, number]> | null
+  /** False where the landscape round the lot carries on from its edge: there is no side to close. */
+  showSkirt?: boolean
 }) => {
   const targetRef = useRef<TerrainGeometry | null>(null)
 
@@ -155,13 +158,17 @@ export const TerrainRenderer = ({
         round the lot. `receiveShadow` for the same reason the surface has it — a raised edge
         is lit ground that a building next to it should darken.
       */}
-      <mesh
-        geometry={target.skirt.geometry}
-        material={material}
-        receiveShadow
-        userData={{ [SITE_GROUND]: 'solid' }}
-      />
-      <GroundVeil geometry={target.skirt.geometry} material={veil} />
+      {showSkirt && (
+        <>
+          <mesh
+            geometry={target.skirt.geometry}
+            material={material}
+            receiveShadow
+            userData={{ [SITE_GROUND]: 'solid' }}
+          />
+          <GroundVeil geometry={target.skirt.geometry} material={veil} />
+        </>
+      )}
     </>
   )
 }

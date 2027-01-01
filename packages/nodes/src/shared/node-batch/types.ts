@@ -3,15 +3,13 @@ import type { BufferGeometry, Material, Matrix4, Mesh, Object3D } from 'three'
 /**
  * Contract for node draw-call batching (charter backlog #3a/#3b).
  *
- * Mirrors the wall-batch architecture (`../../wall/wall-batch-system.tsx`)
- * with one structural upgrade: the container is a `THREE.BatchedMesh` per
- * `(levelId, material, attribute-signature, castShadow, receiveShadow)`;
- * membership changes are incremental instance adds/deletes.
+ * One indexed mesh per level, material, attribute layout, room and render state.
+ * New members append to reserved capacity and hidden slices use degenerate indices.
+ * Dense static GLTF repeats keep one source shape and compact visible instance matrices.
  *
- * Batched kinds declare `capabilities.batchable`: items, columns, ceilings,
- * slabs, procedural items, imported meshes and blocks (level-parented), doors
- * and windows (wall-hosted, resolved to the host wall's level). Walls keep
- * their own merged-geometry batch and cutaway lifecycle.
+ * Batched kinds declare `capabilities.batchable`: items, procedural items, imported meshes,
+ * blocks and the rest of what mounts its own meshes. What the compiler draws (walls, openings,
+ * slabs, ceilings, columns, elements) mounts none, and joins only when it falls back to a mount.
  *
  * Invariants every module must respect:
  * - Source meshes STAY MOUNTED. They are draw-hidden via
@@ -36,6 +34,17 @@ import type { BufferGeometry, Material, Matrix4, Mesh, Object3D } from 'three'
 /** One batchable mesh of one node. */
 export type BatchEntry = {
   nodeId: string
+  partIndex?: number
+  roomId?: string
+  renderOrder?: number
+  /** Which copy of an instanced source mesh this entry stands for. */
+  instanceIndex?: number
+  /** Physical floor copies have independent LinkedVisual owners. */
+  linkedVisual?: boolean
+  /** Immutable GLTF shapes can be borrowed by one instanced draw. */
+  sharedShape?: boolean
+  /** A separate switch state is required for every managed bulb. */
+  emitter?: boolean
   subId?: string
   levelId: string
   /** Stable node/part identity for mutable surface geometry. */
@@ -68,20 +77,22 @@ export type NodeBatchStats = {
   releases: number
   joins: number
   geometryReplacements: number
+  /** Existing geometries replaced because appended slices exceeded capacity. */
   overflowRebuilds: number
+  /** Vertex and index payload bytes packed, including survivors moved by a rebuild. */
   geometryBytesCopied: number
 }
 
 /**
- * Owns every BatchedMesh. Implementation in `store.ts`; consumed only by
+ * Owns every merged mesh. Implementation in `store.ts`; consumed only by
  * `system.tsx`.
  */
 export type NodeBatchStoreApi = {
   /**
    * Adds a wave of candidates, growing/creating batches as needed, and
    * returns the entries actually joined — the caller draw-hides exactly
-   * those meshes and no others. An EXISTING batch always accepts a matching
-   * entry (a released node must be able to rejoin alone); a NEW batch is
+   * those meshes and no others. An existing batch can accept a single rejoin.
+   * Entries that exceed its allocation budget keep drawing individually. A new batch is
    * only created when the wave brings at least `minEntriesForNewBatch`
    * matching entries — below that, a batch trades plain draws for
    * bookkeeping and wins nothing.
@@ -89,7 +100,8 @@ export type NodeBatchStoreApi = {
   join(candidates: BatchCandidate[], minEntriesForNewBatch: number): BatchEntry[]
   /** Hides draws immediately; deletion is coalesced by flushReleases. Caller reveals sources. */
   release(nodeId: string): boolean
-  flushReleases(now?: number): void
+  /** Refreshes bounds and switches immediately. Returns whether compaction still needs an idle frame. */
+  flushReleases(now?: number, allowCompaction?: boolean): boolean
   pruneEmpty(
     now?: number,
     retainedLevels?: ReadonlySet<string>,
@@ -115,9 +127,29 @@ export type NodeBatchStoreApi = {
   stats(): NodeBatchStats
 }
 
+/** What a draw will read once the join commits. */
+export type JoinStep = {
+  mesh: Mesh
+  geometry: BufferGeometry
+  /**
+   * A bucket packed into buffers that are already drawn: marks at most `room` bytes of them for
+   * the next copy, and returns whether any were left. Marked bytes must be copied on the same
+   * frame, or the next draw copies them.
+   */
+  mark?: (room: number) => boolean
+}
+/** Returns the joined entries, or null when a bucket it had packed for was disposed. */
+export type JoinSteps = Generator<JoinStep, BatchEntry[] | null, void>
+export type JoinOptions = {
+  /** Asked once per node at the commit: a refused node keeps drawing itself. */
+  keep?: (nodeId: string) => boolean
+  /** The steps span frames: compaction is left to the caller. */
+  paced?: boolean
+}
+
 export type GetLevelRoot = (levelId: string) => Object3D | undefined
 
 /** A (level, material) bucket below this many entries is not worth a batch. */
-export const MIN_BATCH_ENTRIES = 3
+export const MIN_BATCH_ENTRIES = 2
 /** Quiet window after the last node change before joins run (walls: 180). */
 export const NODE_BATCH_SETTLE_MS = 180

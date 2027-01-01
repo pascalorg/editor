@@ -1,7 +1,11 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { type DataTexture, Mesh } from 'three'
+import { BoxGeometry, type DataTexture, Mesh } from 'three'
+import { MeshBVH } from 'three-mesh-bvh'
+import { RoomBoundsGrid } from './document-walls'
+import { restoreOpeningGlassMaterials, syncOpeningGlassMaterials } from './opening-glass'
+import { RoomMap } from './room-map'
 import { RoomLighting, type RoomSceneInput } from './rooms'
 import { daylightScaleFixture } from './scale-fixture'
 
@@ -57,7 +61,8 @@ test('66-room full build retains the pre-optimization textures exactly', () => {
     '72f8431abfbdba84b73a15a0c9a8ad31fefcc208a8b731338e4c1c983356656d',
     '288c18c2525d1d95dcd0cac29ee4ec24258010186e0ce8d080dd390f39e711d0',
     'ea737e0bac34d8dac8b1f9b81d47c56c53310b6bb5a86d782a3b6f528cdc71dd',
-    'f5bc6deb1755283c6892d930af24af9871bfaea2971871703ef57e13a8a16653',
+    // The seven-texel room header: PBR, the sky each storey of a tall room gets, and where it ends.
+    'ef3f2a6cc94f0517fcaa97a9edf34e926507d342e31512a4db8ea874e686d611',
   ]
   const actual = [
     lighting.map.u.index.value,
@@ -138,4 +143,160 @@ test('a cancelled edit never becomes a source of reusable rows or room data', ()
   parity(lighting, input)
   lighting.dispose()
   disposeInput(input)
+})
+
+test('a large hall queries opening obstructions only on tiles with edges', () => {
+  const input = daylightScaleFixture(1)
+  input.zones[0]!.polygon = [
+    [0, 0],
+    [64, 0],
+    [64, 64],
+    [0, 64],
+  ]
+  input.bounds.max.set(64, 3, 64)
+  const near = spyOn(RoomBoundsGrid.prototype, 'near')
+  const lighting = new RoomLighting()
+  try {
+    lighting.build(input)
+    // Walls and doors each have their own grid.
+    const grids = near.mock.contexts
+    expect(grids.length).toBeGreaterThan(0)
+    for (const grid of new Set(grids))
+      expect(grids.filter((queried) => queried === grid).length).toBeLessThan(200)
+  } finally {
+    near.mockRestore()
+    lighting.dispose()
+    disposeInput(input)
+  }
+})
+
+test.each([2.9, 45])(
+  'losing the cover over one corner of a hall reaches its room, %s m up',
+  (height) => {
+    const input = daylightScaleFixture(1)
+    disposeInput({ ...input, walls: [], openings: [] })
+    input.zones[0]!.polygon = [
+      [0, 0],
+      [60, 0],
+      [60, 60],
+      [0, 60],
+    ]
+    input.bounds.max.set(60, 50, 60)
+    // Covers are counted on a 3 × 3 grid, and five of nine make a roof. None is over the centre.
+    const cover = (x: number, z: number, y: number) => ({
+      kind: 'ceiling' as const,
+      object: new Mesh(new BoxGeometry(1, 0.2, 1).translate(x, y, z)),
+    })
+    input.covers = [
+      cover(10, 30, 2.9),
+      cover(30, 10, 2.9),
+      cover(50, 30, 2.9),
+      cover(30, 50, 2.9),
+      cover(50, 50, height),
+    ]
+    const lighting = new RoomLighting()
+    try {
+      edit(lighting, input)
+      expect(lighting.rooms[0]!.enclosure).toEqual({ reason: 'covered', samples: 9, covered: 5 })
+      edit(lighting, input)
+      expect(lighting.reusedRooms).toBe(1)
+      disposeInput({ ...input, walls: [], openings: [], covers: input.covers.splice(-1) })
+      edit(lighting, input)
+      expect(lighting.reusedRooms).toBe(0)
+      expect(lighting.rooms[0]!.enclosure).toEqual({
+        reason: 'partial-cover',
+        samples: 9,
+        covered: 4,
+      })
+      parity(lighting, input)
+    } finally {
+      lighting.dispose()
+      disposeInput(input)
+    }
+  },
+)
+
+test('an architectural curtain-wall pane survives the ray snapshot without a glass slot name', () => {
+  const input = daylightScaleFixture(1)
+  const pane = input.openings[0]!.object as Mesh
+  pane.userData.slotId = 'curtain_panel'
+  const material = Array.isArray(pane.material) ? pane.material[0]! : pane.material
+  pane.material = material.clone()
+  pane.material.transparent = true
+  pane.material.userData.isGlass = true
+  const lighting = new RoomLighting()
+  try {
+    syncOpeningGlassMaterials(input.openings)
+    lighting.build(input)
+    expect(lighting.rooms[0]!.enclosed).toBe(true)
+    expect(lighting.rooms[0]!.portals.some((p) => p.kind === 0)).toBe(true)
+    expect(lighting.rooms[0]!.skyVisibility).toBeGreaterThan(0)
+    expect(pane.userData.slotId).toBe('curtain_panel')
+  } finally {
+    restoreOpeningGlassMaterials()
+    lighting.dispose()
+    disposeInput(input)
+  }
+})
+
+test('dense wall acceleration is private to the snapshot and agrees with ordinary doorway rays', () => {
+  const input = daylightScaleFixture(1)
+  const wall = input.walls[1]!.object as Mesh
+  const old = wall.geometry
+  const dense = new BoxGeometry(4, 2.8, 0.15, 10, 10, 10).translate(2, 1.4, 4)
+  dense.clearGroups()
+  const lighting = new RoomLighting()
+  const rays = spyOn(MeshBVH.prototype, 'raycastObject3D')
+  try {
+    lighting.build(input)
+    const before = lighting.openings
+    wall.geometry = dense
+    lighting.build(input)
+    expect(rays).toHaveBeenCalled()
+    expect(lighting.openings).toEqual(before)
+    expect(dense.boundsTree).toBeUndefined()
+  } finally {
+    rays.mockRestore()
+    lighting.dispose()
+    old.dispose()
+    disposeInput(input)
+  }
+})
+
+test('rows are reused while a wall keeps its triangles, and never across a sub-float32 edit', () => {
+  const build = (triangles: number[], previous?: RoomMap) => {
+    const map = new RoomMap()
+    const steps = map.buildSteps(
+      [{ building: 0, y: 0 }],
+      [
+        {
+          level: 0,
+          polygon: [
+            [0, 0],
+            [4, 0],
+            [4, 4],
+            [0, 4],
+          ],
+        },
+      ],
+      undefined,
+      [{ level: 0, triangles }],
+      previous,
+    )
+    while (!steps.next().done) {}
+    return map
+  }
+  const wall = [1, 0, 4, 0, 4, 1]
+  const a = build(wall),
+    b = build(wall, a),
+    c = build([1 + Number.EPSILON, 0, 4, 0, 4, 1], b)
+  try {
+    expect(b.builtRows).toBe(0)
+    expect(c.builtRows).toBeGreaterThan(0)
+    expect(c.reusedRows).toBeGreaterThan(0)
+  } finally {
+    a.dispose()
+    b.dispose()
+    c.dispose()
+  }
 })

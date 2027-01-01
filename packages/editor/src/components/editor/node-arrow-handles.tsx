@@ -19,7 +19,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { STATIC_RENDER_LIVE_USER_DATA, useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -115,7 +115,10 @@ import { type HandleDragControls, useHandleDrag } from './handles/use-handle-dra
 const _rigRelative = new Matrix4()
 const _rigScratchScale = new Vector3()
 const _resizeRay = new Ray()
-const MEASUREMENT_SURFACE_EXCLUDE_USER_DATA = { measurementSurface: false }
+const MEASUREMENT_SURFACE_EXCLUDE_USER_DATA = {
+  measurementSurface: false,
+  ...STATIC_RENDER_LIVE_USER_DATA,
+}
 
 // Tilt that stands a flat XZ-plane move cross up into a node's facing plane
 // (its local XY = a wall face) for `plane: 'node-normal'` handles.

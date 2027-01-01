@@ -5,12 +5,15 @@ import {
   TREE_FAR_MAX_TRIANGLES,
   TREE_MAX_TRIANGLES,
   type TreeEstimate,
+  type TreeForm,
   type TreeInput,
   type TreeMesh,
   type TreeParameters,
   type TreeSkeleton,
 } from '@pascal-app/core'
-import { treeBranching, treeSkeleton, treeUnit, treeWoodTriangles } from './branches'
+import { treeSkeleton } from './branches'
+import { treeBranching, treeWoodTriangles } from './branching'
+import { treeUnit } from './limb'
 import {
   finishTreeMesh,
   treeSprigLength,
@@ -18,22 +21,30 @@ import {
   writeTreeBranch,
   writeTreeSprigs,
 } from './mesh-writer'
+import { buildPalm, estimatePalm } from './palm'
 import { seasonalLeafShare, seasonalPalette } from './season'
+
+/** Conifer and cypress limbs overlap in dense layers: the far level writes every other one,
+ * starting with the first, and the leaves take more cards. */
+const layered = (form: TreeForm) => form === 'conifer' || form === 'cypress'
+
+const farWoodTriangles = (form: TreeForm, stems: number, boughs: number) =>
+  stems * 36 + (layered(form) ? Math.ceil(boughs / 2) : boughs) * 6
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
 export function estimateTree(rawInput: TreeInput): TreeEstimate {
   const input = resolveTreeParameters(rawInput)
+  if (input.form === 'palm') return estimatePalm(input)
   const shape = treeBranching(input)
   const stems = shape.stems
   const boughs = stems * shape.scaffolds
-  const pine = input.form === 'conifer'
   const woodTriangles = treeWoodTriangles(input.form, stems, shape)
-  // The far level writes every other conifer bough, starting with the first.
-  const farWood = stems * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
-  // Conifer sprays overlap in dense layers, so they take more cards.
+  const farWood = farWoodTriangles(input.form, stems, boughs)
   // The season thins the leaves the owner's density asked for; the wood stays.
   const density = input.density * seasonalLeafShare(input)
-  const wanted = Math.round((2740 + input.heightM * 85) * density * (pine ? 1.35 : 1))
+  const wanted = Math.round(
+    (2740 + input.heightM * 85) * density * (layered(input.form) ? 1.35 : 1),
+  )
   const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
   const farCards = Math.max(0, Math.round(density * (TREE_FAR_MAX_TRIANGLES - farWood)))
   return {
@@ -136,6 +147,7 @@ function containTree(mesh: TreeMesh, input: TreeParameters) {
 /** Root-local metres and linear RGB. Both levels sample the same terminal wood. */
 export function buildTree(rawInput: TreeInput) {
   const input = resolveTreeParameters(rawInput)
+  if (input.form === 'palm') return buildPalm(input)
   const estimate = estimateTree(input)
   // Grow at the requested height and spread, then fit the centrelines to the crown.
   const skeleton = treeSkeleton(input)
@@ -143,7 +155,7 @@ export function buildTree(rawInput: TreeInput) {
   fitSkeleton(skeleton, horizontal, vertical)
   const pine = input.form === 'conifer'
   const boughs = skeleton.scaffolds.length
-  const farWood = skeleton.trunks.length * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
+  const farWood = farWoodTriangles(input.form, skeleton.trunks.length, boughs)
   const farCards = estimate.farTriangles - farWood
   const near = treeWriter(estimate.triangles, estimate.leaves, 4)
   const far = treeWriter(estimate.farTriangles, farCards, 3)
@@ -153,13 +165,16 @@ export function buildTree(rawInput: TreeInput) {
   }
   for (const [i, bough] of skeleton.scaffolds.entries()) {
     writeTreeBranch(near, bough)
-    if (!pine || i % 2 === 0) writeTreeBranch(far, bough, true)
+    if (!layered(input.form) || i % 2 === 0) writeTreeBranch(far, bough, true)
   }
   for (const branch of skeleton.branches) writeTreeBranch(near, branch)
   // Vigorous terminal shoots carry more growth. The same weights preserve gaps
   // at the far level, and cumulative integer quotas spend exactly the estimate.
   const buds = skeleton.shoots.map((shoot) => {
     const vigor = hash3(shoot.seed, 7, 3, 1)
+    // Even shares close the column of a cypress and the flat top of an umbrella.
+    if (input.form === 'cypress') return 10 + 6 * vigor
+    if (input.form === 'umbrella') return 6 + 14 * vigor
     if (!pine) return 1 + Math.floor(60 * vigor ** 3)
     // Long lower boughs carry far more needles than the short shoots near the top.
     const run = Math.hypot(

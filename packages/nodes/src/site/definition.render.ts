@@ -1,12 +1,23 @@
 import { coreDefinitions, SiteNode as SiteNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { ViewerContribution } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
+import { siteFraming } from './framing'
+import { siteLot } from './lot'
 import { SiteNode } from './schema'
+import { siteWaterBodies } from './water-bodies'
 
 export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kind: 'site' } = {
   kind: 'site',
-  extensions: { 'pascal:viewer': { family: 'site' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'site',
+      framing: siteFraming,
+      lot: siteLot,
+      waterBodies: siteWaterBodies,
+    } satisfies ViewerContribution,
+  },
   schemaVersion: FAMILY_VERSIONS['site'],
   schema: SiteNode,
   frame: storedPlacementFrame,

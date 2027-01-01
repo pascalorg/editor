@@ -11,6 +11,7 @@ import {
   applyMaterialPresetToMaterials,
   ensureKtx2Support,
   initializeGpuRenderer,
+  isSharedCachedTexture,
   materialMapsSettled,
   maybeApplyGlassFresnel,
 } from '@pascal-app/viewer'
@@ -287,7 +288,7 @@ export function disposePreviewMaterial(material: THREE.Material): void {
   const slots = material as unknown as Record<string, THREE.Texture | null | undefined>
   for (const slot of Object.values(PRESET_MAP_SLOTS)) {
     const texture = slots[slot]
-    if (texture?.isTexture) texture.dispose()
+    if (texture?.isTexture && !isSharedCachedTexture(texture)) texture.dispose()
     slots[slot] = null
   }
   material.dispose()

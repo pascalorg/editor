@@ -1,37 +1,29 @@
 import type { TreeBark } from '@pascal-app/core'
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three'
+import {
+  ATLAS_COLUMNS,
+  ATLAS_WIDTH,
+  BARK_COLUMN,
+  ink,
+  type Surface,
+  stream,
+  TILE,
+} from './atlas-tile'
 import { TREE_BARK_TEXTURES } from './bark-textures'
 import { TREE_BARK_TONE } from './mesh-writer'
+import { PALM_ATLAS_ROWS, paintPalmTiles, palmTileRect } from './palm-tiles'
 import { TREE_PINE_SPRIGS } from './pine-sprigs'
 
-const TILE = 256
-const SIZE = 4 * TILE
 type Point = [number, number]
-type Surface = { bytes: Uint8Array; left: number; bottom: number }
-type Style = 'broad' | 'small' | 'willow' | 'pine'
-const STYLES: readonly Style[] = ['broad', 'small', 'willow', 'pine']
+type Leaf = 'broad' | 'small' | 'willow' | 'pine'
+export type SprigStyle = Leaf | 'palm'
+const LEAVES: readonly Leaf[] = ['broad', 'small', 'willow', 'pine']
 
-function stream(seed: number) {
-  let state = seed
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 4294967296
-  }
-}
-
-// Coordinates are local to the tile. Alpha is coverage; colour remains unassociated.
-function ink(tile: Surface, x: number, y: number, light: number, alpha: number, woody: boolean) {
-  const i = ((tile.bottom + y) * SIZE + tile.left + x) * 4
-  const coverage = Math.max(0, Math.min(1, alpha))
-  const old = ((tile.bytes[i + 3] ?? 0) / 255) * (1 - coverage)
-  const total = coverage + old
-  if (!total) return
-  const mix = (value: number, channel: number) =>
-    (value * coverage + (tile.bytes[i + channel] ?? 0) * old) / total
-  tile.bytes[i] = mix(Math.min(255, light * (woody ? 1.1 : 1.015)), 0)
-  tile.bytes[i + 1] = mix(light * (woody ? 0.87 : 1), 1)
-  tile.bytes[i + 2] = mix(light * (woody ? 0.7 : 0.95), 2)
-  tile.bytes[i + 3] = 255 * total
+/** Palms draw from an atlas of their own, so only scenes with palms carry their fronds. */
+export type TreeSheet = 'leaves' | 'palm'
+const SHEET_ROWS: Readonly<Record<TreeSheet, number>> = {
+  leaves: LEAVES.length,
+  palm: PALM_ATLAS_ROWS,
 }
 
 // A tapered stroke serves as wood, midrib or leaf blade. Curvature and two planes
@@ -42,7 +34,7 @@ function stroke(
   b: Point,
   radius: number,
   light: number,
-  style?: Style,
+  style?: Leaf,
   curve = 0,
 ) {
   const dx = b[0] - a[0],
@@ -84,7 +76,7 @@ function stroke(
 
 function sprig(
   tile: Surface,
-  style: Style,
+  style: Leaf,
   root: Point,
   length: number,
   angle: number,
@@ -232,7 +224,7 @@ function paintBark(tile: Surface) {
       const lip = Math.max(0, 1 - Math.abs(edge - 0.19) * 10)
       const grain = 8 * Math.sin(23 * gx + 2 * gy) + 19 * (random() - 0.5)
       const luma = tone - 63 * fissure + 11 * lip + grain
-      const i = ((tile.bottom + y) * SIZE + tile.left + x) * 4
+      const i = ((tile.bottom + y) * ATLAS_WIDTH + tile.left + x) * 4
       tile.bytes[i] = Math.min(255, luma + 3)
       tile.bytes[i + 1] = Math.min(255, luma)
       tile.bytes[i + 2] = Math.min(255, luma - 7)
@@ -244,19 +236,24 @@ function paintBark(tile: Surface) {
 // that survives that conversion, so filtering a saved sprig picks up its leaf tone.
 function padCutoutEdges(bytes: Uint8Array) {
   const radius = 5
-  const horizontal = new Uint8Array(SIZE * SIZE)
-  for (let y = 0; y < SIZE; y++)
-    for (let x = 0; x < SIZE; x++) {
-      const row = y * SIZE
+  const height = bytes.length / (4 * ATLAS_WIDTH)
+  const horizontal = new Uint8Array(ATLAS_WIDTH * height)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < ATLAS_WIDTH; x++) {
+      const row = y * ATLAS_WIDTH
       if (bytes[(row + x) * 4 + 3])
-        horizontal.fill(1, row + Math.max(0, x - radius), row + Math.min(SIZE, x + radius + 1))
+        horizontal.fill(
+          1,
+          row + Math.max(0, x - radius),
+          row + Math.min(ATLAS_WIDTH, x + radius + 1),
+        )
     }
-  for (let y = 0; y < SIZE; y++)
-    for (let x = 0; x < SIZE; x++) {
-      const i = (y * SIZE + x) * 4
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < ATLAS_WIDTH; x++) {
+      const i = (y * ATLAS_WIDTH + x) * 4
       if (bytes[i + 3]) continue
-      for (let row = Math.max(0, y - radius); row <= Math.min(SIZE - 1, y + radius); row++) {
-        if (!horizontal[row * SIZE + x]) continue
+      for (let row = Math.max(0, y - radius); row <= Math.min(height - 1, y + radius); row++) {
+        if (!horizontal[row * ATLAS_WIDTH + x]) continue
         // 213/255 at 6/255 alpha rounds to exactly five premultiplied byte units.
         bytes.fill(213, i, i + 3)
         bytes[i + 3] = 6
@@ -265,15 +262,21 @@ function padCutoutEdges(bytes: Uint8Array) {
     }
 }
 
-function paintAtlas() {
-  const bytes = new Uint8Array(SIZE * SIZE * 4)
-  for (const [row, style] of STYLES.entries())
+function paintAtlas(sheet: TreeSheet) {
+  const rows = SHEET_ROWS[sheet]
+  const bytes = new Uint8Array(ATLAS_WIDTH * rows * TILE * 4)
+  if (sheet === 'palm') paintPalmTiles(bytes)
+  else paintSprigTiles(bytes)
+  paintBark({ bytes, left: BARK_COLUMN * TILE, bottom: (rows - 1) * TILE })
+  padCutoutEdges(bytes)
+  return bytes
+}
+
+function paintSprigTiles(bytes: Uint8Array) {
+  for (const [row, style] of LEAVES.entries())
     for (let col = 0; col < 4; col++) {
+      if (style === 'pine' && col === BARK_COLUMN) continue
       const tile = { bytes, left: col * TILE, bottom: row * TILE }
-      if (row === 3 && col === 2) {
-        paintBark(tile)
-        continue
-      }
       const random = stream(851 + row * 737 + col * 177)
       if (col < 3)
         sprig(
@@ -301,11 +304,9 @@ function paintAtlas() {
         }
       }
     }
-  padCutoutEdges(bytes)
-  return bytes
 }
 
-const atlases = new Map<TreeBark, DataTexture>()
+const atlases = new Map<string, DataTexture>()
 const painted = new Set<() => void>()
 
 /** Calls `listener` whenever a bark photo lands in its atlas; returns the unsubscribe. */
@@ -321,10 +322,10 @@ const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.
 
 /** Photo-bark wood has the bark tone divided out of its vertex colours, so until the
  * photo decodes (or where it never does) the painted tile carries that tone instead. */
-function tintBarkTile(bytes: Uint8Array) {
+function tintBarkTile(bytes: Uint8Array, row: number) {
   for (let y = 0; y < TILE; y++)
     for (let x = 0; x < TILE; x++) {
-      const i = ((3 * TILE + y) * SIZE + 2 * TILE + x) * 4
+      const i = ((row * TILE + y) * ATLAS_WIDTH + BARK_COLUMN * TILE + x) * 4
       for (let c = 0; c < 3; c++) {
         const linear = toLinear((bytes[i + c] as number) / 255) * (TREE_BARK_TONE[c] as number)
         bytes[i + c] = Math.round(255 * toSrgb(linear))
@@ -334,24 +335,32 @@ function tintBarkTile(bytes: Uint8Array) {
 
 /** The sprigs and bark trees sample. Pear keeps the painted bark; a bark photo replaces
  * only the bark tile, once it has decoded. */
-export function treeAtlas(bark: TreeBark = 'pear'): DataTexture {
-  const cached = atlases.get(bark)
+export function treeAtlas(bark: TreeBark = 'pear', sheet: TreeSheet = 'leaves'): DataTexture {
+  const key = `${sheet}:${bark}`
+  const cached = atlases.get(key)
   if (cached) return cached
-  const bytes = bark === 'pear' ? paintAtlas() : (treeAtlas().image.data as Uint8Array).slice()
-  if (bark !== 'pear') tintBarkTile(bytes)
-  const atlas = new DataTexture(bytes, SIZE, SIZE)
-  atlas.name = bark === 'pear' ? 'Tree sprigs and bark' : `Tree sprigs and ${bark} bark`
+  const barkRow = SHEET_ROWS[sheet] - 1
+  const bytes =
+    bark === 'pear'
+      ? paintAtlas(sheet)
+      : (treeAtlas('pear', sheet).image.data as Uint8Array).slice()
+  if (bark !== 'pear') tintBarkTile(bytes, barkRow)
+  const atlas = new DataTexture(bytes, ATLAS_WIDTH, SHEET_ROWS[sheet] * TILE)
+  const drawn = sheet === 'palm' ? 'Palm fronds' : 'Tree sprigs'
+  atlas.name = bark === 'pear' ? `${drawn} and bark` : `${drawn} and ${bark} bark`
   atlas.colorSpace = SRGBColorSpace
   atlas.generateMipmaps = true
   atlas.minFilter = LinearMipmapLinearFilter
   atlas.magFilter = LinearFilter
   atlas.needsUpdate = true
-  atlases.set(bark, atlas)
+  atlases.set(key, atlas)
   // The pine row shares its bark tile, so its needle photos fill columns 0, 1 and 3.
-  const photos: Promise<boolean>[] = TREE_PINE_SPRIGS.map((url, i) =>
-    paintTilePhoto(atlas, url, i < 2 ? i : 3, 3),
-  )
-  if (bark !== 'pear') photos.push(paintTilePhoto(atlas, TREE_BARK_TEXTURES[bark], 2, 3))
+  const photos: Promise<boolean>[] =
+    sheet === 'palm'
+      ? []
+      : TREE_PINE_SPRIGS.map((url, i) => paintTilePhoto(atlas, url, i < 2 ? i : 3, 3))
+  if (bark !== 'pear')
+    photos.push(paintTilePhoto(atlas, TREE_BARK_TEXTURES[bark], BARK_COLUMN, barkRow))
   void Promise.all(photos).then((done) => {
     if (!done.some(Boolean)) return
     atlas.needsUpdate = true
@@ -390,7 +399,10 @@ async function paintTilePhoto(atlas: DataTexture, url: string, col: number, row:
     // Image rows run top down; atlas rows run bottom up.
     for (let y = 0; y < TILE; y++) {
       const from = (TILE - 1 - y) * TILE * 4
-      bytes.set(pixels.subarray(from, from + TILE * 4), ((row * TILE + y) * SIZE + col * TILE) * 4)
+      bytes.set(
+        pixels.subarray(from, from + TILE * 4),
+        ((row * TILE + y) * ATLAS_WIDTH + col * TILE) * 4,
+      )
     }
     return true
   } catch {
@@ -403,21 +415,36 @@ export function disposeTreeAtlas() {
   for (const atlas of atlases.values()) atlas.dispose()
 }
 
-export function treeAtlasUV(bark: Float32Array, sprigs: Uint8Array, corners: 3 | 4, style: Style) {
+/** Tile rectangle of a sprig, in tiles from the lower left corner of the atlas. */
+function sprigRect(style: SprigStyle, id: number): readonly [number, number, number, number] {
+  if (style === 'palm') return palmTileRect(id)
+  const row = LEAVES.indexOf(style)
+  // The pine row's third tile is bark.
+  const col = style === 'pine' && id === BARK_COLUMN ? 0 : id
+  // Inset like the bark: needle photos fill their tile, and filtering would mix in the next.
+  const edge = 2 / TILE
+  return [col + edge, row + edge, col + 1 - edge, row + 1 - edge]
+}
+
+export function treeAtlasUV(
+  bark: Float32Array,
+  sprigs: Uint8Array,
+  corners: 3 | 4,
+  style: SprigStyle,
+) {
+  const rows = SHEET_ROWS[style === 'palm' ? 'palm' : 'leaves']
   const uv = new Float32Array(bark.length + sprigs.length * 2 * corners)
   for (let i = 0; i < bark.length; i += 2) {
-    uv[i] = (2 + (2 + (TILE - 4) * (bark[i] ?? 0)) / TILE) / 4
-    uv[i + 1] = (3 + (2 + (TILE - 4) * (bark[i + 1] ?? 0)) / TILE) / 4
+    uv[i] = (BARK_COLUMN + (2 + (TILE - 4) * (bark[i] ?? 0)) / TILE) / ATLAS_COLUMNS
+    uv[i + 1] = (rows - 1 + (2 + (TILE - 4) * (bark[i + 1] ?? 0)) / TILE) / rows
   }
-  const row = STYLES.indexOf(style)
   for (const [i, id] of sprigs.entries()) {
-    const col = row === 3 && id === 2 ? 0 : id
+    const [left, bottom, right, top] = sprigRect(style, id)
     const at = bark.length + i * 2 * corners
     for (let k = 0; k < corners; k++) {
       const u = corners === 3 && k === 2 ? 0.5 : k === 1 || k === 2 ? 1 : 0
-      // Inset like the bark: needle photos fill their tile, and filtering would mix in the next.
-      uv[at + k * 2] = (col + (2 + (TILE - 4) * u) / TILE) / 4
-      uv[at + k * 2 + 1] = (row + (2 + (TILE - 4) * (k > 1 ? 1 : 0)) / TILE) / 4
+      uv[at + k * 2] = (left + (right - left) * u) / ATLAS_COLUMNS
+      uv[at + k * 2 + 1] = (k > 1 ? top : bottom) / rows
     }
   }
   return uv

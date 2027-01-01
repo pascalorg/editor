@@ -15,6 +15,7 @@ import {
 } from '../../lib/drone-flight'
 import { holdViewerFrames } from '../../lib/frame-demand'
 import { isTypingTarget } from '../../lib/typing-target'
+import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { WALKTHROUGH_FOV } from './glb-walkthrough-controller'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
@@ -138,6 +139,7 @@ export function DroneController({ paused = false, onExit }: DroneControllerProps
       if (document.pointerLockElement !== canvas) requestLock(canvas)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (takeWalkthroughKey(event)) return
       if (isTypingTarget(event.target)) return
       if (event.code === 'Escape') {
         event.preventDefault()

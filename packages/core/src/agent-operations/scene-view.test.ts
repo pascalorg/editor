@@ -1537,6 +1537,7 @@ describe('a landscaped site with no building walls yet', () => {
         ],
       },
       terrain: encodeTerrainField(field),
+      water: { levelM: -20, extent: 'coast', shoreDirection: 'south' },
       children: ['tree_oak', 'rock_cliff', 'building_empty'],
     })
     const tree = TreeNode.parse({
@@ -1574,7 +1575,7 @@ describe('a landscaped site with no building walls yet', () => {
     const treeBox = sceneViewBounds(nodes, tree.id)
     expect(treeBox.min[1]).toBeCloseTo(15, 0)
     expect(treeBox.max[1]).toBeCloseTo(27, 0)
-    expect(sceneViewBounds(nodes, site.id).min[1]).toBeCloseTo(15, 0)
+    expect(sceneViewBounds(nodes, site.id).min[1]).toBeCloseTo(-20, 5)
 
     const bareSite = SiteNode.parse({ id: 'site_bare', children: ['building_bare'] })
     const bareLevel = LevelNode.parse({ id: 'level_bare', parentId: 'building_bare', children: [] })
@@ -1587,6 +1588,8 @@ describe('a landscaped site with no building walls yet', () => {
       [bareSite, bareBuilding, bareLevel].map((n) => [n.id, n]),
     ) as Record<string, AnyNode>
     expect(() => sceneViewBounds(bareNodes)).toThrow()
+    const lake = SiteNode.parse({ ...bareSite, waters: [{ id: 'pond', levelM: 1 }] })
+    expect(sceneViewBounds({ ...bareNodes, [lake.id]: lake }).min).toEqual([-15, 0, -15])
   })
 })
 

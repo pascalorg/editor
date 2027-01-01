@@ -94,6 +94,15 @@ const TEXTURE_MAPS = [
   'roughnessMap',
   'metalnessMap',
   'aoMap',
+  'displacementMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'iridescenceMap',
+  'iridescenceThicknessMap',
+  'anisotropyMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'thicknessMap',
 ] as const
 
 const textureRows = (material: string) =>
@@ -1146,6 +1155,12 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
     path: 'wallTypes[].id',
     reason: "Defines a project wall type's key (what a wall's `assembly.presetId` names).",
   },
+  { kind: 'site', path: 'waters[].id', reason: "Defines a water body's key on its own site." },
+  {
+    kind: 'site',
+    path: 'surroundingBuildings[].id',
+    reason: "Defines a context building's key on its own site.",
+  },
   {
     kind: 'gutter',
     path: 'outlets[].id',
@@ -1426,6 +1441,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ]),
   { path: 'wallMount', reason: 'Mounting method and review notes. The host is a separate link.' },
   { path: 'presetId', reason: 'Catalog entry key independent of scene node identity.' },
+  { path: 'metadata.exteriorGlazing', reason: 'Boolean override for exterior glass rendering.' },
   { path: 'metadata.roomBoundary', reason: 'Boolean opt-out from room boundary detection.' },
   ...described(
     "author_scene's provenance: the payload's own ids on walls and openings, a room's seed, a level's elevation, a slab's finish, a wall's colour, and on the building the stored payload's script hash, the payload items waiting for an add_object piece (by payload id and piece id) and when it was written; none of it names a node.",
@@ -1600,6 +1616,10 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'streetNames',
     'terrainSample',
   ]),
+  ...described(
+    "A probe table's texture held in a field named `metadata`, not scene-node metadata.",
+    ['value', 'value.image', 'value.image.data', 'value.version'],
+  ),
   ...described('Registry extension key, not scene-node metadata.', ['pascal:editor/floorplan']),
   ...described('Next.js page metadata export, not scene-node metadata.', [
     'robots',

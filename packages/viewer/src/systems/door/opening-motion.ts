@@ -1,7 +1,7 @@
 import type { PlainGeometryGroup } from '@pascal-app/core/geometry'
-import { Group, Matrix4, type Object3D } from 'three'
+import { Box3, Group, Matrix4, type Object3D } from 'three'
 import type { CompilerStandIn } from '../../engine/compiler/stand-in'
-
+import { requestShadowUpdate, withSuppressedShadowUpdate } from '../../lib/shadow-cache'
 import { SWUNG_SASH_NAMES } from '../window/window-pose'
 
 function swung(name: string, userData: Record<string, unknown> | undefined, x = 0, y = 0) {
@@ -49,9 +49,26 @@ function rig(groups: readonly PlainGeometryGroup[]) {
   const inverse = new Map(
     [...objects].map(([id, object]) => [id, object.matrixWorld.clone().invert()]),
   )
-  return { groups, objects, root, inverse, moving: new Set<string>() }
+  return { groups, objects, root, inverse, moving: new Set<string>(), shadowsAskedAt: -Infinity }
 }
 const rigs = new WeakMap<Object3D, ReturnType<typeof rig>>()
+
+const swept = new Box3()
+/** Often enough for the light to follow a leaf. A map on every frame costs a third of the frame. */
+const SHADOW_STEP_MS = 50
+
+/**
+ * The light follows an opening where it is seen while it moves. All maps are told by the landing:
+ * by the new publication, or here when it is back at the pose that is published.
+ */
+function followShadow({ compiler, nodeId }: CompilerStandIn, current: ReturnType<typeof rig>) {
+  if (!current.moving.size) return requestShadowUpdate('pose')
+  const now = performance.now()
+  if (now - current.shadowsAskedAt < SHADOW_STEP_MS) return
+  current.shadowsAskedAt = now
+  compiler.expandNodeBounds(nodeId, swept.makeEmpty())
+  requestShadowUpdate('pose', 'near', swept)
+}
 
 /** Animate the recipe's transform hierarchy without instantiating any of its meshes. */
 export function poseOpening(root: Object3D | undefined, apply: (object: Object3D) => boolean) {
@@ -67,20 +84,28 @@ export function poseOpening(root: Object3D | undefined, apply: (object: Object3D
     rigs.set(root, current)
   }
   if (!apply(current.root)) return false
+  const { objects, inverse, moving } = current
   current.root.updateMatrixWorld(true)
-  for (const [id, object] of current.objects) {
-    const delta = new Matrix4().multiplyMatrices(object.matrixWorld, current.inverse.get(id)!)
-    const moved = delta.elements.some((value, i) => Math.abs(value - (i % 5 === 0 ? 1 : 0)) > 1e-7)
-    if (moved) current.moving.add(id)
-    else if (!current.moving.delete(id)) continue
-    let open = false
-    for (let parent: Object3D | null = object; parent; parent = parent.parent)
-      if (swung(parent.name, parent.userData, parent.rotation.x, parent.rotation.y)) {
-        open = true
-        break
-      }
-    compiler.previewGroup(nodeId, id, moved ? delta : null, open)
-  }
+  let posed = false
+  withSuppressedShadowUpdate(() => {
+    for (const [id, object] of objects) {
+      const delta = new Matrix4().multiplyMatrices(object.matrixWorld, inverse.get(id)!)
+      const moved = delta.elements.some(
+        (value, i) => Math.abs(value - (i % 5 === 0 ? 1 : 0)) > 1e-7,
+      )
+      if (moved) moving.add(id)
+      else if (!moving.delete(id)) continue
+      let open = false
+      for (let parent: Object3D | null = object; parent; parent = parent.parent)
+        if (swung(parent.name, parent.userData, parent.rotation.x, parent.rotation.y)) {
+          open = true
+          break
+        }
+      compiler.previewGroup(nodeId, id, moved ? delta : null, open)
+      posed = true
+    }
+  })
+  if (posed) followShadow(root as CompilerStandIn, current)
   return true
 }
 

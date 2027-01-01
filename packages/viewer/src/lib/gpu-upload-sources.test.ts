@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   BatchedMesh,
   BoxGeometry,
@@ -20,6 +20,7 @@ import {
 } from './gpu-pass-timing'
 import { beginGpuUploadWindow, readGpuUploads, snapshotGpuUploads } from './gpu-upload-sources'
 
+beforeEach(resetGpuWorkCounters)
 afterEach(resetGpuWorkCounters)
 
 const bufferDevice = () => ({
@@ -129,4 +130,23 @@ test('attributes real resource uploads to geometry, batch textures, uniforms and
   ])
   expect(readGpuWorkCounters().bytesUploaded).toBe(65536 + 288 + 256)
   batch.dispose()
+})
+
+test('a hook that patches the prototype after the probe still runs', () => {
+  const calls: string[] = []
+  class Renderer {
+    backend = { device: bufferDevice() }
+    renderObject(_object: Mesh) {
+      calls.push('draw')
+    }
+  }
+  const renderer = new Renderer()
+  installGpuWorkCounters(renderer)
+  const draw = Renderer.prototype.renderObject
+  Renderer.prototype.renderObject = function (object) {
+    calls.push('hook')
+    draw.call(this, object)
+  }
+  renderer.renderObject(new Mesh())
+  expect(calls).toEqual(['hook', 'draw'])
 })
