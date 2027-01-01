@@ -1,4 +1,13 @@
-import { Raycaster, Vector3 } from 'three'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  elementBaseKind,
+  registerNode,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
+import { Group, type Mesh, Raycaster, Vector3 } from 'three'
+import type { ViewerContribution } from '../../../../lib/viewer-contribution'
 import { buildFirstPersonColliderWorldFromRegistry, type WalkWorld } from '../build-collider-world'
 import { stepCapsuleWithBvhCollisions } from '../bvh-capsule-collision'
 import { acquireWalkColliderCells } from '../walk-collider-cells'
@@ -65,3 +74,34 @@ export const square = (half: number): Array<[number, number]> => [
   [half, half],
   [-half, half],
 ]
+
+export function register(
+  kind: string,
+  category: AnyNodeDefinition['category'],
+  schema: unknown,
+  viewer?: ViewerContribution,
+) {
+  const base = elementBaseKind(kind)
+  registerNode({
+    kind,
+    schema,
+    schemaVersion: base?.version ?? 1,
+    elementBase: Boolean(base),
+    category,
+    capabilities: {},
+    extensions: { 'pascal:viewer': viewer },
+  } as never)
+}
+
+export function setNodes(...nodes: AnyNode[]) {
+  useScene.setState({ nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) } as never)
+}
+
+export function mount(node: AnyNode, ...meshes: Mesh[]) {
+  const root = new Group()
+  if (meshes.length) root.add(...meshes)
+  root.updateMatrixWorld(true)
+  sceneRegistry.nodes.set(node.id, root)
+  sceneRegistry.byType[node.type]?.add(node.id)
+  return root
+}

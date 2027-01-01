@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
-  type AnyNodeDefinition,
   applyHeightPatch,
   createTerrainField,
-  elementBaseKind,
   encodeTerrainField,
   flattenPatch,
   heightAt,
   LevelNode,
   nodeRegistry,
-  registerNode,
   SiteNode,
   SlabNode,
   sceneRegistry,
@@ -19,16 +16,17 @@ import {
 import {
   BoxGeometry,
   type BufferGeometry,
-  Group,
   Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
   Vector3,
 } from 'three'
-import type { ViewerContribution } from '../../../lib/viewer-contribution'
 import {
   floorUnder,
+  mount,
+  register,
   releaseWorlds,
+  setNodes,
   square,
   streamed,
   walk,
@@ -45,37 +43,6 @@ afterEach(() => {
   restoreRegistry()
   useScene.setState({ nodes: {}, rootNodeIds: [] } as never)
 })
-
-function register(
-  kind: string,
-  category: AnyNodeDefinition['category'],
-  schema: unknown,
-  viewer?: ViewerContribution,
-) {
-  const base = elementBaseKind(kind)
-  registerNode({
-    kind,
-    schema,
-    schemaVersion: base?.version ?? 1,
-    elementBase: Boolean(base),
-    category,
-    capabilities: {},
-    extensions: { 'pascal:viewer': viewer },
-  } as never)
-}
-
-function setNodes(...nodes: AnyNode[]) {
-  useScene.setState({ nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) } as never)
-}
-
-function mount(node: AnyNode, ...meshes: Mesh[]) {
-  const root = new Group()
-  if (meshes.length) root.add(...meshes)
-  root.updateMatrixWorld(true)
-  sceneRegistry.nodes.set(node.id, root)
-  sceneRegistry.byType[node.type]?.add(node.id)
-  return root
-}
 
 const mesh = (name: string, geometry: BufferGeometry, x: number, y: number, z: number) => {
   const part = new Mesh(geometry, new MeshBasicMaterial())

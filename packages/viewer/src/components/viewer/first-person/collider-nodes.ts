@@ -33,7 +33,8 @@ export function isColliderVisible(node: AnyNode, nodes: SceneNodes, prototypeId?
   let current: AnyNode | undefined = node
   for (let depth = 0; current && depth < 16; depth++) {
     if (current.id === prototypeId) return true
-    if (current.visible === false) return false
+    // A hidden Site hides its own ground. What stands on it is drawn, and as solid as before.
+    if (current.visible === false && (current === node || current.type !== 'site')) return false
     const root = sceneRegistry.nodes.get(current.id)
     if (root?.parent?.name === 'segments-wrapper') return false // uncut roof editing geometry
     if (!prototypeId) {

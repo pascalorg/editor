@@ -67,6 +67,51 @@ export function* queryColliderSources(index: CollisionIndex<ColliderSource>, box
   }
 }
 
+/**
+ * The ground of a Site, which goes when the Site is hidden. What stands on it is indexed apart. Leaves
+ * the matrix of its `root` up to date.
+ */
+function* indexSiteGround(
+  site: SiteNode,
+  nodes: SceneNodes,
+  root: THREE.Object3D,
+  index: CollisionIndex<ColliderSource>,
+  addGeometry: (geometry: THREE.BufferGeometry | null) => void,
+) {
+  const field = terrainFieldOf(site)
+  if (!field || field.cols < 2 || field.rows < 2) {
+    addGeometry(createSiteGroundColliderGeometry(site, nodes))
+    return
+  }
+  root.updateWorldMatrix(true, false)
+  const matrix = root.matrixWorld.clone()
+  const cuts = [...groundOpenings(nodes, field), ...terrainOverFloors(nodes)]
+  const skirt = buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(nodes), field)
+  if (skirt) {
+    applyWorldMatrixPreservingWinding(skirt, matrix)
+    addGeometry(skirt)
+    yield
+  }
+  for (const tile of terrainColliderTiles(field)) {
+    const bounds = tile.bounds.clone().applyMatrix4(matrix)
+    bounds.min.y = -Number.MAX_VALUE
+    bounds.max.y = Number.MAX_VALUE
+    index.add(
+      bounds,
+      {
+        terrain: true,
+        build() {
+          const geometry = cutGroundCollider(createTileColliderGeometry(field, tile), cuts)
+          applyWorldMatrixPreservingWinding(geometry, matrix)
+          return geometry
+        },
+      },
+      new THREE.Matrix4(),
+    )
+    yield
+  }
+}
+
 function* indexSiteObstacles(
   site: SiteNode,
   nodes: SceneNodes,
@@ -161,42 +206,11 @@ export function* indexColliderSources(
   }
   for (const id of sceneRegistry.byType.site ?? []) {
     const site = nodes[id as AnyNodeId]
-    if (site?.type !== 'site' || !isColliderVisible(site, nodes)) continue
     const root = sceneRegistry.nodes.get(id)
-    if (!root) continue
-    const field = terrainFieldOf(site)
-    if (!field || field.cols < 2 || field.rows < 2) {
-      addGeometry(createSiteGroundColliderGeometry(site, nodes))
-      yield* indexSiteObstacles(site, nodes, root.matrixWorld.clone(), index)
-      continue
-    }
-    root.updateWorldMatrix(true, false)
-    const matrix = root.matrixWorld.clone()
-    const cuts = [...groundOpenings(nodes, field), ...terrainOverFloors(nodes)]
-    const skirt = buildFloorCutSkirtColliderGeometry(terrainOverFloorCuts(nodes), field)
-    if (skirt) {
-      applyWorldMatrixPreservingWinding(skirt, matrix)
-      addGeometry(skirt)
-      yield
-    }
-    for (const tile of terrainColliderTiles(field)) {
-      const bounds = tile.bounds.clone().applyMatrix4(matrix)
-      bounds.min.y = -Number.MAX_VALUE
-      bounds.max.y = Number.MAX_VALUE
-      index.add(
-        bounds,
-        {
-          terrain: true,
-          build() {
-            const geometry = cutGroundCollider(createTileColliderGeometry(field, tile), cuts)
-            applyWorldMatrixPreservingWinding(geometry, matrix)
-            return geometry
-          },
-        },
-        new THREE.Matrix4(),
-      )
-      yield
-    }
-    yield* indexSiteObstacles(site, nodes, matrix, index)
+    if (site?.type !== 'site' || !root) continue
+    if (isColliderVisible(site, nodes))
+      yield* indexSiteGround(site, nodes, root, index, addGeometry)
+    else root.updateWorldMatrix(true, false)
+    yield* indexSiteObstacles(site, nodes, root.matrixWorld.clone(), index)
   }
 }
