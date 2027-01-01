@@ -9,8 +9,10 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  LevelNode,
   RampNode,
   SiteNode,
+  SlabNode,
   TerrainBreakNode,
   TerrainTileNode,
 } from '@pascal-app/core/schema'
@@ -237,6 +239,89 @@ describe('the terrain version is kept by every write, graded or not', () => {
     bridge.deleteNode(RAMP)
     bridge.deleteNode(tile.id as AnyNodeId)
     expect(nodes()[tile.id]).toBeUndefined()
+  })
+
+  describe('on its way through a patch too, though a later operation would mend it', () => {
+    const back = (id: string, parentId: AnyNodeId): Patch => ({
+      op: 'update',
+      id: id as AnyNodeId,
+      data: data({ parentId }),
+    })
+
+    test('a ramp that graded nothing takes nothing from a v1 site', () => {
+      bridge.createNode(RampNode.parse({ id: RAMP, ...ungraded }), V2)
+      refused('requires_terrain_v2', () =>
+        bridge.applyPatch([
+          { op: 'update', id: RAMP, data: data({ parentId: V1, endHeight: -2 }) },
+          back(RAMP, V2),
+        ]),
+      )
+      expect(nodes()[RAMP]).toMatchObject({ parentId: V2, endHeight: -1 })
+    })
+
+    for (const [what, node] of v2Nodes)
+      test(`nor is ${what} moved to one and back, or made there and moved`, () => {
+        const at = node.id as AnyNodeId
+        refused('requires_terrain_v2', () =>
+          bridge.applyPatch([{ op: 'create', node, parentId: V1 }, back(at, V2)]),
+        )
+        bridge.createNode(node, V2)
+        refused('requires_terrain_v2', () => bridge.applyPatch([back(at, V1), back(at, V2)]))
+        refused('requires_terrain_v2', () =>
+          bridge.applyPatch([back(at, V1), { op: 'delete', id: at }]),
+        )
+      })
+
+    test('nor is what hangs under a building that visits one', () => {
+      const level = LevelNode.parse({ id: 'level_w' })
+      bridge.createNode(level, BUILDING)
+      const draped = SlabNode.parse({ id: 'slab_w', polygon: points, terrainMode: 'draped' })
+      bridge.createNode(draped, level.id as AnyNodeId)
+      refused('requires_terrain_v2', () =>
+        bridge.applyPatch([back(BUILDING, V1), back(BUILDING, V2)]),
+      )
+    })
+
+    test('nor does a site leave v2 and come back to it', () => {
+      bridge.createNode(RampNode.parse({ id: RAMP, ...ungraded }), V2)
+      for (const terrainVersion of [1, undefined])
+        refused('requires_terrain_v2', () =>
+          bridge.applyPatch([
+            { op: 'update', id: V2, data: data({ terrainVersion }) },
+            { op: 'update', id: RAMP, data: data({ endHeight: -2 }) },
+            { op: 'update', id: V2, data: data({ terrainVersion: 2 }) },
+          ]),
+        )
+    })
+
+    test('the refusal names the operation that does it', () => {
+      bridge.createNode(RampNode.parse({ id: RAMP, ...ungraded }), V2)
+      try {
+        bridge.applyPatch([
+          { op: 'update', id: BUILDING, data: data({ name: 'House' }) },
+          back(RAMP, V1),
+          back(RAMP, V2),
+        ])
+        expect.unreachable()
+      } catch (error) {
+        expect(error).toMatchObject({ details: { patchIndex: 1, id: RAMP } })
+      }
+    })
+
+    test('the one tile that makes a site v2 may be replaced', () => {
+      // A site stored with no version is v2 by its tile alone.
+      bridge = new SceneBridge()
+      const site = SiteNode.parse({ id: V2, polygon: { type: 'polygon', points } })
+      const ramp = { ...RampNode.parse({ id: RAMP, ...ungraded }), parentId: V2 } as AnyNode
+      site.children = [tile.id, RAMP] as never
+      bridge.setScene({ [V2]: site, [tile.id]: { ...tile, parentId: V2 }, [RAMP]: ramp }, [V2])
+      bridge.applyPatch([
+        { op: 'delete', id: tile.id as AnyNodeId },
+        { op: 'update', id: RAMP, data: data({ name: 'Drive' }) },
+        { op: 'create', node: { ...tile, id: 'terrain-tile_n' } as AnyNode, parentId: V2 },
+      ])
+      expect(nodes()[RAMP]).toMatchObject({ name: 'Drive', parentId: V2 })
+    })
   })
 
   test('the refusal names the operation of the patch that is refused', () => {

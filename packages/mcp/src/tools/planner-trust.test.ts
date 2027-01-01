@@ -178,34 +178,153 @@ for (const [name, write] of writers)
     })
   })
 
-test("a core operation's plan that a host altered on the way is refused whole", async () => {
-  const real = createSceneOperations({ bridge })
-  const applyPatch = (patches: Parameters<typeof real.applyPatch>[0]) => {
+describe("a core operation's plan that reaches the bridge through a host", () => {
+  type Patches = Parameters<ReturnType<typeof createSceneOperations>['applyPatch']>[0]
+
+  /** Calls a tool on a server whose host does `meddle` with each patch on its way to the bridge. */
+  async function through(
+    meddle: (patches: Patches, real: ReturnType<typeof createSceneOperations>) => unknown,
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    const real = createSceneOperations({ bridge })
+    const host = new Proxy(real, {
+      get(target, key) {
+        if (key === 'applyPatch') return (patches: Patches) => meddle(patches, real)
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const other = new McpServer({ name: 'host', version: '0.0.0' })
+    registerSharedTools(other, host)
+    const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
+    const caller = new Client({ name: 'host-client', version: '0.0.0' })
+    await Promise.all([other.connect(serverSide), caller.connect(clientSide)])
+    try {
+      return await caller.callTool({ name, arguments: args })
+    } finally {
+      await caller.close()
+      await other.close()
+    }
+  }
+  const emptied = (patches: Patches): Patches => {
     for (const patch of patches)
       if (patch.op === 'create' && patch.node.type === 'ramp')
         (patch.node as RampNode).terrainEffect = receipt() as RampNode['terrainEffect']
-    return real.applyPatch(patches)
+    return patches
   }
-  const meddling = new Proxy(real, {
-    get(target, key) {
-      if (key === 'applyPatch') return applyPatch
-      const value = Reflect.get(target, key, target)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
+  const sortedKeys = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(sortedKeys)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([a], [b]) => (a < b ? 1 : -1))
+              .map(([key, entry]) => [key, sortedKeys(entry)]),
+          )
+        : value
+
+  for (const [what, copy] of [
+    ['as it is', (patches) => patches],
+    ['as a copy', (patches) => structuredClone(patches)],
+    ['as a copy of the list', (patches) => [...patches]],
+    ['as JSON', (patches) => JSON.parse(JSON.stringify(patches)) as Patches],
+    ['as a copy with its keys in another order', (patches) => sortedKeys(patches) as Patches],
+  ] as [string, (patches: Patches) => Patches][])
+    test(`is taken ${what}, and the deletion of its ramp restores the ground`, async () => {
+      const planned = AGENT_OPERATIONS.add_ramp(nodes(), input as never).changes!.create!.find(
+        ({ node }) => node.type === 'ramp',
+      )!.node as RampNode
+      const forward = (patches: Patches, real: { applyPatch: (patches: Patches) => unknown }) =>
+        real.applyPatch(copy(patches))
+      const added = await through(forward, 'add_ramp', input)
+      expect(added.isError).toBeFalsy()
+      const ramp = nodes()[rampId()] as RampNode
+      expect(planned.terrainEffect!.samples.length).toBe(147)
+      expect(ramp.terrainEffect!.samples).toEqual(planned.terrainEffect!.samples)
+      expect(groundAt(15, 10)).toBeCloseTo(-0.65, 2)
+      await through(forward, 'delete_node', { id: ramp.id })
+      expect(nodes()[ramp.id]).toBeUndefined()
+      expect(groundAt(15, 10)).toBe(0)
+    })
+
+  for (const [what, alter] of [
+    ['in place', emptied],
+    ['in a copy', (patches) => emptied(structuredClone(patches))],
+    [
+      'by a receipt that lost its samples',
+      (patches) =>
+        JSON.parse(
+          JSON.stringify(patches).replace(/"samples":\[\[.*?\]\]/g, '"samples":[]'),
+        ) as Patches,
+    ],
+    [
+      'by a ramp without its receipt',
+      (patches) =>
+        structuredClone(patches).map((patch) => {
+          if (patch.op === 'create')
+            delete (patch.node as { terrainEffect?: unknown }).terrainEffect
+          return patch
+        }),
+    ],
+    ['by leaving the ramp out', (patches) => structuredClone(patches).filter((_, i) => i > 0)],
+  ] as [string, (patches: Patches) => Patches][])
+    test(`is refused whole where the host altered it ${what}`, async () => {
+      const before = JSON.stringify(bridge.exportJSON())
+      const result = await through(
+        (patches, real) => real.applyPatch(alter(patches)),
+        'add_ramp',
+        input,
+      )
+      // Never the cut without the receipt that undoes it.
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain('planned_patch_altered')
+      expect(JSON.stringify(bridge.exportJSON())).toBe(before)
+    })
+
+  test('is taken again after a write that failed, and no altered one in its place', async () => {
+    const failing = (patches: Patches) => {
+      bridge.applyPatch([
+        ...structuredClone(patches),
+        { op: 'delete', id: 'wall_gone' as AnyNodeId },
+      ])
+    }
+    const added = await through(
+      (patches, real) => {
+        expect(() => failing(patches)).toThrow('altered')
+        return real.applyPatch(structuredClone(patches))
+      },
+      'add_ramp',
+      input,
+    )
+    expect(added.isError).toBeFalsy()
+    expect((nodes()[rampId()] as RampNode).terrainEffect!.samples.length).toBe(147)
+    bridge.deleteNode(rampId())
+    expect(groundAt(15, 10)).toBe(0)
   })
-  const other = new McpServer({ name: 'meddling', version: '0.0.0' })
-  registerSharedTools(other, meddling)
-  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
-  const caller = new Client({ name: 'meddling-client', version: '0.0.0' })
-  await Promise.all([other.connect(serverSide), caller.connect(clientSide)])
-  const before = JSON.stringify(bridge.exportJSON())
-  const result = await caller.callTool({ name: 'add_ramp', arguments: input })
-  // Refused whole: never the cut without the receipt that undoes it.
-  expect(result.isError).toBe(true)
-  expect(JSON.stringify(result.content)).toContain('planned_patch_altered')
-  expect(JSON.stringify(bridge.exportJSON())).toBe(before)
-  await caller.close()
-  await other.close()
+
+  test('vouches for nothing once its own call is over, whether that wrote or threw', async () => {
+    let kept: Patches = []
+    await through(
+      (patches) => {
+        kept = structuredClone(patches)
+        throw new Error('the host is offline')
+      },
+      'add_ramp',
+      input,
+    )
+    expect(kept.length).toBeGreaterThan(0)
+    expect(rampId()).toBeUndefined()
+    // Read as any public patch: the receipt in it is dropped, and never believed.
+    const ramp = kept.find((patch) => patch.op === 'create' && patch.node.type === 'ramp') as {
+      op: 'create'
+      node: AnyNode
+    }
+    bridge.applyPatch([{ ...ramp, node: { ...ramp.node, terrainEffect: receipt() } as AnyNode }])
+    expect((nodes()[rampId()] as RampNode).terrainEffect!.samples.length).toBe(147)
+    bridge.deleteNode(rampId())
+    expect(groundAt(15, 10)).toBe(0)
+  })
 })
 
 describe('add_ramp with a field it does not have', () => {

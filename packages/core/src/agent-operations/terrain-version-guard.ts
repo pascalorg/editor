@@ -102,6 +102,23 @@ function isV1Site(
   return terrainVersionOf(original, nodes) === 1 || terrainVersionAfter(site, nodes, edits) === 1
 }
 
+/**
+ * {@link isV1Site} between two writes of an ordered transaction. A site whose last tile has gone may
+ * be given another by a later write, so it is on v1 here only where a write says so itself.
+ */
+function isV1SiteMeanwhile(
+  nodes: SceneNodes,
+  edits: NodePatchMap,
+  existingSites: ReadonlyMap<string, SiteNode>,
+  createdSites: ReadonlySet<string>,
+  site: SiteNode | null,
+): boolean {
+  const original = site && !createdSites.has(site.id) ? existingSites.get(site.id) : undefined
+  if (!site || !original || site.terrainVersion !== original.terrainVersion)
+    return isV1Site(nodes, edits, existingSites, createdSites, site)
+  return terrainVersionOf(original, nodes) === 1
+}
+
 /** Collects `rootId` and all of its post-transaction descendants without enumerating the full scene. */
 function subtreeIds(nodes: SceneNodes, edits: NodePatchMap, rootId: string): string[] {
   const editedByParent = new Map<string, string[]>()
@@ -139,12 +156,15 @@ function subtreeIds(nodes: SceneNodes, edits: NodePatchMap, rootId: string): str
 
 /**
  * The refusal of an ordered write transaction (or terrain authoring tool call) that would bring
- * Terrain v2 content into a Terrain v1 site; null when valid.
+ * Terrain v2 content into a Terrain v1 site; null when valid. The transaction is judged by what it
+ * leaves; with `eachWrite`, by what every write of it leaves, so that nothing passes through a site
+ * that cannot hold it on its way to another.
  */
 export function terrainWriteRefusal(
   nodes: SceneNodes,
   writes: readonly NodeWrite[],
   authoringCall?: { tool: string; targetSiteId?: unknown },
+  { eachWrite = false }: { eachWrite?: boolean } = {},
 ): AgentRefusal | null {
   const existingSites = new Map<string, SiteNode>(
     queryNodes<SiteNode>(nodes, { type: 'site' }).map((site) => [site.id, site]),
@@ -164,6 +184,21 @@ export function terrainWriteRefusal(
   const edits = new Map<string, Record<string, unknown> | null>()
   const createdSites = new Set<string>()
   const touched = new Map<string, { index: number; reparented: boolean }>()
+  /** The refusal of what a write at `index` left at `id`, and under it where it was put there. */
+  const refusalAt = (id: string, index: number, withSubtree: boolean, onV1: typeof isV1Site) => {
+    if (!readPostNode(nodes, edits, id)) return null
+    for (const checkId of withSubtree ? subtreeIds(nodes, edits, id) : [id]) {
+      const candidate = readPostNode(nodes, edits, checkId)
+      if (!candidate) continue
+      const isSiteRecord = existingSites.has(checkId) || createdSites.has(checkId)
+      const what = v2Content(candidate.type, candidate, isSiteRecord)
+      if (!what) continue
+      const owningSite = ancestorSiteOf(nodes, edits, existingSites, createdSites, checkId)
+      if (onV1(nodes, edits, existingSites, createdSites, owningSite))
+        return requiresV2(what, { id: checkId, index })
+    }
+    return null
+  }
 
   for (const [index, write] of writes.entries()) {
     if (write.op === 'delete') {
@@ -190,6 +225,11 @@ export function terrainWriteRefusal(
         const what = v2Content(createdNode.type, createdNode, true)
         if (what) return requiresV2(what, { id: nodeId, index })
       }
+      if (eachWrite) {
+        // Only a node put back where one stood can have any under it already.
+        const passing = refusalAt(nodeId, index, nodes[nodeId] !== undefined, isV1SiteMeanwhile)
+        if (passing) return passing
+      }
       continue
     }
     const existing = readPostNode(nodes, edits, write.id)
@@ -201,15 +241,15 @@ export function terrainWriteRefusal(
     const nextParent = typeof updated.parentId === 'string' ? updated.parentId : null
     const isSiteId = existingSites.has(write.id) || createdSites.has(write.id)
     const downgradedSite = isSiteId && updated.terrainVersion !== existing?.terrainVersion
-    const prevTouched = touched.get(write.id)
+    const reparented = prevParent !== nextParent || downgradedSite || 'children' in write.data
     touched.set(write.id, {
       index,
-      reparented:
-        Boolean(prevTouched?.reparented) ||
-        prevParent !== nextParent ||
-        downgradedSite ||
-        'children' in write.data,
+      reparented: Boolean(touched.get(write.id)?.reparented) || reparented,
     })
+    if (eachWrite) {
+      const passing = refusalAt(write.id, index, reparented, isV1SiteMeanwhile)
+      if (passing) return passing
+    }
   }
 
   // Losing its last tile or break can take a site back to v1 with no write to the site itself.
@@ -224,19 +264,8 @@ export function terrainWriteRefusal(
   }
 
   for (const [id, { index, reparented }] of touched.entries()) {
-    const node = readPostNode(nodes, edits, id)
-    if (!node) continue
-    const idsToCheck = reparented ? subtreeIds(nodes, edits, id) : [id]
-    for (const checkId of idsToCheck) {
-      const candidate = readPostNode(nodes, edits, checkId)
-      if (!candidate) continue
-      const isSiteRecord = existingSites.has(checkId) || createdSites.has(checkId)
-      const what = v2Content(candidate.type, candidate, isSiteRecord)
-      if (!what) continue
-      const owningSite = ancestorSiteOf(nodes, edits, existingSites, createdSites, checkId)
-      if (isV1Site(nodes, edits, existingSites, createdSites, owningSite))
-        return requiresV2(what, { id: checkId, index })
-    }
+    const refusal = refusalAt(id, index, reparented, isV1Site)
+    if (refusal) return refusal
   }
   return null
 }

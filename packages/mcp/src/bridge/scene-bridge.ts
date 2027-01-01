@@ -37,7 +37,7 @@ import { InMemoryAgentSession } from './agent-session'
 import { parseRegisteredNode } from './parse-registered-node'
 import { dryRunPatches } from './patch-dry-run'
 import { foldPatches, patchedNodes } from './patch-fold'
-import { isPlanned } from './planned-patches'
+import { takingPlan } from './planned-patches'
 import { refuseGroundWrites, refuseIdentityChange } from './write-guards'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
@@ -496,7 +496,7 @@ export class SceneBridge {
   } {
     return this.write(() => {
       const copy = structuredClone(materialize(patches))
-      return this.applyPatchInScope(copy, isPlanned(patches, copy))
+      return takingPlan(copy, (planned) => this.applyPatchInScope(copy, planned))
     })
   }
 

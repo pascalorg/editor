@@ -64,9 +64,9 @@ function refuseUngraded(fields: object, id: string, patchIndex: number) {
  * receipt of its ground has that ground beside it. In any other patch a receipt is dropped, never
  * believed.
  *
- * A Terrain v1 site is kept from what only v2 holds over the patch as it is asked for, whether any of
- * it grades or not. Then from ramps and their ground twice: as each ramp is made, so none passes
- * through on its way to another site or to its deletion, and over all that is left to write.
+ * A Terrain v1 site is kept from what only v2 holds after every operation as it is asked for, whether
+ * any of it grades or not: nothing passes through one on its way to another site or to its deletion.
+ * Then from ramps and their ground as each ramp is made, and over all that is left to write.
  */
 export function foldPatches(
   nodes: Nodes,
@@ -75,7 +75,8 @@ export function foldPatches(
   planned = false,
 ): FoldedPatch {
   const { writes: requested, patchOf } = requestedWrites(patches, parsed)
-  refuseGroundWrites(nodes, requested, (write) => patchOf[write] ?? 0)
+  // A plan writes each node once, for the store to receive together: it has no states between.
+  refuseGroundWrites(nodes, requested, (write) => patchOf[write] ?? 0, { eachWrite: !planned })
   const folded: FoldedPatch = { creates: new Map(), updates: new Map(), deletes: new Set() }
   const { creates, updates, deletes } = folded
   // A plugin schema may transform its input, so a plugin node created and then

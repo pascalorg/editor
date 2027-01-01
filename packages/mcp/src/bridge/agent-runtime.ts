@@ -47,10 +47,7 @@ function withoutReceipts(patches: Patch[], nodes: Readonly<Record<string, AnyNod
   })
 }
 
-function runtimeOf(
-  bridge: SceneOperations,
-  written: (patches: Patch[]) => Patch[],
-): AgentHostRuntime {
+function runtimeOf(bridge: SceneOperations, apply: (patches: Patch[]) => void): AgentHostRuntime {
   return {
     getNodes: () => bridge.getNodes(),
     applyChanges: (changes) => {
@@ -63,7 +60,7 @@ function runtimeOf(
           'This host cannot atomically persist native materials; nothing was painted.',
         )
       const next = toPatches(changes)
-      if (next.length) bridge.applyPatch(written(next))
+      if (next.length) apply(next)
       if (changes.collections && Object.keys(changes.collections).length)
         // Copying the others is not a read: the operation recorded what it read of them.
         bridge.setCollections(
@@ -83,11 +80,15 @@ function runtimeOf(
  * it brings for one is refused.
  */
 export const agentRuntime = (bridge: SceneOperations): AgentHostRuntime =>
-  runtimeOf(bridge, (patches) => withoutReceipts(patches, bridge.getNodes()))
+  runtimeOf(bridge, (patches) => {
+    bridge.applyPatch(withoutReceipts(patches, bridge.getNodes()))
+  })
 
 /**
  * The same for the outcome of one of core's own operations, whose ramps come with their ground. No
  * package export reaches it: only `registerOperationTool` decides that an outcome is core's.
  */
 export const plannerRuntime = (bridge: SceneOperations): AgentHostRuntime =>
-  runtimeOf(bridge, asPlanned)
+  runtimeOf(bridge, (patches) => {
+    asPlanned(patches, () => bridge.applyPatch(patches))
+  })
