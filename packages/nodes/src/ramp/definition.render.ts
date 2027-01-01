@@ -32,6 +32,8 @@ export const rampRenderDefinition: NodeRenderDefinition<typeof RampNode> & { kin
     selectable: { hitVolume: 'mesh' },
     deletable: true, // Copies would share an excavated corridor. Author another centreline instead.
     duplicable: false,
+    // Its ends and bends are dragged instead, which regrades the ground with them.
+    movable: undefined,
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

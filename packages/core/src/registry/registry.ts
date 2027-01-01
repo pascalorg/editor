@@ -124,13 +124,13 @@ function duplicateKindError(kind: string): Error {
 
 /**
  * A kind as it is read: one that says where it goes, and stores it, can be moved unless it says
- * otherwise.
+ * otherwise (`movable: undefined`).
  */
 function registered(def: AnyNodeDefinition): RegisteredNodeDefinition {
   const { handles, placement, capabilities, schema } = def
   const moves =
     placement &&
-    !capabilities.movable &&
+    !('movable' in capabilities) &&
     (!!placement.family || 'position' in schema.shape || 'polygon' in schema.shape)
   if (!handles && !moves) return def as RegisteredNodeDefinition
   return {

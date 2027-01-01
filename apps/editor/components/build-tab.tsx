@@ -278,6 +278,10 @@ export function BuildTab() {
                 title={i18n._({ id: 'app.buildTab.outdoor', message: 'Outdoor' })}
               >
                 <BuildToolGrid columns={4}>{typesIn('outdoor').map(renderTile)}</BuildToolGrid>
+                <ToolOptionsPanel
+                  className="border-border/50 border-t pt-3"
+                  kind={typesIn('outdoor').find(isTypeActive)?.kind}
+                />
               </BuildPanelSection>
               <BuildPanelAdvancedSection
                 containsActiveTool={advancedTypes.some(isTypeActive)}

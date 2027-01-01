@@ -71,6 +71,7 @@ import { useLawnAuthoring } from '../lawn/brush'
 import { buildTerrainMesh } from '../site/terrain-geometry'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, mountCompiled, SceneSystems, settle } from './harness'
+import { siteFor } from './terrain-kinds'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -94,7 +95,10 @@ async function canvasTool(
           ? 5 * Math.exp(-((col - 15) ** 2 + (row - 10) ** 2) / 18)
           : Math.min(8, Math.max(0, (col - 10) * 0.8)),
       )
-  const site = SiteNode.parse({ terrain: terrain ? encodeTerrainField(field) : undefined })
+  const site = SiteNode.parse({
+    terrain: terrain ? encodeTerrainField(field) : undefined,
+    ...siteFor(kind),
+  })
   const building = BuildingNode.parse({
     parentId: site.id,
     position: distant ? [100.2, 0, 50.2] : [0, 0, 0],
@@ -373,20 +377,27 @@ const drawnByPoints = builtinPlugin.nodes.filter(
     (d.placement?.family === 'draw-area' || d.placement?.family === 'draw-along-path') &&
     d.kind !== 'roof',
 )
-for (const { kind } of drawnByPoints)
+/** Clicks a kind can be drawn through: a ramp takes no corner, and a break is done by its second. */
+const clicksOf = (kind: string): [number, number][] => {
+  const clicks: [number, number][] = [
+    [4, 1],
+    [8, 1],
+    [8, 5],
+  ]
+  if (kind === 'ramp') clicks[2] = [12, 1]
+  return clicks
+}
+for (const { kind, floorplanScope } of drawnByPoints.filter((d) => d.kind !== 'terrain-break'))
   test(`native ${kind}: drifting double-click finishes without a fourth corner`, async () => {
     const c = await canvasTool(kind)
-    const y = ['hedge', 'planting', 'lawn'].includes(kind) ? -0.05 : c.levelObject.position.y
-    for (const [x, z] of [
-      [4, 1],
-      [8, 1],
-      [8, 5],
-    ])
-      await c.click([x!, y, z!])
+    const y = floorplanScope === 'site' ? -0.05 : c.levelObject.position.y
+    const clicks = clicksOf(kind)
+    for (const [x, z] of clicks) await c.click([x, y, z])
+    const [x, z] = clicks.at(-1)!
     const before = useDrawingFamilyPreview.getState().preview?.points.map((p) => [...p]) ?? []
     const count = c.count()
-    await c.click([8.06, y, 5], { detail: 2 })
-    await c.send('dblclick', [8.06, y, 5], { detail: 2 })
+    await c.click([x + 0.06, y, z], { detail: 2 })
+    await c.send('dblclick', [x + 0.06, y, z], { detail: 2 })
     const nodes = useScene.document.byKind(kind)
     expect(nodes.length).toBeGreaterThan(0)
     if (['hedge', 'planting', 'lawn', 'slab', 'ceiling'].includes(kind)) {
@@ -396,7 +407,7 @@ for (const { kind } of drawnByPoints)
         polygon?: number[][]
       }
       expect(node.path ?? node.outline ?? node.polygon).toHaveLength(3)
-    } else expect(c.count()).toBe(count)
+    } else expect(c.count()).toBe(kind === 'ramp' ? count + 1 : count)
     expect(before.length).toBeGreaterThan(0)
     expect(useDrawingFamilyPreview.getState().preview?.points.length ?? 0).toBe(0)
   })
@@ -781,12 +792,10 @@ for (const definition of drawnByPoints)
       c.levelObject.updateMatrixWorld()
       const onSite = definition.floorplanScope === 'site'
       const atY = onSite ? groundHeightAt(c.site, useScene.getState().nodes, 4, 1) : y
-      for (const [x, z] of [
-        [4, 1],
-        [8, 1],
-        [8, 5],
-      ])
-        await c.click([x!, atY, z!])
+      // A break is done by its second click: that one comes last, as the others' double-click does.
+      const single = definition.kind === 'terrain-break'
+      const clicks = clicksOf(definition.kind).slice(0, single ? 1 : 3)
+      for (const [x, z] of clicks) await c.click([x, atY, z])
       await c.send('pointermove', [7, atY, 6])
       const preview = useDrawingFamilyPreview.getState().preview!
       expect(preview.points.length).toBeGreaterThan(0)
@@ -802,7 +811,8 @@ for (const definition of drawnByPoints)
         onSite || definition.floorplanScope === 'building' ? 0 : y,
         4,
       )
-      await c.click([8.06, atY, 5], { detail: 2 })
+      const [x, z] = clicks.at(-1)!
+      await c.click([x + (single ? 4 : 0.06), atY, z], { detail: single ? 1 : 2 })
       const nodes = useScene.document.byKind(definition.kind)
       expect(nodes.length).toBeGreaterThan(0)
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })

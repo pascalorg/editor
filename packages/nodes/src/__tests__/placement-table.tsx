@@ -92,6 +92,7 @@ import { builtinPlugin } from '../index'
 import { treeSeedOf } from '../tree/placement'
 import { boxAsset, boxRecipe } from './harness'
 import { pressDown } from './press-click'
+import { siteFor } from './terrain-kinds'
 
 type Point = [number, number, number]
 type View = '3d' | '2d'
@@ -355,8 +356,12 @@ async function unmount() {
 export const nodes = () => useScene.getState().nodes as Record<string, AnyNode>
 const history = () => useScene.temporal.getState()
 
-export function openScene() {
-  const base = [{ ...site, children: [building.id] }, { ...building, children: [level.id] }, level]
+export function openScene(kind?: string) {
+  const base = [
+    { ...site, ...siteFor(kind), children: [building.id] },
+    { ...building, children: [level.id] },
+    level,
+  ]
   useScene
     .getState()
     .setScene(Object.fromEntries(base.map((node) => [node.id, node])) as never, [site.id])
@@ -778,7 +783,7 @@ const drawnTable = (placed: Placed) =>
         drawFrom(placed, view, start, how, source)
       for (const source of outlinesOf(placed.kind))
         for (const view of VIEWS) {
-          openScene()
+          openScene(placed.kind)
           for (const start of STARTS)
             for (const how of ['', 'Alt', 'lines', 'R', 'typed 1.7', 'on one point']) {
               let state = ''
@@ -796,7 +801,7 @@ const drawnTable = (placed: Placed) =>
             }
         }
 
-      openScene()
+      openScene(placed.kind)
       const before = nodes()
       await draw('3d', first![0], '', first![1])
       const id = takes(before, placed.kind)

@@ -83,12 +83,18 @@ describe('canDirectMoveNode', () => {
       }) as never,
     })
     registerTestDefinition('direct-move-stays-test', { placement })
+    registerTestDefinition('direct-move-opts-out-test', {
+      placement: { family: 'draw-along-path' } as never,
+      capabilities: { movable: undefined },
+    })
     const placed = (type: string) => ({ id: 'node_1', type }) as unknown as AnyNode
 
     expect(canDirectMoveNode(placed('direct-move-placed-test'))).toBe(true)
     expect(isRegistryMovable('direct-move-placed-test')).toBe(true)
     expect(canDirectMoveNode(placed('direct-move-stays-test'))).toBe(false)
     expect(isRegistryMovable('direct-move-stays-test')).toBe(false)
+    expect(canDirectMoveNode(placed('direct-move-opts-out-test'))).toBe(false)
+    expect(isRegistryMovable('direct-move-opts-out-test')).toBe(false)
   })
 
   test('accepts kinds with a bespoke move tool', () => {

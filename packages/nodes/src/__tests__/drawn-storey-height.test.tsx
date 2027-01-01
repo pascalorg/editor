@@ -18,6 +18,7 @@ import { act } from '@react-three/test-renderer'
 import { builtinPlugin } from '../index'
 import { installMountedScene, mount, settle } from './harness'
 import { pressDown } from './press-click'
+import { siteFor } from './terrain-kinds'
 
 installMountedScene()
 
@@ -33,8 +34,12 @@ const drawnKinds = builtinPlugin.nodes!.flatMap(({ kind, placement }) =>
     : [],
 )
 
-const open = (extra: AnyNode[] = []) => {
-  const site = SiteNode.parse({ id: 'site_height', children: ['building_height'] })
+const open = (kind: string, extra: AnyNode[] = []) => {
+  const site = SiteNode.parse({
+    id: 'site_height',
+    children: ['building_height'],
+    ...siteFor(kind),
+  })
   const building = BuildingNode.parse({
     id: 'building_height',
     parentId: site.id,
@@ -66,7 +71,7 @@ const draw = async (
   defaults: Record<string, unknown> = {},
   picked?: { defaults: Record<string, unknown>; after: number },
 ) => {
-  open(extra)
+  open(kind, extra)
   registerBuiltinEditRules()
   useViewer.getState().setSelection({
     buildingId: 'building_height',
