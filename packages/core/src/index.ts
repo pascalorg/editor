@@ -1480,6 +1480,7 @@ export {
   computeSharedEaveY,
   type GutterWithSegment,
   gutterRunNodes,
+  gutterSegment,
   gutterSiblings,
   resolveGutterFrameEaveY,
 } from './systems/roof/gutter-run'

@@ -1,6 +1,7 @@
 import type { AnyNode, DownspoutNode, GutterNode, RoofSegmentNode } from '@pascal-app/core'
 import {
   downspoutMount,
+  gutterSegment,
   outletPosition,
   resolveGutterFrameEaveY,
   resolveGutterOutletById,
@@ -44,9 +45,7 @@ export function resolveDownspoutDependencies(
 ): DownspoutGeometryDeps {
   const { gutterId, outletId } = downspoutMount(node)
   const gutter = gutterId ? (nodes[gutterId] as GutterNode | undefined) : undefined
-  const segment = gutter?.roofSegmentId
-    ? (nodes[gutter.roofSegmentId] as RoofSegmentNode | undefined)
-    : undefined
+  const segment = gutterSegment(gutter, nodes)
   if (!gutter || !segment) return { routing: null, outlet: null }
   const outlet = resolveGutterOutletById(gutter, outletId)
   const routing = computeDownspoutRouting(gutter, segment, outletId)

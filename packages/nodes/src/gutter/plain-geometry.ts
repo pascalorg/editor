@@ -1,8 +1,9 @@
-import type { AnyNode, AnyNodeId, GutterNode, RoofSegmentNode } from '@pascal-app/core'
+import type { AnyNode, GutterNode, RoofSegmentNode } from '@pascal-app/core'
 import {
   computeGutterMitres,
   computeSharedEaveY,
   gutterRunNodes,
+  gutterSegment,
   gutterSiblings,
   prescribedLeanToMitres,
 } from '@pascal-app/core'
@@ -36,8 +37,7 @@ export function resolveGutterDependencies(
   node: GutterNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): GutterGeometryDeps {
-  const segmentId = node.roofSegmentId as AnyNodeId | undefined
-  const segment = segmentId ? (nodes[segmentId] as RoofSegmentNode | undefined) : undefined
+  const segment = gutterSegment(node, nodes)
   if (!segment) return { mitres: prescribedLeanToMitres(node) }
 
   const siblings = gutterSiblings(gutterRunNodes(node, segment, nodes))

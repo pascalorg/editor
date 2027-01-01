@@ -88,7 +88,7 @@ export function gutterFrame(node: AnyNode, ctx: FrameContext): Frame {
   if (!segment) return storedPlacementFrame(node, ctx)
   const gutter = node as GutterNode
   const sharedEaveY =
-    gutter.roofSegmentId === segment.id
+    (gutter.roofSegmentId ?? gutter.parentId) === segment.id
       ? resolveGutterFrameEaveY(gutter, segment, ctx.nodes)
       : undefined
   const pose = gutterSegmentLocalPose(gutter, segment, sharedEaveY)
@@ -102,7 +102,7 @@ export function downspoutFrame(node: AnyNode, ctx: FrameContext): Frame {
   const gutter = gutterId ? (ctx.nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined
   const segment = hostSegment(ctx)
   const outlet = gutter ? resolveGutterOutletById(gutter, outletId) : null
-  if (!(gutter && segment && outlet && gutter.roofSegmentId === segment.id))
+  if (!(gutter && segment && outlet && (gutter.roofSegmentId ?? gutter.parentId) === segment.id))
     return storedPlacementFrame(node, ctx)
   const sharedEaveY = resolveGutterFrameEaveY(gutter, segment, ctx.nodes)
   const pose = downspoutSegmentLocalPose(gutter, segment, outlet, sharedEaveY)

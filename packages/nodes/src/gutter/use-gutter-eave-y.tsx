@@ -6,7 +6,10 @@ import {
   gutterSiblings,
   prescribedLeanToMitres,
   type RoofSegmentNode,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
+  withHostLocalTransform,
 } from '@pascal-app/core'
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -17,7 +20,23 @@ function useGutterSiblings(node?: GutterNode, segment?: RoofSegmentNode) {
   const members = useScene(
     useShallow(({ nodes }) => (node && segment ? gutterRunNodes(node, segment, nodes) : [])),
   )
-  return useMemo(() => gutterSiblings(members), [members])
+  // Select patch references before merging, so an unrelated drag never rebuilds the run.
+  const overrides = useDrawnOverrides(
+    useShallow((state) => members.map(({ id }) => state.overrides.get(id))),
+  )
+  const transforms = useDrawnTransforms(
+    useShallow((state) => members.map(({ id }) => state.transforms.get(id))),
+  )
+  return useMemo(() => {
+    const shown = members.map((member, index) => {
+      const override = overrides[index]
+      return withHostLocalTransform(
+        override ? { ...member, ...override } : member,
+        transforms[index],
+      )
+    })
+    return gutterSiblings(shown)
+  }, [members, overrides, transforms])
 }
 
 export function useGutterRun(node: GutterNode, segment?: RoofSegmentNode) {
