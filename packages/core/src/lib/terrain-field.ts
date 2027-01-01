@@ -120,7 +120,10 @@ export function heightAtGrid(field: TerrainField, gridX: number, gridZ: number) 
   const i = row * cols + col
   const h10 = (heights[i + 1] ?? 0) * step
   const h01 = (heights[i + cols] ?? 0) * step
-  if (tc + tr <= 1) {
+  // On the shared edge the opposite corner has zero weight. Including it
+  // can round a zero-height crest below a coplanar ray.
+  if (tc + tr === 1) return h10 * tc + h01 * tr
+  if (tc + tr < 1) {
     const h00 = (heights[i] ?? 0) * step
     return h00 + (h10 - h00) * tc + (h01 - h00) * tr
   }

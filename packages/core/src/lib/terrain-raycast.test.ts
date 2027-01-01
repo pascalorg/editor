@@ -238,4 +238,12 @@ describe('raycastTerrain — first contact on the rendered triangles', () => {
     ).toBeNull()
     expect(raycastTerrain(field, [0, 1, 0], [Number.NaN, -1, 0])).toBeNull()
   })
+
+  test('touches a zero-height diagonal between two negative triangles', () => {
+    const field = createTerrainField({ cols: 2, rows: 2, spacing: 1, step: 0.01 })
+    field.heights.set([-1, 0, 0, -1])
+    expect(raycastTerrain(field, [0, 0, 0.25], [1, 0, 0])?.t).toBe(0.75)
+    expect(raycastTerrain(field, [1, 0, 0.25], [-1, 0, 0])?.t).toBe(0.25)
+    expect(raycastTerrain(field, [0, 1e-12, 0.25], [1, 0, 0])).toBeNull()
+  })
 })
