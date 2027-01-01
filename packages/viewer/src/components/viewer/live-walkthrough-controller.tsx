@@ -67,7 +67,6 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import type { disposeBoundsTree } from 'three-mesh-bvh'
 import {
   useWalkthroughInputLifecycle,
   useWalkthroughJump,
@@ -127,6 +126,12 @@ import {
   subscribeFirstPersonColliderInvalidation,
   walkCellDependenciesReady,
 } from './first-person/collider-invalidation'
+import {
+  disposeColliderMeshes,
+  hasDoorWorldMatrixChanged,
+  hasWindowWorldMatrixChanged,
+  hasWorldMatrixElementsChanged,
+} from './first-person/collider-meshes'
 import {
   affectsFirstPersonColliderWorld,
   hasDedicatedCollider,
@@ -594,43 +599,6 @@ function isFirstPersonElevatorColliderEligible(
   return isNativeElevator(node) && sceneRegistry.nodes.has(id) && isColliderVisible(node, nodes)
 }
 
-function hasWorldMatrixElementsChanged(
-  recorded: readonly number[] | undefined,
-  current: ArrayLike<number>,
-): boolean {
-  if (!Array.isArray(recorded) || recorded.length !== 16) return true
-  for (let i = 0; i < 16; i += 1) {
-    if (Math.abs((recorded[i] ?? 0) - (current[i] ?? 0)) > 1e-5) return true
-  }
-  return false
-}
-
-function hasWindowWorldMatrixChanged(collider: Mesh, root: Object3D | undefined): boolean {
-  if (!root) return true
-  const recorded = collider.userData.windowWorldMatrix as number[] | undefined
-  if (!Array.isArray(recorded) || recorded.length !== 16) return true
-  root.updateWorldMatrix(true, false)
-  return hasWorldMatrixElementsChanged(recorded, root.matrixWorld.elements)
-}
-
-function hasDoorWorldMatrixChanged(collider: Mesh, root: Object3D | undefined): boolean {
-  if (!root) return true
-  const recorded = collider.userData.doorWorldMatrix as number[] | undefined
-  if (!Array.isArray(recorded) || recorded.length !== 16) return true
-  root.updateWorldMatrix(true, false)
-  return hasWorldMatrixElementsChanged(recorded, root.matrixWorld.elements)
-}
-
-function disposeColliderMeshes(meshes: Iterable<Mesh>) {
-  for (const mesh of meshes) {
-    const geometry = mesh.geometry as typeof mesh.geometry & {
-      disposeBoundsTree?: typeof disposeBoundsTree
-    }
-    geometry.disposeBoundsTree?.()
-    geometry.dispose()
-  }
-}
-
 export type LiveWalkthroughControllerProps = {
   /** Host-owned mix. Explicit walkthrough mute temporarily silences its chosen gain. */
   walkthroughAudio?: WalkthroughAudio
@@ -680,9 +648,9 @@ export function listenToWalkthroughPage() {
   }
 }
 
-/** Live scene walking, collision and interaction. Mount inside Viewer; useViewer owns activation. */
 const noExternalFov = () => false
 
+/** Live scene walking, collision and interaction. Mount inside Viewer; useViewer owns activation. */
 export function LiveWalkthroughController(props: LiveWalkthroughControllerProps) {
   const active = useViewer((state) => state.walkthroughMode)
   const driving = useViewer((state) => state.walkthroughMovement === 'drive')
