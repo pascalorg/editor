@@ -386,7 +386,9 @@ function resetEditorInteractionState() {
   useEditor.getState().armToolMode({ mode: 'select' })
 }
 
-function hasUsableSceneGraph(sceneGraph?: SceneGraph | null): sceneGraph is SceneGraph {
+export type SceneApplyResult = 'loaded' | 'empty' | 'held'
+
+function hasUsableSceneGraph(sceneGraph?: SceneGraph | null): boolean {
   return (
     !!sceneGraph &&
     Object.keys(sceneGraph.nodes ?? {}).length > 0 &&
@@ -394,12 +396,21 @@ function hasUsableSceneGraph(sceneGraph?: SceneGraph | null): sceneGraph is Scen
   )
 }
 
-export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
+function hasQuarantinedNodes(quarantine?: SceneGraph['quarantine'] | null): boolean {
+  return !!quarantine && Object.keys(quarantine.nodes ?? {}).length > 0
+}
+
+function hasLoadableSceneGraph(sceneGraph?: SceneGraph | null): sceneGraph is SceneGraph {
+  return hasUsableSceneGraph(sceneGraph) || hasQuarantinedNodes(sceneGraph?.quarantine)
+}
+
+export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null): SceneApplyResult {
   if (newerFamily(sceneGraph?.familyVersions)) throw new NewerSceneVersionError()
   // What is in hand is of the scene that goes.
   cancelGestures('cancel')
   const defaultInstalledPlugins = editorHostPanelRegistry.getDefaultInstalledPluginIds()
-  if (hasUsableSceneGraph(sceneGraph)) {
+  let result: SceneApplyResult
+  if (hasLoadableSceneGraph(sceneGraph)) {
     const {
       nodes,
       rootNodeIds,
@@ -425,6 +436,11 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
       },
       { origin: 'host', history: 'ignore' },
     )
+    if (!useScene.document.nodeCount || !useScene.document.roots().length) {
+      result = hasQuarantinedNodes(useScene.getState().quarantine) ? 'held' : 'empty'
+    } else {
+      result = 'loaded'
+    }
   } else {
     useScene.getState().clearScene()
     useScene.transaction(
@@ -436,6 +452,7 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
       },
       { origin: 'host', history: 'ignore' },
     )
+    result = 'empty'
   }
 
   // The loaded scene is the undo floor. Loading records history entries of
@@ -445,6 +462,7 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
   clearSceneHistory()
 
   syncEditorSelectionFromCurrentScene()
+  return result
 }
 
 export type SceneLoadOptions = {
@@ -461,11 +479,10 @@ export async function applySceneGraphToEditorChunked(
   /** The first packet and the last; the packets after the first wait for what it returns. */
   onStage?: (final: boolean, bounds?: SceneBoundsXZ) => void | Promise<void>,
   { storedGraph, onNode }: SceneLoadOptions = {},
-) {
+): Promise<SceneApplyResult> {
   signal?.throwIfAborted()
-  if (typeof sceneGraph !== 'string' && !hasUsableSceneGraph(sceneGraph)) {
-    applySceneGraphToEditor(sceneGraph)
-    return
+  if (typeof sceneGraph !== 'string' && !hasLoadableSceneGraph(sceneGraph)) {
+    return applySceneGraphToEditor(sceneGraph)
   }
   const activeLevel = readPersistedSelection()?.levelId ?? undefined
   let first = true
@@ -502,8 +519,13 @@ export async function applySceneGraphToEditorChunked(
       if (report) await onStage?.(final, bounds)
     },
   })
-  if (!useScene.document.nodeCount || !useScene.document.roots().length)
-    applySceneGraphToEditor(null)
+  if (!useScene.document.nodeCount || !useScene.document.roots().length) {
+    if (hasQuarantinedNodes(useScene.getState().quarantine)) {
+      return 'held'
+    }
+    return applySceneGraphToEditor(null)
+  }
+  return 'loaded'
 }
 
 export function loadSceneTextFromLocalStorage(): string | null {
