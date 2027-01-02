@@ -3,7 +3,7 @@
 // a Next server import turns into client references shipped with every page.
 import { type CompiledTranslationMessages, registerCompiledMessages } from '@pascal-app/core/i18n'
 
-export const BUNDLED_LOCALES = ['en', 'zh-CN', 'fr', 'es', 'ja', 'it', 'ru'] as const
+export const BUNDLED_LOCALES = ['en', 'zh-CN', 'fr', 'es', 'ja', 'it', 'ru', 'tr'] as const
 export type BundledLocale = (typeof BUNDLED_LOCALES)[number]
 
 export type LocaleCatalog = {
@@ -82,6 +82,8 @@ async function importLocaleMessages(locale: BundledLocale): Promise<CompiledTran
       return (await import('./locales/it/messages')).messages
     case 'ru':
       return (await import('./locales/ru/messages')).messages
+    case 'tr':
+      return (await import('./locales/tr/messages')).messages
   }
 }
 

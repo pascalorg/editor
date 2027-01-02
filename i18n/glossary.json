@@ -8,7 +8,8 @@
       "ja": "天井",
       "note": "A generic overhead room surface, not necessarily a suspended ceiling.",
       "it": "soffitto",
-      "ru": "потолок"
+      "ru": "потолок",
+      "tr": "tavan"
     },
     "floor plan": {
       "zh-CN": "平面图",
@@ -17,7 +18,8 @@
       "ja": "平面図",
       "note": "A 2D architectural drawing, not a project plan.",
       "it": "pianta",
-      "ru": "план этажа"
+      "ru": "план этажа",
+      "tr": "kat planı"
     },
     "level": {
       "zh-CN": "楼层",
@@ -25,7 +27,8 @@
       "es": "planta",
       "ja": "階層",
       "note": "A building storey.",
-      "it": "piano"
+      "it": "piano",
+      "tr": "kat"
     },
     "room": {
       "zh-CN": "房间",
@@ -33,7 +36,8 @@
       "es": "estancia",
       "ja": "部屋",
       "it": "stanza",
-      "ru": "комната"
+      "ru": "комната",
+      "tr": "oda"
     },
     "scan": {
       "zh-CN": "扫描模型",
@@ -41,7 +45,8 @@
       "es": "escaneo 3D",
       "ja": "3Dスキャン",
       "note": "A captured 3D reference, not the verb scan.",
-      "it": "scansione"
+      "it": "scansione",
+      "tr": "3B tarama"
     },
     "unit": {
       "ru": "помещение",
@@ -53,7 +58,8 @@
       "es": "muro",
       "ja": "壁",
       "it": "muro",
-      "ru": "стена"
+      "ru": "стена",
+      "tr": "duvar"
     },
     "walkthrough": {
       "zh-CN": "漫游",
@@ -62,7 +68,8 @@
       "ja": "ウォークスルー",
       "note": "First-person navigation through the building.",
       "it": "passeggiata",
-      "ru": "прогулка"
+      "ru": "прогулка",
+      "tr": "gezinti"
     }
   }
 }

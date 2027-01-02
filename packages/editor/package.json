@@ -15,6 +15,7 @@
     "./locales/it": "./src/i18n/locales/it/index.ts",
     "./locales/ja": "./src/i18n/locales/ja/index.ts",
     "./locales/ru": "./src/i18n/locales/ru/index.ts",
+    "./locales/tr": "./src/i18n/locales/tr/index.ts",
     "./locales/zh-CN": "./src/i18n/locales/zh-CN/index.ts",
     "./locales/pseudo": "./src/i18n/pseudo-locale.ts",
     "./procedural-items": "./src/components/procedural-items/inspector.tsx",

@@ -11,6 +11,7 @@ import { bundledLocalePacks, registerBundledLocales } from './locales'
 import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
 import { locale as italianLocale, registerLocale as registerItalianLocale } from './locales/it'
 import { registerLocale as registerRussianLocale, locale as russianLocale } from './locales/ru'
+import { registerLocale as registerTurkishLocale, locale as turkishLocale } from './locales/tr'
 
 afterEach(() => {
   setLocale('en')
@@ -25,6 +26,7 @@ test('resolveBundledLocale maps exact, script, and base locales without crossing
   expect(resolveBundledLocale('it-IT')).toBe('it')
   expect(resolveBundledLocale('ru')).toBe('ru')
   expect(resolveBundledLocale('ru-RU')).toBe('ru')
+  expect(resolveBundledLocale('tr-TR')).toBe('tr')
   expect(resolveBundledLocale('zh-CN')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans-CN')).toBe('zh-CN')
@@ -65,6 +67,7 @@ test('synchronous locales entry point preserves bundledLocalePacks and registerB
     'it',
     'ja',
     'ru',
+    'tr',
     'zh-CN',
   ])
   const ret = registerBundledLocales()
@@ -76,6 +79,7 @@ test('synchronous locales entry point preserves bundledLocalePacks and registerB
     es: ['Ajustes de visualización', 'Estancias'],
     ja: ['表示設定', '部屋'],
     ru: ['Настройки отображения', 'Комнаты'],
+    tr: ['Görünüm ayarları', 'Odalar'],
   } as const
 
   for (const [locale, [display, rooms]] of Object.entries(expectations)) {
@@ -105,6 +109,27 @@ test('loading Italian on demand serves reviewed entries and keeps drafts in Engl
   // Same English, still a draft (also “Finestra” in the PO): it must fall back, so shipping it fails here.
   expect(translate('app.lib.buildPalette.window', 'Window')).toBe('Window')
   expect(translate('editor.sidebar.panels.sitePanel.site', 'Site')).toBe('Sito')
+})
+
+test('the Turkish entry point registers only Turkish', () => {
+  expect(turkishLocale).toBe('tr')
+  expect(isBundledLocaleLoaded('tr-TR')).toBe(false)
+  registerTurkishLocale()
+  expect(isBundledLocaleLoaded('tr-TR')).toBe(true)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+})
+
+test('loading Turkish on demand serves reviewed entries and keeps drafts in English', async () => {
+  expect(isBundledLocaleLoaded('tr-TR')).toBe(false)
+  const loaded = await loadBundledLocale('tr-TR')
+  expect(loaded?.locale).toBe('tr')
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+  setLocale('tr-TR')
+
+  expect(translate('viewer.display.title', 'Display settings')).toBe('Görünüm ayarları')
+  expect(translate('editor.buildPanel.rooms.title', 'Rooms')).toBe('Odalar')
+  // A draft (fuzzy, Review: required; “Pascal ana sayfası” in the PO) is not compiled, so it falls back.
+  expect(translate('app.appShell.pascalHome', 'Pascal home')).toBe('Pascal home')
 })
 
 test('the Russian entry point registers only Russian', () => {
