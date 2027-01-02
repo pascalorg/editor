@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import spawn from 'cross-spawn'
+import { killCommand } from './process-control.js'
 
 const INSTALL_TIMEOUT_MS = 2 * 60_000
 
@@ -14,9 +15,8 @@ export async function installGlobalPascalCommand(
   packageVersion: string,
   runInstaller: Installer = runNpmInstaller,
 ): Promise<boolean> {
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
   return (
-    (await runInstaller(npm, [
+    (await runInstaller('npm', [
       'install',
       '--global',
       '--ignore-scripts',
@@ -31,7 +31,7 @@ async function runNpmInstaller(command: string, args: string[]): Promise<number>
   return new Promise<number>((resolve) => {
     const child = spawn(command, args, { stdio: 'ignore' })
     const timeout = setTimeout(() => {
-      child.kill('SIGTERM')
+      killCommand(child)
       resolve(1)
     }, INSTALL_TIMEOUT_MS)
     child.once('error', () => {

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import spawn from 'cross-spawn'
 import { agentClaimHandoffUrl, getAgentStatus, startAgentClaim } from '../agent-account.js'
 import {
   ARCHITECT_EFFORTS,
@@ -32,6 +32,7 @@ import { readJsonFile } from '../json-files.js'
 import { connectManagedMcp } from '../mcp-connector.js'
 import { getMcpServiceStatus } from '../mcp-service.js'
 import { resolvePascalPaths } from '../paths.js'
+import { killCommand } from '../process-control.js'
 import { listLocalProjects, projectUrl, resolveLocalProject } from '../projects.js'
 import { ensureWebRuntime } from '../runtime-download.js'
 import { TerminalProgress } from '../terminal-progress.js'
@@ -555,13 +556,12 @@ async function runUpdate(args: string[]): Promise<void> {
       .runtime
   } else {
     const spec = `@pascal-app/cli@${target}`
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
     const bundledRuntime = process.env.PASCAL_BUNDLED_RUNTIME_DIR
     if (!values.json) print(`Installing ${spec}...`)
     let result: Awaited<ReturnType<typeof spawnAndCapture>>
     try {
       result = await spawnAndCapture(
-        npm,
+        'npm',
         [
           'exec',
           '--yes',
@@ -1156,8 +1156,8 @@ async function spawnAndCapture(
   let forceKill: ReturnType<typeof setTimeout> | undefined
   const terminateInstaller = (error: CliError) => {
     captureError ??= error
-    child.kill('SIGTERM')
-    forceKill ??= setTimeout(() => child.kill('SIGKILL'), 5_000)
+    killCommand(child)
+    forceKill ??= setTimeout(() => killCommand(child, 'SIGKILL'), 5_000)
   }
   const capture = (target: Buffer[]) => (chunk: Buffer) => {
     capturedBytes += chunk.byteLength
