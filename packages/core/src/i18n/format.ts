@@ -142,7 +142,22 @@ export function normalizeDecimalInput(input: string, locale = getLocale()): stri
 }
 
 export function parseLocalizedNumber(input: string, locale = getLocale()): number | null {
-  const normalized = normalizeDecimalInput(input.trim(), locale).replace('−', '-')
+  let normalized = normalizeDecimalInput(input.trim(), locale).replace('−', '-')
+  // Intl may prefix a negative sign with a direction mark and emit non-ASCII digits.
+  // Keep the numeric grammar below, including its rejection of grouping separators.
+  if (/[^\p{ASCII}]/u.test(normalized)) {
+    try {
+      const formatter = new Intl.NumberFormat([locale, 'en'], { useGrouping: false })
+      const digits = Array.from(formatter.format(9876543210)).reverse()
+      if (digits.length !== 10) return null
+      normalized = Array.from(normalized.replace(/^[\u061c\u200e\u200f](?=[+-])/, ''), (char) => {
+        const digit = digits.indexOf(char)
+        return digit < 0 ? char : String(digit)
+      }).join('')
+    } catch {
+      return null
+    }
+  }
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) return null
   const value = Number(normalized)
   return Number.isFinite(value) ? value : null
