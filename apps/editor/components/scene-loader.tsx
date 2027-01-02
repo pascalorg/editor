@@ -3,7 +3,7 @@
 // Node registry bootstrap is loaded once at the root via
 // `<ClientBootstrap>` in `app/layout.tsx` — no per-page side-effect
 // import here.
-import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
+import { type MessageDescriptor, usePascalI18n, useScene } from '@pascal-app/core'
 import {
   applySceneGraphToEditor,
   Editor,
@@ -15,11 +15,19 @@ import {
 import { PascalWebXRButton } from '@webxr/plugin/pascal-editor'
 import { Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
 import Image from 'next/image'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
+import {
+  conflictVersionOf,
+  createPendingSave,
+  createSaveConflictTracker,
+  createWriteQueue,
+  reloadEditor,
+  sendRename,
+} from '@/lib/save-conflict'
 import {
   isPendingSceneGraphEcho,
   type PersistedSceneGraph,
@@ -197,9 +205,25 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const vr = useWebXRFeature()
   useLocalArtifactStore()
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
-  const router = useRouter()
   const searchParams = useSearchParams()
-  const versionRef = useRef(meta.version)
+  // The version saves are sent against, and whether a refused save needs the conflict prompt:
+  // only when the editor is not already showing the version that won (`lib/save-conflict.ts`).
+  // It also keeps the name a save sends: a rename moves it with the version, before the next
+  // render, so a save started in between cannot write the old name back at the new version.
+  const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version, meta.name))
+  // Counts renames: only the latest is sent again after a refusal, or reports an error.
+  const renameCountRef = useRef(0)
+  // This editor's saves and renames go out one at a time, each against the version the one before
+  // it stored: sent side by side, both carry the same `If-Match`, and the one that lands second is
+  // refused by the editor's own write, which would raise the conflict prompt for nothing.
+  const [oneWriteAtATime] = useState(createWriteQueue)
+  const [pendingSave] = useState(() =>
+    createPendingSave<import('@pascal-app/core/document').SerializedScene>(),
+  )
+  // A rename refused while the editor was behind: sent again once the live feed brings the write
+  // that won (the prompt then closes), unless a newer rename started meanwhile.
+  const pendingRenameRef = useRef<{ name: string; rename: number } | null>(null)
+  const handleRenameRef = useRef<(name: string) => Promise<void>>(async () => {})
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -216,35 +240,49 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
 
   const handleRename = useCallback(
     async (name: string) => {
-      try {
-        const response = await fetch(`/api/scenes/${meta.id}`, {
+      const send = () =>
+        fetch(`/api/scenes/${meta.id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            'If-Match': String(versionRef.current),
+            'If-Match': String(conflictTracker.saveVersion),
           },
           body: JSON.stringify({ name }),
         })
-        if (response.status === 409) {
-          setConflict(true)
+      const rename = ++renameCountRef.current
+      const isLatest = () => renameCountRef.current === rename
+      pendingRenameRef.current = null
+      try {
+        const response = await oneWriteAtATime(() => sendRename(send, conflictTracker, isLatest))
+        if (response === 'refused') {
+          if (isLatest()) pendingRenameRef.current = { name, rename }
+          setConflict(conflictTracker.open)
+          return
+        }
+        if (response === 'superseded') return
+        if (response === 'raced') {
+          if (isLatest())
+            setSaveError('Rename failed: the scene changed meanwhile, please try again')
           return
         }
         if (!response.ok) {
-          setSaveError(`Rename failed (${response.status})`)
+          if (isLatest()) setSaveError(`Rename failed (${response.status})`)
           return
         }
         const next = (await response.json()) as SceneMeta
-        versionRef.current = next.version
-        setRenamedTo(next.name)
-        setSaveError(null)
+        // In the server's order: a newer graph or rename may have landed while this was in flight.
+        conflictTracker.stored(next.version, next.name)
+        setRenamedTo(conflictTracker.name)
+        if (isLatest()) setSaveError(null)
       } catch (error) {
-        setSaveError(error instanceof Error ? error.message : 'Rename failed')
+        if (isLatest()) setSaveError(error instanceof Error ? error.message : 'Rename failed')
       }
     },
-    [meta.id],
+    [meta.id, conflictTracker, oneWriteAtATime],
   )
+  handleRenameRef.current = handleRename
 
-  const handleSave = useCallback(
+  const saveScene = useCallback(
     async (
       scene: import('@pascal-app/core/document').SerializedScene,
       options?: { keepalive?: boolean },
@@ -277,11 +315,14 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            'If-Match': String(versionRef.current),
+            'If-Match': String(conflictTracker.saveVersion),
           },
-          body: new Blob(['{"name":', JSON.stringify(meta.name), ',"graph":', graphJson, '}'], {
-            type: 'application/json',
-          }),
+          body: new Blob(
+            ['{"name":', JSON.stringify(conflictTracker.name), ',"graph":', graphJson, '}'],
+            {
+              type: 'application/json',
+            },
+          ),
           // `keepalive` lets the request outlive a page unload (the autosave
           // flush on refresh/close). Browsers cap keepalive bodies at 64KB, so
           // only the unload flush opts in — normal debounced saves omit it and
@@ -300,7 +341,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             setSaveError('Autosave blocked: the editor tried to save an empty scene')
             return
           }
-          setConflict(true)
+          // No prompt when the write that beat this save (an agent's, another tab's) already
+          // reached the editor over the live connection and replaced its scene.
+          conflictTracker.refused(conflictVersionOf(body))
+          setConflict(conflictTracker.open)
           return
         }
 
@@ -310,8 +354,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
 
         const next = (await response.json()) as SceneMeta
-        if (next.version >= versionRef.current) {
-          versionRef.current = next.version
+        if (next.version >= conflictTracker.saveVersion) {
+          conflictTracker.stored(next.version)
           serverNodeCountRef.current = next.nodeCount
         }
         setSaveError(null)
@@ -321,7 +365,27 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id, meta.name],
+    [meta.id, conflictTracker],
+  )
+
+  const handleSave = useCallback(
+    (
+      scene: import('@pascal-app/core/document').SerializedScene,
+      options?: { keepalive?: boolean },
+    ) => {
+      if (options?.keepalive) {
+        // The unload flush goes at once (the page is leaving and cannot wait its turn) with the
+        // newest graph, which it claims: nothing queued sends an older one after it.
+        pendingSave.take()
+        return saveScene(scene, options)
+      }
+      pendingSave.offer(scene)
+      return oneWriteAtATime(async () => {
+        const newest = pendingSave.take()
+        if (newest) await saveScene(newest)
+      })
+    },
+    [saveScene, oneWriteAtATime, pendingSave],
   )
 
   useEffect(() => {
@@ -335,19 +399,63 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         return
       }
       if (payload.sceneId !== meta.id) return
-      if (payload.version <= versionRef.current) return
+      if (payload.version <= conflictTracker.saveVersion) return
 
-      versionRef.current = payload.version
-      serverNodeCountRef.current = countGraphNodes(payload.graph)
-      const signature = sceneGraphSignature(payload.graph)
+      const nodeCount = countGraphNodes(payload.graph)
       // SSE can deliver our save before its HTTP response. Reapplying that
       // graph would reset tools and selection while the user keeps editing.
-      if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) return
-      lastRemoteGraphJsonRef.current = signature
+      if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) {
+        conflictTracker.stored(payload.version)
+        serverNodeCountRef.current = nodeCount
+        return
+      }
+      const previousRemoteGraph = lastRemoteGraphJsonRef.current
+      const previousSuppressUntil = suppressRemoteSaveUntilRef.current
+      lastRemoteGraphJsonRef.current = sceneGraphSignature(payload.graph)
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
-      applySceneGraphToEditor(payload.graph)
-      setConflict(false)
-      setSaveError(null)
+      // A failure once the editor's scene was replaced (a new load, `hydrationId`) leaves the new
+      // graph, at least partly, in the editor: its version counts as shown, and the next save does
+      // not raise the prompt for a write already on screen. One before it (a scene from a newer
+      // Pascal, a graph that cannot be prepared) leaves the older scene, which is not shown.
+      let partialError: unknown = null
+      const loadedBefore = useScene.getState().hydrationId
+      const shown = conflictTracker.applyGraph(payload.version, () => {
+        try {
+          applySceneGraphToEditor(payload.graph)
+        } catch (error) {
+          if (useScene.getState().hydrationId === loadedBefore) throw error
+          partialError = error
+        }
+      })
+      if (!shown.ok) {
+        // The editor still shows the older scene (e.g. one saved by a newer Pascal), so it
+        // stays at the older version: its next save is refused and raises the prompt.
+        lastRemoteGraphJsonRef.current = previousRemoteGraph
+        suppressRemoteSaveUntilRef.current = previousSuppressUntil
+        setSaveError(
+          shown.error instanceof Error
+            ? shown.error.message
+            : 'The latest version of this scene could not be shown',
+        )
+        return
+      }
+      serverNodeCountRef.current = nodeCount
+      // A graph waiting to be saved is the one it replaced.
+      pendingSave.drop()
+      setConflict(conflictTracker.open)
+      setSaveError(
+        partialError === null
+          ? null
+          : partialError instanceof Error
+            ? partialError.message
+            : 'The latest version of this scene could not be shown in full',
+      )
+      // The write that refused a rename is now shown: send the rename again against it.
+      const pending = pendingRenameRef.current
+      if (pending && !conflictTracker.open) {
+        pendingRenameRef.current = null
+        if (renameCountRef.current === pending.rename) void handleRenameRef.current(pending.name)
+      }
     })
 
     source.addEventListener('error', () => {
@@ -357,7 +465,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     })
 
     return () => source.close()
-  }, [meta.id])
+  }, [meta.id, conflictTracker, pendingSave])
 
   const handleThumb = useCallback(
     async (blob: Blob, cameraData: SnapshotCameraData) => {
@@ -394,14 +502,21 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           <div className="mt-3 flex items-center gap-2">
             <button
               className="rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground text-xs hover:bg-primary/90"
-              onClick={() => router.refresh()}
+              onClick={() => reloadEditor()}
               type="button"
             >
               {i18n._({ id: 'app.sceneLoader.reload', message: 'Reload' })}
             </button>
             <button
               className="rounded-lg border border-border px-3 py-1.5 font-medium text-xs hover:bg-accent"
-              onClick={() => setConflict(false)}
+              onClick={() => {
+                conflictTracker.dismissed()
+                setConflict(false)
+                if (pendingRenameRef.current) {
+                  pendingRenameRef.current = null
+                  setSaveError('Rename not saved: another session saved first')
+                }
+              }}
               type="button"
             >
               {i18n._({ id: 'app.sceneLoader.dismiss', message: 'Dismiss' })}
