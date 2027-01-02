@@ -32,3 +32,12 @@ for (const serialized of [false, true]) {
     }
   })
 }
+
+test('held scene loads show a dedicated alert instead of the connection failure screen', () => {
+  const error = Object.assign(new Error('Scene objects could not be upgraded'), {
+    code: 'scene_objects_held',
+  })
+  const html = renderToStaticMarkup(<SceneLoadFailure error={error} onRetry={() => {}} />)
+  expect(html).toContain('Scene objects could not be upgraded.')
+  expect(html).not.toContain('Check your connection')
+})

@@ -273,3 +273,69 @@ test('plugin defaults on synchronous load never emit a local commit', async () =
     clearSceneHistory()
   }
 })
+
+for (const serialized of [false, true]) {
+  test(`a scene held entirely in quarantine is kept instead of replaced with the default scene (serialized=${serialized})`, async () => {
+    const { BuildingNode, LevelNode, SiteNode } = await import('@pascal-app/core')
+    const { applySceneGraphToEditor, getSavedSceneDocument } = await import('./scene')
+    const previousEnv = process.env.NODE_ENV
+    const previous = useScene.getState()
+    Object.assign(process.env, { NODE_ENV: 'production' })
+    try {
+      const heldLevel = LevelNode.parse({ id: 'level_held', parentId: 'building_held' })
+      const heldBuilding = BuildingNode.parse({
+        id: 'building_held',
+        parentId: 'site_held',
+        children: [heldLevel.id],
+      })
+      const heldSite = SiteNode.parse({ id: 'site_held', children: [heldBuilding.id] })
+      const graph = {
+        nodes: {
+          site_held: { ...heldSite, polygon: 'x' },
+          building_held: heldBuilding,
+          level_held: heldLevel,
+        },
+        rootNodeIds: ['site_held'],
+      }
+      const result = serialized
+        ? await applySceneGraphToEditorChunked(JSON.stringify(graph))
+        : applySceneGraphToEditor(graph as never)
+
+      expect(result).toBe('held')
+      const saved = getSavedSceneDocument()
+      expect(saved.rootNodeIds).toEqual([])
+      expect(Object.keys(saved.nodes)).toEqual([])
+      expect(Object.keys(saved.quarantine?.nodes ?? {})).toContain('building_held')
+    } finally {
+      Object.assign(process.env, { NODE_ENV: previousEnv })
+      useScene.setState(previous, true)
+    }
+  })
+}
+
+for (const serialized of [false, true]) {
+  test(`an empty scene with quarantined nodes stays held (serialized=${serialized})`, async () => {
+    const { applySceneGraphToEditor, getSavedSceneDocument } = await import('./scene')
+    const previous = useScene.getState()
+    try {
+      const quarantine = {
+        nodes: { old_node: { id: 'old_node', type: 'unknown-old', opaque: [1, 2] } },
+        versions: { old_node: 8 },
+        links: { old_node: { parentId: 'missing', index: 0 } },
+        rootNodeIds: [],
+      }
+      const graph = { nodes: {}, rootNodeIds: [], quarantine }
+      const result = serialized
+        ? await applySceneGraphToEditorChunked(JSON.stringify(graph))
+        : applySceneGraphToEditor(graph)
+
+      expect(result).toBe('held')
+      const saved = getSavedSceneDocument()
+      expect(saved.rootNodeIds).toEqual([])
+      expect(Object.keys(saved.nodes)).toEqual([])
+      expect(saved.quarantine?.nodes).toEqual(quarantine.nodes)
+    } finally {
+      useScene.setState(previous, true)
+    }
+  })
+}

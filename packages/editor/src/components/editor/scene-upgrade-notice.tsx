@@ -32,5 +32,15 @@ export function SceneLoadFailure({ error, onRetry }: { error: unknown; onRetry: 
       </div>
     )
   }
+  if (error instanceof Error && 'code' in error && error.code === 'scene_objects_held') {
+    return (
+      <div
+        className="absolute inset-0 flex items-center justify-center bg-background px-6 text-center text-sm"
+        role="alert"
+      >
+        Scene objects could not be upgraded.
+      </div>
+    )
+  }
   return <SceneLoadFailed className="bg-background" onRetry={onRetry} />
 }

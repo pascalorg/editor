@@ -1695,7 +1695,7 @@ function EditorContent({
       try {
         const sceneGraph = onLoad ? await onLoad() : loadSceneTextFromLocalStorage()
         if (!cancelled && attempt === sceneLoadAttempt) {
-          await applySceneGraphToEditorChunked(
+          const loadResult = await applySceneGraphToEditorChunked(
             sceneGraph,
             loadController.signal,
             async (final, bounds) => {
@@ -1710,7 +1710,12 @@ function EditorContent({
           )
           releaseLoadingLock()
           if (cancelled) return
-          if (useScene.document.nodeCount === 0) applySceneGraphToEditor(null)
+          if (loadResult === 'held') {
+            throw Object.assign(new Error('Scene objects could not be upgraded'), {
+              code: 'scene_objects_held',
+            })
+          }
+          if (loadResult === 'empty') applySceneGraphToEditor(null)
           // The store holds the loaded graph: autosave resumes now, not on a
           // frame — a tab loaded while hidden never gets one.
           completeSceneLoad()
