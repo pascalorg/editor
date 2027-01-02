@@ -29,7 +29,8 @@ const INCHES_PER_METER = 1 / 0.0254
  * Parse a typed dimension value into METRES.
  *
  * Accepted (case-insensitive, whitespace tolerant):
- *   - `12'-6"`, `12' 6"`, `12'6"`, `12'`, `6"`, `12'-6 1/2"`, `6 1/2"`
+ *   - `12'-6"`, `12' 6"`, `12'6"`, `12'`, `6"`, `12'-6 1/2"`, `6 1/2"`,
+ *     `12' 11/16"`, `13/16"`
  *   - `3810mm`, `381cm`, `3.81m`, `3810 mm`
  *   - bare number — `12.5` — interpreted in the caller's unit system:
  *     imperial → feet, metric → metres.
@@ -54,8 +55,9 @@ export function parseDimensionInput(
   }
 
   // Feet and/or inches. Either part may be absent; inches may carry a fraction.
+  // The lookahead keeps the whole inches from taking the first digit of `13/16"`.
   const feetInches =
-    /^([+-]?)(?:(\d+(?:\.\d+)?)\s*(?:'|ft|feet)\s*)?(?:-?\s*(?:(\d+(?:\.\d+)?)\s*)?(?:(\d+)\/(\d+)\s*)?(?:"|in|inch|inches))?$/.exec(
+    /^([+-]?)(?:(\d+(?:\.\d+)?)\s*(?:'|ft|feet)\s*)?(?:-?\s*(?:(\d+(?:\.\d+)?)(?![\d/])\s*)?(?:(\d+)\/(\d+)\s*)?(?:"|in|inch|inches))?$/.exec(
       text,
     )
   if (feetInches && (feetInches[2] || feetInches[3] || feetInches[4])) {
