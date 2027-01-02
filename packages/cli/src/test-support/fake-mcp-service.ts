@@ -4,7 +4,9 @@ import path from 'node:path'
 /**
  * A stand-in for the bundled `services/pascal-mcp.mjs`: it answers the authenticated health
  * probe the CLI uses to identify its own MCP process, and records the environment it was
- * started with so tests can assert the editor origin handed to it.
+ * started with so tests can assert the editor origin handed to it. On `/mcp` it refuses
+ * `test/refused` with a 429, drops the connection of `test/dropped` before answering, and
+ * answers every other request.
  */
 const FAKE_MCP_SERVICE = `import { writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -23,6 +25,24 @@ const server = http.createServer((request, response) => {
       instanceId: process.env.PASCAL_INSTANCE_ID,
       editorOrigin: process.env.PASCAL_EDITOR_ORIGIN ?? null,
     }))
+    return
+  }
+  if (request.url === '/mcp' && request.method === 'POST') {
+    let body = ''
+    request.on('data', (chunk) => { body += chunk })
+    request.on('end', () => {
+      const { id, method } = JSON.parse(body)
+      if (method.endsWith('test/refused')) {
+        response.writeHead(429, { 'retry-after': '60' }).end('{"error":"rate_limited"}')
+      } else if (method === 'test/dropped') {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write(': open\\n\\n', () => response.destroy())
+      } else if (id === undefined) {
+        response.writeHead(202).end()
+      } else {
+        response.end(JSON.stringify({ jsonrpc: '2.0', id, result: {} }))
+      }
+    })
     return
   }
   response.writeHead(404).end('{}')
