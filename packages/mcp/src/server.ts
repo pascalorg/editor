@@ -22,6 +22,7 @@ import { registerTools } from './tools'
 import type { GeometryScriptHost, ObjectMakerHost } from './tools/add-object'
 import type { AssetCatalog } from './tools/asset-catalog'
 import { registerHostedServiceTools } from './tools/hosted-services'
+import { answerInArrivalOrder } from './tools/in-arrival-order'
 import { normalizeToolSchemaDialect } from './tools/normalize-schema-dialect'
 import { registerProjectFileTools } from './tools/project-files'
 import { answerRetiredTools } from './tools/retired-tools'
@@ -115,6 +116,7 @@ export function createPascalMcpServer(opts: CreatePascalMcpServerOptions): McpSe
   registerPrompts(server, operations)
   normalizeToolSchemaDialect(server)
   answerRetiredTools(server)
+  answerInArrivalOrder(server)
   return server
 }
 
@@ -138,12 +140,53 @@ function answerInvalidInputWithCode(server: McpServer): void {
         throw error
       throw new Error(
         JSON.stringify({
-          error: error.message,
+          error: await withUnionAlternatives(error.message, tool, args).catch(() =>
+            shortened(error.message, MAX_ERROR_TEXT),
+          ),
           code: 'invalid_input',
         }),
       )
     }
   }
+}
+
+/** How much an error says: enough to fix the call, whatever the size of what was sent. */
+const MAX_UNIONS_TOLD = 5
+const MAX_ERROR_TEXT = 4_000
+
+const shortened = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most)}… (${text.length - most} more characters)` : text
+
+type InputIssue = { path?: PropertyKey[]; message: string; errors?: InputIssue[][] }
+type InputSchema = {
+  '~standard'?: { validate(value: unknown): unknown }
+}
+
+/** A value that fits no side of a union is called "Invalid input" and no more: says what each takes. */
+async function withUnionAlternatives(
+  message: string,
+  tool: unknown,
+  args: unknown,
+): Promise<string> {
+  const said = shortened(message, MAX_ERROR_TEXT)
+  if (!/: Invalid input(,|$)/.test(message)) return said
+  const schema = (tool as { inputSchema?: InputSchema }).inputSchema?.['~standard']
+  const checked = (await schema?.validate(args ?? {})) as { issues?: InputIssue[] } | undefined
+  const unions = (checked?.issues ?? []).filter(
+    (issue) => issue.message === 'Invalid input' && issue.errors?.length,
+  )
+  if (!unions.length) return said
+  const forms = unions.slice(0, MAX_UNIONS_TOLD).map(({ path, errors }) => {
+    const sides = errors!.map((side) =>
+      side
+        .map((issue) => [...(issue.path ?? []), issue.message].map(String).join(': '))
+        .join(' and '),
+    )
+    return `${(path ?? []).map(String).join('.')}: ${[...new Set(sides)].join('; or ')}`
+  })
+  const more =
+    unions.length > MAX_UNIONS_TOLD ? ` | and ${unions.length - MAX_UNIONS_TOLD} more` : ''
+  return `${said}. Each fits none of its forms: ${shortened(forms.join(' | '), MAX_ERROR_TEXT)}${more}`
 }
 
 /**

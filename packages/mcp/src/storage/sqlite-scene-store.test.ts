@@ -328,6 +328,47 @@ describe('SqliteSceneStore', () => {
     expect(afterFirst[0]!.graph.nodes.wall_new).toBeDefined()
   })
 
+  test('keeps the newest events of each scene, and every revision', async () => {
+    const graph = makeGraph()
+    await store.save({ id: 'other', name: 'Other', graph })
+    await store.appendSceneEvent({ sceneId: 'other', version: 1, kind: 'save_scene', graph })
+    let lastEventId = 0
+    for (let version = 1; version <= 30; version++) {
+      await store.save({
+        id: 'live',
+        name: 'Live',
+        graph,
+        ...(version > 1 && { expectedVersion: version - 1 }),
+      })
+      const event = await store.appendSceneEvent({ sceneId: 'live', version, kind: 'edit', graph })
+      lastEventId = event.eventId
+    }
+
+    const events = await store.listSceneEvents('live')
+    expect(events.at(-1)!.eventId).toBe(lastEventId)
+    expect(events.map((event) => event.version)).toEqual([26, 27, 28, 29, 30])
+    // A subscriber further behind than what is kept still gets the newest.
+    const behind = await store.listSceneEvents('live', { afterEventId: lastEventId - 20 })
+    expect(behind.at(-1)!.version).toBe(30)
+    expect(await store.listSceneEvents('other')).toHaveLength(1)
+
+    // A process may append an older version's event after a newer one's.
+    for (const version of [36, 31, 32, 33, 34, 35])
+      await store.appendSceneEvent({ sceneId: 'live', version, kind: 'edit', graph })
+    const late = await store.listSceneEvents('live')
+    expect(late.map((event) => event.version)).toEqual([36, 32, 33, 34, 35])
+
+    const db = new Database(store.databasePath, { readonly: true })
+    try {
+      const revisions = db
+        .query('SELECT COUNT(*) AS count FROM scene_revisions WHERE scene_id = ?')
+        .get('live') as { count: number }
+      expect(revisions.count).toBe(30)
+    } finally {
+      db.close()
+    }
+  })
+
   test('validates name and scene size', async () => {
     await expect(store.save({ name: '', graph: makeGraph() })).rejects.toThrow(SceneInvalidError)
     await expect(store.save({ name: 'x'.repeat(201), graph: makeGraph() })).rejects.toThrow(

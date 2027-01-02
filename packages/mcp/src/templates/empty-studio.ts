@@ -61,7 +61,8 @@ function buildNodes(): StudioNodes {
   // are created, so we fill this array after computing them.
   const wallIds = ['wall_n', 'wall_e', 'wall_s', 'wall_w'] as const
 
-  // South wall carries the front door; west wall carries the window.
+  // South wall carries the front door; west wall carries the window. An opening's x is its centre's
+  // distance from its wall's start: both stand mid-wall.
   const door: AnyNode = {
     object: 'node',
     id: 'door_front' as AnyNodeId,
@@ -70,7 +71,7 @@ function buildNodes(): StudioNodes {
     visible: true,
     metadata: {},
     wallId: 'wall_s',
-    position: [0, 1.05, 0],
+    position: [W, 1.05, 0],
     rotation: [0, 0, 0],
     width: 0.9,
     height: 2.1,
@@ -114,7 +115,7 @@ function buildNodes(): StudioNodes {
     visible: true,
     metadata: {},
     wallId: 'wall_w',
-    position: [0, 1.2, 0],
+    position: [D, 1.2, 0],
     rotation: [0, 0, 0],
     width: 1.5,
     height: 1.2,

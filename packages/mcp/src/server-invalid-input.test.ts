@@ -41,6 +41,40 @@ describe('arguments a tool’s schema rejects', () => {
     expect(answer.error).toContain('start')
   })
 
+  test('say what each form of a value takes when it fits none', async () => {
+    const answer = await refusal('design_brief', {
+      source: 'catalog',
+      vision: 'A calm room.',
+      beyond: { textiles: 'None', light: { non: 'small' } },
+    })
+    expect(answer.code).toBe('invalid_input')
+    expect(answer.error).toContain(
+      'beyond.textiles: Invalid input: expected array, received string',
+    )
+    expect(answer.error).toContain('none: Invalid input: expected string, received undefined')
+  })
+
+  test('tell a few wrong values in full and count the rest', async () => {
+    const wrong = ['textiles', 'light', 'windows', 'walls', 'floor', 'plants', 'objects']
+    const answer = await refusal('design_brief', {
+      source: 'catalog',
+      vision: 'A calm room.',
+      beyond: Object.fromEntries([...wrong, 'smallFurniture'].map((key) => [key, 'None'])),
+    })
+    const [, forms] = answer.error.split('Each fits none of its forms: ')
+    expect(forms!.split(' | ')).toHaveLength(6)
+    expect(forms).toEndWith(' | and 3 more')
+  })
+
+  test('stay short however much of the call is wrong', async () => {
+    const answer = await refusal('create_room', {
+      name: 'Hall',
+      doors: Array.from({ length: 1_000 }, () => ({ width: null })),
+    })
+    expect(answer.code).toBe('invalid_input')
+    expect(answer.error.length).toBeLessThan(9_000)
+  })
+
   test('are counted before they are checked one by one', async () => {
     const answer = await refusal('apply_patch', { patches: new Array(350_001).fill(0) })
     expect(answer.code).toBe('invalid_input')
