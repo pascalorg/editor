@@ -2,9 +2,11 @@ import {
   type FloorplanGeometry,
   floorplanGeometryMetadata,
   type GeometryContext,
-  type PlantingNode,
-  planPlanting,
+  PlantingNode,
+  plantingAreaOutline,
   plantingEdgeDistance,
+  plantingOrganicOutline,
+  scatterPlanting,
 } from '@pascal-app/core'
 import { plantingContext } from './context'
 
@@ -14,7 +16,17 @@ export function buildPlantingFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const { ground, accept } = plantingContext(node, ctx)
-  const plan = planPlanting(node, ground, accept)
+  // The outline and plants of `planPlanting`, without the soil's triangles, which it builds only
+  // to count them and the plan never draws.
+  const parsed = PlantingNode.parse(node)
+  const drawn = plantingOrganicOutline(
+    parsed.outline ?? plantingAreaOutline(parsed.area as number, parsed.center),
+    parsed.seed,
+  )
+  const plan = {
+    outline: drawn,
+    placements: scatterPlanting(parsed, drawn, ground, accept),
+  }
   if (plan.outline.length < 3) return null
   const view = ctx.viewState
   const marked = view?.selected || view?.highlighted
