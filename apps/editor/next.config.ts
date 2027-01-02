@@ -55,6 +55,7 @@ const nextConfig: NextConfig = {
   ],
   turbopack: {
     root: path.resolve(appDirectory, '../..'),
+    // WebXR hooks resolve their own Zustand 4 alongside the host's Zustand 5.
     resolveAlias: {
       '@pascal-app/core': './../../node_modules/@pascal-app/core',
       '@pascal-app/editor': './../../node_modules/@pascal-app/editor',
@@ -66,7 +67,6 @@ const nextConfig: NextConfig = {
       '@react-three/fiber': './../../node_modules/@react-three/fiber',
       '@react-three/drei': './../../node_modules/@react-three/drei',
       '@react-three/xr': './../../node_modules/@react-three/xr',
-      zustand: './../../node_modules/zustand',
       zod: './../../node_modules/zod',
       iwer: './../../node_modules/iwer',
       '@iwer/devui': './../../node_modules/@iwer/devui',
