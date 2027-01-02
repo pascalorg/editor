@@ -1,3 +1,4 @@
+import { newestSceneEvent } from '@/lib/newest-scene-event'
 import {
   guardSceneApiRequest,
   sceneApiJson,
@@ -77,11 +78,12 @@ export async function GET(request: Request, { params }: RouteParams) {
             afterEventId: cursor,
             limit: MAX_EVENTS_PER_POLL,
           })
-          for (const event of events) {
-            cursor = event.eventId
-            enqueue(`id: ${event.eventId}\n`)
+          const newest = newestSceneEvent(events)
+          if (newest) {
+            cursor = events.at(-1)!.eventId
+            enqueue(`id: ${cursor}\n`)
             enqueue('event: scene\n')
-            enqueue(`data: ${JSON.stringify(event)}\n\n`)
+            enqueue(`data: ${JSON.stringify(newest)}\n\n`)
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)

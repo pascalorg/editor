@@ -134,6 +134,10 @@ another MCP process saved a newer version first, the MCP tool returns
 `live_sync_version_conflict`; reload the scene with `load_scene` before
 continuing.
 
+A session's tool calls run one at a time, in the order they arrive, so a client
+may send several without waiting. Over HTTP each connection works on a scene of
+its own.
+
 ## Managed CLI client configuration
 
 The recommended JSON configuration for Claude Desktop, Cursor, and compatible clients

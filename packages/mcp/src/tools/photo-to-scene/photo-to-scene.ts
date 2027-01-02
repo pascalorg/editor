@@ -2,12 +2,15 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { initializeWallLayout, newZone } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
+import { untracked } from '@pascal-app/core/runtime'
 import { sparseFamilyVersions } from '@pascal-app/core/scene-migrations'
 import type { AnyNodeId, AnyNode as AnyNodeT } from '@pascal-app/core/schema'
 import { AnyNode, BuildingNode, LevelNode, SiteNode, WallNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../../operations'
 import { DESTRUCTIVE_OPEN_WORLD_TOOL_ANNOTATIONS } from '../annotations'
+import { toolError } from '../errors'
+import { takeTurn } from '../in-arrival-order'
 import { appendLiveSceneEvent } from '../live-sync'
 import { measurement } from '../measurement'
 
@@ -158,6 +161,7 @@ async function callVisionSampling(
   server: McpServer,
   image: string,
   scaleHint: string | undefined,
+  signal: AbortSignal,
 ): Promise<VisionResponse> {
   const caps = server.server.getClientCapabilities()
   if (!caps?.sampling) {
@@ -169,17 +173,20 @@ async function callVisionSampling(
     ? `Analyze this floor plan. Scale hint: ${scaleHint}. Return ONLY the JSON described by the system prompt.`
     : 'Analyze this floor plan. Return ONLY the JSON described by the system prompt.'
 
-  const response = await server.server.createMessage({
-    systemPrompt: SYSTEM_PROMPT,
-    temperature: 0,
-    maxTokens: 2000,
-    messages: [
-      {
-        role: 'user',
-        content: [imageBlock, { type: 'text', text: instruction }],
-      },
-    ],
-  })
+  const response = await server.server.createMessage(
+    {
+      systemPrompt: SYSTEM_PROMPT,
+      temperature: 0,
+      maxTokens: 2000,
+      messages: [
+        {
+          role: 'user',
+          content: [imageBlock, { type: 'text', text: instruction }],
+        },
+      ],
+    },
+    { signal },
+  )
 
   const text = extractText(response.content as Parameters<typeof extractText>[0])
   if (!text) {
@@ -355,72 +362,83 @@ export function registerPhotoToScene(server: McpServer, bridge: SceneOperations)
       outputSchema: z.object(photoToSceneOutput),
       annotations: DESTRUCTIVE_OPEN_WORLD_TOOL_ANNOTATIONS,
     },
-    async ({ image, scaleHint, name, save, defaultWallThickness, defaultWallHeight }) => {
+    async ({ image, scaleHint, name, save, defaultWallThickness, defaultWallHeight }, ctx) => {
       // 1. Vision.
-      const vision = await callVisionSampling(server, image, scaleHint)
+      const asked = untracked(bridge.getNodes())
+      const vision = await callVisionSampling(server, image, scaleHint, ctx.mcpReq.signal)
 
       // 2. Build scene graph.
       const built = buildSceneGraphFromVision(vision, defaultWallThickness, defaultWallHeight)
 
-      const graph: SceneGraph = {
-        familyVersions: sparseFamilyVersions(),
-        nodes: built.nodes as SceneGraph['nodes'],
-        rootNodeIds: built.rootNodeIds as SceneGraph['rootNodeIds'],
-        collections: {} as SceneGraph['collections'],
-      }
+      // Asking the client took no turn; changing the scene does.
+      return takeTurn(server, ctx.mcpReq.signal, async () => {
+        // Each edit makes a new map of the nodes.
+        if (untracked(bridge.getNodes()) !== asked) {
+          return toolError(
+            'The scene changed while the photo was being read, so it was not replaced. Call photo_to_scene again to replace it with the photo.',
+            { code: 'scene_changed' },
+          )
+        }
+        const graph: SceneGraph = {
+          familyVersions: sparseFamilyVersions(),
+          nodes: built.nodes as SceneGraph['nodes'],
+          rootNodeIds: built.rootNodeIds as SceneGraph['rootNodeIds'],
+          collections: {} as SceneGraph['collections'],
+        }
 
-      // 5. Swap the bridge to the new scene so follow-up MCP calls operate on it.
-      bridge.loadJSON(graph)
+        // 5. Swap the bridge to the new scene so follow-up MCP calls operate on it.
+        bridge.loadJSON(graph)
 
-      const notes = built.warnings.length > 0 ? built.warnings.join('; ') : undefined
+        const notes = built.warnings.length > 0 ? built.warnings.join('; ') : undefined
 
-      // 4. Save or return inline.
-      if (save) {
-        const meta = await bridge.saveScene({
-          name,
-          graph,
-        })
-        bridge.setActiveScene(meta)
-        await appendLiveSceneEvent(bridge, meta.id, meta.version, 'photo_to_scene', graph)
+        // 4. Save or return inline.
+        if (save) {
+          const meta = await bridge.saveScene({
+            name,
+            graph,
+          })
+          bridge.setActiveScene(meta)
+          await appendLiveSceneEvent(bridge, meta.id, meta.version, 'photo_to_scene', graph)
+          const payload: {
+            sceneId: string
+            url: string
+            walls: number
+            rooms: number
+            confidence: number
+            notes?: string
+          } = {
+            sceneId: meta.id,
+            url: `/scene/${meta.id}`,
+            walls: built.walls,
+            rooms: built.rooms,
+            confidence: vision.confidence,
+          }
+          if (notes) payload.notes = notes
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
+            structuredContent: payload,
+          }
+        }
+
         const payload: {
-          sceneId: string
-          url: string
           walls: number
           rooms: number
           confidence: number
           notes?: string
+          graph: SceneGraph
         } = {
-          sceneId: meta.id,
-          url: `/scene/${meta.id}`,
           walls: built.walls,
           rooms: built.rooms,
           confidence: vision.confidence,
+          graph,
         }
+        bridge.clearActiveScene()
         if (notes) payload.notes = notes
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
           structuredContent: payload,
         }
-      }
-
-      const payload: {
-        walls: number
-        rooms: number
-        confidence: number
-        notes?: string
-        graph: SceneGraph
-      } = {
-        walls: built.walls,
-        rooms: built.rooms,
-        confidence: vision.confidence,
-        graph,
-      }
-      bridge.clearActiveScene()
-      if (notes) payload.notes = notes
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
-        structuredContent: payload,
-      }
+      })
     },
   )
 }
