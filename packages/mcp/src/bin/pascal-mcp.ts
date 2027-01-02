@@ -4,6 +4,7 @@ import '../bridge/node-shims'
 
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
+import { createSceneRuntime } from '@pascal-app/core/runtime'
 import { sdfChecksFromEnv, setSdfChecks } from '@pascal-app/core/usage-field'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { version } from '../index'
@@ -58,7 +59,8 @@ async function main(): Promise<void> {
   setSdfChecks(sdfChecksFromEnv(process.env.PASCAL_SDF_CHECKS))
   const store = await createSceneStore()
   const createServer = () => {
-    const bridge = new SceneBridge()
+    // A scene for each connection: two agents on one server never edit each other's.
+    const bridge = new SceneBridge({ runtime: createSceneRuntime('an MCP session') })
     if (values.scene) bridge.loadJSON(readFileSync(values.scene, 'utf8'))
     else bridge.loadDefault()
     bridge.clearHistory()
