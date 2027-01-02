@@ -48,6 +48,27 @@ describe('scene templates', () => {
         }
       }
     })
+
+    test(`${id} openings stand inside their wall, clear of each other`, () => {
+      const { nodes } = entry.template
+      const spans = new Map<string, { id: string; from: number; to: number }[]>()
+      for (const node of Object.values(nodes)) {
+        if (node.type !== 'door' && node.type !== 'window') continue
+        const wall = nodes[node.parentId as keyof typeof nodes]
+        if (wall?.type !== 'wall') throw new Error(`${node.id} is not on a wall`)
+        const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
+        const from = node.position[0] - node.width / 2
+        const to = node.position[0] + node.width / 2
+        expect({ id: node.id, fits: from >= 0 && to <= length }).toEqual({
+          id: node.id,
+          fits: true,
+        })
+        const others = spans.get(wall.id) ?? []
+        expect(others.filter((other) => from < other.to && to > other.from)).toEqual([])
+        spans.set(wall.id, [...others, { id: node.id, from, to }])
+      }
+      expect(spans.size).toBeGreaterThan(0)
+    })
   }
 
   test('empty-studio has 4 walls, 1 zone, 1 door, 1 window', () => {

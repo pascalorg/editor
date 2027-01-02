@@ -52,7 +52,8 @@ function wall(
   } as unknown as AnyNode
 }
 
-function door(id: string, parentWallId: string, width = 0.9): AnyNode {
+/** `along`: the opening's centre, in metres from its wall's start. */
+function door(id: string, parentWallId: string, along: number, width = 0.9): AnyNode {
   return {
     object: 'node',
     id,
@@ -61,7 +62,7 @@ function door(id: string, parentWallId: string, width = 0.9): AnyNode {
     visible: true,
     metadata: {},
     wallId: parentWallId,
-    position: [0, 1.05, 0],
+    position: [along, 1.05, 0],
     rotation: [0, 0, 0],
     width,
     height: 2.1,
@@ -98,7 +99,7 @@ function door(id: string, parentWallId: string, width = 0.9): AnyNode {
   } as unknown as AnyNode
 }
 
-function makeWindow(id: string, parentWallId: string, width = 1.2): AnyNode {
+function makeWindow(id: string, parentWallId: string, along: number, width = 1.2): AnyNode {
   return {
     object: 'node',
     id,
@@ -107,7 +108,7 @@ function makeWindow(id: string, parentWallId: string, width = 1.2): AnyNode {
     visible: true,
     metadata: {},
     wallId: parentWallId,
-    position: [0, 1.2, 0],
+    position: [along, 1.2, 0],
     rotation: [0, 0, 0],
     width,
     height: 1.2,
@@ -181,12 +182,12 @@ function buildTemplate(): SceneGraph {
   } as unknown as AnyNode
 
   // Openings
-  nodes.door_front = door('door_front', 'wall_s', 1.0)
-  nodes.door_garden = door('door_garden', 'wall_n', 1.6)
-  nodes.window_s1 = makeWindow('window_s1', 'wall_s', 1.2)
-  nodes.window_s2 = makeWindow('window_s2', 'wall_s', 1.2)
-  nodes.window_e = makeWindow('window_e', 'wall_e', 1.0)
-  nodes.window_w = makeWindow('window_w', 'wall_w', 1.0)
+  nodes.door_front = door('door_front', 'wall_s', 6, 1.0)
+  nodes.door_garden = door('door_garden', 'wall_n', 6, 1.6)
+  nodes.window_s1 = makeWindow('window_s1', 'wall_s', 3, 1.2)
+  nodes.window_s2 = makeWindow('window_s2', 'wall_s', 9, 1.2)
+  nodes.window_e = makeWindow('window_e', 'wall_e', 4, 1.0)
+  nodes.window_w = makeWindow('window_w', 'wall_w', 4, 1.0)
 
   // House perimeter (south is front, north opens to the garden)
   nodes.wall_n = wall('wall_n', [-HOUSE_W, -HOUSE_D], [HOUSE_W, -HOUSE_D], ['door_garden'])

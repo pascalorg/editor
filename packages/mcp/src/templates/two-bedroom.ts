@@ -53,7 +53,8 @@ function wall(
   } as unknown as AnyNode
 }
 
-function door(id: string, parentWallId: string): AnyNode {
+/** `along`: the opening's centre, in metres from its wall's start. */
+function door(id: string, parentWallId: string, along: number): AnyNode {
   return {
     object: 'node',
     id,
@@ -62,7 +63,7 @@ function door(id: string, parentWallId: string): AnyNode {
     visible: true,
     metadata: {},
     wallId: parentWallId,
-    position: [0, 1.05, 0],
+    position: [along, 1.05, 0],
     rotation: [0, 0, 0],
     width: 0.8,
     height: 2.1,
@@ -99,7 +100,7 @@ function door(id: string, parentWallId: string): AnyNode {
   } as unknown as AnyNode
 }
 
-function makeWindow(id: string, parentWallId: string, width = 1.2): AnyNode {
+function makeWindow(id: string, parentWallId: string, along: number, width = 1.2): AnyNode {
   return {
     object: 'node',
     id,
@@ -108,7 +109,7 @@ function makeWindow(id: string, parentWallId: string, width = 1.2): AnyNode {
     visible: true,
     metadata: {},
     wallId: parentWallId,
-    position: [0, 1.2, 0],
+    position: [along, 1.2, 0],
     rotation: [0, 0, 0],
     width,
     height: 1.2,
@@ -159,16 +160,16 @@ function buildTemplate(): SceneGraph {
   } as unknown as AnyNode
 
   // Openings — declared up front so walls can list them as children.
-  nodes.door_front = door('door_front', 'wall_s')
-  nodes.door_bed1 = door('door_bed1', 'wall_corr_1')
-  nodes.door_bath = door('door_bath', 'wall_corr_2')
-  nodes.door_bed2 = door('door_bed2', 'wall_corr_3')
+  nodes.door_front = door('door_front', 'wall_s', 3)
+  nodes.door_bed1 = door('door_bed1', 'wall_corr_1', 3.2)
+  nodes.door_bath = door('door_bath', 'wall_corr_2', 1.5)
+  nodes.door_bed2 = door('door_bed2', 'wall_corr_3', 0.8)
 
-  nodes.window_living_a = makeWindow('window_living_a', 'wall_s', 1.5)
-  nodes.window_living_b = makeWindow('window_living_b', 'wall_e', 1.2)
-  nodes.window_bed1 = makeWindow('window_bed1', 'wall_n', 1.2)
-  nodes.window_bath = makeWindow('window_bath', 'wall_n', 0.6)
-  nodes.window_bed2 = makeWindow('window_bed2', 'wall_n', 1.2)
+  nodes.window_living_a = makeWindow('window_living_a', 'wall_s', 7, 1.5)
+  nodes.window_living_b = makeWindow('window_living_b', 'wall_e', 6, 1.2)
+  nodes.window_bed1 = makeWindow('window_bed1', 'wall_n', 2, 1.2)
+  nodes.window_bath = makeWindow('window_bath', 'wall_n', 5.5, 0.6)
+  nodes.window_bed2 = makeWindow('window_bed2', 'wall_n', 8.5, 1.2)
 
   // Perimeter walls (N, E, S, W) — 4 walls.
   // Interior partitions — 5 walls (the east/west corridor wall is split into

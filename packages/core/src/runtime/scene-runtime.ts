@@ -126,6 +126,25 @@ export const liveSceneRuntime: SceneRuntime = {
 }
 
 /**
+ * A scene of its own, edited as the editor's is but apart from it: its store, history and support
+ * index. For a process that serves several sessions, each on its own scene.
+ */
+export function createSceneRuntime(label: string): SceneRuntime {
+  const environment = createSceneEnvironment(label)
+  const store = createSceneStore(environment)
+  const grid = () => supportIndexOf(store, resolveLevelId)
+  const run = <T>(work: () => T): T =>
+    environment.run(() => withoutLivePreviews(() => withSpatialGrid(grid, work)))
+  return {
+    store,
+    reader: () => createDocumentReader(sourceOf(store, environment), null),
+    run,
+    reconcile: (before, options) =>
+      run(() => reconcileDocument(store, before, { ...options, grid })),
+  }
+}
+
+/**
  * Loads an already-migrated document into `store` as it is: no migration, healing or
  * normalisation runs again (a load through `setScene` would, and could change it — closing level
  * gaps, re-cutting openings). The store's history starts empty at this document.
