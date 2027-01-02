@@ -1,4 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  elementBaseKind,
+  nodeRegistry,
+  RoofNode,
+  RoofSegmentNode,
+  registerNode,
+  sceneRegistry,
+} from '@pascal-app/core'
 import { XMLParser } from 'fast-xml-parser'
 import { strFromU8, unzipSync } from 'fflate'
 import * as THREE from 'three'
@@ -242,6 +251,145 @@ describe('print golden house', () => {
       expect(objects[2]?.size.y).toBeCloseTo(37.1962, 3)
       expect(objects[2]?.size.z).toBeCloseTo(40.3923, 3)
       expect(first.data).toEqual(second.data)
+    } finally {
+      fixture.dispose()
+    }
+  }, 30_000)
+
+  test('exports a closed room with flat ceiling, split-surface slab, and roof container with merged-roof mesh (#1472)', async () => {
+    const fixture = createPrintGoldenHouseFixture()
+    try {
+      for (const [kind, surfaceRole] of [
+        ['ceiling', 'ceiling'],
+        ['roof', 'roof'],
+      ] as const) {
+        if (nodeRegistry.has(kind)) continue
+        registerNode({
+          kind,
+          schemaVersion: elementBaseKind(kind)?.version ?? 1,
+          elementBase: !!elementBaseKind(kind),
+          category: 'structure',
+          surfaceRole,
+          defaults: () => ({}),
+          capabilities: {},
+        } as never)
+      }
+
+      const groundLevelObject = sceneRegistry.nodes.get(PRINT_GOLDEN_HOUSE_IDS.groundLevel)!
+      const upperLevelObject = sceneRegistry.nodes.get(PRINT_GOLDEN_HOUSE_IDS.upperLevel)!
+
+      // 1. Automatic flat 0-thickness ceiling mesh on the ground room
+      const ceilingId = 'ceiling_print-golden-ground'
+      const ceilingGroup = new THREE.Group()
+      ceilingGroup.userData = { pascalId: ceilingId }
+      const ceilingShape = new THREE.Shape([
+        new THREE.Vector2(-2, -1.5),
+        new THREE.Vector2(2, -1.5),
+        new THREE.Vector2(2, 1.5),
+        new THREE.Vector2(-2, 1.5),
+      ])
+      const ceilingMesh = new THREE.Mesh(new THREE.ShapeGeometry(ceilingShape))
+      ceilingMesh.rotation.x = Math.PI / 2
+      ceilingMesh.position.y = 2.5
+      ceilingGroup.add(ceilingMesh)
+      groundLevelObject.add(ceilingGroup)
+      sceneRegistry.nodes.set(ceilingId, ceilingGroup)
+      fixture.nodes[ceilingId] = {
+        object: 'node',
+        id: ceilingId,
+        type: 'ceiling',
+        parentId: PRINT_GOLDEN_HOUSE_IDS.groundLevel,
+        visible: true,
+        children: [],
+      } as unknown as AnyNode
+      ;(fixture.nodes[PRINT_GOLDEN_HOUSE_IDS.groundLevel] as { children: string[] }).children.push(
+        ceilingId,
+      )
+
+      // 2. Replace closed slab meshes with split open surface meshes (top, edge, underside)
+      for (const slabId of [PRINT_GOLDEN_HOUSE_IDS.groundSlab, PRINT_GOLDEN_HOUSE_IDS.upperSlab]) {
+        const slabGroup = sceneRegistry.nodes.get(slabId)!
+        while (slabGroup.children.length > 0) slabGroup.remove(slabGroup.children[0]!)
+        const top = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.2))
+        top.name = 'top:room_1'
+        top.rotation.x = -Math.PI / 2
+        top.position.y = 0.2
+        const underside = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.2))
+        underside.name = 'underside'
+        underside.rotation.x = Math.PI / 2
+        underside.position.y = 0
+        const edge = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.2))
+        edge.name = 'edge'
+        edge.position.set(0, 0.1, 1.6)
+        slabGroup.add(top, underside, edge)
+      }
+
+      // 3. Wrap the upper roof-segment inside a parent RoofNode with an open merged-roof mesh
+      //    and a hidden segments-wrapper group (matching RoofRenderer).
+      const roofContainerId = 'roof_print-golden-upper'
+      const oldRoofSeg = fixture.nodes[PRINT_GOLDEN_HOUSE_IDS.roof] as RoofSegmentNode
+      const oldRoofSegObj = sceneRegistry.nodes.get(oldRoofSeg.id)!
+      oldRoofSegObj.removeFromParent()
+
+      const roofContainer = RoofNode.parse({
+        id: roofContainerId,
+        parentId: PRINT_GOLDEN_HOUSE_IDS.upperLevel,
+        position: oldRoofSeg.position,
+        rotation: 0,
+        children: [oldRoofSeg.id],
+      })
+      const reparentedSegment = RoofSegmentNode.parse({
+        ...oldRoofSeg,
+        parentId: roofContainer.id,
+        position: [0, 0, 0],
+      })
+      fixture.nodes[roofContainer.id] = roofContainer
+      fixture.nodes[reparentedSegment.id] = reparentedSegment
+      const upperChildren = (
+        fixture.nodes[PRINT_GOLDEN_HOUSE_IDS.upperLevel] as { children: string[] }
+      ).children
+      upperChildren.splice(upperChildren.indexOf(oldRoofSeg.id), 1, roofContainer.id)
+
+      const roofGroup = new THREE.Group()
+      roofGroup.userData = { pascalId: roofContainer.id }
+      roofGroup.position.set(...roofContainer.position)
+      const mergedRoofOpenMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 3.6))
+      mergedRoofOpenMesh.name = 'merged-roof'
+      mergedRoofOpenMesh.rotation.x = -Math.PI / 2
+      roofGroup.add(mergedRoofOpenMesh)
+
+      const segmentsWrapper = new THREE.Group()
+      segmentsWrapper.name = 'segments-wrapper'
+      segmentsWrapper.visible = false
+      oldRoofSegObj.position.set(0, 0, 0)
+      segmentsWrapper.add(oldRoofSegObj)
+      roofGroup.add(segmentsWrapper)
+      upperLevelObject.add(roofGroup)
+      sceneRegistry.nodes.set(roofContainer.id, roofGroup)
+
+      const prepared = prepareSceneForExport(fixture.root, fixture.nodes, { onlyVisible: true })
+      const structure = filterPreparedSceneForPrintContent(
+        prepared.scene,
+        fixture.nodes,
+        'structure',
+      )
+      const bundle = await exportSceneLevelsForPrint(structure, fixture.nodes, {
+        scale: 100,
+        format: '3mf',
+        compileShells: true,
+        compileShell: compileGoldenShell,
+      })
+
+      expect(bundle.report.status).toBe('pass')
+      expect(bundle.report.parts).toHaveLength(2)
+      for (const part of bundle.report.parts) {
+        expect(part.report.status).toBe('pass')
+        expect(part.report.boundaryEdgeCount).toBe(0)
+        expect(part.report.nonManifoldEdgeCount).toBe(0)
+        expect(part.report.invertedWinding).toBe(false)
+        expect(part.report.volumeMm3).toBeGreaterThan(0)
+        expect(part.report.bounds?.min.z).toBeCloseTo(0, 5)
+      }
     } finally {
       fixture.dispose()
     }

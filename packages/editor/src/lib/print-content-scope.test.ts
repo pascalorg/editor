@@ -5,12 +5,16 @@ import { prepareSceneForExport } from './glb-export'
 import { filterPreparedSceneForPrintContent } from './print-content-scope'
 import { exportSceneToPrintStl } from './print-export'
 
-function registerFixtureKind(category: 'site' | 'structure' | 'furnish'): string {
+function registerFixtureKind(
+  category: 'site' | 'structure' | 'furnish',
+  surfaceRole?: string,
+): string {
   const kind = `print-${category}-${crypto.randomUUID()}`
   registerNode({
     kind,
     schemaVersion: 1,
     category,
+    ...(surfaceRole ? { surfaceRole } : {}),
     defaults: () => ({}),
     capabilities: {},
   } as never)
@@ -103,5 +107,39 @@ describe('print content scope', () => {
 
     expect(everything.getObjectByName('chair_main')).toBeDefined()
     expect(print.report.triangleCount).toBe(24)
+  })
+
+  test('omits ceiling structure nodes from structure scope while keeping them in everything scope', () => {
+    const fixture = printContentFixture()
+    const ceilingKind = registerFixtureKind('structure', 'ceiling')
+    const ceiling = new THREE.Group()
+    const ceilingShape = new THREE.Shape([
+      new THREE.Vector2(-2, -1.5),
+      new THREE.Vector2(2, -1.5),
+      new THREE.Vector2(2, 1.5),
+      new THREE.Vector2(-2, 1.5),
+    ])
+    ceiling.add(new THREE.Mesh(new THREE.ShapeGeometry(ceilingShape)))
+    fixture.root.children[0]!.children[0]!.add(ceiling)
+    sceneRegistry.nodes.set('ceiling_main', ceiling)
+    fixture.nodes.ceiling_main = {
+      object: 'node',
+      id: 'ceiling_main',
+      type: ceilingKind,
+      parentId: 'level_ground',
+    } as unknown as AnyNode
+    ;(fixture.nodes.level_ground as unknown as { children: string[] }).children.push('ceiling_main')
+
+    const prepared = prepareSceneForExport(fixture.root, fixture.nodes, { onlyVisible: true })
+    const structure = filterPreparedSceneForPrintContent(prepared.scene, fixture.nodes, 'structure')
+    const everything = filterPreparedSceneForPrintContent(
+      prepared.scene,
+      fixture.nodes,
+      'everything',
+    )
+
+    expect(structure.getObjectByName('wall_main')).toBeDefined()
+    expect(structure.getObjectByName('ceiling_main')).toBeUndefined()
+    expect(everything.getObjectByName('ceiling_main')).toBeDefined()
   })
 })
