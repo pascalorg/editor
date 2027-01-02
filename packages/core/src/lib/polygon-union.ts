@@ -2,10 +2,22 @@ export type Point2D = [number, number]
 
 const EPSILON = 1e-7
 const KEY_SCALE = 1e6
+/**
+ * How far apart two boxes must be before what they hold is skipped. Wider than any contact the
+ * checks below accept: `pointOnSegment` takes a point up to √EPSILON (0.3 mm) past a segment's end,
+ * and two crossing edges may miss each other by EPSILON of their length (`edgeBox`).
+ */
+const BOX_MARGIN = 1e-3
+
+type Box = { minX: number; maxX: number; minZ: number; maxZ: number }
+
+/** A ring with the box around it. */
+type Outline = { points: Point2D[]; box: Box }
 
 type Edge = {
   start: Point2D
   end: Point2D
+  box: Box
   polygonIndex: number
   splits: number[]
 }
@@ -42,6 +54,50 @@ function polygonArea(points: Point2D[]) {
   return area / 2
 }
 
+function boxOf(points: readonly Point2D[]): Box {
+  const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+  for (const [x, z] of points) {
+    if (x < box.minX) box.minX = x
+    if (x > box.maxX) box.maxX = x
+    if (z < box.minZ) box.minZ = z
+    if (z > box.maxZ) box.maxZ = z
+  }
+  return box
+}
+
+function boxesApart(a: Box, b: Box) {
+  return (
+    a.minX > b.maxX + BOX_MARGIN ||
+    b.minX > a.maxX + BOX_MARGIN ||
+    a.minZ > b.maxZ + BOX_MARGIN ||
+    b.minZ > a.maxZ + BOX_MARGIN
+  )
+}
+
+function outsideBox([x, z]: Point2D, box: Box) {
+  return (
+    x > box.maxX + BOX_MARGIN ||
+    x < box.minX - BOX_MARGIN ||
+    z > box.maxZ + BOX_MARGIN ||
+    z < box.minZ - BOX_MARGIN
+  )
+}
+
+function edgeBox(start: Point2D, end: Point2D): Box {
+  const box = boxOf([start, end])
+  const reach = EPSILON * (box.maxX - box.minX + box.maxZ - box.minZ)
+  return {
+    minX: box.minX - reach,
+    maxX: box.maxX + reach,
+    minZ: box.minZ - reach,
+    maxZ: box.maxZ + reach,
+  }
+}
+
+function outlineOf(points: Point2D[]): Outline {
+  return { points, box: boxOf(points) }
+}
+
 function pointOnSegment(point: Point2D, start: Point2D, end: Point2D) {
   const dx = end[0] - start[0]
   const dz = end[1] - start[1]
@@ -53,7 +109,9 @@ function pointOnSegment(point: Point2D, start: Point2D, end: Point2D) {
   return dot <= EPSILON
 }
 
-function pointInPolygonOrOnBoundary(point: Point2D, polygon: Point2D[]) {
+function pointInPolygonOrOnBoundary(point: Point2D, outline: Outline) {
+  if (outsideBox(point, outline.box)) return false
+  const polygon = outline.points
   if (
     polygon.some((start, index) =>
       pointOnSegment(point, start, polygon[(index + 1) % polygon.length]!),
@@ -62,10 +120,11 @@ function pointInPolygonOrOnBoundary(point: Point2D, polygon: Point2D[]) {
     return true
   }
 
-  return pointInPolygon(point, polygon)
+  return pointInPolygon(point, outline)
 }
 
-function pointInPolygon(point: Point2D, polygon: Point2D[]) {
+function pointInPolygon(point: Point2D, { points: polygon, box }: Outline) {
+  if (outsideBox(point, box)) return false
   let inside = false
 
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -155,14 +214,17 @@ function addIntersectionSplits(left: Edge, right: Edge) {
   addSplit(right, u)
 }
 
-function buildEdges(polygons: Point2D[][]) {
+function buildEdges(polygons: Outline[]) {
   const edges: Edge[] = []
 
-  polygons.forEach((polygon, polygonIndex) => {
-    for (let i = 0; i < polygon.length; i++) {
+  polygons.forEach(({ points }, polygonIndex) => {
+    for (let i = 0; i < points.length; i++) {
+      const start = points[i]!
+      const end = points[(i + 1) % points.length]!
       edges.push({
-        start: polygon[i]!,
-        end: polygon[(i + 1) % polygon.length]!,
+        start,
+        end,
+        box: edgeBox(start, end),
         polygonIndex,
         splits: [0, 1],
       })
@@ -173,7 +235,7 @@ function buildEdges(polygons: Point2D[][]) {
     for (let j = i + 1; j < edges.length; j++) {
       const left = edges[i]!
       const right = edges[j]!
-      if (left.polygonIndex === right.polygonIndex) continue
+      if (left.polygonIndex === right.polygonIndex || boxesApart(left.box, right.box)) continue
       addIntersectionSplits(left, right)
     }
   }
@@ -181,7 +243,7 @@ function buildEdges(polygons: Point2D[][]) {
   return edges
 }
 
-function buildBoundarySegments(edges: Edge[], polygons: Point2D[][]) {
+function buildBoundarySegments(edges: Edge[], polygons: Outline[]) {
   const segments: Segment[] = []
 
   for (const edge of edges) {
@@ -315,18 +377,32 @@ function assembleRings(segments: Segment[]) {
   return rings
 }
 
+/**
+ * The rings, each at most twice: storeys built alike stack the same wall bands on each other. The
+ * second copy stays because a ring is split where it crosses itself only against another.
+ */
+function withoutFurtherRepeats(rings: Point2D[][]) {
+  const copies = new Map<string, number>()
+  return rings.filter((ring) => {
+    const key = ring.join(';')
+    const before = copies.get(key) ?? 0
+    copies.set(key, before + 1)
+    return before < 2
+  })
+}
+
 export function unionPolygons(polygons: Point2D[][]): Point2D[][] {
   const validPolygons = polygons.map(normalizeRing).filter((polygon) => polygon.length >= 3)
   if (validPolygons.length <= 1) return validPolygons
 
-  const edges = buildEdges(validPolygons)
-  const segments = buildBoundarySegments(edges, validPolygons)
+  const outlines = withoutFurtherRepeats(validPolygons).map(outlineOf)
+  const segments = buildBoundarySegments(buildEdges(outlines), outlines)
   const rings = assembleRings(segments)
 
   return rings.length > 0 ? rings : validPolygons
 }
 
-function buildDifferenceBoundarySegments(edges: Edge[], polygons: Point2D[][]) {
+function buildDifferenceBoundarySegments(edges: Edge[], polygons: Outline[]) {
   const subject = polygons[0]
   const cutters = polygons.slice(1)
   if (!subject) return []
@@ -375,7 +451,8 @@ export function subtractPolygonsFromPolygon(subject: Point2D[], cutters: Point2D
   const validCutters = cutters.map(normalizeRing).filter((polygon) => polygon.length >= 3)
   if (validCutters.length === 0) return [validSubject]
 
-  const polygons = [validSubject, ...validCutters]
+  const cutterOutlines = validCutters.map(outlineOf)
+  const polygons = [outlineOf(validSubject), ...cutterOutlines]
   const edges = buildEdges(polygons)
   const segments = buildDifferenceBoundarySegments(edges, polygons)
   const rings = assembleRings(segments)
@@ -383,7 +460,7 @@ export function subtractPolygonsFromPolygon(subject: Point2D[], cutters: Point2D
   if (rings.length > 0) return rings
 
   const fullyCovered = validSubject.every((point) =>
-    validCutters.some((cutter) => pointInPolygonOrOnBoundary(point, cutter)),
+    cutterOutlines.some((cutter) => pointInPolygonOrOnBoundary(point, cutter)),
   )
   return fullyCovered ? [] : [validSubject]
 }

@@ -212,6 +212,35 @@ function recordFromNodes(nodes: readonly AnyNode[]): Record<string, AnyNode> {
   return recordFromMap(new Map(nodes.map((node) => [node.id, node])))
 }
 
+/** A scene as the layout checks read it, and what they work out on the way: one for all storeys. */
+type LayoutScene = {
+  list: AnyNode[]
+  nodes: Record<string, AnyNode>
+  byId: Map<string, AnyNode>
+  /** Every node but the furnishings holds finite numbers only. */
+  finite: boolean
+  evalCache: Map<string, Evaluation | null>
+  frameCache: Map<string, Frame>
+  sweptCache: Map<string, SweptProceduralBounds | null>
+  hostShapeCache: Map<string, readonly CachedHostShapeEntry[] | null>
+}
+
+function layoutScene(given: Iterable<AnyNode>): LayoutScene {
+  const raw = [...given]
+  const nodes = recordFromNodes(raw)
+  const list = raw.map((node) => ownNode(nodes, node.id) ?? node)
+  return {
+    list,
+    nodes,
+    byId: new Map(list.map((node) => [node.id, node])),
+    finite: raw.every((node) => isFurnishing(node) || finiteNumbers(node)),
+    evalCache: new Map(),
+    frameCache: new Map(),
+    sweptCache: new Map(),
+    hostShapeCache: new Map(),
+  }
+}
+
 export function collectOccupiedFootprints(
   nodes: Iterable<AnyNode>,
   options?: {
@@ -222,11 +251,14 @@ export function collectOccupiedFootprints(
     evalCache?: Map<string, Evaluation | null>
     frameCache?: Map<string, Frame>
     nodesRecord?: Record<string, AnyNode>
+    byId?: Map<string, AnyNode>
   },
 ): OccupiedFootprint[] {
   const list = [...nodes]
   const nodesRecord = options?.nodesRecord ?? recordFromNodes(list)
-  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, ownNode(nodesRecord, n.id) ?? n]))
+  const byId =
+    options?.byId ??
+    new Map<string, AnyNode>(list.map((n) => [n.id, ownNode(nodesRecord, n.id) ?? n]))
   const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
   const frameCache = options?.frameCache ?? new Map<string, Frame>()
   const includeMotionReach = options?.includeMotionReach !== false
@@ -333,17 +365,17 @@ export function itemSolidsInLevel(
 export function findBlockedDoors(
   args: Parameters<typeof findBlockedDoorsByBox>[0],
 ): BlockedDoorIssue[] {
-  const list = [...args.nodes]
-  const nodes = recordFromNodes(list)
-  const linkedList = list.map((node) => ownNode(nodes, node.id) ?? node)
-  const byId = new Map(linkedList.map((node) => [node.id, node]))
-  const evalCache = new Map<string, Evaluation | null>()
-  const frameCache = new Map<string, Frame>()
-  const sweptCache = new Map<string, SweptProceduralBounds | null>()
-  const finite = list.every((node) => isFurnishing(node) || finiteNumbers(node))
+  return blockedDoorsIn(layoutScene(args.nodes), args)
+}
+
+function blockedDoorsIn(
+  scene: LayoutScene,
+  args: Parameters<typeof findBlockedDoorsByBox>[0],
+): BlockedDoorIssue[] {
+  const { list, nodes, byId, finite, evalCache, frameCache, sweptCache } = scene
   const read: Parameters<typeof findBlockedDoorsByBox>[0] = {
     ...args,
-    nodes: linkedList,
+    nodes: list,
     aabbOf:
       args.aabbOf ??
       ((node) => {
@@ -848,22 +880,24 @@ export function findItemItemCollisions(args: {
   levelId?: string
   gap?: number
 }): ItemCollision[] {
+  return itemCollisionsIn(layoutScene(args.nodes), args)
+}
+
+function itemCollisionsIn(
+  scene: LayoutScene,
+  args: { levelId?: string; gap?: number },
+): ItemCollision[] {
   const gap = args.gap !== undefined && Number.isFinite(args.gap) ? args.gap : DEFAULT_ITEM_GAP
-  const list = [...args.nodes]
-  const nodes = recordFromNodes(list)
-  const evalCache = new Map<string, Evaluation | null>()
-  const frameCache = new Map<string, Frame>()
-  const sweptCache = new Map<string, SweptProceduralBounds | null>()
-  const hostShapeCache = new Map<string, readonly CachedHostShapeEntry[] | null>()
+  // Drawing fallbacks on invalid support heights cannot prove collision separation.
+  const { list, nodes, byId, finite: finiteContext } = scene
+  const { evalCache, frameCache, sweptCache, hostShapeCache } = scene
   const footprints = collectOccupiedFootprints(list, {
     levelId: args.levelId,
     evalCache,
     frameCache,
     nodesRecord: nodes,
+    byId,
   })
-  // Drawing fallbacks on invalid support heights cannot prove collision separation.
-  const finiteContext = list.every((node) => isFurnishing(node) || finiteNumbers(node))
-  const byId = new Map(list.map((node) => [node.id, ownNode(nodes, node.id) ?? node]))
   const designs = new Map<string, ProceduralItemNode>()
   const models = new Map<string, ItemNode>()
   const heights = new Map<string, ItemVerticalInterval | undefined>()
@@ -1798,10 +1832,14 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   id: string
   message: string
 }[] {
-  const rawList = [...args.nodes]
-  const nodesRecord = recordFromNodes(rawList)
-  const list = rawList.map((node) => ownNode(nodesRecord, node.id) ?? node)
-  const byId = new Map<string, AnyNode>(list.map((node) => [node.id, node]))
+  return itemsMidRoomIn(layoutScene(args.nodes), args)
+}
+
+function itemsMidRoomIn(
+  scene: LayoutScene,
+  args: { levelId?: string },
+): { id: string; message: string }[] {
+  const { list, nodes: nodesRecord, byId, evalCache, frameCache } = scene
   const targetLevels: (string | null)[] =
     args.levelId !== undefined
       ? [args.levelId]
@@ -1811,7 +1849,10 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   const allFootprints = collectOccupiedFootprints(list, {
     floorOnly: true,
     includeMotionReach: false,
+    evalCache,
+    frameCache,
     nodesRecord,
+    byId,
     ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
   })
   const footprintsByLevel = new Map<string | null, OccupiedFootprint[]>()
@@ -1890,11 +1931,10 @@ export type LayoutIssue =
  * a pair of items carry the numbers of the finding: what stands where, how deep, and the way clear.
  */
 export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
-  const rawList = [...nodes]
-  const nodesRecord = recordFromNodes(rawList)
-  const list = rawList.map((n) => ownNode(nodesRecord, n.id) ?? n)
-  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
+  const scene = layoutScene(nodes)
+  const { list, nodes: nodesRecord, byId } = scene
   const levelIds = new Set<string>()
+  const furnishedLevels = new Set<string | null>()
   for (const n of list) {
     if (n?.type === 'level') levelIds.add(n.id)
   }
@@ -1902,6 +1942,7 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
   for (const n of list) {
     const lid = resolveNodeLevelId(n.id, byId)
     if (lid) levelIds.add(lid)
+    if (isFurnishing(n)) furnishedLevels.add(lid)
   }
 
   const issues = new Map<string, LayoutIssue>()
@@ -1909,7 +1950,9 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
   const itemById = byId
 
   for (const levelId of levels) {
-    for (const b of findBlockedDoors({ nodes: list, levelId })) {
+    // Every finding is about a furnishing on the storey.
+    if (levelId !== undefined && !furnishedLevels.has(levelId)) continue
+    for (const b of blockedDoorsIn(scene, { nodes: list, levelId })) {
       issues.set(`door_blocked:${b.doorId},${b.itemId},${b.wallId}:${b.message}`, {
         type: 'door_blocked',
         message: b.message,
@@ -1919,7 +1962,7 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
         ...b.reading,
       })
     }
-    for (const c of findItemItemCollisions({ nodes: list, levelId })) {
+    for (const c of itemCollisionsIn(scene, { levelId })) {
       // Close is the design for a nightstand beside its bed, a chair at its table: not a finding.
       const [a, b] = [itemById.get(c.aId), itemById.get(c.bId)]
       if (
@@ -1939,7 +1982,7 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
         ...c.reading,
       })
     }
-    for (const m of findItemsMidRoom({ nodes: list, levelId })) {
+    for (const m of itemsMidRoomIn(scene, { levelId })) {
       issues.set(`item_mid_room:${m.id}:${m.message}`, {
         type: 'item_mid_room',
         message: m.message,
