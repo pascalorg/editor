@@ -245,7 +245,7 @@ function ChatColumn({
         {overlay && <div className="absolute inset-0 z-50">{overlay}</div>}
       </div>
       <div
-        className="absolute inset-y-0 -right-1.5 z-[100] w-3 cursor-col-resize"
+        className="absolute inset-y-0 -right-2.5 z-[100] w-2.5 cursor-col-resize"
         onPointerDown={handleResizerDown}
       />
     </div>
@@ -365,7 +365,7 @@ function ToolColumn({
         {overlay && <div className="absolute inset-0 z-50">{overlay}</div>}
       </div>
       <div
-        className="absolute inset-y-0 -right-1.5 z-[100] w-3 cursor-col-resize"
+        className="absolute inset-y-0 -right-2.5 z-[100] w-2.5 cursor-col-resize"
         onPointerDown={handleResizerDown}
       />
     </div>
