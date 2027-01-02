@@ -189,6 +189,16 @@ export function applyWallReferenceLines(nodes: SceneNodes, bodySides: ReadonlyMa
     const pb = add(b.start, offsetOf(b))
     return add(pa, da, cross(sub(pb, pa), db) / cross(da, db))
   }
+  // Lines that run alongside each other never meet, or only far outside the
+  // building: layers of one wall, or a wall drawn over part of another. Their
+  // ends stay where they were drawn.
+  const meetingPoint = (end: End, other: WallNode): Point => {
+    const drawn = add(end.point, offsetOf(end.wall))
+    if (parallel(end.wall, other)) return drawn
+    const met = lineIntersection(end.wall, other)
+    const reach = 10 * ((end.wall.thickness ?? 0.1) + (other.thickness ?? 0.1))
+    return Math.hypot(...sub(met, drawn)) <= reach ? met : drawn
+  }
   const targets = new Map<End, Point>()
   for (const { ends, host } of junctions)
     for (const end of ends) {
@@ -196,9 +206,9 @@ export function applyWallReferenceLines(nodes: SceneNodes, bodySides: ReadonlyMa
       targets.set(
         end,
         host
-          ? lineIntersection(end.wall, host)
-          : ends.length === 2 && other && !parallel(end.wall, other.wall)
-            ? lineIntersection(end.wall, other.wall)
+          ? meetingPoint(end, host)
+          : ends.length === 2 && other
+            ? meetingPoint(end, other.wall)
             : add(end.point, offsetOf(end.wall)),
       )
     }
