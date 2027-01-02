@@ -125,10 +125,14 @@ export async function publishLiveSceneSnapshot(
       )
     }
     if (error instanceof SceneVersionConflictError) {
-      throwMcpError(ProtocolErrorCode.InvalidRequest, LIVE_SYNC_VERSION_CONFLICT, {
-        sceneId: active.id,
-        expectedVersion: active.version,
-      })
+      throwMcpError(
+        ProtocolErrorCode.InvalidRequest,
+        `The project changed since this session loaded it (an editor or another agent saved it), so this change was not saved. Call load_scene, then repeat the call: ${LIVE_SYNC_VERSION_CONFLICT}`,
+        {
+          sceneId: active.id,
+          expectedVersion: active.version,
+        },
+      )
     }
     const message = error instanceof Error ? error.message : String(error)
     throwMcpError(ProtocolErrorCode.InternalError, `live_sync_failed: ${message}`)

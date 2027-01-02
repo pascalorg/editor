@@ -280,6 +280,13 @@ function rowToSceneEvent(row: SceneEventRow): SceneEvent {
 }
 
 /**
+ * How many live events a scene keeps. Each holds the whole scene, for editors following along, and
+ * the newest replaces the ones before it; `scene_revisions` is the history. Kept without end they
+ * doubled the database, and an editor opening the scene was sent every one.
+ */
+const KEPT_SCENE_EVENTS = 5
+
+/**
  * SQLite-backed implementation of `SceneStore`.
  *
  * Uses one local database file, WAL mode, and transaction-scoped version checks
@@ -577,6 +584,14 @@ export class SqliteSceneStore implements SceneStore {
            ) VALUES (?, ?, ?, ?, ?)`,
         )
         .run(safeId, opts.version, opts.kind, now, graphJson)
+      db.query(
+        `DELETE FROM scene_events
+          WHERE scene_id = ?
+            AND event_id NOT IN (
+              SELECT event_id FROM scene_events
+               WHERE scene_id = ? ORDER BY version DESC, event_id DESC LIMIT ?
+            )`,
+      ).run(safeId, safeId, KEPT_SCENE_EVENTS)
 
       return {
         eventId: Number(result.lastInsertRowid),
