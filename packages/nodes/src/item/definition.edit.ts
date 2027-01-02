@@ -14,6 +14,7 @@ import { attachmentNeeds } from '../shared/attachment-needs'
 import { itemHasLights, itemMechanism, toggleItemLights } from '../shared/item-interactions'
 import { restingFloorplanAffectedIds } from '../shared/resting-surface-plan'
 import { buildItemContextualDimensions } from './floorplan'
+import { itemResizeHandles } from './handles'
 import { itemPaint } from './paint'
 import { itemParametrics } from './parametrics'
 import { itemPlacementNotice } from './placement-notice'
@@ -77,7 +78,7 @@ export const itemEditContribution: NodeEditContribution<typeof ItemNode> = {
   capabilities: {
     paint: itemPaint,
   },
-  handles: (node) =>
+  handles: (node, scene) =>
     (node.surfaceBinding && ['a', 'b'].includes(node.surfaceBinding.feature)) ||
     isWallMountedItem(node)
       ? [
@@ -104,7 +105,7 @@ export const itemEditContribution: NodeEditContribution<typeof ItemNode> = {
                   },
           },
         ]
-      : [],
+      : itemResizeHandles(node, scene),
   parametrics: itemParametrics,
   preview: () =>
     import('./renderer').then(({ SurfaceItemPreview }) => ({ default: SurfaceItemPreview })),

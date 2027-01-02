@@ -6,12 +6,16 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 
-/** Shared endpoint and axis-crossing alignment for horizontal extents. */
+/**
+ * Shared endpoint and axis-crossing alignment for horizontal extents. `centered` aligns the edge a
+ * center-resize drag moves (half the value from the center) rather than the anchor-fixed one.
+ */
 export function alignExtent(
   descriptor: ExtentHandle<AnyNode>,
   initial: AnyNode,
   value: number,
   api: SceneApi,
+  centered = false,
 ): number {
   if (descriptor.axis !== 'x' && descriptor.axis !== 'z') return value
   const nodes = api.nodes()
@@ -22,7 +26,8 @@ export function alignExtent(
   const sign = descriptor.anchor === 'max' ? -1 : 1
   const direction = own.axes[axis].map((v) => v * sign)
   const current = descriptor.currentValue(initial)
-  const along = descriptor.anchor === 'center' ? value / 2 : value - current / 2
+  const centerAnchored = centered || descriptor.anchor === 'center'
+  const along = centerAnchored ? value / 2 : value - current / 2
   const endpoint = own.position.map((v, i) => v + direction[i]! * along)
   const parent = initial.parentId ? nodes[initial.parentId as AnyNodeId] : undefined
   const container = parent?.parentId ? nodes[parent.parentId as AnyNodeId] : parent
@@ -42,7 +47,7 @@ export function alignExtent(
     const delta = Math.abs(t - along)
     if (perpendicular < 0.1 && delta < distance) {
       distance = delta
-      best = descriptor.anchor === 'center' ? t * 2 : t + current / 2
+      best = centerAnchored ? t * 2 : t + current / 2
     }
   }
   for (const id of ids) {

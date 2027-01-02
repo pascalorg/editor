@@ -39,6 +39,35 @@ test('horizontal extents align to sibling endpoints and crossing axes across kin
   expect(alignExtent(descriptor, gutter, 2.5, api)).toBe(2.5)
 })
 
+test('a center-resize extent aligns the edge it moves, half the value from its center', () => {
+  const level = LevelNode.parse({})
+  const gutter = GutterNode.parse({ parentId: level.id, length: 2, position: [1, 0, 0] })
+  const right = ShelfNode.parse({ parentId: level.id, position: [4.5, 0, 0], width: 1 })
+  const left = ShelfNode.parse({ parentId: level.id, position: [-3.5, 0, 0], width: 1 })
+  const nodes = {
+    [level.id]: { ...level, children: [gutter.id, right.id, left.id] },
+    [gutter.id]: gutter,
+    [right.id]: right,
+    [left.id]: left,
+  }
+  const api = { nodes: () => nodes, get: (id: string) => nodes[id] } as SceneApi
+  const base = {
+    kind: 'extent',
+    axis: 'x',
+    currentValue: () => 2,
+    apply: () => ({}),
+    placement: { position: () => [0, 0, 0] },
+  } as ExtentHandle<AnyNode>
+  const rightEdge = { ...base, anchor: 'min' } as ExtentHandle<AnyNode>
+  // Right edge at 1 + 6.05 / 2 = 4.025; the shelf edge at 4 pulls the width to 6.
+  expect(alignExtent(rightEdge, gutter, 6.05, api, true)).toBeCloseTo(6, 6)
+  expect(alignExtent(rightEdge, gutter, 6.05, api)).toBe(6.05)
+  const leftEdge = { ...base, anchor: 'max' } as ExtentHandle<AnyNode>
+  // Left edge at 1 - 10.05 / 2 = -4.025; the shelf edge at -4 pulls the width to 10.
+  expect(alignExtent(leftEdge, gutter, 10.05, api, true)).toBeCloseTo(10, 6)
+  expect(alignExtent(leftEdge, gutter, 10.05, api)).toBe(10.05)
+})
+
 test('anchored resizing updates surface coordinates instead of writing a resolved position alone', () => {
   const roof = RoofSegmentNode.parse({ width: 10, depth: 6 })
   const binding = {

@@ -59,6 +59,9 @@ export type HandleAnchor = 'center' | 'min' | 'max'
 export type HandleDragModifiers = {
   readonly altKey: boolean
   readonly shiftKey?: boolean
+  /** Held during the tick, for an extent that opts into resizing about its center (`centerResize`). */
+  readonly ctrlKey?: boolean
+  readonly metaKey?: boolean
   /**
    * The line of sight through the pointer, in the node's parent frame: what slides on a wall reads
    * its height there from it. None on the plan.
@@ -119,6 +122,12 @@ export type ExtentHandle<N> = {
   /** Arrow and clearance direction. Drag growth remains controlled by `anchor`. */
   direction?: 1 | -1
   anchor?: HandleAnchor
+  /**
+   * Opt in to resizing about the node's center while Ctrl or Meta is held: the drag value grows
+   * twice as fast as the pointer travel (both edges move), and `apply` receives the held
+   * modifiers so it keeps the center fixed instead of the anchor edge.
+   */
+  centerResize?: boolean
   currentValue: (node: N) => number
   apply: (
     node: N,

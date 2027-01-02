@@ -126,6 +126,8 @@ export type ExtentDrag = DescriptorDrag<number> & {
   initialValue: number
   /** Pointer travel along the axis, in the node's local units, grows the value by this factor. */
   factor: number
+  /** The factor for one tick: doubled while a `centerResize` extent resizes about its center. */
+  factorFor(modifiers: HandleDragModifiers): number
   min: number
   max: number
   /** Snap (grid, magnetic, connection; Alt skips the optional ones) and clamp one raw value. */
@@ -222,6 +224,11 @@ export function createExtentDrag({
   let held = modifiers
   const min = resolveHandleBound(descriptor.min, Number.NEGATIVE_INFINITY, initialNode, sceneApi)
   const max = resolveHandleBound(descriptor.max, Number.POSITIVE_INFINITY, initialNode, sceneApi)
+  const factor = linearResizeFactor(descriptor)
+  const centerResizes = (mods: HandleDragModifiers) =>
+    descriptor.centerResize === true &&
+    descriptor.anchor !== 'center' &&
+    (mods.ctrlKey === true || mods.metaKey === true)
   const value = (raw: number, mods: HandleDragModifiers, fallback: number) => {
     const snapped = resolveResizeSnapValue({
       rawValue: raw,
@@ -232,7 +239,7 @@ export function createExtentDrag({
       magneticSnapActive: isMagneticSnapActive() && !mods.altKey,
       magneticSnap: descriptor.magneticSnap
         ? (v) => descriptor.magneticSnap?.(initialNode, v, sceneApi) ?? v
-        : (v) => alignExtent(descriptor, initialNode, v, sceneApi),
+        : (v) => alignExtent(descriptor, initialNode, v, sceneApi, centerResizes(mods)),
       connectionSnapActive: !mods.altKey && !isSnappingOff(),
       connectionSnap: descriptor.connectionSnap
         ? (v) => descriptor.connectionSnap?.(initialNode, v, sceneApi) ?? v
@@ -269,7 +276,8 @@ export function createExtentDrag({
           related: binding.related,
         }),
     initialValue,
-    factor: linearResizeFactor(descriptor),
+    factor,
+    factorFor: (mods) => (centerResizes(mods) ? factor * 2 : factor),
     min,
     max,
     value,
