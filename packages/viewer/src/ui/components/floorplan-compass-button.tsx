@@ -9,6 +9,8 @@ import { SKY_COMPASS_BOTTOM, useSkyPanel } from './sky-control'
 
 export type FloorplanCompassButtonProps = {
   northRotationDeg: number
+  /** True north's clockwise offset from plan up, in radians (`SiteNode.northRotation`). */
+  siteNorthRotation?: number
   onAlignNorth: () => void
   needleRef?: React.RefObject<SVGSVGElement | null>
   /** Horizontal anchor; defaults to the bottom-left corner. */
@@ -17,6 +19,7 @@ export type FloorplanCompassButtonProps = {
 
 export function FloorplanCompassButton({
   northRotationDeg,
+  siteNorthRotation = 0,
   onAlignNorth,
   needleRef,
   style,
@@ -57,8 +60,10 @@ export function FloorplanCompassButton({
               style={{ transform: `rotate(${northRotationDeg}deg)` }}
               viewBox="0 0 48 48"
             >
-              <path d="M24 4.5 31.5 25 24 21.5 16.5 25Z" fill="#f15b5b" />
-              <path d="M24 43.5 16.5 23 24 26.5 31.5 23Z" fill="#ffffff" />
+              <g transform={`rotate(${(siteNorthRotation * 180) / Math.PI} 24 24)`}>
+                <path d="M24 4.5 31.5 25 24 21.5 16.5 25Z" fill="#f15b5b" />
+                <path d="M24 43.5 16.5 23 24 26.5 31.5 23Z" fill="#ffffff" />
+              </g>
             </svg>
           </span>
         </button>

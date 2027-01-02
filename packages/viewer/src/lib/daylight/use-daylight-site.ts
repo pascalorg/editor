@@ -15,3 +15,8 @@ export function useDaylightSite() {
   })
   return useMemo(() => resolveDaylightSite(site, override, device), [site, override, device])
 }
+
+/** True north's clockwise offset from plan up, in radians. The sun and the compass both follow it. */
+export function useSiteNorthRotation(): number {
+  return useDaylightSite().northRotation
+}

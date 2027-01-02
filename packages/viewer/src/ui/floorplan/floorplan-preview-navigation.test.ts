@@ -4,6 +4,7 @@ import {
   floorplanRotationFromCameraAzimuth,
   floorplanViewBoxFromNavigationPose,
   nearestEquivalentDegrees,
+  northUpFloorplanRotation,
   visibleFloorplanViewWidth,
 } from './floorplan-preview-navigation'
 
@@ -16,6 +17,12 @@ describe('floorplan preview navigation', () => {
   test('uses the same north-up azimuth convention as the editor', () => {
     expect(cameraAzimuthFromFloorplanRotation(0)).toBe(0)
     expect(cameraAzimuthFromFloorplanRotation(90)).toBeCloseTo(Math.PI / 2)
+  })
+
+  test("aligns to the site's true north, turning the short way", () => {
+    expect(northUpFloorplanRotation(0, 10)).toBeCloseTo(0)
+    expect(northUpFloorplanRotation(Math.PI / 2, 0)).toBeCloseTo(-90)
+    expect(northUpFloorplanRotation(Math.PI / 2, 300)).toBeCloseTo(270)
   })
 
   test('maps a camera pose to an aspect-correct centered view box', () => {
